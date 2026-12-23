@@ -6181,6 +6181,18 @@ static void _SSFTLSCUTTrustFromPEM(void)
     SSF_ASSERT(_utSession2.trust.count == 3u);
     SSFTLSCDeInit(&_utSession2);
 
+    /* ---- Files that each start with a UTF-8 byte order mark, joined ---- */
+    {
+        static char bom[8192];
+        size_t bomLen = 0;
+
+        _UTPemText(bom, sizeof(bom), &bomLen, "\xEF\xBB\xBF");
+        _UTPemAdd(bom, sizeof(bom), &bomLen, "CERTIFICATE", _utClientP256Cert, l1, "\r\n");
+        _UTPemText(bom, sizeof(bom), &bomLen, "\xEF\xBB\xBF");
+        _UTPemAdd(bom, sizeof(bom), &bomLen, "CERTIFICATE", _utClientEd25519Cert, l2, "\r\n");
+        _UTTrust(bom, bomLen, sizeof(_utTrustPool), 4u, SSF_TLSREC_TRUST_OK, 2u, l1 + l2);
+    }
+
     /* ---- Measuring: no pool or arrays; sizes reported ---- */
     used = 0; count = 0;
     SSF_ASSERT(SSFTLSRecTrustFromPEM(pem, len, NULL, 0u, NULL, NULL, 0u, NULL, &used, &count) ==

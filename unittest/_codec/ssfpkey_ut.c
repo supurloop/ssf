@@ -1713,6 +1713,10 @@ void SSFPKeyUnitTest(void)
     _UTRefusePEM(_pkP256EncPem, strlen(_pkP256EncPem));                 /* encrypted PKCS#8 */
     n = (size_t)snprintf(pem, sizeof(pem), "%s%s", _pkP256SEC1Pem, _pkP256PKCS8Pem);
     _UTRefusePEM(pem, n);                                               /* two key blocks */
+    n = (size_t)snprintf(pem, sizeof(pem), "\xEF\xBB\xBF%s%s", _pkP256SEC1Pem, _pkP256PKCS8Pem);
+    _UTRefusePEM(pem, n);                                               /* and a byte order mark */
+    n = (size_t)snprintf(pem, sizeof(pem), "\xEF\xBB\xBF%s", _pkP256SEC1Pem);
+    SSF_ASSERT((SSFPKeyDecodePEM(pem, n, buf, sizeof(buf), &key)) == _UT_P256); /* one key */
     n = (size_t)snprintf(pem, sizeof(pem), "%s%s", _pkP256PKCS8Pem, _pkP256EncPem);
     _UTRefusePEM(pem, n);                                               /* key + encrypted key */
     n = (size_t)snprintf(pem, sizeof(pem), "-----BEGIN EC PARAMETERS-----\nBggqhkjOPQMBBw==\n"

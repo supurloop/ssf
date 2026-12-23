@@ -36,6 +36,9 @@
 
 #if SSF_CONFIG_PEM_UNIT_TEST == 1
 
+#define _UT_ONE "-----BEGIN ONE-----\nAQ==\n-----END ONE-----\n"
+#define _UT_TWO "-----BEGIN TWO-----\nAg==\n-----END TWO-----\n"
+
 /* Decodes text as one call; returns the result and fills the outputs. */
 static SSFPEMResult_t _UTDecode(const char *textStr, size_t *pos, const char **label,
                                 size_t *labelLen, uint8_t *der, size_t derSize, size_t *derLen)
@@ -663,6 +666,51 @@ void SSFPEMUnitTest(void)
         SSF_ASSERT(_UTDecode(t, &pos, &label, &labelLen, der, sizeof(der), &derLen) ==
                    SSF_PEM_BLOCK);
         SSF_ASSERT((derLen == 4u) && (pos == strlen(t)));
+    }
+
+    /* ---- One UTF-8 byte order mark at a line start is skipped; anywhere else it is text ---- */
+    {
+        static const struct { const char *t; uint8_t blocks; } cases[] = {
+            { "\xEF\xBB\xBF" _UT_ONE, 1u },
+            { "\xEF\xBB\xBF" _UT_ONE _UT_TWO, 2u },
+            { _UT_ONE "\xEF\xBB\xBF" _UT_TWO, 2u },
+            { "\xEF\xBB\xBF" "text\n" _UT_ONE, 1u },
+            { "text\r\n\xEF\xBB\xBF" _UT_ONE, 1u },
+            { "\xEF\xBB\xBF" "\xEF\xBB\xBF" _UT_ONE, 0u },
+            { "\xEF\xBB\xBF " _UT_ONE, 0u },
+            { " \xEF\xBB\xBF" _UT_ONE, 0u },
+            { "x\xEF\xBB\xBF" _UT_ONE, 0u },
+            { "\xBB\xBF" _UT_ONE, 0u },
+            { "\xEF\xBB" _UT_ONE, 0u },
+            { "\xFE\xFF" _UT_ONE, 0u },
+            { "\xEF\xBB\xBF", 0u },
+        };
+        size_t c;
+        uint8_t blocks;
+        SSFPEMResult_t r;
+
+        for (c = 0; c < (sizeof(cases) / sizeof(cases[0])); c++)
+        {
+            pos = 0;
+            blocks = 0;
+            while ((r = _UTDecode(cases[c].t, &pos, &label, &labelLen, der, sizeof(der),
+                                  &derLen)) == SSF_PEM_BLOCK)
+            {
+                SSF_ASSERT(derLen == 1u);
+                blocks++;
+            }
+            SSF_ASSERT(r == SSF_PEM_END);
+            SSF_ASSERT(blocks == cases[c].blocks);
+        }
+        /* The mark must lie at or after the start offset */
+        for (pos = 1u; pos < 3u; )
+        {
+            size_t from = pos;
+            SSF_ASSERT(_UTDecode("\xEF\xBB\xBF" _UT_ONE, &pos, &label, &labelLen, der, sizeof(der),
+                                 &derLen) == SSF_PEM_END);
+            SSF_ASSERT(pos == from);
+            pos++;
+        }
     }
 
     /* ---- RFC 7468 lax layout: line breaks between BEGIN, Base64 and END are optional ---- */

@@ -36,7 +36,8 @@ or PEM in OpenSSL's layouts. Public key files are decoded by
 | PKCS#1 `RSAPrivateKey` (RFC 8017) | `RSA PRIVATE KEY` | RSA 2048..4096 bits | `SSF_PKEY_FORMAT_PKCS1` |
 
 - In PEM the label decides the format and the body must match it; in DER the structure does.
-  A PEM buffer must hold exactly one key block; other blocks are checked and skipped.
+  A PEM buffer must hold exactly one key block; other blocks are checked and skipped. A block
+  that is indented or commented out is [text](ssfpem.md#notes), so it is not counted.
 - **Refused:** encrypted keys (`ENCRYPTED PRIVATE KEY`, `Proc-Type` headers); X25519/X448,
   other curves, explicit curve parameters, multi-prime RSA, unknown versions; `id-RSASSA-PSS`
   keys (use an `rsaEncryption` key, which signs RSA-PSS too); compressed EC public keys; RSA

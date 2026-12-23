@@ -1807,6 +1807,15 @@ static void _UTPubKeyFileFaults(const char *pemStr, SSFX509PubKey_t *keyOut)
                                       &k) == false);
     SSF_ASSERT(SSFX509DecodePubKeyPEM(pemStr, pemLen, _utKeyDer, derLen - 1u, &k) == false);
 
+    /* PEM: a byte order mark hides neither the only key block nor the first of two */
+    SSF_ASSERT(((2u * pemLen) + 3u) <= sizeof(_utPemCopy));
+    memcpy(_utPemCopy, "\xEF\xBB\xBF", 3u);
+    memcpy(&_utPemCopy[3], pemStr, pemLen);
+    memcpy(&_utPemCopy[pemLen + 3u], pemStr, pemLen);
+    SSF_ASSERT(SSFX509DecodePubKeyPEM(_utPemCopy, (2u * pemLen) + 3u, _utKeyDer,
+                                      sizeof(_utKeyDer), &k) == false);
+    SSF_ASSERT(SSFX509DecodePubKeyPEM(_utPemCopy, pemLen + 3u, _utKeyDer, sizeof(_utKeyDer), &k));
+
     /* PEM: another block before the key is checked and skipped */
     SSF_ASSERT(SSFPEMEncode("CERTIFICATE", der, derLen, _utPemCopy, sizeof(_utPemCopy), &n));
     SSF_ASSERT((n + pemLen) <= sizeof(_utPemCopy));

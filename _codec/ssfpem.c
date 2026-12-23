@@ -44,6 +44,8 @@
 #define SSF_PEM_BEGIN_LEN  (11u)
 #define SSF_PEM_END_TAG    "-----END "
 #define SSF_PEM_END_LEN    (9u)
+#define SSF_PEM_BOM        "\xEF\xBB\xBF" /* UTF-8 byte order mark */
+#define SSF_PEM_BOM_LEN    (3u)
 
 #if SSF_CONFIG_PEM_UNIT_TEST == 1
 void (*_ssfPEMUTScrubHook)(const char *quad, size_t quadSize, const uint8_t *tri,
@@ -103,6 +105,25 @@ static bool _SSFPEMIsSpace(char ch)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if a line, or pos, starts at i or at a UTF-8 byte order mark right before it.    */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFPEMIsLineStart(const char *pem, size_t pemLen, size_t pos, size_t i)
+{
+    SSF_REQUIRE(pem != NULL);
+    SSF_REQUIRE(pos <= i);
+    SSF_REQUIRE(i <= pemLen);
+
+    /* Is there a byte order mark right before i? */
+    if (((i - pos) >= SSF_PEM_BOM_LEN) &&
+        (_SSFPEMAt(pem, pemLen, i - SSF_PEM_BOM_LEN, SSF_PEM_BOM, SSF_PEM_BOM_LEN)))
+    {
+        /* Yes, the line starts at the mark */
+        i -= SSF_PEM_BOM_LEN;
+    }
+    return ((i == pos) || (_SSFPEMIsEol(pem[i - 1u])));
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns the offset of the next "-----BEGIN " at pos or a line start; pemLen if there is none. */
 /* --------------------------------------------------------------------------------------------- */
 static size_t _SSFPEMFindBegin(const char *pem, size_t pemLen, size_t pos)
@@ -114,9 +135,9 @@ static size_t _SSFPEMFindBegin(const char *pem, size_t pemLen, size_t pos)
 
     for (i = pos; i < pemLen; i++)
     {
-        /* Does a line start here, with a BEGIN? */
-        if (((i == pos) || (_SSFPEMIsEol(pem[i - 1u]))) &&
-            _SSFPEMAt(pem, pemLen, i, SSF_PEM_BEGIN, SSF_PEM_BEGIN_LEN)) break;
+        /* Is there a BEGIN here, at a line start? */
+        if ((_SSFPEMAt(pem, pemLen, i, SSF_PEM_BEGIN, SSF_PEM_BEGIN_LEN)) &&
+            (_SSFPEMIsLineStart(pem, pemLen, pos, i))) break;
     }
     return i;
 }

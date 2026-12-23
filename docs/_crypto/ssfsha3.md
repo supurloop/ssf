@@ -49,8 +49,10 @@ Keccak-f[1600] permutation they are built on, for other Keccak-based functions. 
 - Input may be `NULL` when its length is `0`, in the one-shots and the incremental calls. A
   one-shot's `out` may overlap its `in`.
 - Input is whole bytes only.
-- Round temporaries are wiped after each permutation; a few 64-bit locals are not (best
-  effort).
+- Round temporaries are wiped after each permutation, but not what the compiler spills to the
+  stack: at `-Os` or `-O2` with gcc a few 64-bit locals at most, at `-O3` (with clang on x86-64
+  also at `-O2`) up to most of the state. Where secrets are hashed and freed stack could be read,
+  build ssfsha3 with `-Os`.
 - **No DBC in per-round and sponge helpers:** `_SSFSHA3Round`, `_SSFSHA3KeccakF1600Compact`,
   `_SSFSHA3FastRound`, `_SSFSHA3KeccakF1600Fast`, `_SSFSHA3AbsorbBytes`, `_SSFSHA3Pad`,
   `_SSFSHA3SqueezeBytes` and `_SSFSHA3Wipe` run once per round, permutation or sponge call for

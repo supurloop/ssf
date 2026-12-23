@@ -945,7 +945,7 @@ void SSFSNTPCInit(SSFNetTransport_t *dgramTransport, SSFSNTPCTimeFn_t timeFn,
 
     memset(&_ssfsntpc, 0, sizeof(_ssfsntpc));
 
-    /* SSFPortGetEntropy() blocks until it has entropy: a failure is a platform fault */
+    /* The seed needs working entropy: a failure is a platform fault */
     isSeeded = _SSFSNTPCGetEntropy(seed, (uint16_t)sizeof(seed));
     SSF_ASSERT(isSeeded);
     SSFPRNGInitContext(&_ssfsntpc.prng, seed, sizeof(seed));

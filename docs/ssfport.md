@@ -24,7 +24,11 @@ None.
   behaviour in SSF modules.
 - `SSFPortGetTick64()` must increase monotonically at `SSF_TICKS_PER_SEC`.
 - **On an embedded target, back [`SSFPortGetEntropy()`](#ssfportgetentropy) with a TRNG.** Key
-  generation and nonces depend on it.
+  generation and nonces depend on it. Condition the raw output (a health-tested source and a
+  hash or DRBG, as the part's manual describes); SSF uses the bytes as they are.
+- **On Linux, do not make long-term keys early in a first boot.** `/dev/urandom` does not wait for
+  the kernel's pool to be initialized, so those bytes could be predictable. Wait until
+  `getrandom()` or a read of `/dev/random` returns, or make the port call `getrandom()`.
 - `SSF_REQUIRE()` checks inputs, `SSF_ENSURE()` results, `SSF_ASSERT()` other state;
   `SSF_ERROR()` always fires. All call `SSFPortAssert()`.
 - `SSF_ASSUME(x)` checks nothing: it tells the optimizer that `x` holds, and is undefined behaviour
@@ -210,14 +214,14 @@ bool SSFPortGetEntropy(uint8_t *bufOut, uint16_t bufLen);
 ```
 
 Fills `bufOut` from the platform CSPRNG: `BCryptGenRandom` on Windows, `/dev/urandom` on POSIX.
-Port it to a TRNG on embedded targets.
+Port it to a TRNG on embedded targets. On Linux at first boot, see [Notes](#notes).
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `bufOut` | out | `uint8_t *` | Output. Non-`NULL`. |
 | `bufLen` | in | `uint16_t` | Bytes wanted |
 
-**Returns:** `true` if `bufLen` bytes were written; `false` if no entropy is available.
+**Returns:** `true` if `bufLen` bytes were written; `false` if the source could not be read.
 
 ---
 

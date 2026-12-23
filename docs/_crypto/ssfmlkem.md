@@ -59,8 +59,9 @@ section 7 input checks. The receiver publishes an encapsulation key `ek`; the se
   multiply whose time does not depend on its operands: true of Cortex-M0+/M3/M4/M23/M33 and
   common hosts, not of ARM7TDMI/ARM9-class cores, the 68000 or some PowerPC cores. Cortex-M3 is
   safe here because ML-KEM needs no 64-bit product, the one whose time varies on that core.
-- Each function wipes its stack workspace before returning. The stack needed is set by the
-  largest *enabled* set, so enable only the sets you need ([Resources](#resources)).
+- Each function wipes its stack workspace before returning; at `-O3` ssfsha3 can leave secret
+  hash state on the freed stack below it ([ssfsha3 Notes](ssfsha3.md#notes)). The stack needed is
+  set by the largest *enabled* set, so enable only the sets you need ([Resources](#resources)).
 - Reentrant: no static state.
 - **No DBC in per-coefficient and per-polynomial helpers:** `_SSFMLKEMSignMask`, `_SSFMLKEMDivQ`,
   `_SSFMLKEMReduce`, `_SSFMLKEMAdd`, `_SSFMLKEMSub`, `_SSFMLKEMMul`, `_SSFMLKEMCompress`,

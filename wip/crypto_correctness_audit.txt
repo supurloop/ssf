@@ -1,0 +1,456 @@
+SSF CRYPTO CORRECTNESS AUDIT
+============================
+Date:    2026-12-23
+Commit:  04e5e8d7 (branch mqtt), reviewed in a frozen copy
+Scope:   every module in _crypto/ and the modules they depend on
+Method:  one reviewer per slice, one at a time, dependencies first. Reviewers have not seen
+         earlier audits. Each finding is checked again before it is recorded here, then compared
+         with wip/crypto_audit.txt (2026-12-11). No source file is changed by this audit.
+
+Slices (IDs are stable; status is updated in place)
+   1  Base and hashes   ssfport, ssf.h, ssfassert, ssfcrypt, ssfusexport, ssfsha1,
+                        ssfsha2, ssfsha3, ssfhmac, ssfhkdf                     B1-   DONE
+   2  Symmetric         ssfaes, ssfaesctr, ssfaesccm, ssfaesgcm, ssfaescmac, ssfaessiv,
+                        ssfchacha20, ssfpoly1305, ssfchacha20poly1305, ssfprng  B2-   DONE
+   3  Big numbers       ssfbn                                                  B3-   DONE
+   4  NIST curves       ssfec, comb tables, ssfecdsa                           B4-   DONE
+   5  Curve25519        ssffe25519, ssfx25519, ssfed25519                      B5-   DONE
+   6  RSA and DER       ssfasn1, ssfrsa                                        B6-   DONE
+   7  Lattice           ssfmlkem, ssfmldsa                                     B7-   DONE
+   8  Hash signatures   ssflms, ssfslhdsa                                      B8-   DONE
+   9  X.509             ssfx509, ssfx509enc, ssfx509path, ssfx509sig, and what they use:
+                        ssfdtime, ssfutf8                                      B9-   DONE
+  10  TLS core          ssftls, ssfstr                                         B10-  DONE
+  11  CMS and key files ssfcms, ssfpkey, ssfpem, ssfbase64 (split from slice 9 for size; runs
+                        before slice 10)                                       B11-  DONE
+
+SUMMARY
+36 findings: 0 High, 4 Medium, 11 Low, 21 Info. The four Medium are fixed.
+Apart from the four Medium findings, every primitive gave the right result for realistic input that
+meets its contract, on every option variant and target tried, big-endian included. No
+forged or altered signature, tag, certificate chain or CMS message was accepted. The findings are
+in contracts, edge cases, wipes, docs and tests.
+Between 04e5e8d7 and the end of the audit one reviewed file changed: ssftls.h gained one line in
+af4053a6. That line was not reviewed here.
+
+Medium, in suggested order of work
+  DONE B5-02   Ed25519 Sign in place, message up to 32 bytes: bad signature, key can be exposed
+  DONE B5-01   Ed25519 Sign does not always detect a wrong public key, though the docs say it does
+  DONE B4-01   a valid short scalar can assert in the P-256 / P-384 base multiply
+  DONE B9-01   the certificate encoder writes serial numbers that SSFX509Parse refuses
+Low      B1-01, B1-02, B3-01, B4-02, B6-01, B6-02, B7-01, B9-02, B9-03, B10-01, B11-02
+Info     B2-01, B3-02 to B3-06, B4-03, B4-04, B5-03, B5-04, B6-03, B6-04, B7-02, B9-04,
+         B10-02 to B10-06, B11-01, B11-03
+
+Same item in wip/crypto_rfc_audit.txt (fix once)
+  B1-02 = R2-05    B9-01, B9-03 = R7-02 (R7-02 lists more cases)    B9-02 = R7-01
+  B10-02 = R9-04   B11-01 = R8-02
+Severities differ for B9-02 / R7-01 and B11-01 / R8-02: that audit rates departures from an RFC.
+Found there and missed or not counted here
+  R4-01   the DER DATE and DATE-TIME functions use the wrong form. Slice 6 missed it.
+  R7-03   id-RSASSA-PSS key parameters are not enforced. Slice 9 saw it and took it as documented.
+
+FINDINGS
+
+------------------------------------------------------------------------------------------
+SLICE 1. BASE AND HASHES: 0 High, 0 Medium, 2 Low, 0 Info
+------------------------------------------------------------------------------------------
+No wrong hash, MAC or key output. About 38,000 oracle comparisons per build, 0 mismatches: gcc and
+clang, ASan/UBSan, LTO, both Keccak and multiply forms, qemu i686 / armhf and big-endian m68k,
+powerpc, mips, mips64. 11 of 11 planted faults seen.
+
+B1-01  Low  [experiment] [recheck: reproduced]  new
+  Where:    _opt/ssfcrypt_opt.h:27; docs/_crypto/ssfcrypt.md:50
+  What:     A misspelled SSF_CRYPT_CONFIG_CT_MUL32 (for example =HELPER, the docs table's short
+            name) is 0 in #if, which is NATIVE, so the #error check passes. On Cortex-M0+ the build
+            then uses a library multiply. Products stay correct; constant time is lost.
+  Expected: ssfcrypt.md: "Any other value is a compile error."
+  Fix:      Number the values from 1, as the profiles are. Also ssfcrypt.md and the numeric uses in
+            unittest/tools/config-matrix (features.sh:291, run.sh:169).
+
+B1-02  Low  [reading] [recheck: code read]  new
+  Where:    ssfport.c, SSFPortGetEntropy (POSIX branch); docs/ssfport.md:220
+  What:     /dev/urandom on Linux can return data before the kernel pool is initialised, and the
+            function returns true. A key made early in a first boot could be predictable.
+  Expected: ssfport.md: false if no entropy is available.
+  Fix:      getrandom() on Linux, or state the limit in ssfport.md. Not reproduced.
+
+Not checked: Windows and Apple branches (read only), Cortex-M hardware, 16-bit targets, stack
+residue after hashing. Passed on to later slices: SHA-1/SHA-2 take uint32_t lengths, so each caller
+that casts from size_t must bound it first (ssftls.c:222, ssfrsa.c:281, ssflms.c:341).
+
+------------------------------------------------------------------------------------------
+SLICE 2. SYMMETRIC: 0 High, 0 Medium, 0 Low, 1 Info
+------------------------------------------------------------------------------------------
+No code defect in the ten modules. 200,000 to 1,000,000 comparisons per module against libcrypto,
+0 mismatches: gcc and clang, ASan/UBSan, MSan, both multiply forms, both PRNG key sizes, ten qemu
+targets including big-endian. 19 of 21 planted faults seen; the other two change nothing within
+the contract. AAD of 0..699 bytes and up to 1,000,003 bytes was added to the GCM and
+ChaCha20-Poly1305 comparison at recheck: 1,420 cases, 0 mismatches.
+
+B2-01  Info  [experiment] [recheck: lines read]  new
+  Where:    docs/_crypto/ssfchacha20poly1305.md:205
+  What:     The in-place decrypt example says "on failure buf still holds the ciphertext". The code
+            zeroes it on a tag mismatch, as lines 26 and 173 of the same page say.
+  Fix:      "on failure buf[0..recvLen-1] is zeroed".
+
+Not checked: machine code for constant time, stack residue of the per-block helpers, MSVC and
+arm-none-eabi builds, partly overlapping buffers, CCM near its 4 GiB limit.
+
+------------------------------------------------------------------------------------------
+SLICE 3. BIG NUMBERS: 0 High, 0 Medium, 1 Low, 5 Info
+------------------------------------------------------------------------------------------
+No arithmetic error. 0.35 to 1.55 million operations per build against Python integers over 16
+x86-64 builds, nine qemu targets (big-endian and UMAAL included) and Cortex-M0/M3/M4/M33; 66
+million P-256 / P-384 reductions against libcrypto; primality checked for every n up to 300,000 and
+on pseudoprimes. 25 of 27 planted faults seen; the other two are equivalent code.
+
+B3-01  Low  [experiment] [recheck: code read]  follow-up to BN-02
+  Where:    ssfbn.c: SSFBNModExpHalf, _SSFBNMillerRabinCore, _SSFBNModMont, _SSFBNModMulCTMont,
+            SSFBNModMulSmall; ssfbn.md:1377, 1600
+  What:     The Montgomery word mp = -m^-1 mod 2^32 is left on the freed stack. It gives the low 32
+            bits of a secret prime. SSFBNModExp wipes it (:4135); these do not. The docs promise
+            that values derived from n are wiped. ssfrsa is documented to scrub its own stack, so
+            mostly direct users of ssfbn are affected. 32 bits do not break RSA.
+  Fix:      Wipe mont.mp in each, or list them in ssfbn.md's stack residue note.
+
+B3-02  Info (reviewer: Low)  [experiment] [recheck: code read]  left over from the BN-04 fix
+  Where:    ssfbn.c:1871, 1915; ssfbn.md, the m rows of SSFBNModMulCT / SSFBNModMulCTOdd
+  What:     BN-04 changed the odd-m limit to len <= SSF_BN_MAX_MOD_LIMBS on purpose; the docs still
+            give 2 * len <= SSF_BN_MAX_LIMBS. They differ only with an overridden MAX_MOD_LIMBS.
+  Fix:      Correct the docs.
+
+B3-03  Info  [reading] [recheck]  new
+  Where:    _crypto/README.md:57-66
+  What:     Says trial division still uses an operand-dependent divide, "Fix planned". It is fixed.
+  Fix:      Update the README.
+
+B3-04  Info  [reading]  new
+  Where:    ssfbn.md:628
+  What:     ShiftLeft1 / ShiftRight1 are "Variable-time" here, constant-time in the timing table.
+            The code is constant-time.
+  Fix:      Correct the entry.
+
+B3-05  Info  [experiment]  new
+  Where:    ssfbn.md, SSFBNModInvExt "Returns"
+  What:     m = 1 returns false although gcd(a, 1) = 1; the entry says false only if gcd is not 1.
+  Fix:      Add "or m = 1".
+
+B3-06  Info  [reading; effect measured]  new
+  Where:    ssfbn.c:4785-4817 (Miller-Rabin witness draw)
+  What:     Witnesses come from [2, 2^(b-1)+1], not [2, n-2] as the comment and FIPS 186-5 B.3.1
+            say. No loss of strength seen: a and n-a give the same verdict and the whole lower half
+            is covered. A deviation from the letter of the procedure.
+  Fix:      Mask to b bits, or state the range.
+
+Not checked: MSVC, real hardware, compiled constant-time traces beyond gcc -Os on M0 and M4, the
+safegcd step bound (taken from the paper), independent primality of generated primes over 199 bits.
+
+------------------------------------------------------------------------------------------
+SLICE 4. NIST CURVES AND ECDSA: 0 High, 1 Medium, 1 Low, 2 Info
+------------------------------------------------------------------------------------------
+No wrong point, signature, verdict or shared secret. All 218 comb table entries recomputed; 21
+x86-64 runs of 23,000 to 151,000 operations against a Python model; 35,000 random rounds against
+libcrypto; all 984 Wycheproof ECDSA cases and 1,561 of 1,659 ECDH cases match (the other 98 have no
+usable raw point); nine cross targets, big-endian included. 36 of 42 planted faults seen: three of
+the rest are equivalent, two need an infeasible input, one is masked by later arithmetic.
+
+B4-01  Medium  [experiment] [recheck: reproduced, gcc and clang, -O0 and -O2]  new
+  Where:    ssfec.c:1058-1066, _SSFECScalarMulComb; reached from SSFECScalarMulBaseP256 / BaseP384
+            and u1 of SSFECScalarMulDualBase
+  What:     The k < n check reads a padded copy whose limbs above k->len were never set. A valid
+            short scalar (k = 5 in one limb) can therefore assert, depending on old stack bytes.
+            The point is never wrong. No caller in the library passes a short scalar.
+  Expected: ssfec.md:431: 0 <= k < n is accepted; ssfec.c:1057 allows k->len <= limbs.
+  Fix:      SSFBNSetZero(&kPad, c->limbs) before the copy, and a unit test with a short scalar over
+            a filled stack.
+  Done:     2026-12-23. kPad is zeroed first. New test _SSFECUTShortScalar. Unit test builds hid the
+            fault: SSFBN_DEFINE filled new numbers with 0xA5A5A5A5, which is below n. The fill
+            (SSF_BN_UT_UNINIT_FILL, ssfbn.h) is now 0xFFFFFFFF, and the test fails on the old code.
+
+B4-02  Low  [experiment]  new
+  Where:    _opt/ssfecdsa_opt.h (stack scrub size 4608); ssfecdsa.md
+  What:     With SSF_ECDSA_CONFIG_VERIFY_AFTER_SIGN 1 the self-check goes deeper than the scrub, so
+            540 to 2,400 stack bytes stay (x86-64). The option comment says the deepest call chain
+            is covered. A search of those bytes for d, k, 1/k and related values found nothing.
+  Fix:      A larger default when VERIFY_AFTER_SIGN is 1 (measure on the targets), or say so.
+
+B4-03  Info  [experiment]  new
+  Where:    ssfecdsa.md:45-46
+  What:     Gives minimum signature sizes of 39 (P-256) and 71 (P-384) bytes. Valid signatures can
+            be as short as 8 bytes, and the code rightly accepts them.
+  Fix:      "at most 72 / 104 bytes; usually within a few bytes of that".
+
+B4-04  Info  [reading]  new
+  Where:    unittest/tools/config-matrix/features.sh, run.sh
+  What:     No row builds comb height 4 or 5, VERIFY_AFTER_SIGN 1, or stack scrub 0. All pass by
+            hand.
+  Fix:      Add three or four rows.
+
+Not checked: MSVC, real hardware, compiled constant-time traces of Sign and KeyGen or of clang
+builds, stack depth on 32-bit targets.
+
+------------------------------------------------------------------------------------------
+SLICE 5. CURVE25519: 0 High, 2 Medium, 0 Low, 2 Info
+------------------------------------------------------------------------------------------
+No wrong field element, point, scalar, secret or verdict for input that meets the contract. Limb
+bounds derived for every operation: no overflow or lost carry. Up to 402,362 operations per build
+against a Python model, 48,000 random rounds against libcrypto, RFC 7748 1,000 and 1,000,000
+iterations, RFC 8032, Wycheproof X25519 518/518 and Ed25519 138/138 (12 more cannot be expressed in
+this API); nine qemu targets, four big-endian. 26 of 27 planted faults seen, the other is harmless.
+The reviewer rated both Medium findings Low; raised here because a documented check fails (B5-01)
+and a call returns true with a bad signature (B5-02), and both can expose the private key.
+
+B5-01  Medium (reviewer: Low)  [experiment] [recheck: argument and code]  new
+  Where:    ssfed25519.c:905-914, SSFEd25519Sign; ssfed25519.md:25-27
+  What:     The docs say a seed / pubKey mismatch makes Sign return false. If pubKey is the true key
+            plus a small-order point, the self-check passes about 1/2, 1/4 or 1/8 of the time
+            (order 2, 4, 8). That signature shares R with the normal one for the same message, and
+            the two together give the private scalar (recovered).
+  Needs:    Someone else able to choose the stored pubKey, and to see both signatures. ssfpkey
+            derives pubKey from the seed, so its keys are safe.
+  Fix:      Compute [a]B in Sign and compare it with pubKey (one more base multiply), or document
+            that pubKey must be trusted.
+  Done:     2026-12-23. Sign's self-check uses h + L when h is even. An odd multiplier
+            cannot cancel a small-order part, and [L]A is the identity for the true key. 0 of 1,050
+            keys off by a point of order 2, 4 or 8 pass; the old code passed 231. Signing time is
+            unchanged. Verify's own verdicts are unchanged.
+
+B5-02  Medium (reviewer: Low)  [experiment] [recheck: reproduced, key recovered]  new
+  Where:    ssfed25519.c:901-907, SSFEd25519Sign; ssfed25519.md, sigOut and msg rows
+  What:     If msg is at sigOut and is at most 32 bytes, writing R overwrites it before its second
+            hash. Sign returns true but the signature does not verify over the message. Signing the
+            same message normally gives the same R, and the two give the private scalar.
+  Needs:    A caller that signs in place; nothing in the docs forbids it. No library caller does.
+  Fix:      Keep R in a local until msg has been hashed the second time, or document that sigOut
+            must
+            not overlap any input.
+  Done:     2026-12-23. The signature is built in a local and copied out after the
+            self-check, so sigOut may overlap any input. The docs say so.
+
+B5-03  Info  [experiment]  new
+  Where:    ssfx25519.md:202
+  What:     The example wipes the shared secret with a last memset(), which a compiler may delete.
+  Fix:      SSFCryptSecureZero(shared, sizeof(shared)).
+
+B5-04  Info  [reading]  new
+  Where:    unittest/tools/config-matrix/features.sh, run.sh
+  What:     No row sets the Ed25519 or X25519 stack scrub to 0. The variant passes by hand.
+  Fix:      Add both to an existing row.
+
+Not checked: MSVC, real hardware, instruction timing and cache effects, traces at -O3.
+
+------------------------------------------------------------------------------------------
+SLICE 6. RSA AND DER: 0 High, 0 Medium, 2 Low, 2 Info
+------------------------------------------------------------------------------------------
+No forgery accepted, no valid signature within the documented limits refused, no parsed input
+reached an assert. 280,682 DER cases against a strict model (sanitizers, six qemu targets); about
+70,000 verify cases with 58 keys against an RFC 8017 model; 3,410 Wycheproof RSA vectors (135 more
+cannot be expressed); about 32,000 signing and private key cases; 12 generated keys fully checked.
+All 14 planted faults seen. Recheck also ran the repo's rsa2048, rsa3072, rsa4096 and rsamin1024
+rows: the RSA, X.509, CMS and pkey tests pass in each (see B6-04 for ssftlsd).
+
+B6-01  Low  [experiment] [recheck: reproduced]  new
+  Where:    ssfasn1.c:1150-1173, SSFASN1EncUInt
+  What:     The overflow guard leaves 6 bytes for the header, but header plus sign byte can be 7. A
+            magnitude of 0xFFFFFFF9 bytes with the top bit set wraps to 0: sizing returns true with
+            length 0, and writing overruns the buffer.
+  Needs:    A 4 GiB magnitude, so not on a 32-bit target; no caller is near it.
+  Fix:      Guard with 7.
+
+B6-02  Low  [experiment] [recheck: code read]  new
+  Where:    ssfrsa.c:351-363, 502-519, reached from SSFRSAKeyGen
+  What:     The output sizes are cast to uint32_t with no upper check. A size of 2^32 + 800 on a
+            64-bit host returns false after a good key was made and leaves 788 nonzero bytes of the
+            private key encoding in the caller's buffer.
+  Expected: ssfrsa.md: any size of at least the maximum is valid; secrets wiped on every return.
+  Fix:      Clamp both sizes to the SSF_RSA_MAX_*_DER_SIZE constants first.
+
+B6-03  Info  [reading] [recheck]  new
+  Where:    _opt/ssfrsa_opt.h:11-14
+  What:     Says at least one key size must be 1 (all may be 0) and names ModInvExt, no longer used.
+  Fix:      Update the comment.
+
+B6-04  Info  [experiment]  new, found at recheck: a test defect, not a library one
+  Where:    unittest/_net/ssftlsd_ut.c:1051-1052
+  What:     The ssftlsd test fails in the rsa3072 and rsa4096 config-matrix rows. It decodes an
+            RSA-2048 key whenever any RSA size is enabled; the library rightly refuses it.
+  Fix:      Guard on SSF_RSA_CONFIG_ENABLE_2048, and check for the refusal when it is 0.
+
+Not checked: whether the RSA stack scrub works (the reviewer's control showed nothing either way),
+compiled constant-time behaviour, faults in the CRT step, the FIPS 186-5 round counts (from memory),
+key generation on cross targets, MSVC.
+
+------------------------------------------------------------------------------------------
+SLICE 7. ML-KEM AND ML-DSA: 0 High, 0 Medium, 1 Low, 1 Info
+------------------------------------------------------------------------------------------
+No wrong key, ciphertext, secret, signature or verdict for any parameter set, option or target.
+About 1.1 million operations on each of four builds against an independent Python model; 40,000
+rounds per set against OpenSSL; ACVP, Wycheproof and CCTV vectors match (two CCTV files follow the
+FIPS 203 draft for key seeds, as the unit test says); reduction, compression and rounding checked
+over their whole input ranges; nine qemu targets, four big-endian; all 64 option combinations
+build. 54 of 56 planted faults seen; one is equivalent, one (attempt limit 813) was only read.
+
+B7-01  Low  [experiment] [recheck: reproduced on x86-64]  new; related to HASH-07
+  Where:    ssfsha3.c:202-213, 314-326 (Keccak permutation), seen after SSFMLKEMKeyGen;
+            ssfsha3.md:52
+  What:     At -O3 (clang on x86-64 also at -O2) the compiler spills the Keccak state to stack slots
+            the wipe does not cover. After KeyGen most of the last secret noise polynomial's PRF
+            output is left: 28 of 32 words with gcc -O3 on Cortex-M4 (ML-KEM-768 / 1024). None was
+            left with gcc -Os or -O2 on Cortex-M0+ and M4. Recheck, x86-64 gcc: 15 of 16 lanes at
+            -O3 with the fast permutation, 0 or 1 lane in the other five builds.
+  Needs:    A separate way to read dead stack. It weakens the key; it does not give it.
+  Expected: ssfsha3.md says only "a few 64-bit locals" are not wiped.
+  Fix:      A stack scrub after the last secret hash in ssfmlkem, as ssfed25519 and ssfrsa have; or
+            state the residue in ssfsha3.md and ssfmlkem.md and advise -Os for ssfsha3.
+
+B7-02  Info  [reading] [recheck: arithmetic agrees]  new
+  Where:    ssfmldsa.c:111, 65; ssfmldsa.h:210; ssfmldsa.md:72; the unit test
+  What:     The reviewer reports that NIST's FIPS 204 errata list (potential corrections, not yet
+            official) corrects the mean signing attempts to 4.36 / 5.14 / 3.91 and the minimum loop
+            limit to 821. Code and docs use 814. The list itself was not re-read at recheck.
+  Fix:      Limit 821 and the new means. No practical effect today.
+
+Not checked: success on exactly the 814th attempt, constant-time traces of whole KeyGen and Sign
+(the stages were traced one by one), residue on other targets, MSVC, 16-bit int targets.
+
+------------------------------------------------------------------------------------------
+SLICE 8. LMS AND SLH-DSA: no findings
+------------------------------------------------------------------------------------------
+Both modules only verify. Independent Python models match for all 12 SLH-DSA sets (and equal
+OpenSSL's keys and signatures byte for byte) and all 80 LMS type pairs, including q at 0, 2^h - 1,
+2^h and above and HSS with 1 to 9 levels. All 672 applicable ACVP cases and the RFC vectors pass.
+About 1.9 million damaged inputs, none accepted. All family combinations build; nine qemu targets,
+four big-endian. 26 of 28 planted faults seen; the other two do not change behaviour. The uint32_t
+length cast in ssflms.c:341 never sees more than 86 bytes.
+
+Not checked: no second live LMS implementation was available, so a few small-w types rest on the
+model and the stored vectors; trees above H10 with one leaf each; damage tests of HSS sampled.
+
+------------------------------------------------------------------------------------------
+SLICE 9. X.509: 0 High, 1 Medium, 2 Low, 1 Info
+------------------------------------------------------------------------------------------
+No chain accepted that RFC 5280 or SSF's documented policy rejects. No certificate, CSR or key file
+caused an assert or a sanitizer report. About 175,000 random chains against an independent model;
+141,000 mutated certificates and 54,000 damaged chains; 2,142 signature algorithm and key cases;
+about 29,000 encode requests, the 4,300 that succeeded read back by three parsers; six targets
+give identical output. 13 planted faults: 11 seen, one masked by an equivalent check, one made
+ssfrsa assert and had been counted as a refusal (vectors searched again: no assert in real code).
+
+B9-01  Medium  [experiment] [recheck: code and docs read]  new
+  Where:    ssfx509enc.c:1386, 201; ssfx509.md:41-46
+  What:     The encoder does not bound the serial number. A 20-byte serial with its top bit set
+            becomes a 21-octet INTEGER. Encoding returns true, but SSFX509Parse refuses the
+            certificate, so half of all random 20-byte serials give one SSF cannot use.
+  Expected: RFC 5280 4.1.2.2: at most 20 octets. ssfx509.md: parameters outside RFC 5280 trap.
+  Fix:      Trap or return false when serial plus sign octet is over 20; state the bound.
+  Done:     2026-12-23. Both encoders return false for a serial over 20 octets, sign
+            octet included. The other cases in R7-02 are open.
+
+B9-02  Low  [experiment] [recheck: code read]  known: noted in crypto_audit.txt:1080-1083
+  Where:    ssfx509path.c:916, 932 (path length), 948, 978 (name constraints)
+  What:     Self-issued intermediates count toward pathLenConstraint and get name constraints, so
+            valid key-rollover chains are refused. It fails closed, and is not in the docs.
+  Expected: RFC 5280 6.1.3 (b), (c); 6.1.4 (l).
+  Fix:      Exempt self-issued intermediates, or list it under Limitations.
+
+B9-03  Low  [experiment]  new
+  Where:    ssfx509enc.c:1052, 1155 (dNSName), 1259 (Key Usage), 1280 (raw extension)
+  What:     Encoded without a trap or false: a dNSName with non-ASCII or control bytes, a Key Usage
+            with no bits or undefined bits, and a raw extension that repeats a generated one (which
+            SSFX509Parse then refuses).
+  Expected: RFC 5280 4.2.1.6, 4.2.1.3, 4.2; and the promise in B9-01.
+  Fix:      Check them with the other parameters, or list them as the caller's duty.
+
+B9-04  Info  [experiment]  new
+  Where:    ssfx509.md:44
+  What:     Gives 9999-12-31T23:59:59Z as the last time that can be generated. It is 2199-12-31, so
+            the usual "no expiration" date makes both encoders return false.
+  Fix:      Correct the page, or let the encoder write 99991231235959Z.
+
+Not checked: PKITS, x509-limbo and real CA certificates, coverage-guided fuzzing, HSS and SLH-DSA
+certificates from other sources, stack use, timing.
+
+------------------------------------------------------------------------------------------
+SLICE 11. CMS AND KEY FILES: 0 High, 0 Medium, 1 Low, 2 Info
+------------------------------------------------------------------------------------------
+No CMS message accepted that must be rejected; no input caused an assert or a sanitizer report.
+About 91,000 messages against a validity model, 6,000 compared with OpenSSL, 226,000 damaged;
+255,000 changed keys; 203,000 PEM / base64 cases (ssfbase64url included); content over 4 GiB
+streamed. Same output on eight builds, three big-endian; 19 option variants. All 25 planted faults
+seen, the last after two key cases were added.
+
+B11-01  Info (reviewer: Low)  [experiment] [recheck: code and docs read]  new
+  Where:    ssfcms.c:1172, called at 1400 and 1897; ssfcms.md:124, 140
+  What:     A valid ML-DSA signer without signed attributes is refused if its digestAlgorithm is
+            unsupported or not listed. The same check covers SLH-DSA (read, not run). Fails closed.
+  Expected: RFC 9882 3.3: the field must be ignored there. RFC 9814 4: it has no significance.
+            ssfcms.md does say the field "must still be supported and listed", so this is documented
+            behaviour; it does not say that it departs from the RFCs.
+  Fix:      Skip the check for these signers, or say in the docs that this is stricter than the RFC.
+
+B11-02  Low  [experiment] [recheck: code read]  new
+  Where:    ssfcms.c:534, _SSFCMSParseSignedAttrs; ssfcms.md:63
+  What:     The order of the signedAttrs SET OF is not checked, so a set that is not DER is accepted
+            if it was signed as sent. OpenSSL refuses it. No forgery: the signer signed those bytes.
+  Expected: RFC 5652 5.3, 5.4 (DER); ssfcms.md: "any DER error" fails the parse.
+  Fix:      Refuse attributes out of order, or document that order is not checked.
+
+B11-03  Info  [experiment]  new
+  Where:    ssfcms.c:703, 901; ssfcms.md:46
+  What:     Messages with v2 attribute certificates or other certificate / CRL formats pass with
+            version 1 or 3 and are refused with the correct 4 or 5. The entries are skipped, so
+            trust is not affected.
+  Fix:      Refuse these entries, or say that they do not count for the version.
+
+Not checked: P-256 off, single RSA sizes off and option combinations; CMS from producers other than
+OpenSSL and the reviewer's builder; HSS signers against a second verifier; stack residue, timing.
+
+------------------------------------------------------------------------------------------
+SLICE 10. TLS CORE: 0 High, 0 Medium, 1 Low, 5 Info
+------------------------------------------------------------------------------------------
+Every value ssftls and ssfstr computed was right. Two sets of about 30,000 cases against a Python
+model, with all five RFC 8448 traces and all five suites; 109 million ssfstr checks; ten qemu
+targets. The ssftls, ssftlsc and ssftlsd unit tests pass under sanitizers and on powerpc; loopback
+interop 318/318 (client) and 43/43 (server). Every size_t cast is bounded on every caller path. All
+ten planted faults seen, one after a case was added.
+
+B10-01  Low  [experiment] [recheck: code read]  new
+  Where:    ssfaesccm.c:217, _SSFAESCCMCtr
+  What:     The counter block, which holds the nonce, is not wiped; the other locals are. After a
+            CCM record encrypt the write IV is left on the dead stack, which undoes the nonce wipe
+            at ssftls.c:458. The IV alone does not decrypt or forge anything.
+  Fix:      SSFCryptSecureZero(a, sizeof(a)) next to the wipe of s.
+
+B10-02  Info  [reading] [recheck: README read]  new; also R9-04 in crypto_rfc_audit.txt
+  Where:    _net/README.md:349; ssftls.md; the 2^24 key update defaults
+  What:     Says 2^24 records per key is below the limit "for every suite". For AES-CCM, RFC 9147
+            4.5.3 gives 2^23 full-size records.
+  Fix:      State 2^23 for CCM, and lower the default for it.
+
+B10-03  Info  [experiment]  new
+  Where:    ssftls.md, SSF_TLS_CONFIG_MAX_ALPN_LEN; ssftlsc.c:83
+  What:     "At most 219" is true only without hybrid groups; the default build allows about 668.
+  Fix:      Give the rule _net/README.md:372 has.
+
+B10-04  Info  [experiment]  new
+  Where:    unittest/_crypto/ssftls_ut.c
+  What:     No unit test checks a record nonce past record 255. A planted fault that repeats nonces
+            from record 256 passes the ssftls, ssftlsc and ssftlsd unit tests; only a 10 MB interop
+            download catches it. The code is right.
+  Fix:      Known-answer records at sequence 256 and 2^32.
+
+B10-05  Info  [experiment]  new
+  Where:    unittest/_net/ssftlsc_ut.c:8272, ssftlsd_ut.c:1386
+  What:     Both tests fail with SSF_TLS_CONFIG_ENABLE_TRACE 0, the form that ships.
+  Fix:      Guard those trace checks as the others are.
+
+B10-06  Info  [reading]  new
+  Where:    ssftlsrec.c:345, SSFTLSRecSendEncOnce; ssftls.c:374
+  What:     Allows NULL data with length 0, but SSFTLSRecordEncrypt traps on it. No caller does
+            this.
+  Fix:      Require data != NULL, or allow NULL with length 0 in both.
+
+Not checked: TLS client, server and record logic beyond their ssftls calls, timing, stack residue
+            off
+x86-64, MSVC, arm-none-eabi.

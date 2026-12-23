@@ -1,0 +1,378 @@
+_codec CORRECTNESS AND STANDARDS AUDIT
+Started 2026-12-23. Source: dc666f0b, frozen. Read-only: no library, test or doc file is changed.
+One reviewer at a time; every finding is rechecked before it is listed. IDs are fixed once given.
+
+RESULT    Finished 2026-12-23. 0 High, 0 Medium, 20 Low, 19 Info.
+          Done: C7-01, C6-01, C2-01, C2-04, C2-05, C4-02, C5-10. The rest is open.
+          No input data caused a memory error or a trap with default options (C5-10 needs an
+          option value of 256 or more). No wrong decode was accepted from ordinary input.
+
+ORDER     Suggested order of work for the Low findings
+  Data from outside    C7-01 exclusion that excludes nothing; C6-01 hidden PEM block; C2-01 wrong
+                       integer from long JSON numbers; C5-05, C5-06, C5-07 UBJSON lengths, no-ops
+  Output after calls   C3-01, C2-02 missing NUL; C1-01, C3-02 output after false; C4-01
+  gobj and options     C5-01, C5-03, C5-04; C4-02 with C5-10 (one #error each)
+  Caller misuse        C2-03, C5-02, C6-02, C7-02
+  Outside _codec       C3-03 (ssfhttpd; the RFC session is working in that file)
+Still open from the RFC audit and higher than any of these: R17-01, R17-03 (Medium), R7-02, R6-01,
+R4-01.
+
+SLICES
+  1  Text encodings   ssfbase64, ssfbase64url, ssfhex, ssfutf8                    C1-   DONE
+  2  Strings, numbers ssfstr, ssfdec, ssfmatch                                    C2-   DONE
+  3  INI, TLV, URI    ssfini, ssftlv, ssfuri                                      C3-   DONE
+  4  JSON             ssfjson, ssfgpath                                           C4-   DONE
+  5  UBJSON, objects  ssfubjson, ssfgobj                                          C5-   DONE
+  6  DER, PEM, keys   ssfasn1, ssfpem, ssfpkey                                    C6-   DONE
+  7  X.509            ssfx509, ssfx509sig, ssfx509path, ssfx509enc                C7-   DONE
+FINDINGS
+
+------------------------------------------------------------------------------------------------
+Slice 1: ssfbase64, ssfbase64url, ssfhex, ssfutf8          0 High, 0 Medium, 1 Low, 4 Info
+
+C1-01  Low  [experiment] [recheck: reproduced]
+  Where:    ssfhex.c:96, SSFHexBytesToBin; reached from SSFJsonGetHex and SSFUBJsonGetHex
+  What:     An odd length returns false without writing *binLenOut; other false returns leave the
+            partial count. Received JSON "ABC" gives false and an unset length. No library caller
+            uses the length after false.
+  Expected: Contract gap; SSFBase64Decode had the same defect fixed (KEY-03).
+  Fix:      Set it to 0 on every false return, and say so in ssfhex.md.
+
+C1-02  Info  [experiment] [recheck: reproduced]
+  Where:    ssfhex.c:43, SSFHexBinToByte
+  What:     hcase is not checked: SSF_HEX_CASE_MAX gives lower case. SSFHexBinToBytes traps on it.
+  Fix:      The same SSF_REQUIRE.
+
+C1-03  Info  [reading] [recheck: code read]
+  Where:    ssfhex.c:143
+  What:     With rev, the pointer ends one before the array (undefined in C11 6.5.6p8, never read).
+  Fix:      Index with bin[binLen - 1].
+
+C1-04  Info  [recheck: page read]
+  Where:    ssfutf8.md:85, 127, 162, 186, 223, 201
+  What:     An empty parameter table header sits above each function's description, which then
+            shows as a table row. The example at 201 shows the emoji, not its two hex escapes.
+  Fix:      Delete the headers; correct the comment.
+
+C1-05  Info  [recheck: code and page read]
+  Where:    ssfbase64url.c:38; ssfbase64.md, SSFBase64Encode
+  What:     The #error text says 8 holds 4 input characters; it holds 3. The page does not say that
+            a false return leaves a terminated partial encoding; base64url wipes it.
+  Fix:      Correct the text; document the partial output, or wipe it.
+
+Right: every 1- to 3-byte input encoded; every 4-character group decoded (only canonical ones
+accepted); every hex pair; every 4-byte UTF-8 string and UTF-16 pair; RFC 4648 s10 vectors; sizes to
+70,000 and over 4 GiB; 32-bit ARM. Not run: big-endian, 16-bit.
+Known and open: R6-09, R17-08 (missing RFC 4648 vectors), R7-13 (BOM not mentioned).
+
+------------------------------------------------------------------------------------------------
+Slice 2: ssfstr, ssfdec, ssfmatch                          0 High, 0 Medium, 3 Low, 4 Info
+
+C2-01  Low  [experiment] [recheck: code read, output seen]  follow-up to DEC-4
+  Where:    ssfdec.c:330-354 (signed), 402-427 (unsigned, exponent); reached from SSFDecStrToXInt
+  What:     The 19 / 20 digit limits count raw digits, before the exponent applies and with leading
+            zeros. Numbers that fit are refused: "100000000000000000000e-5" (10^15),
+            "1e000000000000000000001" (10), "0e99999999999999999999" (0).
+            With JSON FLOAT_PARSE 1, SSFJsonGetInt / GetUInt then fall back to the double and return
+            true with a wrong integer: 123456789012345678901e-2 gives 1234567890123456768.
+            With FLOAT_PARSE 0 (default) they return false. Such forms are rare in practice.
+  Expected: ssfdec.md: false only when there is no number or it is out of range. RFC 8259 s6 allows
+            any number of exponent digits, and also allows a parser to limit range and precision.
+  Fix:      Skip leading zeros, saturate the exponent, and drop digits a negative exponent removes
+            before the overflow check.
+  Done:     2026-12-23. The string to integer path of ssfdec.c is rewritten: it finds where the
+            decimal point falls, then reads only the digits before it (user's choice). Every
+            in-range number converts, also with leading zeros. 24 million random strings give the
+            old result wherever the old code converted; 956,000 agree with an exact model. 2338 to
+            1857 bytes on Cortex-M4. wip/ssfdec_refactor_plan.txt describes the code before this.
+
+C2-02  Low  [experiment] [recheck: code read, output seen]
+  Where:    ssfdec.c:635-657, SSFDecOctetsToStr
+  What:     When an octet does not fit, the separator has replaced the last NUL. {1,2} into 3 bytes
+            returns 0 and leaves "1." with no terminator. No library caller.
+  Expected: The other formatters leave the buffer alone on failure; the page names no difference.
+  Fix:      Terminate at strOut[0] on failure, or check the fit before writing.
+
+C2-03  Low (contract)  [experiment] [recheck: reproduced]
+  Where:    ssfdec.c:710, SSFDecStrToOctets
+  What:     sep '\0' makes it read past the end of the string (ASan heap overflow). sep comes from
+            the caller, not from data. No library caller.
+  Fix:      SSF_REQUIRE that sep is neither NUL nor a digit; one line in the doc.
+
+C2-04  Info  [experiment] [recheck: page read]
+  Where:    ssfdec.md:24
+  What:     "12abc" parses as 12, but "12eggs", "12e" and "12." fail. The page does not say so.
+  Done:     2026-12-23, with C2-01.
+
+C2-05  Info  [experiment] [recheck: code read]
+  Where:    ssfdec.c:560-566; SSFDecStrToOctets
+  What:     On overflow the unsigned parser stores the wrapped value, then returns false; the signed
+            one leaves the output alone. Octets leaves a partial list. The page states neither.
+  Fix:      Test before the store; document the octets case.
+  Done:     2026-12-23 for the integer parsers, with C2-01. SSFDecStrToOctets's partial list is
+            still undocumented.
+
+C2-06  Info  [experiment] [recheck: output seen]
+  Where:    ssfdec.c:229-284, SSFDecIntToStrPadded
+  What:     A space pad goes between sign and digits: -5 at width 5 gives "-   5", which the parser
+            then refuses. The page offers ' ' as a pad character. No library caller.
+  Fix:      Document it, or put the sign after a pad other than '0'.
+
+C2-07  Info  [recheck: page searched]
+  Where:    ssfstr.md
+  What:     SSFStrCharToLower and SSFStrCharToUpper are public but not on the page.
+
+Right: ssfstr and ssfmatch gave no wrong result in about 18 million model comparisons; ssfdec never
+returned true with a wrong value in 4.3 million parses and 14.3 million formats. Content-Length
+refuses signs, spaces, empty input and 2^64. Case folding is ASCII only, with no locale calls.
+Glob matching does not recurse. Also run on 32-bit ARM. Not run: big-endian, 16-bit.
+Known and open: R17-07.
+
+------------------------------------------------------------------------------------------------
+Slice 3: ssfini, ssftlv, ssfuri                            0 High, 0 Medium, 3 Low, 2 Info
+
+C3-01  Low  [experiment] [recheck: code read, output seen]  same class as JSN-7
+  Where:    ssfini.c:933, SSFINIGObjPrint
+  What:     A tree with no children (an empty or comment-only INI) returns true and writes nothing,
+            so the buffer has no NUL. The length is right (0); a caller that treats the result as a
+            string reads old contents, possibly past the end.
+  Expected: ssfini.md:26: generators "keep the buffer NUL terminated".
+  Fix:      Terminate at *iniLenInOut on entry.
+
+C3-02  Low  [experiment] [recheck: code read]
+  Where:    ssfini.c:435-450, SSFINIGetBoolValue
+  What:     A bad value of up to 5 characters ("maybe") clears *valueOut; a longer one or an absent
+            name leaves it. A caller that presets a default keeps it only sometimes.
+  Expected: Not stated in the page; SSFINIGetIntValue leaves its output alone.
+  Fix:      Write only on a match, and say so.
+
+C3-03  Low  [experiment on the function; the 404 by reading] [recheck: code read]  outside _codec
+  Where:    ssfhttpd.c, _SSFHTTPDStaticPath
+  What:     A path of 129 characters or more is dismissed before dot segments are removed. The
+            comment says removal never shortens it enough; "/aaa...(200)/../x" becomes "/x". The
+            file is reported as not found. Fails safe; browsers remove the segments themselves.
+  Expected: ssfhttpd.md, Static Content: the path after removing dot segments selects the file.
+  Fix:      Correct the comment and document the limit on the path as sent.
+
+C3-04  Info  [experiment]
+  Where:    ssftlv.c, SSFTLVRead, variable mode; ssftlv.md:28
+  What:     TAG and LEN longer than needed are accepted; the page calls the format "minimal".
+  Fix:      One sentence, or refuse them.
+
+C3-05  Info  [experiment]
+  Where:    ssfini.md; unittest/tools/fuzz
+  What:     GetStrValue can be read as clearing strOut when the name is not found; it does not.
+            GetIntValue does not say that values outside int64, or with 20 or more digits counting
+            leading zeros, return false. ssfini and ssftlv have no fuzz harness.
+
+Right: ssfuri agrees with a model written from the RFC 3986 grammar on 3.5 million strings and
+600,000 resolutions, and on all 42 examples of 5.4. ssfini agrees with its page on 1.46 million
+texts; ssftlv on 9.4 million reads. The main cases also ran on 32-bit ARM. Not run: big-endian,
+16-bit, option values of ssfini other than the defaults.
+Known and open: repo_audit2 Info (GObjCreate and an empty name), R13-05.
+
+------------------------------------------------------------------------------------------------
+Slice 4: ssfjson, ssfgpath                                 0 High, 0 Medium, 2 Low, 3 Info
+
+C4-01  Low  [experiment] [recheck: code read, output seen]
+  Where:    ssfjson.c:1351, _SSFJsonGObjNumber; ssfjson.md, SSFJsonGObjCreate
+  What:     A number longer than SSF_JSON_GOBJ_CONFIG_MAX_STR_SIZE (256) fails the whole document,
+            though SSFJsonIsValid accepts it. With FLOAT_PARSE 1 the module cannot read its own
+            output: 1e300 prints as 310 characters and is then refused.
+  Expected: The page limits only "a key or string". RFC 8259 s9 allows limits: a contract gap.
+  Fix:      Parse the number in place, as the getters do, or document the limit.
+
+C4-02  Low  [experiment] [recheck: headers read, output seen]
+  Where:    ssfgobj_opt.h:13, ssfubjson_opt.h:13; ssfgpath.h, SSFGPathIsValid
+  What:     The depth is a uint8_t. SSF_GOBJ_CONFIG_MAX_IN_DEPTH 256 compiles, becomes 0, and every
+            SSFGObjFindPath then traps. ssfjson_opt.h limits its own to 1..254; these two do not.
+  Fix:      The same #error.
+  Done:     2026-12-23. Both options are a compile error outside 1..254, as the JSON one is.
+
+C4-03  Info  [experiment] [recheck: output seen]
+  Where:    ssfjson.md, Notes
+  What:     PrintString, PrintLabel, PrintHex and PrintBase64 return true with no NUL after the
+            text; the other printers write one. The page does not say so.
+  Fix:      One sentence, or write the NUL when it fits.
+
+C4-04  Info  [recheck: read]
+  Where:    README.md:221
+  What:     Promises JSON "in-place update". The function was removed (ssfversion.h:87).
+
+C4-05  Info  [experiment]
+  Where:    ssfjson.md, SSFJsonGObjCreate and SSFJsonGObjPrint
+  What:     Causes of false not listed. Create: more than maxChildren; a non-integer with
+            FLOAT_PARSE 0. Print: no label on a member; text that is not UTF-8; an infinity; the
+            depth limit.
+            Documented, but easy to miss: GObjPrint uses %f, so 1e-7 prints as 0.000000.
+
+Right: 2.96 million short texts agree with Python's strict json, valid and invalid alike.
+JSONTestSuite: 188 of 188 must-reject files refused; 87 of 95 must-accept accepted, the other 8
+being top-level scalars (R16-04). 24,000 random documents and 1 million lookups agree with a model.
+The printers never overran in 585,620 size checks. The depth limit returns false, never traps.
+Also run on 32-bit ARM. Not run: big-endian, 16-bit, failing allocations.
+Known and open: R16-04, R17-01, R17-02, R17-07, R17-08; no ssfjson fuzz harness.
+
+------------------------------------------------------------------------------------------------
+Slice 5: ssfubjson, ssfgobj                                0 High, 0 Medium, 7 Low, 3 Info
+
+C5-01  Low  [experiment] [recheck: reproduced]
+  Where:    ssfgobj.c:533-556, SSFGObjRemoveChild
+  What:     A removed node keeps its old depth: SSFGObjGetDepth is wrong, and a detached container
+            can refuse new children. The stale depth is never too small. No library caller.
+  Expected: ssfgobj.md: depth is the node's depth in its tree, the root being 0.
+  Fix:      _SSFGObjRebaseDepth(gobjChild, 0) after removal.
+
+C5-02  Low (contract)  [experiment] [recheck: reproduced]
+  Where:    ssfgobj.c:507-528, SSFGObjInsertChild
+  What:     A node inserted into itself or into its own descendant makes a cycle, and the recursion
+            overflows the stack instead of trapping. Caller misuse only.
+  Fix:      SSF_REQUIRE that the parent is not in the child's subtree.
+
+C5-03  Low  [experiment] [recheck: code read, output seen]
+  Where:    ssfgobj.c:185, from SSFGObjSetBin
+  What:     A zero-length binary calls SSF_MALLOC(0). An allocator that returns NULL for 0, which C
+            allows, makes the call fail and the node NONE. Works with glibc.
+  Expected: ssfgobj.md: valueLen may be 0; false only if allocation failed.
+  Fix:      Allocate at least 1 byte.
+
+C5-04  Low  [experiment] [recheck: output seen]
+  Where:    ssfgobj.c:162-212, the Set functions
+  What:     A scalar set on a container keeps the children: hidden from the length getters, still
+            iterated, and back if the node becomes a container again. No leak.
+  Expected: ssfgobj.md: Set replaces the node's value and type.
+  Fix:      Free the children, or document it.
+
+C5-05  Low (compliance)  [experiment] [recheck: code read, reproduced]
+  Where:    ssfubjson.c:186-207, _SSFUBJsonLenField
+  What:     A string length or count written as int16, int32 or int64 is refused even when small, so
+            a peer that always writes int32 lengths is refused entirely. The page limits only the
+            value (255).
+  Expected: UBJSON Draft 12: a length or count is any integer type.
+  Fix:      Accept every integer type, refusing negatives (closes R17-03 too) and values past the
+            message. Do C5-09 first if counts above 255 are allowed.
+
+C5-06  Low (compliance)  [experiment] [recheck: spec text read, reproduced]
+  Where:    ssfubjson.c:101-150, 212-230, 381, 598
+  What:     Refused: a typed array of no-ops, "[$N#I 512", which is the specification's own example;
+            and no-ops before or after the root container.
+  Fix:      Accept them, or list both as limits.
+
+C5-07  Low  [experiment] [recheck: code read, reproduced]
+  Where:    ssfubjson.c:195, _SSFUBJsonLenField
+  What:     No-ops between a marker and its length are skipped, so malformed "[S N i 1 a]" passes.
+  Expected: Draft 12 allows no-ops among the elements of a container only.
+  Fix:      Read the length marker directly.
+
+C5-08  Info  [experiment, reading]
+  Where:    ssfgobj.md; ssfubjson.md
+  What:     ssfgobj.md:8 says ssfubjson builds or reads gobj trees; it does not. ssfubjson.md
+            lists a returned type NUMBER_HPN that never occurs (H gives STRING, as does C), and a
+            255 element limit that holds only for counted arrays. GetByteArrayPtr also takes
+            "[$i#". A failed SSFGObjSetLabel has already dropped the old label.
+
+C5-09  Info  [experiment]
+  Where:    ssfubjson.c, typed arrays of Z, T or F
+  What:     Six bytes cost 255 loop steps, and each getter parses again: a 2 KB message takes
+            about 58 times as long as a plain one. Bounded because counts stop at 255.
+  Fix:      Advance by the count.
+
+C5-10  Info  [experiment] [recheck: reproduced]  the UBJSON half of C4-02, and worse
+  Where:    ssfubjson_opt.h:13
+  What:     With SSF_UBJSON_CONFIG_MAX_IN_DEPTH 256 or more the depth counter wraps, so received
+            data of 257 nested "[" overflows the stack. The default is 4; 255 is right.
+  Fix:      The #error of C4-02.
+  Done:     2026-12-23, with C4-02.
+
+Right: 214,673 messages and 963,524 lookups agree with a decoder written from Draft 12, except
+C5-07; also on big-endian PowerPC and MIPS. 6.2 million fuzz runs without a memory error. The
+printers' type choice and sizes are right. ssfgobj agrees with a model in 57 million checks, with
+failing allocations, no leak. Not run: 16-bit.
+Known and open: R17-03 to R17-06; repo_audit (printers refuse an exact fit).
+
+------------------------------------------------------------------------------------------------
+Slice 6: ssfasn1, ssfpem, ssfpkey                          0 High, 0 Medium, 2 Low, 2 Info
+
+C6-01  Low  [experiment] [recheck: reproduced, code and pages read]
+  Where:    ssfpem.c:104-119, _SSFPEMFindBegin; ssfpkey.c:614-642, SSFPKeyDecodePEM
+  What:     A "-----BEGIN " not at a line start is plain text, and nothing reports it. A UTF-8 BOM
+            at the start of a file, or a leading blank, hides the first block:
+            - BOM + certificate A + B: the caller gets B and a clean end; A is lost.
+            - BOM + key 1 + key 2: accepted as key 2. Without the BOM it is refused.
+            - BOM + one key: false, though OpenSSL reads it.
+            ssftlsrec.c counts stray markers for this reason, so TLS trust stores are safe.
+  Expected: ssfpkey.md: "must hold exactly one key block". ssfpem.md says not indented, but not that
+            the block is dropped silently. Not a clear RFC 7468 breach.
+  Fix:      Skip a BOM at offset 0; in SSFPKeyDecodePEM and SSFX509DecodePubKeyPEM refuse text with
+            an unconsumed "-----BEGIN ". Or document it.
+  Done:     2026-12-23. One byte order mark at a line start is skipped, as OpenSSL does, which fixes
+            every case above. An indented or commented-out block is still text, as in OpenSSL, and
+            ssfpem.md and ssfpkey.md now say it is skipped silently (user's choice).
+
+C6-02  Low (contract)  [experiment] [recheck: code read]
+  Where:    ssfasn1.c:1312, SSFASN1EncOIDRaw; 1322, SSFASN1EncString
+  What:     Both write elements the module's own decoder refuses: OID bodies 80 01 and 2A 86, a
+            1-byte BMPString, a 2-byte UniversalString. EncInt and EncBitString trap on the like.
+  Expected: X.690 8.19.2. Caller data only.
+  Fix:      The same checks as SSF_REQUIRE, or one line in the page.
+
+C6-03  Info  [experiment] [recheck: code read]
+  Where:    ssfasn1.c:54, 100
+  What:     Tag 0x00 is refused but 0x20 (universal 0, constructed) is accepted and written. No
+            typed decoder takes it, so it has no practical effect.
+
+C6-04  Info  [experiment] [recheck: reproduced]
+  Where:    ssfpkey.md:157
+  What:     "200 B any EC or Ed25519 key": a P-384 PKCS#8 v2 key with its public key needs 286.
+
+Right: no input made these modules trap, fail a sanitizer or leave key bytes after a failure.
+153.6 million decodes and 375 million encodes agree with an X.690 model; every date 1970-2199 round
+trips; B6-01's fix holds. All PEM blocks printed in seven RFCs decode. 47 OpenSSL keys re-export
+byte for byte; about 408,000 damaged keys gave no trap. Also on PowerPC, MIPS64, x86-32 and ARM.
+Not run: 16-bit.
+Known and open: R4-01 to R4-04, R6-01 to R6-09.
+
+------------------------------------------------------------------------------------------------
+Slice 7: ssfx509, ssfx509sig, ssfx509path, ssfx509enc      0 High, 0 Medium, 2 Low, 1 Info
+First independent review of e381b0fd (PSS key limits) and 67e896fd (self-issued CAs): both hold.
+
+C7-01  Low  [experiment] [recheck: reproduced, code read]
+  Where:    ssfx509.c, _SSFX509ParseNCSubtree; ssfx509path.c:369, _SSFX509NCSubtreeMatch;
+            ssfx509enc.c
+  What:     A dNSName constraint that is not a plain DNS name is accepted and matches nothing, so an
+            exclusion written that way excludes nothing: excluded "evil.com.", "*.evil.com" or
+            "evil.com" plus a NUL all let a.evil.com through. A permitted one fails closed. The
+            matcher drops a trailing dot from the SAN but not from the constraint.
+  Expected: RFC 5280 4.2.1.10 writes constraints as host.example.com. An IP exclusion that cannot
+            be evaluated is already refused. It needs a CA that wrote its constraint wrongly, and
+            OpenSSL accepts the same chains.
+  Fix:      Refuse a dNSName constraint with a NUL, "*" or trailing dot (or drop the dot), in the
+            parser and the encoder.
+  Done:     2026-12-23. Documented, not changed (user's choice): ssfx509.md, Limitations. OpenSSL
+            4.0.4 accepts the same chains, also with -x509_strict.
+
+C7-02  Low  [experiment] [recheck: output seen]  more cases of R7-02
+  Where:    ssfx509enc.c, _SSFX509RequireGenParams; ssfx509.md:539
+  What:     The page says params must describe a certificate RFC 5280 allows, else a trap. These
+            encode: Name Constraints on a non-CA; a path length with a Key Usage lacking
+            keyCertSign; notBefore after notAfter; an EC key with no curve. These encode and
+            SSFX509Parse then refuses them: sigAlgParams that are not DER; a curve OID with an
+            Ed25519 key; a critical raw SAN holding garbage. Caller input only.
+  Fix:      Together with R7-02: add the checks, or list exactly what traps.
+
+C7-03  Info  [reading, experiment]
+  Where:    ssfx509.md
+  What:     Verification order, step 5, leaves out the Key Usage rules for client authentication and
+            e-mail; the purpose table has them. The Time note says 9999 "never expires"; it is
+            stored as 2200-01-01. No practical effect.
+
+C6-01 and C6-02 also hold for ssfx509 (run): SSFX509DecodePubKeyPEM accepts BOM + key A + key B with
+one block skipped; the encoder writes bad OID bodies that SSFX509Parse and OpenSSL refuse.
+
+Right: 156,000 random chains agree with a model of RFC 5280 section 6.1, except valid chains without
+key identifiers that hit the documented search limit. 75,117 PSS parameter pairs agree with RFC
+4055. 600,000 generation requests, 120,000 hostnames and 180,000 damaged chains: no trap, nothing
+unexplained. PKITS 4.6 is 16 of 16; x509-limbo agrees on 9,712 of 9,810. Host, path and PSS cases
+also ran on PowerPC, MIPS64, x86-32 and ARM. Not run: 16-bit, coverage-guided fuzzing, smallest
+option values.
+Known and open: the rest of R7-02, R7-04 to R7-13.

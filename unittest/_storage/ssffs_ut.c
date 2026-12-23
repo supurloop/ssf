@@ -5331,6 +5331,96 @@ static void _SSFFSUTLastHeader(void)
     }
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that a cut or device failure after Format never brings the old volume back         */
+/* (FS-42). Of 3 sectors one still holds the old header and file "old", and one that is erased   */
+/* first holds the new volume's only header. Shape 0: it is marked obsolete, and the third is    */
+/* erased with no header. Shape 1, a Format cut in its first header: one header copy is whole,   */
+/* and the third holds an old header. A clean or torn cut at each op of the reclaims, or a       */
+/* failure at each op and then a torn cut, leaves the new empty volume, which takes a file.      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTFormatStays(void)
+{
+    SSFFSVol_t vol;
+    SSFFSHeader_t hdr;
+    SSFFSOutcome_t outcome;
+    uint32_t k;
+    uint16_t old;
+    uint16_t only;
+    uint16_t third;
+    uint8_t run;
+    uint8_t sc;
+    uint8_t n;
+    bool more;
+    bool isReached;
+
+    for (run = 0; run < 6u; run++)
+    {
+        old = run / 2u;
+        only = (uint16_t)((old + 1u) % 3u);
+        third = (uint16_t)((old + 2u) % 3u);
+
+        /* Format gives the two file-free sectors new headers and leaves the old one */
+        _SSFFSUTFormattedN(3u);
+        _SSFFSUTAddFile(old, "old", 1, 100);
+        SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, 3u, NULL, 0, NULL, NULL));
+        SSF_ASSERT(_SSFFSUTGetHeader(only, &hdr) && (hdr.generation == 2u));
+        SSF_ASSERT(_SSFFSUTGetHeader(old, &hdr) && (hdr.generation == 1u));
+
+        /* Reclaim erases the sector with the lowest erase count first */
+        hdr.eraseCount = 9;
+        _SSFFSUTSetHeader(old, &hdr);
+        memset(&_ssfFSUTMem[(size_t)third * SSF_FS_SECTOR_SIZE], 0xff, SSF_FS_SECTOR_SIZE);
+        if ((run & 1u) == 0u)
+        {
+            _SSFFSUTObsoleteUnit(only, 0, true);
+            _SSFFSUTObsoleteUnit(only, 1, true);
+        }
+        else
+        {
+            _SSFFSUTHeaderBit(only, 1);
+            hdr.sectorIndex = third;
+            _SSFFSUTSetHeader(third, &hdr);
+        }
+        memcpy(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTSnap));
+
+        for (sc = 0; sc < 3u; sc++)
+        {
+            for (k = 0, isReached = true; isReached; k++)
+            {
+                SSF_ASSERT(k < SSF_FS_UT_MAX_OPS);
+                _SSFFSUTRestoreN(&vol, 3u);
+                SSFFSSimSetEraseBusy(&_ssfFSUTSim, 3u);
+                /* A device failure, or a clean or torn cut, at op k */
+                if (sc == 2u) SSFFSSimFailAt(&_ssfFSUTSim, k);
+                else
+                {
+                    SSFFSSimCutAt(&_ssfFSUTSim, k,
+                                  (sc == 0u) ? SSF_FS_SIM_CUT_CLEAN : SSF_FS_SIM_CUT_TORN);
+                }
+                for (n = 0, more = true; more && (n < 10u); n++)
+                { if (SSFFSReclaim(&vol, &more, NULL) == false) break; }
+                isReached = (sc == 2u) ? (_ssfFSUTSim.isFailArmed == false) :
+                                         (_ssfFSUTSim.isCutArmed == false);
+                SSFFSSimFailAt(&_ssfFSUTSim, SSF_FS_UT_NO_CUT);
+                SSFFSSimCutAt(&_ssfFSUTSim, SSF_FS_UT_NO_CUT, SSF_FS_SIM_CUT_CLEAN);
+                SSFFSUnmount(&vol);
+                SSFFSSimCutNow(&_ssfFSUTSim, SSF_FS_SIM_CUT_TORN);
+                SSFFSSimPowerOn(&_ssfFSUTSim);
+
+                SSF_ASSERT(_SSFFSUTMount(&vol, 3u, &outcome));
+                SSF_ASSERT(vol.generation == 2u);
+                _SSFFSUTCheckAbsent(&vol, "old");
+                SSF_ASSERT(_SSFFSUTWrite(&vol, "b", SSF_FS_UT_SMALL, 4, SSF_FS_OUTCOME_OK));
+                _SSFFSUTRemount(&vol);
+                _SSFFSUTCheckRead(&vol, "b", SSF_FS_UT_SMALL, 4, SSF_FS_OUTCOME_OK);
+                SSFFSUnmount(&vol);
+            }
+            SSF_ASSERT(k > 2u);
+        }
+    }
+}
+
 /* A 2-sector volume whose app reclaim moves the live records into the reserve (D101) */
 static const SSFFSUTWrite_t _ssfFSUTTwoSec[] =
 {
@@ -11599,6 +11689,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTLastHeader();
 #endif
 #if SSF_FS_UT_STD
+    _SSFFSUTFormatStays();
     _SSFFSUTCopyGen();
     _SSFFSUTRemoveRepeat();
     _SSFFSUTRemoveZeroLive();

@@ -54,10 +54,10 @@ encryption; no heap.
   inside `SSFFSWriteFile()` and `SSFFSRemove()`; call `SSFFSReclaim()` at idle so writes rarely
   wait for an erase. An erase left running is finished (blank check, header) by the next
   `SSFFSReclaim()`, `SSFFSWriteFile()` or `SSFFSRemove()` that finds the device idle, or by a
-  write that needs that sector. Before an erase that would leave no sector with a header,
-  another sector gets one first (its running erase is finished, or it is given a header, or
-  erased first), so cuts never leave the volume `NOT_FORMATTED`; if none can get one, the
-  erase waits and reclaim returns `DEVICE`. Wear leveling is dynamic only: sectors holding
+  write that needs that sector. Before an erase that would leave no sector with a header of this
+  volume, another sector gets one first (its running erase is finished, or it is given a header,
+  or erased first), so cuts never leave the volume `NOT_FORMATTED` or bring back the one before
+  the last Format; if none can get one, the erase waits and reclaim returns `DEVICE`. Wear leveling is dynamic only: sectors holding
   only unchanging files are not erased.
 - **Timing** with `SSFFSReclaim()` run until `moreWork` is `false` between calls:
   - A write that fits `SSFFSStat()`'s `freeBytes` starts no erase and waits for none.
@@ -99,7 +99,8 @@ encryption; no heap.
 - **Cut sector header:** an empty sector whose header program was cut with one copy whole is
   not used until it is erased (Mount counts it in `needsEraseSectors`). Known limit: if that
   is the volume's only header (in practice on 2 sectors) and its whole copy then fails before
-  the next write or reclaim, Mount returns `NOT_FORMATTED`; the volume held no files.
+  the next write or reclaim, Mount returns `NOT_FORMATTED`, or takes the volume before the last
+  Format if a sector still holds its header; the volume held no files.
 - **Damaged and crafted flash:** a cut, decay, a bad read or a port failure never makes a call
   trap, hang or reset; it comes back as an outcome. Flash written by an attacker never makes a
   call read or write outside the volume object, its stack, the caller's buffers or the volume's

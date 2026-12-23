@@ -304,11 +304,14 @@ AR11 [D] Deletion lasts
      Refuted by: a removed name that reads or lists again.
 
 AR12 [D] Format is all or nothing
-     Shall: a cut in Format leaves the old volume whole or the new empty one.
-     Under: F02.
+     Shall: a cut in Format leaves the old volume whole or the new empty one. Once the new one has
+       mounted, or Format has returned OK, no later cut or device failure brings the old one back.
+     Under: F02, F03.
      Limits: if no sector is blank or free of files, the old volume may lose one sector's files (and
-       a removed file may return). Reclaim run dry before, or P14, avoids it.
-     Refuted by: a partial old volume when a blank or file-free sector existed at the call.
+       a removed file may return). Reclaim run dry before, or P14, avoids it. The new volume's only
+       header lost as in AR09's limit.
+     Refuted by: a partial old volume when a blank or file-free sector existed at the call; a file
+       from before Format on a volume that mounted new.
 
 AR13 [D] Too large, too many, too full are refused whole
      Shall: TOO_LARGE, TOO_MANY_FILES and FULL leave every file as it was. A build with a smaller

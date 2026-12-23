@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -3651,7 +3651,7 @@ static bool _SSFFSHasOtherHeader(const S
+@@ -3816,7 +3816,7 @@ static bool _SSFFSHasOtherHeader(const S
          state = vol->sector[i].state;
          if (state == SSF_FS_SECTOR_DATA) return true;
          if (((state == SSF_FS_SECTOR_NEEDS_ERASE) || (state == SSF_FS_SECTOR_EXCLUDED)) &&
--            _SSFFSReadAnyHeader(vol->ctx, vol, i, &hdr, NULL)) return true;
-+            _SSFFSReadAnyHeader(vol->ctx, NULL, i, &hdr, NULL)) return true;
+-            _SSFFSReadAnyHeader(vol->ctx, vol, i, &hdr, NULL) &&
++            _SSFFSReadAnyHeader(vol->ctx, NULL, i, &hdr, NULL) &&
+             (hdr.generation == vol->generation)) return true;
      }
      return false;
- }

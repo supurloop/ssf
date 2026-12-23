@@ -50,6 +50,7 @@ Tester failures in both the old and the new code (not from this refactor; not tr
   5 of the 32,800 histories, 4 distinct. To repeat: tools/fsfuzz tester, -o 300, run.sh's -i list.
   p1s512ne fail   nsec 3 enc 0 seed 5040    RESURRECT at op 165: a file written before a
                                             successful Format reads back after a later remount
+                                            DONE 2026-12-23: FS-42
   p16s4k   fail   nsec 2 enc 1 seed 5023    remove DEVICE with no fault injected, op 193
   p16s4k   fail   nsec 2 enc 1 seed 5045    the same
   p16s4k   decayN nsec 5 enc 0, 1 seed 5074 Mount TOO_MANY_FILES, op 209 (wip/fs36_plan.txt saw

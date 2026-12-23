@@ -15,6 +15,24 @@ the tests that catch each are in wip/fs_t01_trace.txt (T01).
 =====================================================================================================
 FINDINGS
 =====================================================================================================
+FS-42   DONE 2026-12-23: a formatted volume could go back to the one before Format (ssffs)
+        Fixed: _SSFFSHasOtherHeader() counts only headers of the volume's own generation. No format
+        change. Unit test _SSFFSUTFormatStays, mutant ssffs_AR12_oldgen (missed before the test).
+        What follows is the finding as made.
+        Against AR12, whose text covered only a cut in Format itself; widened with the fix. Format
+        leaves old headers on all but two sectors until reclaim erases them. The check that an erase
+        leaves another header (FS-7, FS-10) took an old one for enough, so reclaim could erase the
+        volume's only header; Mount then took the old volume and its files. Plain volumes only: with
+        encryption the old header fails its tag under the new salt. Two ways seen:
+        - Format cut in its first header with one copy whole; Mount takes the new empty volume; a
+          second cut, in the next erase, brings the old one back. Cuts alone. 49 erases with this
+          exposure in 16,200 fsfuzz cut histories on 3 to 5 sectors; a torn cut at each gave the old
+          volume every time. The new volume held no file at any of them.
+        - Format OK, then device failures: the erase of the old sector fails, a header program fails,
+          and a plain remount is enough (fsfuzz p1s512ne, fail, 3 sectors, seed 5040).
+        In the code since the check was added (9f9fcc7f, dd7e3a9d, 2026-12-18); before that there was
+        no check. Not from the CC pass.
+
 FS-41   OPEN 2026-12-22: a bad read of a torn head tail can program units twice (ssffsr)
         Refutes C08 (F02 or F03 with F06). A cut or a program that fails late leaves a torn tail
         in the head, and Mount marks the head closed. If a later Mount reads one bit of that tail
@@ -395,7 +413,8 @@ AR10   MET             PROVEN     NOT MET until FS-31 was fixed. Copies are chec
                                   by a flipped slot read during relocation (f72a2d59).
 AR11   MET             PROVEN     NOT MET until FS-32 was fixed; limits as for AR05. 10 of 11
                                   mutants caught; the other as for AR05.
-AR12   MET             PROVEN     Blank and file-free sectors are used first. Mutant caught.
+AR12   MET             PROVEN     NOT MET as now worded until FS-42 was fixed. Blank and file-free
+                                  sectors are used first. 2 mutants caught.
 AR13   MET             PROVEN     Checked before any write. 2 mutants caught.
 AR14   MET             PROVEN     NOT MET until FS-36 was fixed. Stat uses the write planner. 2
                                   mutants caught, by one byte each.
@@ -571,14 +590,14 @@ T04 MET since 2026-12-22 (wip/fs_i18_plan.txt section 10). Every writing call is
      op with an erase already in flight and no remount before it, in all shapes: 6,192 ssffs and
      5,880 ssffsr cases, nothing lost. The simulator finishes an erase before a later write, so one
      cut never damages both.
-T05 MET. unittest/tools/mutants (8335b8ae): 218 mutants cover 74 of the 76 entries; run.sh runs each
+T05 MET. unittest/tools/mutants (8335b8ae): 219 mutants cover 74 of the 76 entries; run.sh runs each
      module's unit test against them in three builds and fails on any result other than the patch
-     states. The unit tests catch 191, 6 of them only since the tests added for this (f72a2d59) and
-     23 since item 17, C10, C02, C01, FS-37, LR17, FS-39 and FS-40. 27 survive them: 9 for a reason
-     argued in its README (a second guard, a fault outside the spec, or only a refusal that writes
-     nothing); 11 are caught by tools/deadstack or tools/ctcheck (T09); 2 by tools/fsrace (T10); 5
-     by tools/fsresources (C13). AS09 and LS10 have no mutant, with the reason in the README. The
-     fuzzers have 9 controls of their own (unittest/tools/fuzz/controls).
+     states. The unit tests catch 192, 6 of them only since the tests added for this (f72a2d59) and
+     24 since item 17, C10, C02, C01, FS-37, LR17, FS-39, FS-40 and FS-42. 27 survive them: 9 for a
+     reason argued in its README (a second guard, a fault outside the spec, or only a refusal that
+     writes nothing); 11 are caught by tools/deadstack or tools/ctcheck (T09); 2 by tools/fsrace
+     (T10); 5 by tools/fsresources (C13). AS09 and LS10 have no mutant, with the reason in the
+     README. The fuzzers have 9 controls of their own (unittest/tools/fuzz/controls).
 T06 MET. The fsfuzz model and the pinned ssffs image are independent; ssffsr keys, header tags
      and records are checked against vectors made outside SSF (fsr_oracle.h, item 17).
 T07 MET. tools/fsfuzz, with seeds; ssffs at PU 1, 4 and 16 only. It did not find FS-31, FS-32 or

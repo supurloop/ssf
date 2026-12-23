@@ -3798,8 +3798,9 @@ static bool _SSFFSDropDecayed(SSFFSVol_t *vol, SSFFSEntry_t *ent, uint16_t v, ui
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if another sector than v holds a header Mount reads: a data sector, or one not   */
-/* erasing whose header reads on flash (a sector marked obsolete keeps its header).              */
+/* Returns true if another sector than v holds a header of this volume that Mount reads: a data  */
+/* sector, or one not erasing whose header reads on flash (a sector marked obsolete keeps its    */
+/* header). One of an older generation, left by Format, would bring the old volume back (FS-42). */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSHasOtherHeader(const SSFFSVol_t *vol, uint16_t v)
 {
@@ -3815,7 +3816,8 @@ static bool _SSFFSHasOtherHeader(const SSFFSVol_t *vol, uint16_t v)
         state = vol->sector[i].state;
         if (state == SSF_FS_SECTOR_DATA) return true;
         if (((state == SSF_FS_SECTOR_NEEDS_ERASE) || (state == SSF_FS_SECTOR_EXCLUDED)) &&
-            _SSFFSReadAnyHeader(vol->ctx, vol, i, &hdr, NULL)) return true;
+            _SSFFSReadAnyHeader(vol->ctx, vol, i, &hdr, NULL) &&
+            (hdr.generation == vol->generation)) return true;
     }
     return false;
 }

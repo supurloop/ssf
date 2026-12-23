@@ -140,6 +140,7 @@ AR11  Deletion lasts
       ssffs_AR11_reb                  _SSFFSUTTombRebuilt
       ssffs_AR11_rel                  _SSFFSUTDecayedLive, _SSFFSUTModel
 AR12  Format is all or nothing
+      ssffs_AR12_oldgen               _SSFFSUTFormatStays
       ssffs_AR12_pass                 _SSFFSUTFormat
 AR13  Too large, too many, too full are refused whole
       ssffs_AR13_big                  _SSFFSUTVolumeMaxSize

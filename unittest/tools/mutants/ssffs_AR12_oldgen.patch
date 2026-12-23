@@ -1,0 +1,16 @@
+Control: Reclaim counts a header Format left from the old volume as this volume's (FS-42).
+Entry: AR12
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -3816,8 +3816,7 @@
+         state = vol->sector[i].state;
+         if (state == SSF_FS_SECTOR_DATA) return true;
+         if (((state == SSF_FS_SECTOR_NEEDS_ERASE) || (state == SSF_FS_SECTOR_EXCLUDED)) &&
+-            _SSFFSReadAnyHeader(vol->ctx, vol, i, &hdr, NULL) &&
+-            (hdr.generation == vol->generation)) return true;
++            _SSFFSReadAnyHeader(vol->ctx, vol, i, &hdr, NULL)) return true;
+     }
+     return false;
+ }

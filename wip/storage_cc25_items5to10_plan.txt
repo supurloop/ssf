@@ -68,4 +68,4 @@ Open: ssffs fuzz failures older than the pass (not triaged)
   From the differentials: rdfault p1s512 nsec 5 enc 0 seed 9016, Mount TOO_MANY_FILES, op 50; and
   the four in wip/ssffs_reclaimsector_refactor_plan.txt. The one to look at first is the RESURRECT
   there (p1s512ne fail nsec 3 seed 5040): Format returned OK, and a later remount read a file
-  written before it.
+  written before it. DONE 2026-12-23: FS-42.

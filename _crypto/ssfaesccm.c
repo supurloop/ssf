@@ -258,6 +258,8 @@ static void _SSFAESCCMCtr(const SSFAESKeySchedule_t *ks, const uint8_t *nonce, s
     {
         tagOut[j] = tagIn[j] ^ s[j];
     }
+    SSFCryptSecureZero(a, sizeof(a));
+    _SSF_AESCCM_SCRUB_HOOK(a);
     SSFCryptSecureZero(s, sizeof(s));
     _SSF_AESCCM_SCRUB_HOOK(s);
 }

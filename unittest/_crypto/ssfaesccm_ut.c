@@ -784,7 +784,8 @@ void SSFAESCCMUnitTest(void)
         SSFAESCCMEncrypt(pt, sizeof(pt), nonce, sizeof(nonce), NULL, 0, key, sizeof(key), tag,
                          sizeof(tag), ct, sizeof(ct));
         calls = _scrubCalls;
-        SSF_ASSERT(calls > 0u);
+        /* The CBC-MAC state and block, the key stream and counter blocks, and the raw tag */
+        SSF_ASSERT(calls == 5u);
         SSF_ASSERT(SSFAESCCMDecrypt(ct, sizeof(ct), nonce, sizeof(nonce), NULL, 0, key,
                                     sizeof(key), tag, sizeof(tag), out, sizeof(out)) == true);
         SSF_ASSERT(_scrubCalls > calls);

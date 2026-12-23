@@ -1683,6 +1683,8 @@ static void _SSFBNModMont(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m)
     _SSF_BN_SCRUB_HOOK(ctx.mod.limbs, (size_t)ctx.mod.cap * sizeof(SSFBNLimb_t));
     SSFBNZeroize(&ctx.rr);
     _SSF_BN_SCRUB_HOOK(ctx.rr.limbs, (size_t)ctx.rr.cap * sizeof(SSFBNLimb_t));
+    SSFCryptSecureZero(&ctx.mp, sizeof(ctx.mp));
+    _SSF_BN_SCRUB_HOOK(&ctx.mp, sizeof(ctx.mp));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1841,11 +1843,13 @@ static void _SSFBNModMulCTMont(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b
     SSFBNMontMul(&t, a, b, &ctx);
     SSFBNMontMul(rOut, &t, &ctx.rr, &ctx);
 
-    /* Zeroize the intermediate, and R^2 mod m in case m is a secret prime */
+    /* Zeroize the intermediate, and R^2 mod m and -m^-1 in case m is a secret prime */
     SSFBNZeroize(&t);
     _SSF_BN_SCRUB_HOOK(t.limbs, (size_t)t.cap * sizeof(SSFBNLimb_t));
     SSFBNZeroize(&ctx.rr);
     _SSF_BN_SCRUB_HOOK(ctx.rr.limbs, (size_t)ctx.rr.cap * sizeof(SSFBNLimb_t));
+    SSFCryptSecureZero(&ctx.mp, sizeof(ctx.mp));
+    _SSF_BN_SCRUB_HOOK(&ctx.mp, sizeof(ctx.mp));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3440,6 +3444,8 @@ void SSFBNModMulSmall(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *b, const S
     _SSF_BN_SCRUB_HOOK(ctx.mod.limbs, (size_t)ctx.mod.cap * sizeof(SSFBNLimb_t));
     SSFBNZeroize(&ctx.rr);
     _SSF_BN_SCRUB_HOOK(ctx.rr.limbs, (size_t)ctx.rr.cap * sizeof(SSFBNLimb_t));
+    SSFCryptSecureZero(&ctx.mp, sizeof(ctx.mp));
+    _SSF_BN_SCRUB_HOOK(&ctx.mp, sizeof(ctx.mp));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -4197,9 +4203,11 @@ void SSFBNModExpHalf(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *e, const SS
     _SSFBNModExpMontCore(rOut, a, e, &mont, store, SSF_BN_HALF_MOD_LIMBS);
     _SSF_BN_SCRUB_HOOK(store, sizeof(store));
 
-    /* The context holds R^2 mod m (m an RSA prime): wipe it too */
+    /* The context holds R^2 mod m and -m^-1 mod 2^32 (m an RSA prime): wipe them too */
     SSFBNZeroize(&mont.rr);
     _SSF_BN_SCRUB_HOOK(mont.rr.limbs, (size_t)mont.rr.cap * sizeof(SSFBNLimb_t));
+    SSFCryptSecureZero(&mont.mp, sizeof(mont.mp));
+    _SSF_BN_SCRUB_HOOK(&mont.mp, sizeof(mont.mp));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -4853,6 +4861,8 @@ cleanup:
     _SSF_BN_SCRUB_HOOK(mNm1.limbs, (size_t)mNm1.cap * sizeof(SSFBNLimb_t));
     SSFBNZeroize(&mont.rr);
     _SSF_BN_SCRUB_HOOK(mont.rr.limbs, (size_t)mont.rr.cap * sizeof(SSFBNLimb_t));
+    SSFCryptSecureZero(&mont.mp, sizeof(mont.mp));
+    _SSF_BN_SCRUB_HOOK(&mont.mp, sizeof(mont.mp));
     SSFBNZeroize(&tmp);
     _SSF_BN_SCRUB_HOOK(tmp.limbs, (size_t)tmp.cap * sizeof(SSFBNLimb_t));
     return ok;

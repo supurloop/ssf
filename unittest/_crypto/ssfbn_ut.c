@@ -3099,27 +3099,27 @@ void SSFBNUnitTest(void)
         _scrubDirty = 0u;
         _ssfbnScrubTestHook = _ScrubCheck;
 
-        /* Accept path: 6 values from the final IsProbablePrime (GenPrime draws into p, BN-11) */
+        /* Accept path: 7 values from the final IsProbablePrime (GenPrime draws into p, BN-11) */
         SSF_ASSERT(SSFBNGenPrime(&p, 256u, 5u, &prng) == true);
-        SSF_ASSERT(_scrubCalls >= 6u);
+        SSF_ASSERT(_scrubCalls >= 7u);
 
-        /* Composite 221 = 13 * 17: 6 MR values (d, x, Mont(1), Mont(n - 1), R^2 and the base-2 */
-        /* temporary; the modulus is the candidate itself) + 4 per odd-modulus SSFBNMod (BN-09)  */
+        /* Composite 221 = 13 * 17: 7 MR values (d, x, Mont(1), Mont(n - 1), R^2, mp and the */
+        /* base-2 temporary; the modulus is the candidate itself) + 5 per odd-modulus SSFBNMod */
         calls = _scrubCalls;
         _ssfbnModCallCount = 0u;
         SSFBNSetUint32(&c, 221u, 8u);
         SSF_ASSERT(SSFBNIsProbablePrime(&c, 5u, &prng) == false);
-        SSF_ASSERT(_scrubCalls == ((calls + 6u) + (4u * _ssfbnModCallCount)));
+        SSF_ASSERT(_scrubCalls == ((calls + 7u) + (5u * _ssfbnModCallCount)));
         /* The candidate is the Montgomery modulus storage and must come back untouched */
         SSF_ASSERT((c.len == 8u) && (SSFBNCmpUint32(&c, 221u) == 0));
 
         /* Prime 13 through the base-2 pretest with no random rounds: the pretest's temporary */
-        /* is never overwritten by an exponentiation, and is wiped with the other five        */
+        /* is never overwritten by an exponentiation, and is wiped with the other six         */
         calls = _scrubCalls;
         _ssfbnModCallCount = 0u;
         SSFBNSetUint32(&c, 13u, 8u);
         SSF_ASSERT(_SSFBNIsProbablePrimeB2(&c, 0u, &prng) == true);
-        SSF_ASSERT(_scrubCalls == ((calls + 6u) + (4u * _ssfbnModCallCount)));
+        SSF_ASSERT(_scrubCalls == ((calls + 7u) + (5u * _ssfbnModCallCount)));
 
         _ssfbnScrubTestHook = NULL;
         SSF_ASSERT(_scrubDirty == 0u);
@@ -4881,14 +4881,14 @@ void SSFBNUnitTest(void)
         _scrubCalls = 0u;
         _scrubDirty = 0u;
         _ssfbnScrubTestHook = _ScrubCheck;
-        /* ModInvSmall: f, g, d, e, m's copy; the a * r check (ModMulSmall's three, its product); */
+        /* ModInvSmall: f, g, d, e, m's copy; the a * r check (ModMulSmall's four, its product); */
         /* the candidate inverse                                                                   */
         SSF_ASSERT(SSFBNModInvSmall(&r, &a, &m) == true);
-        SSF_ASSERT(_scrubCalls == 10u);
-        /* ModMulSmall: t, ctx.mod, ctx.rr */
+        SSF_ASSERT(_scrubCalls == 11u);
+        /* ModMulSmall: t, ctx.mod, ctx.rr, ctx.mp */
         _scrubCalls = 0u;
         SSFBNModMulSmall(&r, &a, &b, &m);
-        SSF_ASSERT(_scrubCalls == 3u);
+        SSF_ASSERT(_scrubCalls == 4u);
         _ssfbnScrubTestHook = NULL;
         SSF_ASSERT(_scrubDirty == 0u);
     }
@@ -5012,15 +5012,15 @@ void SSFBNUnitTest(void)
         _scrubCalls = 0u;
         _scrubDirty = 0u;
         _ssfbnScrubTestHook = _ScrubCheck;
-        /* ModMulCT: t, ctx.rr (the context's modulus is m itself, read where it lies, T8(d)) */
+        /* ModMulCT: t, ctx.rr, ctx.mp (the context's modulus is m itself, read where it lies) */
         SSFBNModMulCT(&r, &a, &b, &m);
-        SSF_ASSERT(_scrubCalls == 2u);
+        SSF_ASSERT(_scrubCalls == 3u);
         SSF_ASSERT(SSFBNCmp(&m, &SSFBNNistP256) == 0);
         /* ModInvExt (odd m, the safegcd): f, g, d, e, m's copy; the a * r check (ModMulCTOdd's */
-        /* two, its product) and the candidate inverse                                          */
+        /* three, its product) and the candidate inverse                                        */
         _scrubCalls = 0u;
         SSF_ASSERT(SSFBNModInvExt(&r, &a, &m) == true);
-        SSF_ASSERT(_scrubCalls == 9u);
+        SSF_ASSERT(_scrubCalls == 10u);
         SSF_ASSERT(SSFBNCmp(&m, &SSFBNNistP256) == 0);
         _ssfbnScrubTestHook = NULL;
         SSF_ASSERT(_scrubDirty == 0u);
@@ -5436,14 +5436,14 @@ void SSFBNUnitTest(void)
         }
 
         /* Every working array is wiped (BN-11 scrub hook): f, g, d, e, m's copy; the a * r   */
-        /* check (ModMulCTOdd's two, its product) and the candidate inverse                  */
+        /* check (ModMulCTOdd's three, its product) and the candidate inverse                */
         SSFBNCopy(&m, &SSFBNNistP256);
         _SSFBNUTFillBelow(&a, &m, 77u);
         _scrubCalls = 0u;
         _scrubDirty = 0u;
         _ssfbnScrubTestHook = _ScrubCheck;
         SSF_ASSERT(SSFBNModInvCT(&r, &a, &m) == true);
-        SSF_ASSERT(_scrubCalls == 9u);
+        SSF_ASSERT(_scrubCalls == 10u);
         SSF_ASSERT(SSFBNCmp(&m, &SSFBNNistP256) == 0);
         _ssfbnScrubTestHook = NULL;
         SSF_ASSERT(_scrubDirty == 0u);
@@ -6163,7 +6163,7 @@ void SSFBNUnitTest(void)
         SSFBNModExp(&rRef, &a, &e, &m);
         SSF_ASSERT((rHalf.len == 1u) && (SSFBNCmp(&rHalf, &rRef) == 0) && SSFBNIsZero(&rHalf));
 
-        /* Window table and residues (one storage block) and the context's R^2 are wiped (BN-09). */
+        /* Window table and residues (one storage block), the context's R^2 and mp are wiped.     */
         /* The context's modulus is m itself, read where it lies (T8(d)): it comes back untouched */
         n = SSF_BN_HALF_MOD_LIMBS;
         SSFBNSetZero(&m, n);
@@ -6177,7 +6177,7 @@ void SSFBNUnitTest(void)
         SSFBNCopy(&rRef, &m);
         SSFBNModExpHalf(&rHalf, &a, &e, &m);
         _ssfbnScrubTestHook = NULL;
-        SSF_ASSERT(_scrubCalls == 2u);
+        SSF_ASSERT(_scrubCalls == 3u);
         SSF_ASSERT(_scrubDirty == 0u);
         SSF_ASSERT((m.len == n) && (SSFBNCmp(&m, &rRef) == 0));
 

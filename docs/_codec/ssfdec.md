@@ -23,7 +23,11 @@ Converts 64-bit integers and octet lists to decimal strings, and parses them bac
 - **Parsing stops at the first character that cannot continue the number**, and the rest is
   ignored: `"12abc"` parses as `12`. Check the input yourself if trailing text must be rejected.
 - Parsers skip leading spaces and tabs and accept a fraction and an exponent (`"3.7e2"` → `370`);
-  any fraction left over is truncated (`"3.7"` → `3`), however many digits it has.
+  any fraction left over is truncated (`"3.7"` → `3`). Only the value must fit: the number of
+  digits, leading zeros and the size of the exponent are not limited (`"0001200e-2"` → `12`).
+- **On a false return the integer parsers leave the output unchanged.**
+- A point or an `e` right after the digits must have digits of its own: `"12."`, `"12e"` and
+  `"12eggs"` fail.
 
 <a id="configuration"></a>
 
@@ -39,7 +43,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 2.3 KB | — | 170 B | — |
+| 1.8 KB | — | 170 B | — |
 
 - No levers.
 

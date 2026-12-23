@@ -174,6 +174,69 @@ static void _SSFDecUTLongFraction(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Tests that only a number's value, never its count of digits, decides whether it converts.     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFDecUTManyDigits(void)
+{
+    static const struct { const char *str; bool isInt; int64_t i64; bool isUInt; uint64_t u64; }
+    cases[] =
+    {
+        /* More integer digits than fit, moved behind the point by the exponent */
+        { "123456789012345678901e-2", true, 1234567890123456789ll, true, 1234567890123456789ull },
+        { "-123456789012345678901e-2", true, -1234567890123456789ll, false, 0 },
+        { "90071992547409930000000e-7", true, 9007199254740993ll, true, 9007199254740993ull },
+        { "10000000000000000000e-5", true, 100000000000000ll, true, 100000000000000ull },
+        { "100000000000000000000.9e-20", true, 1, true, 1u },
+        { "92233720368547758079e-1", true, INT64_MAX, true, (uint64_t)INT64_MAX },
+        { "92233720368547758080e-1", false, 0, true, (uint64_t)INT64_MAX + 1u },
+        { "-92233720368547758089e-1", true, INT64_MIN, false, 0 },
+        { "-92233720368547758090e-1", false, 0, false, 0 },
+        { "184467440737095516159e-1", false, 0, true, UINT64_MAX },
+        { "184467440737095516160e-1", false, 0, false, 0 },
+        { "99999999999999999999999e-23", true, 0, true, 0 },
+        { "99999999999999999999999e-22", true, 9, true, 9u },
+        /* Leading zeros */
+        { "00000000000000000042", true, 42, true, 42u },
+        { "-000000000000000000000042", true, -42, false, 0 },
+        { "0000000000000000000009223372036854775807", true, INT64_MAX, true, (uint64_t)INT64_MAX },
+        { "00000000000000000000018446744073709551615", false, 0, true, UINT64_MAX },
+        { "00000000000000000000018446744073709551616", false, 0, false, 0 },
+        { "000000000000000000000.000000000000000000000425e24", true, 425, true, 425u },
+        /* Exponents of any length */
+        { "1e000000000000000000001", true, 10, true, 10u },
+        { "10e-000000000000000000001", true, 1, true, 1u },
+        { "0e99999999999999999999", true, 0, true, 0 },
+        { "0.0e+99999999999999999999", true, 0, true, 0 },
+        { "5e-99999999999999999999", true, 0, true, 0 },
+        { "5e99999999999999999999", false, 0, false, 0 },
+        { "0.5e99999999999999999999", false, 0, false, 0 },
+        { "12e9223372036854775807", false, 0, false, 0 },
+        { "12.34e-9223372036854775808", true, 0, true, 0 },
+        /* A point or an exponent still needs its digits */
+        { "0e", false, 0, false, 0 },
+        { "0.", false, 0, false, 0 },
+        { "123456789012345678901.e-2", false, 0, false, 0 },
+        { "123456789012345678901e-", false, 0, false, 0 }
+    };
+    size_t i;
+    int64_t i64;
+    uint64_t u64;
+
+    for (i = 0; i < (sizeof(cases) / sizeof(cases[0])); i++)
+    {
+        /* The output is written on success only */
+        i64 = 77;
+        SSF_ASSERT(SSFDecStrToInt(cases[i].str, &i64) == cases[i].isInt);
+        SSF_ASSERT(i64 == ((cases[i].isInt) ? cases[i].i64 : 77));
+        u64 = 77u;
+        SSF_ASSERT(SSFDecStrToUInt(cases[i].str, &u64) == cases[i].isUInt);
+        SSF_ASSERT(u64 == ((cases[i].isUInt) ? cases[i].u64 : 77u));
+    }
+    u64 = 77u;
+    SSF_ASSERT((SSFDecStrToUInt("1.9e19", &u64) == false) && (u64 == 77u));
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Performs unit test on integer to decimal string external interface.                           */
 /* --------------------------------------------------------------------------------------------- */
 void SSFDecUnitTest(void)
@@ -194,6 +257,7 @@ void SSFDecUnitTest(void)
     _SSFDecUTSpaces();
     _SSFDecUTLongFraction();
     _SSFDecUTPoint();
+    _SSFDecUTManyDigits();
 
     /* ---- AUDIT DEC-1: INT64_MIN parses without signed overflow (int and exponent paths) ---- */
     {

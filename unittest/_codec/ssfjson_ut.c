@@ -1099,12 +1099,19 @@ static void _SSFJsonUTIntLimits(void)
         { "[-1e300]", false, 0, false, 0 },
         { "[1e999]", false, 0, false, 0 },
         { "[-1e999]", false, 0, false, 0 },
+        /* More digits than fit 64 bits, moved behind the point by the exponent */
+        { "[123456789012345678901e-2]", true, 1234567890123456789ll, true,
+          1234567890123456789ull },
+        { "[-123456789012345678901e-2]", true, -1234567890123456789ll, false, 0 },
+        { "[90071992547409930000000e-7]", true, 9007199254740993ll, true, 9007199254740993ull },
+        { "[1000000000000000000000e-20]", true, 10, true, 10u },
+        { "[1e000000000000000000001]", true, 10, true, 10u },
+        { "[0e99999999999999999999]", true, 0, true, 0 },
 #if SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE == 1
         /* Rounded to the nearest integer */
         { "[1.4]", true, 1, true, 1 },
         { "[1.5]", true, 2, true, 2 },
         { "[-1.5]", true, -2, false, 0 },
-        /* More digits than the integer parser takes */
         { "[46116860184273879040e-1]", true, 4611686018427387904ll, true, 4611686018427387904ull },
         /* Beyond 2^53 a long fraction does not send it to the double (DEC-4) */
         { "[-2156967169268014417.78173769853026204392]", true, -2156967169268014417ll, false, 0 }

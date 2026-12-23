@@ -48,6 +48,9 @@ static const char *_ssfDecConv =
     "80818283848586878889"
     "90919293949596979899";
 
+/* An exponent above this exceeds any string's length, and ten times it fits an int64_t */
+#define SSF_DEC_EXPONENT_LIMIT (100000000000000000ll)
+
 #define SSF_DEC_NUM_LIM (SSF_DEC_MAX_STR_LEN - 1)
 static const uint64_t _SSFDecStrSizeLim[SSF_DEC_NUM_LIM] =
 {
@@ -287,295 +290,110 @@ size_t SSFDecIntToStrPadded(int64_t i, SSFCStrOut_t strOut, size_t strSize, uint
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true and valOut set to str's signed value, else false; isNegOut tells -0 from 0.      */
+/* Returns true if digit is appended to *magInOut, else false if that overflows it.              */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFDecStrToInt(SSFCStrIn_t str, int64_t *valOut, SSFCStrIn_t *nextOutOpt,
-                            bool *isNegOut)
+static bool _SSFDecAppend(uint64_t *magInOut, uint8_t digit)
 {
-    #define SSF_DEC_MAX_SIGNED_DIGITS (19u)
+    SSF_REQUIRE(magInOut != NULL);
+    SSF_REQUIRE(digit <= 9u);
 
-    bool isNeg = false;
-    uint64_t u64 = 0;
-    uint8_t power = 0;
-    char final = '7';
-
-    SSF_REQUIRE(str != NULL);
-    SSF_REQUIRE(valOut != NULL);
-    SSF_REQUIRE(isNegOut != NULL);
-
-    /* Is this a leading space or tab? */
-    while ((*str != 0) && ((*str == ' ') || (*str == '\t')))
+    /* Would it overflow? */
+    if ((*magInOut > (UINT64_MAX / 10u)) ||
+        ((*magInOut == (UINT64_MAX / 10u)) && (digit > (uint8_t)(UINT64_MAX % 10u))))
     {
-        /* Yes, ignore it */
-        str++;
-    }
-    if (*str == 0) return false;
-
-    /* Look for - sign */
-    if (*str == '-')
-    {
-        isNeg = true;
-        final = '8';
-        str++;
-    }
-
-    /* Is the first char not a digit? */
-    if ((*str < '0') || (*str > '9'))
-    {
-        /* Yes, must be at least 1 digit */
+        /* Yes */
         return false;
-    }
-
-    /* Process decimal digits */
-    while (*str != 0)
-    {
-        /* Valid digit? */
-        if ((*str >= '0') && (*str <= '9'))
-        {
-            /* Yes, would accumulating it overflow? */
-            if ((power == (SSF_DEC_MAX_SIGNED_DIGITS - 1)) &&
-                ((u64 > 922337203685477580) ||
-                 ((u64 == 922337203685477580) && (*str > final))))
-            {
-                /* Yes, out of range */
-                return false;
-            }
-            if (power == SSF_DEC_MAX_SIGNED_DIGITS) return false;
-
-            /* Accumulate digit and advance to next */
-            u64 *= 10;
-            u64 += (((uint64_t)*str) - '0');
-            str++;
-            power++;
-        }
-        /* No, considered the end of the number */
-        else break;
-    }
-
-    /* Adjust sign: is the value negative? */
-    if (isNeg)
-    {
-        /* Yes, is it INT64_MIN, whose magnitude no int64_t can hold? */
-        if (u64 == ((uint64_t)INT64_MAX + 1u)) *valOut = INT64_MIN;
-        /* No, negate it */
-        else *valOut = -((int64_t)u64);
     }
     /* No */
-    else *valOut = (int64_t)u64;
-    *isNegOut = isNeg;
-    if (nextOutOpt != NULL) *nextOutOpt = str;
+    *magInOut = (*magInOut * 10u) + digit;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true and valOut set to str's unsigned integer value, else false.                      */
+/* Returns true if the exponent at *nextInOut has digits and is read into *expOut, else false.   */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFDecStrToUInt(SSFCStrIn_t str, uint64_t *valOut, SSFCStrIn_t *nextOutOpt,
-                             uint8_t *numDigitsOutOpt)
-{
-    #define SSF_DEC_MAX_UNSIGNED_DIGITS (20u)
-
-    uint64_t u64 = 0;
-    uint8_t power = 0;
-
-    SSF_REQUIRE(str != NULL);
-    SSF_REQUIRE(valOut != NULL);
-
-    /* Is this a leading space or tab? */
-    while ((*str != 0) && ((*str == ' ') || (*str == '\t')))
-    {
-        /* Yes, ignore it */
-        str++;
-    }
-    if (*str == 0)
-        return false;
-
-    /* Is the first char not a digit? */
-    if ((*str < '0') || (*str > '9'))
-    {
-        /* Yes, must be at least 1 digit */
-        return false;
-    }
-
-    /* Process decimal digits */
-    if (numDigitsOutOpt != NULL) *numDigitsOutOpt = 0;
-    while (*str != 0)
-    {
-        /* Valid digit? */
-        if ((*str >= '0') && (*str <= '9'))
-        {
-            /* Yes, would accumulating it overflow? */
-            if ((power == (SSF_DEC_MAX_UNSIGNED_DIGITS - 1)) &&
-                ((u64 > 1844674407370955161) ||
-                 ((u64 == 1844674407370955161) && (*str > '5'))))
-            {
-                /* Yes, out of range */
-                return false;
-            }
-            if (power == SSF_DEC_MAX_UNSIGNED_DIGITS) return false;
-
-            /* Accumulate digit and advance to next */
-            u64 *= 10;
-            u64 += (((uint64_t)*str) - '0');
-            str++;
-            power++;
-            if (numDigitsOutOpt != NULL) (*numDigitsOutOpt)++;
-        }
-        /* No, considered the end of the number */
-        else break;
-    }
-    *valOut = u64;
-    if (nextOutOpt != NULL) *nextOutOpt = str;
-    return true;
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Reads the fraction at *nextInOut, keeping the digits that fit; returns false if it has none.  */
-/* --------------------------------------------------------------------------------------------- */
-static bool _SSFDecStrFraction(SSFCStrIn_t *nextInOut, uint64_t *fractionOut,
-                               uint32_t *digitsOut, bool *isFullOut)
+static bool _SSFDecStrExponent(SSFCStrIn_t *nextInOut, int64_t *expOut)
 {
     SSFCStrIn_t next;
-    uint8_t digit;
+    int64_t magnitude = 0;
+    bool isNeg;
 
     SSF_REQUIRE(nextInOut != NULL);
-    SSF_REQUIRE(**nextInOut == '.');
-    SSF_REQUIRE(fractionOut != NULL);
-    SSF_REQUIRE(digitsOut != NULL);
-    SSF_REQUIRE(isFullOut != NULL);
+    SSF_REQUIRE((**nextInOut == 'e') || (**nextInOut == 'E'));
+    SSF_REQUIRE(expOut != NULL);
 
     next = *nextInOut + 1;
-    if (SSFIsDigit(*next) == false) return false;   /* A space here is not skipped */
-    /* Keep the digits that fit; a later one reaches the integer part only past UINT64_MAX */
+    isNeg = (*next == '-');
+    if ((*next == '-') || (*next == '+')) next++;
+    if (SSFIsDigit(*next) == false) return false;
     while (SSFIsDigit(*next))
     {
-        digit = (uint8_t)(*next - '0');
-        /* Does the digit still fit, in the value and the count? */
-        if ((*isFullOut == false) && (*digitsOut < 0xffffffffu) &&
-            ((*fractionOut < 1844674407370955161ull) ||
-             ((*fractionOut == 1844674407370955161ull) && (digit <= 5u))))
-        {
-            /* Yes, keep it */
-            *fractionOut = (*fractionOut * 10u) + digit;
-            (*digitsOut)++;
-        }
-        /* No, it and every later digit are skipped */
-        else *isFullOut = true;
+        /* Past the limit it exceeds any count of digits, so its exact size does not matter */
+        if (magnitude < SSF_DEC_EXPONENT_LIMIT) magnitude = (magnitude * 10) + (*next - '0');
         next++;
     }
+    *expOut = (isNeg) ? -magnitude : magnitude;
     *nextInOut = next;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Reads the exponent at *nextInOut; returns false if it has no digits or overflows a uint64_t.  */
+/* Returns true and the count of str's digits before the point, moved by the exponent, or false. */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFDecStrExponent(SSFCStrIn_t *nextInOut, uint64_t *exponentOut, bool *isNegOut)
+static bool _SSFDecStrPoint(SSFCStrIn_t str, int64_t *pointOut)
 {
-    SSFCStrIn_t next;
+    SSFCStrIn_t next = str;
+    int64_t exponent = 0;
 
-    SSF_REQUIRE(nextInOut != NULL);
-    SSF_REQUIRE((**nextInOut == 'e') || (**nextInOut == 'E'));
-    SSF_REQUIRE(exponentOut != NULL);
-    SSF_REQUIRE(isNegOut != NULL);
+    SSF_REQUIRE(str != NULL);
+    SSF_REQUIRE(pointOut != NULL);
 
-    next = *nextInOut + 1;
-    if (*next == '-') { next++; *isNegOut = true; }
-    else if (*next == '+') { next++; }
-    if (SSFIsDigit(*next) == false) return false;   /* Nor here */
-    return _SSFDecStrToUInt(next, exponentOut, nextInOut, NULL);
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Divides *valInOut by 10 n times, stopping once it is 0.                                       */
-/* --------------------------------------------------------------------------------------------- */
-static void _SSFDecDiv10(uint64_t *valInOut, uint64_t n)
-{
-    SSF_REQUIRE(valInOut != NULL);
-
-    while ((n > 0u) && (*valInOut != 0u))
+    if (SSFIsDigit(*next) == false) return false;
+    while (SSFIsDigit(*next)) next++;
+    *pointOut = (int64_t)(next - str);
+    /* Is there a fraction? */
+    if (*next == '.')
     {
-        *valInOut /= 10u;
-        n--;
+        /* Yes, it must have a digit */
+        next++;
+        if (SSFIsDigit(*next) == false) return false;
+        while (SSFIsDigit(*next)) next++;
     }
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Multiplies *valInOut by 10 n times, stopping once it is 0. Returns false on an overflow.      */
-/* --------------------------------------------------------------------------------------------- */
-static bool _SSFDecMul10(uint64_t *valInOut, uint64_t n)
-{
-    SSF_REQUIRE(valInOut != NULL);
-
-    while ((n > 0u) && (*valInOut != 0u))
-    {
-        /* Would it overflow? */
-        if (*valInOut > (UINT64_MAX / 10u)) return false;
-        *valInOut *= 10u;
-        n--;
-    }
+    /* Is there an exponent that cannot be read? */
+    if (((*next == 'e') || (*next == 'E')) &&
+        (_SSFDecStrExponent(&next, &exponent) == false)) return false;
+    *pointOut += exponent;
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Scales base and fraction by exponent, leaving the integer parts; returns false on overflow.   */
+/* Returns true and *magOut set to str's first point digits, 0 past the last, or false if over.  */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFDecScale(uint64_t *baseInOut, uint64_t *fractionInOut, uint32_t fractionDigits,
-                         bool isFull, uint64_t exponent, bool isNegExp)
+static bool _SSFDecStrMagnitude(SSFCStrIn_t str, int64_t point, uint64_t *magOut)
 {
-    SSF_REQUIRE(baseInOut != NULL);
-    SSF_REQUIRE(fractionInOut != NULL);
+    uint64_t mag = 0;
 
-    /* Is the exponent negative? */
-    if (isNegExp)
-    {
-        /* Yes, the fraction is not relevant and the base shrinks */
-        *fractionInOut = 0;
-        _SSFDecDiv10(baseInOut, exponent);
-        return true;
-    }
-    /* No, drop the fraction digits that stay behind the decimal point */
-    if (fractionDigits > exponent) _SSFDecDiv10(fractionInOut, fractionDigits - exponent);
-    /* Must the fraction grow? */
-    else if (exponent > fractionDigits)
-    {
-        /* Yes; a skipped digit before the point means the kept ones x 10 + it > UINT64_MAX */
-        if (isFull) return false;
-        if (_SSFDecMul10(fractionInOut, exponent - fractionDigits) == false) return false;
-    }
-    return _SSFDecMul10(baseInOut, exponent);
-}
+    SSF_REQUIRE(str != NULL);
+    SSF_REQUIRE(magOut != NULL);
 
-/* --------------------------------------------------------------------------------------------- */
-/* Sets the given output to base + fraction, negated if isNeg; returns false if out of range.    */
-/* --------------------------------------------------------------------------------------------- */
-static bool _SSFDecStrSetOut(uint64_t base, uint64_t fraction, bool isNeg, int64_t *svalOutOpt,
-                             uint64_t *uvalOutOpt)
-{
-    uint64_t sum = base + fraction;
-
-    /* Unsigned? */
-    if (svalOutOpt == NULL)
+    while ((point > 0) && ((SSFIsDigit(*str)) || (*str == '.')))
     {
-        /* Yes */
-        SSF_REQUIRE(uvalOutOpt != NULL);
-        *uvalOutOpt = sum;
-        return (sum >= base);
+        /* Is this a digit? */
+        if (*str != '.')
+        {
+            /* Yes */
+            if (_SSFDecAppend(&mag, (uint8_t)(*str - '0')) == false) return false;
+            point--;
+        }
+        str++;
     }
-    /* No, did the sum overflow? */
-    if (sum < base) return false;
-    /* No, make negative as necessary, checking for signed overflow */
-    if (isNeg)
+    /* Append the zeros, which end soon: at 0 none is needed, and any other value overflows */
+    while ((point > 0) && (mag != 0u))
     {
-        if (sum > 9223372036854775808ull) return false;
-        if (sum == 9223372036854775808ull) *svalOutOpt = INT64_MIN;
-        else *svalOutOpt = -((int64_t)sum);
+        if (_SSFDecAppend(&mag, 0) == false) return false;
+        point--;
     }
-    else
-    {
-        if (sum > 9223372036854775807ull) return false;
-        *svalOutOpt = (int64_t)sum;
-    }
+    *magOut = mag;
     return true;
 }
 
@@ -584,44 +402,40 @@ static bool _SSFDecStrSetOut(uint64_t base, uint64_t fraction, bool isNeg, int64
 /* --------------------------------------------------------------------------------------------- */
 bool SSFDecStrToXInt(SSFCStrIn_t str, int64_t *svalOutOpt, uint64_t *uvalOutOpt)
 {
-    int64_t sbase;
-    uint64_t base;
-    SSFCStrIn_t next;
-    bool negBase = false;
-    bool negExp = false;
-    uint64_t exponent = 0;
-    uint64_t fraction = 0;
-    uint32_t fractionDigits = 0;
-    bool isFull = false;
+    uint64_t mag;
+    int64_t point;
+    bool isNeg = false;
 
     SSF_REQUIRE(str != NULL);
     SSF_REQUIRE(((svalOutOpt != NULL) && (uvalOutOpt == NULL)) ||
                 ((svalOutOpt == NULL) && (uvalOutOpt != NULL)));
 
-    /* Determine base */
-    if (svalOutOpt != NULL)
+    while ((*str == ' ') || (*str == '\t')) str++;
+    /* Is a signed value negative? */
+    if ((svalOutOpt != NULL) && (*str == '-'))
     {
-        if (_SSFDecStrToInt(str, &sbase, &next, &negBase) == false) return false;
-        /* Magnitude by unsigned negation, which is defined for INT64_MIN too */
-        if (negBase) base = (uint64_t)0u - (uint64_t)sbase;
-        else base = (uint64_t)sbase;
+        /* Yes */
+        isNeg = true;
+        str++;
     }
-    else
-    {
-        if (_SSFDecStrToUInt(str, &base, &next, NULL) == false) return false;
-    }
+    if (_SSFDecStrPoint(str, &point) == false) return false;
+    if (_SSFDecStrMagnitude(str, point, &mag) == false) return false;
 
-    /* Is there a fraction without digits? */
-    if ((*next == '.') &&
-        (_SSFDecStrFraction(&next, &fraction, &fractionDigits, &isFull) == false)) return false;
-    /* Is there an exponent that cannot be read? */
-    if (((*next == 'e') || (*next == 'E')) &&
-        (_SSFDecStrExponent(&next, &exponent, &negExp) == false)) return false;
-    if (_SSFDecScale(&base, &fraction, fractionDigits, isFull, exponent, negExp) == false)
+    /* Unsigned? */
+    if (svalOutOpt == NULL)
     {
-        return false;
+        /* Yes */
+        SSF_REQUIRE(uvalOutOpt != NULL);
+        *uvalOutOpt = mag;
+        return true;
     }
-    return _SSFDecStrSetOut(base, fraction, negBase, svalOutOpt, uvalOutOpt);
+    /* No, does the magnitude fit an int64_t? */
+    if (mag <= (uint64_t)INT64_MAX) *svalOutOpt = (isNeg) ? -((int64_t)mag) : (int64_t)mag;
+    /* No, is it INT64_MIN, whose magnitude no int64_t can hold? */
+    else if ((isNeg) && (mag == ((uint64_t)INT64_MAX + 1u))) *svalOutOpt = INT64_MIN;
+    /* No, out of range */
+    else return false;
+    return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */

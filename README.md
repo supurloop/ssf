@@ -222,7 +222,7 @@ Encoding and decoding interfaces for common data formats, all with strict buffer
 | [TLV](docs/_codec/ssftlv.md) | Type-Length-Value encoder/decoder | 420–900 B | — | 32–40 B | — | Yes |
 | [INI](docs/_codec/ssfini.md) | INI file parser/generator | 2.0–2.8 KB | — | 220 B–1.1 KB | [Yes](docs/_codec/ssfini.md#resources) | Yes |
 | [UBJSON](docs/_codec/ssfubjson.md) | Universal Binary JSON parser/generator | 4.7 KB | — | 1.4 KB | — | Yes |
-| [Decimal](docs/_codec/ssfdec.md) | Integer-to-decimal string converter | 2.3 KB | — | 170 B | — | Yes |
+| [Decimal](docs/_codec/ssfdec.md) | Integer-to-decimal string converter | 1.8 KB | — | 170 B | — | Yes |
 | [Safe Strings](docs/_codec/ssfstr.md) | Safe C string interface replacing crash-prone standard functions | 830 B | — | 48 B | — | Yes |
 | [UTF-8](docs/_codec/ssfutf8.md) | Strict RFC 3629 UTF-8 validator, decoder and encoder; UTF-16 surrogate pair joining | 550 B | — | 56 B | — | Yes |
 | [URI](docs/_codec/ssfuri.md) | Strict RFC 3986 URI parser (zero-copy components, IPv4/IPv6 hosts), http(s) URI to host/port/target (RFC 9110 4.2), reference resolution, dot-segment removal, percent codec | 3.7 KB | — | 240 B | — | Yes |

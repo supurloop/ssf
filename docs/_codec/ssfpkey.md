@@ -20,6 +20,7 @@ or PEM in OpenSSL's layouts. Public key files are decoded by
 - [`ssfpem`](ssfpem.md) — PEM blocks (only `SSFPKeyDecodePEM()` and `SSFPKeyEncodePEM()`)
 - [`ssfecdsa`](../_crypto/ssfecdsa.md), [`ssfed25519`](../_crypto/ssfed25519.md),
   [`ssfrsa`](../_crypto/ssfrsa.md), [`ssfmldsa`](../_crypto/ssfmldsa.md) — key validation
+- [`ssfstr`](ssfstr.md) — bounded string length
 - [`ssfcrypt`](../_crypto/ssfcrypt.md) — secure zeroing
 
 <a id="notes"></a>

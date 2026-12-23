@@ -34,6 +34,7 @@
 #include "ssfpkey.h"
 #include "ssfpem.h"
 #include "ssfasn1.h"
+#include "ssfstr.h"
 #include "ssfcrypt.h"
 #include "ssfecdsa.h"
 #include "ssfed25519.h"
@@ -109,6 +110,7 @@ static SSFPKeyType_t _SSFPKeyCurveType(const uint8_t *oid, uint32_t oidLen)
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFPKeyPubMatches(const uint8_t *pubOpt, uint32_t pubLen, const SSFPKey_t *key)
 {
+    SSF_REQUIRE((pubOpt != NULL) || (pubLen == 0u));
     SSF_REQUIRE(key != NULL);
 
     /* Is there no public key in the file? */
@@ -129,6 +131,8 @@ static bool _SSFPKeySEC1Curve(SSFASN1Cursor_t *seq, SSFPKeyType_t wrapperTypeOpt
     uint16_t tag;
 
     SSF_REQUIRE(seq != NULL);
+    SSF_REQUIRE((wrapperTypeOpt == SSF_PKEY_TYPE_NONE) || (wrapperTypeOpt == SSF_PKEY_TYPE_P256) ||
+                (wrapperTypeOpt == SSF_PKEY_TYPE_P384));
     SSF_REQUIRE(typeOut != NULL);
 
     *typeOut = wrapperTypeOpt;
@@ -293,6 +297,7 @@ static bool _SSFPKeyMLDSASetKey(SSFPKeyType_t type, const uint8_t *seedOpt, cons
     bool ok;
 
     SSF_REQUIRE((seedOpt != NULL) || (skOpt != NULL));
+    SSF_REQUIRE((skOpt != NULL) || (skLen == 0u));
     SSF_REQUIRE(keyOut != NULL);
 
     if (!_SSFPKeyMLDSASet(type, &p, &skSize)) return false;
@@ -1153,6 +1158,7 @@ bool SSFPKeyEncodePEM(const SSFPKey_t *key, SSFPKeyFormat_t format, uint8_t *der
                       size_t derBufSize, char *pemOutOpt, size_t pemSize, size_t *pemLenOut)
 {
     const char *label;
+    size_t labelLen;
     size_t derLen = 0;
     size_t need = 0;
     bool isOk;
@@ -1176,7 +1182,8 @@ bool SSFPKeyEncodePEM(const SSFPKey_t *key, SSFPKeyFormat_t format, uint8_t *der
 
     /* Measure the DER, then the PEM of it */
     isOk = SSFPKeyEncodeDER(key, format, NULL, 0, &derLen);
-    if (isOk) need = SSF_PEM_ENCODE_SIZE(strlen(label), derLen) - 1u;
+    SSF_ASSERT(SSFStrLen(label, (SSF_PEM_MAX_LABEL_LEN + 1u), &labelLen));
+    if (isOk) need = SSF_PEM_ENCODE_SIZE(labelLen, derLen) - 1u;
     *pemLenOut = need;
     /* Is this only a measure? */
     if (pemOutOpt == NULL)

@@ -55,6 +55,10 @@ void (*_ssfPEMUTScrubHook)(const char *quad, size_t quadSize, const uint8_t *tri
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFPEMAt(const char *pem, size_t pemLen, size_t i, const char *cmp, size_t cmpLen)
 {
+    SSF_REQUIRE(pem != NULL);
+    SSF_REQUIRE(i <= pemLen);
+    SSF_REQUIRE(cmp != NULL);
+
     return (((pemLen - i) >= cmpLen) && (memcmp(&pem[i], cmp, cmpLen) == 0));
 }
 
@@ -95,7 +99,7 @@ static size_t _SSFPEMEndLineEnd(const char *pem, size_t pemLen, size_t i)
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFPEMIsSpace(char ch)
 {
-    return ((ch == ' ') || (ch == '\t') || _SSFPEMIsEol(ch));
+    return ((ch == ' ') || (ch == '\t') || (_SSFPEMIsEol(ch)));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -155,6 +159,8 @@ static size_t _SSFPEMEndLine(const char *pem, size_t pemLen, size_t i, size_t la
 {
     SSF_REQUIRE(pem != NULL);
     SSF_REQUIRE(i <= pemLen);
+    SSF_REQUIRE(label <= pemLen);
+    SSF_REQUIRE(labelLen <= (pemLen - label));
 
     if (!_SSFPEMAt(pem, pemLen, i, SSF_PEM_END_TAG, SSF_PEM_END_LEN)) return 0;
     i += SSF_PEM_END_LEN;
@@ -175,6 +181,7 @@ static SSFPEMResult_t _SSFPEMPutGroup(const char *quad, uint8_t *tri, uint8_t *d
     SSF_REQUIRE(quad != NULL);
     SSF_REQUIRE(tri != NULL);
     SSF_REQUIRE(writtenInOut != NULL);
+    SSF_REQUIRE((derOutOpt == NULL) || (*writtenInOut <= derSize));
     SSF_REQUIRE(paddedOut != NULL);
 
     /* Is the group invalid Base64? */

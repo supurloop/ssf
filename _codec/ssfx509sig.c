@@ -291,6 +291,7 @@ static bool _SSFX509MLDSASet(const uint8_t *oid, uint32_t oidLen, SSFMLDSAParam_
 static bool _SSFX509MLDSADigestOk(SSFMLDSAParam_t p, const uint8_t *digestOidOpt,
                                   uint32_t digestOidLen)
 {
+    SSF_REQUIRE((p > SSF_MLDSA_PARAM_MIN) && (p < SSF_MLDSA_PARAM_MAX));
     SSF_REQUIRE((digestOidOpt != NULL) || (digestOidLen == 0u));
 
     /* Is no digest algorithm given, or one with 512 bits of output? */
@@ -328,10 +329,12 @@ static bool _SSFX509MLDSADigestOk(SSFMLDSAParam_t p, const uint8_t *digestOidOpt
 static bool _SSFX509SLHDSADigestOk(SSFSLHDSAParam_t p, const uint8_t *digestOidOpt,
                                    uint32_t digestOidLen)
 {
-    size_t need = SSFSLHDSAGetPKSize(p);
+    size_t need;
 
+    SSF_REQUIRE((p > SSF_SLHDSA_PARAM_MIN) && (p < SSF_SLHDSA_PARAM_MAX));
     SSF_REQUIRE((digestOidOpt != NULL) || (digestOidLen == 0u));
 
+    need = SSFSLHDSAGetPKSize(p);
     /* Is no digest algorithm given, or one with 512 bits of output? */
     if ((digestOidOpt == NULL) || (digestOidLen == 0u) ||
         _SSFX509OIDMatch(digestOidOpt, digestOidLen, _SSFX509OidSHA512,
@@ -1118,7 +1121,7 @@ static bool _SSFX509VerifySigKey(const SSFX509PubKey_t *key, const uint8_t *sigA
 
 #if SSF_SLHDSA_ENABLE
     /* No, is it an SLH-DSA set of an enabled family, which signs the data itself (RFC 9909 4)? */
-    if (_SSFX509SLHDSAOid(sigAlgOidRaw, sigAlgOidRawLen, &slhdsaSet) &&
+    if ((_SSFX509SLHDSAOid(sigAlgOidRaw, sigAlgOidRawLen, &slhdsaSet)) &&
         (((slhdsaSet < SSF_SLHDSA_PARAM_SHAKE_128S) && (SSF_SLHDSA_CONFIG_ENABLE_SHA2 == 1)) ||
          ((slhdsaSet >= SSF_SLHDSA_PARAM_SHAKE_128S) && (SSF_SLHDSA_CONFIG_ENABLE_SHAKE == 1))))
     {

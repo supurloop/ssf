@@ -82,8 +82,8 @@ generation needs `ssfx509.c`. `ssfx509_int.h` is private to them.
   Name Constraints, and Public Suffix List checks on wildcards.
 - **Server authentication by default.** [`SSFX509VerifyChain()`](#ssfx509verifychain) needs a
   hostname and, if the leaf has EKU, `serverAuth`; use
-  [`SSFX509VerifyChainPurpose()`](#ssfx509verifychainpurpose) for other purposes. Client
-  certificates need a caller check of `ekuClientAuth`.
+  [`SSFX509VerifyChainPurpose()`](#ssfx509verifychainpurpose) for other purposes,
+  including client certificates (`SSF_X509_PURPOSE_CLIENT_AUTH`).
 - **Time.** `UTCTime` and `GeneralizedTime` decode to Unix seconds, floor 1970. Any time after
   2199, including `99991231235959Z`, is `SSF_ASN1_TIME_FAR_FUTURE`
   ([`ssfasn1`](ssfasn1.md#ssfasn1decgettime)): such a `notAfter` never expires and such a
@@ -960,7 +960,7 @@ candidate), else `ERR_SIGNATURE`, else `ERR_KEY_ID_MISMATCH`, else `ERR_UNKNOWN_
 | `ERR_PATH_LEN` | the CA, or `chainLen` | A pathLenConstraint is exceeded; `chainLen` means the trust anchor's own. |
 | `ERR_NAME_CONSTRAINTS` | the violating certificate | Its names violate the Name Constraints of the anchor or of an intermediate. |
 | `ERR_EKU` | `0` | The leaf's Extended Key Usage lacks the purpose. |
-| `ERR_LEAF_KEY_USAGE` | `0` | The leaf's Key Usage lacks digitalSignature (server authentication) or has neither digitalSignature nor nonRepudiation (code signing). |
+| `ERR_LEAF_KEY_USAGE` | `0` | The leaf's Key Usage lacks digitalSignature (server and client authentication) or has neither digitalSignature nor nonRepudiation (code signing, email protection). |
 | `ERR_CRITICAL_EXT` | the certificate | It has a critical extension this verifier does not recognize. |
 | `ERR_HOSTNAME` | `0` | Server authentication: the leaf's SANs do not name `hostnameStr`. |
 | `ERR_LEAF_KEY` | `0` | The leaf's RSA key is below `SSF_X509_CONFIG_RSA_MIN_BITS` or its exponent is even, below 3 or wider than `SSF_X509_CONFIG_RSA_MAX_EXP_BITS`. |

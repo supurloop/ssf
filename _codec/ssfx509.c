@@ -1389,9 +1389,10 @@ bool _SSFX509ParseSPKI(const SSFASN1Cursor_t *cursor, SSFX509PubKey_t *keyOut,
     /* rsaEncryption takes NULL or no params (RFC 3279 2.3.1); Ed25519, HSS, ML/SLH-DSA none */
     noParamAlg = _SSFX509IsNoParamKeyAlg(keyOut->algOidRaw, keyOut->algOidRawLen);
     /* Are the key's algorithm parameters wrong for its algorithm? */
-    if ((hasParam && noParamAlg) ||
-        (hasParam && _SSFX509OIDMatch(keyOut->algOidRaw, keyOut->algOidRawLen, _SSFX509OidRSA,
-                                      sizeof(_SSFX509OidRSA)) &&
+    if (((hasParam) && (noParamAlg)) ||
+        ((hasParam) &&
+         (_SSFX509OIDMatch(keyOut->algOidRaw, keyOut->algOidRawLen, _SSFX509OidRSA,
+                           sizeof(_SSFX509OidRSA))) &&
          ((tag != SSF_ASN1_TAG_NULL) || (pkParamLen != 0u))))
     {
         /* Yes */

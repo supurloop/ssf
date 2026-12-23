@@ -296,9 +296,9 @@ static uint32_t _SSFX509EncTagLen(uint8_t *derOutOpt, uint32_t derSize, uint16_t
 /* --------------------------------------------------------------------------------------------- */
 /* Returns derOutOpt + pos, or NULL when only measuring.                                         */
 /* --------------------------------------------------------------------------------------------- */
-static uint8_t *_SSFX509At(uint8_t *derOutOpt, uint32_t posInOut)
+static uint8_t *_SSFX509At(uint8_t *derOutOpt, uint32_t pos)
 {
-    return (derOutOpt == NULL) ? NULL : &derOutOpt[posInOut];
+    return (derOutOpt == NULL) ? NULL : &derOutOpt[pos];
 }
 
 /* --------------------------------------------------------------------------------------------- */

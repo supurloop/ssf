@@ -302,7 +302,8 @@ static bool _SSFX509NCDNSWildMatch(const uint8_t *name, uint32_t nameLen,
     if (constraint[0] == (uint8_t)'.')
     {
         /* Yes, L.R is one exactly when R is D or ends with ".D"; is R D itself? */
-        if ((rLen == (constraintLen - 1u)) && _SSFX509MemEqI(r, &constraint[1], rLen)) return true;
+        if ((rLen == (constraintLen - 1u)) && (_SSFX509MemEqI(r, &constraint[1], rLen)))
+            return true;
         return ((rLen > constraintLen) &&
                 _SSFX509MemEqI(&r[rLen - constraintLen], constraint, constraintLen));
     }
@@ -696,6 +697,9 @@ static uint8_t _SSFX509FindIssuer(_SSFX509Chain_t *ch, uint8_t cur, const bool *
     uint8_t j;
 
     SSF_REQUIRE(ch != NULL);
+    SSF_REQUIRE(ch->subj != NULL);
+    SSF_REQUIRE(ch->iss != NULL);
+    SSF_REQUIRE(cur < ch->chainLen);
     SSF_REQUIRE(onPath != NULL);
     SSF_REQUIRE(failedInOut != NULL);
     SSF_REQUIRE(bestOut != NULL);
@@ -784,6 +788,10 @@ static bool _SSFX509BuildPath(_SSFX509Chain_t *ch, const uint8_t **trustDer,
     uint8_t i;
 
     SSF_REQUIRE(ch != NULL);
+    SSF_REQUIRE(ch->subj != NULL);
+    SSF_REQUIRE(ch->iss != NULL);
+    SSF_REQUIRE(ch->errOut != NULL);
+    SSF_REQUIRE((ch->chainLen >= 1u) && (ch->chainLen <= SSF_X509_CONFIG_MAX_CHAIN_DEPTH));
     SSF_REQUIRE(trustDer != NULL);
     SSF_REQUIRE(trustDerLen != NULL);
     SSF_REQUIRE(failedInOut != NULL);
@@ -870,6 +878,9 @@ static bool _SSFX509CheckCAs(_SSFX509Chain_t *ch)
     uint8_t i;
 
     SSF_REQUIRE(ch != NULL);
+    SSF_REQUIRE(ch->subj != NULL);
+    SSF_REQUIRE(ch->iss != NULL);
+    SSF_REQUIRE(ch->errOut != NULL);
     ca = ch->subj;
     anchor = ch->iss;
 
@@ -939,6 +950,9 @@ static bool _SSFX509CheckAnchorNC(_SSFX509Chain_t *ch)
     uint8_t i;
 
     SSF_REQUIRE(ch != NULL);
+    SSF_REQUIRE(ch->subj != NULL);
+    SSF_REQUIRE(ch->iss != NULL);
+    SSF_REQUIRE(ch->errOut != NULL);
 
     for (i = 0; (ch->iss->hasNameConstraints) && (i < ch->pathLen); i++)
     {
@@ -967,6 +981,9 @@ static bool _SSFX509CheckCANC(_SSFX509Chain_t *ch)
     uint8_t j;
 
     SSF_REQUIRE(ch != NULL);
+    SSF_REQUIRE(ch->subj != NULL);
+    SSF_REQUIRE(ch->iss != NULL);
+    SSF_REQUIRE(ch->errOut != NULL);
 
     for (i = 1; i < ch->pathLen; i++)
     {
@@ -1041,7 +1058,8 @@ static bool _SSFX509LeafRSAKeyOK(const SSFX509Cert_t *leaf)
         return true;
     }
     /* No, is it present and within policy? */
-    return (leaf->pubKeyLen != 0u) && _SSFX509RSAKeyPolicyOK(leaf->pubKey, leaf->pubKeyLen);
+    return ((leaf->pubKeyLen != 0u) &&
+            (_SSFX509RSAKeyPolicyOK(leaf->pubKey, leaf->pubKeyLen)));
 }
 #endif /* (_SSF_X509_RSA_PKCS1 == 1) || (_SSF_X509_RSA_PSS == 1) */
 
@@ -1053,6 +1071,8 @@ static bool _SSFX509CheckLeafPurpose(_SSFX509Chain_t *ch, SSFX509Purpose_t purpo
     const SSFX509Cert_t *leaf;
 
     SSF_REQUIRE(ch != NULL);
+    SSF_REQUIRE(ch->subj != NULL);
+    SSF_REQUIRE(ch->errOut != NULL);
     SSF_REQUIRE((purpose > SSF_X509_PURPOSE_MIN) && (purpose < SSF_X509_PURPOSE_MAX));
     leaf = ch->subj;
 
@@ -1126,6 +1146,8 @@ static bool _SSFX509CheckCriticalExts(_SSFX509Chain_t *ch)
     uint8_t e;
 
     SSF_REQUIRE(ch != NULL);
+    SSF_REQUIRE(ch->subj != NULL);
+    SSF_REQUIRE(ch->errOut != NULL);
     c = ch->subj;
 
     /* RFC 5280 Sec. 4.2 */
@@ -1163,6 +1185,8 @@ static bool _SSFX509CheckHostname(_SSFX509Chain_t *ch, const char *hostnameStr)
     uint32_t sanOffset = 0;
 
     SSF_REQUIRE(ch != NULL);
+    SSF_REQUIRE(ch->subj != NULL);
+    SSF_REQUIRE(ch->errOut != NULL);
     SSF_REQUIRE(hostnameStr != NULL);
     leaf = ch->subj;
 
@@ -1294,6 +1318,12 @@ bool SSFX509VerifyChainEx(const uint8_t **chainDer, const uint32_t *chainDerLen,
                           SSFX509VerifyErr_t *errOut)
 {
     uint8_t failed = 0u;
+
+    SSF_REQUIRE(chainDer != NULL);
+    SSF_REQUIRE(chainDerLen != NULL);
+    SSF_REQUIRE(trustDer != NULL);
+    SSF_REQUIRE(trustDerLen != NULL);
+    SSF_REQUIRE(errOut != NULL);
 
     return SSFX509VerifyChainLimit(chainDer, chainDerLen, chainLen, trustDer, trustDerLen,
                                    trustCount, purpose, hostnameStrOpt, nowUnixSecOpt, &failed,

@@ -40,14 +40,20 @@ no heap.
   or read-back fails retires its block: the sector is compacted elsewhere, with the program
   included.
 - **Power cuts:** an upper program is done once its last page lands, or once the commit of the
-  compaction that holds it lands; until then the old data stands. Mount marks each sector's
-  last used page suspect (a cut may have left it marginal), so the first program to each
-  sector after a mount compacts it. If the record that ends there read at Mount but no longer
-  does, that program returns `false` and drops the record, as a Mount now would; the older data
-  stands and the next program works. Mount only reads, so a reboot loop wears nothing. If that
-  page is a commit, the block before it is kept until that program: should the commit fail, the
-  next mount goes back to it. It is used earlier only if no other block is left or the others
-  have over 1000 erases more. [`SSFNANDTask()`](#ssfnandtask) may then erase fewer blocks ahead.
+  compaction that holds it lands; until then the old data stands. Mount only reads, so a reboot
+  loop wears nothing. The first program to each sector after a mount compacts it.
+- **The last page before a cut** may be marginal: it reads at Mount and fails later. The upper
+  volumes count on what they read, so before the first program or erase after a mount, on any
+  partition, the layer rewrites the sector that holds the newest page (every page carries a
+  sequence number), and any sector whose last page does not read. One rewrite per boot that
+  writes is usual; after 2^32 - 1 page programs, one for each sector.
+- **If that page failed first**, programs and erases return `false`, reads go on, and
+  [`SSFNANDIsRemountNeeded()`](#ssfnandisremountneeded) returns `true`: unmount the volumes and
+  the layer and mount them again. The cut program is then gone and the data from before it stands.
+- **Until that rewrite**, if the newest page is a commit, the block before it is kept: should
+  the commit fail, the next mount goes back to it. It is used earlier only if no other block is
+  left or the others have over 1000 erases more. [`SSFNANDTask()`](#ssfnandtask) may then erase
+  fewer blocks ahead.
 - **Bad blocks:** factory-marked blocks are never erased or programmed. A mark with at most 3
   bits clear on a block holding the layer's data is taken as flipped bits, and the block is used;
   on any other block it costs the block until the bits read set again. A block whose erase,
@@ -85,7 +91,8 @@ no heap.
   held for each whole call, port calls included. Volumes on different partitions of one
   instance need no other lock. The port must still lock a bus shared with other users.
 - **Format and Mount** take the same port context, geometry and partition list. Changing the
-  geometry or the partitions needs a new Format, which erases the device.
+  geometry or the partitions needs a new Format, which erases the device. So does a device
+  formatted by a version with 20-byte page headers: it mounts with every sector erased.
 
 <a id="usage"></a>
 
@@ -149,7 +156,7 @@ macros, then includes the module. The unit tests build both modules this way
 
 With page size `S`, `pagesPerBlock` `P` and upper sector size `V`:
 
-- **Payload per page:** `Pp = S - 40` (two 20-byte header copies).
+- **Payload per page:** `Pp = S - 48` (two 24-byte header copies).
 - **Image pages:** `I = ceil(V / Pp)`. `I` must be at most `P - 2` (else a REQUIRE traps), so
   `V` is at most `(P - 2) x Pp`.
 - **Log pages per block:** `L = P - 1 - I`. An upper program of `n` bytes uses `ceil(n / Pp)`
@@ -161,11 +168,12 @@ With page size `S`, `pagesPerBlock` `P` and upper sector size `V`:
 |-----|-----|-----|-----|-----|
 | 2048 | 64 | 4 KB | 3 | 60 |
 | 2048 | 64 | 64 KB | 33 | 30 |
-| 2048 | 64 | 124496 (the largest) | 62 | 1 |
+| 2048 | 64 | 124000 (the largest) | 62 | 1 |
 | 512 | 16 | 4 KB | 9 | 6 |
 
 **Wear:** block erases are about (upper programs x pages each) / `L`, plus upper erases, plus
-one compaction for each sector first written after a mount. They spread over every good block
+one compaction for each sector first written after a mount and one for the sector that holds the
+last page from before it. They spread over every good block
 not in use. Example: 300 small programs a day into 4 KB ssffs sectors (`L = 60`) is about 6
 erases a day. Spread over a 1024-block device, each block is erased about once every five
 months.
@@ -293,9 +301,9 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 7.1 KB | — | 464 B | — |
+| 7.5 KB | — | 504 B | — |
 
-- Peak stack excludes the port's calls; with `ssfnandsim` as the port it is 984 B. An upper
+- Peak stack excludes the port's calls; with `ssfnandsim` as the port it is 1.0 KB. An upper
   volume's peak stack adds `SSFNANDProgram()`'s. Mount's frame holds
   `SSF_NAND_MAX_BLOCKS / 8` bytes of it.
 - `SSFNAND_t` is caller-owned: about 80 + 2 x (`SSF_NAND_MAX_PAGE_SIZE` +
@@ -321,6 +329,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | [`bool SSFNANDProgram(ctx, offset, data, len)`](#ssfnandprogram) | Upper port program |
 | [`bool SSFNANDEraseStart(ctx, offset)`](#ssfnanderasestart) | Upper port sector erase |
 | [`bool SSFNANDIsBusy(ctx)`](#ssfnandisbusy) | Upper port busy check |
+| [`bool SSFNANDIsRemountNeeded(nand)`](#ssfnandisremountneeded) | Have writes stopped until a new mount? |
 | [`bool SSFNANDTask(nand)`](#ssfnandtask) | One background step |
 
 <a id="definitions"></a>
@@ -467,9 +476,9 @@ sector's last erase (`SSF_REQUIRE`).
 | `len` | in | `size_t` | ≥ 1; the bytes within one sector |
 
 **Returns:** `true` if programmed; `false` if no block could take it (none left, the port failed,
-or no log room for a program over unreadable data), with the old data still in place; if the
-record a power cut ended in read at Mount and is gone now, which drops it ([power cuts](#notes));
-or if the sector's commit page was lost (erase it first). Failed bytes may be programmed again, with any data; if nothing more is written to the
+or no log room for a program over unreadable data), with the old data still in place; if a
+[new mount is needed](#ssfnandisremountneeded); or if the sector's commit page was lost (erase it
+first). Failed bytes may be programmed again, with any data; if nothing more is written to the
 sector, they may appear after a remount.
 
 <a id="ssfnanderasestart"></a>
@@ -488,7 +497,8 @@ return. A sector with nothing written since its last erase costs nothing.
 | `ctx` | in | `void *` | A partition handle |
 | `offset` | in | `uint32_t` | Start of a sector in the partition |
 
-**Returns:** `true` if erased; `false` if no block could be committed, or the port failed a read.
+**Returns:** `true` if erased; `false` if no block could be committed, the port failed a read, or
+a [new mount is needed](#ssfnandisremountneeded).
 
 <a id="ssfnandisbusy"></a>
 
@@ -505,6 +515,43 @@ Upper port busy check.
 | `ctx` | in | `void *` | A partition handle |
 
 **Returns:** `false`: [`SSFNANDEraseStart()`](#ssfnanderasestart) completes its erase.
+
+<a id="ssfnandisremountneeded"></a>
+
+### [↑](#functions) [`bool SSFNANDIsRemountNeeded()`](#functions)
+
+```c
+bool SSFNANDIsRemountNeeded(SSFNAND_t *nand);
+```
+
+Tells why programs and erases fail: a page a power cut left marginal read at Mount and has failed
+since ([Notes](#notes)). Check it when an upper module returns `DEVICE`. Rare: it takes a cut and a
+page that fails between the mount and the first write.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `nand` | in | `SSFNAND_t *` | Mounted instance |
+
+**Returns:** `true` if every program and erase fails until the upper volumes and `nand` are
+unmounted and mounted again; else `false`.
+
+<!-- doccheck: include ssfnand.h ssffs.h ssffsr.h -->
+```c
+extern SSFNAND_t appNand;
+extern SSFFSVol_t appFS;
+extern SSFFSRVol_t appFSR;
+bool AppStorageInit(void);    /* Mounts all three, see Usage */
+
+/* After an upper call returned DEVICE; true if it is worth trying again */
+bool AppStorageRecover(void)
+{
+    if (SSFNANDIsRemountNeeded(&appNand) == false) return false;
+    SSFFSUnmount(&appFS);
+    SSFFSRUnmount(&appFSR);
+    SSFNANDUnmount(&appNand);
+    return AppStorageInit();
+}
+```
 
 <a id="ssfnandtask"></a>
 

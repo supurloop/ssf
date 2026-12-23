@@ -20,7 +20,7 @@ Slices (IDs are stable; status is updated in place)
    9  Whole             both over ssfnand, doc examples, test and tool coverage     F9-   DONE
 
 SUMMARY
-  Distinct findings: 85.  6 High, 26 Medium, 39 Low, 14 Info. Duplicates are counted once: F9-01 = F2-01,
+  Distinct findings: 86.  6 High, 27 Medium, 39 Low, 14 Info. Duplicates are counted once: F9-01 = F2-01,
   F9-02 = F2-02, F6-10 = F7-01, F6-02 = F7-04, F6-05 = F7-05.
   With cuts alone or single device failures, F9-03 is the only way found for ssffs or ssffsr to lose
             acknowledged data, in millions of operations. The other High ones need a weak, decayed or
@@ -32,19 +32,19 @@ SUMMARY
     F9-03  ssffsr   each cut Append costs a sector; a few in a row empty the log        FIXED, Medium
     F2-02  ssfnand  corrected bits in erased pages lose a sector; the doc's port does it FIXED
     F2-01  ssfnand  a log page going bad after Mount takes acknowledged data with it    FIXED
-    F2-11  ssfnand  a weak page the upper volume trusts dies after a reclaim: both copies lost    NEW
+    F2-11  ssfnand  a weak page the upper volume trusts dies after a reclaim: both copies lost    FIXED
     F4-01  ssffs    one misread slot at Mount; later acknowledged writes lost, 2 or 3 sectors
     F4-03  ssffs    a cut slot and one decayed bit hide the later files of the sector
     F4-02  ssffs    a cut record beats a later acknowledged write                       (no fix settled)
 
   Medium, by theme
     ssffs data      F4-04 F4-05 F4-06 F4-07 F5-02 F5-03       ssffs calls   F5-01 (trap) F5-04 F5-05
-    ssffs gap       F8-01 F8-02 (one fix with F4-08)          stack wipe    F8-03, both modules
+    ssffs gap       F2-12 F8-01 F8-02 (one fix with F4-08)          stack wipe    F8-03, both modules
     ssffsr          F6-01 F6-03 F7-01 F7-02 F7-03 F7-04       ssfnand       F2-03 F2-04
     ssfcfg          F3-01                                     example       F9-04
     tools           F1-01 F1-02 F1-03
 
-  The owner's decision is needed on: F2-11, F1-03, F6-03, F7-03.
+  The owner's decision is needed on: F2-12, F1-03, F6-03, F7-03.
 
   Entries that wip/fs_fsr_assurance_audit.txt calls MET and these findings refute: C03 C08 AR05 AR08 AR11
   AR12 AR14 AR19 AS06 AS10 LR02 LR05 LR10 LR12 LR14 LR15 LR19 LS04 LS08. That file is not changed.
@@ -133,7 +133,7 @@ Not checked: big-endian or 32-bit runs, sizes in the docs, broken ports through 
 real flash.
 
 ------------------------------------------------------------------------------------------
-SLICE 2. NAND LAYER: 3 High, 2 Medium, 3 Low, 3 Info
+SLICE 2. NAND LAYER: 3 High, 3 Medium, 3 Low, 3 Info
 ------------------------------------------------------------------------------------------
 A random tester on a NAND model of its own, 12 geometries: with cuts, failures, worn and bad blocks and
 stable cut results, 1,200 seeds, 46,000 cuts, nothing lost; failures alone and corrected flips on used
@@ -230,7 +230,7 @@ F2-10  Info  [experiment] [recheck: not repeated]  new. Test gaps
             powered. Near the least block count the kept block can be the only one left, and a sector is
             then lost if the commit fails later; documented, but not in the sizing advice.
 
-F2-11  High  [experiment] [found while F2-01 was fixed; not rechecked]  new. NEEDS A DECISION
+F2-11  High  [experiment] [found while F2-01 was fixed]  new
   Where:    ssfnand.c SSFNANDEraseStart against a sector still suspect; seen through ssffs and ssffsr
   What:     A cut leaves the last page of one sector weak. The upper volume mounts, reads it good and
             acts on it in other sectors: ssffs takes the new version of a file and reclaims the sector of
@@ -238,11 +238,26 @@ F2-11  High  [experiment] [found while F2-01 was fixed; not rechecked]  new. NEE
             (p1, seed 76). Others give a removed file or an older record back.
   Needs:    One cut, and a page good at Mount and bad later, before its own sector is written again. With
             cuts and aging only: 6 of 1,600 seeds bad.
-  Tried:    In a copy, rewrite every suspect sector of the partition before its first erase after a
-            Mount: 6 bad became 3, and 7 (with failures and flips) became 5. The traced case is cured.
-            The rest have another cause, not traced.
-  Cost:     Up to one compaction per sector of the partition, all at once, on each boot that erases.
-  Probes:   /var/tmp/ssf-f202 (B: as fixed, F: with the rewrite; iso.sh runs them).
+  Cause:    The last page before a cut can be weak, and the upper volumes act on what they read at their
+            mount. A weak ssffs sector header is another way: acknowledged records then go into a sector
+            the next Mount skips (p1, seed 303).
+  FIXED     2026-12-23, approved by the user. Every page carries a sequence number (header 24 bytes, a new
+            Format is needed). Before the first program or erase after a mount, the layer rewrites the
+            sector with the newest page, and any whose last page does not read. If the newest record is
+            gone by then, it writes nothing until a new mount: SSFNANDIsRemountNeeded(). That replaces the
+            drop and fail of F2-01. Neither the rewrite nor the refusal alone is enough (5 and 8 bad of
+            1,600). About one rewrite per boot that writes.
+            Random histories, 3,200 with cuts and aging, half with failures and flips too: 1 bad, seed 153
+            at p1s, a flaw of the model (FULL for an empty file on a full volume).
+            Tests: _SSFNANDUTLastGone, _SSFNANDUTFirm; 12 mutants, all caught.
+
+F2-12  Medium  [experiment, by hand] [found with F2-11]  new. NEEDS A DECISION
+  Where:    ssffs.c on NOR; ssffsr not tried
+  What:     The cause of F2-11 without the NAND layer. A replace is cut as its record ends and reads whole
+            at Mount. After 32 more writes the old version is erased; then one byte of the new one reads
+            0xFF again: NOT_FOUND. Shown by changing the byte by hand (/var/tmp/ssf-f202/nor).
+  Doubt:    That a real NOR cell reads right at Mount and wrong much later was not shown.
+  Fix:      Perhaps as for F2-11: write the newest record again before the first erase after a Mount.
 
 Not checked: the shipped unit tests, program unit 1 over it, real threads, big-endian, wear spread,
 ssffsr over F2-01 to F2-04.

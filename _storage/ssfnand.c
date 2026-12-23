@@ -60,7 +60,7 @@
 #define SSF_NAND_MAGIC         (0x4e414e4cul)  /* 'NANL' */
 #define SSF_NAND_PART_MAGIC    (0x4e415054ul)  /* 'NAPT' */
 #define SSF_NAND_NONE          (0xffffu)       /* No block, no page */
-#define SSF_NAND_HDR_SIZE      (20u)           /* One page header copy (plan 8.1) */
+#define SSF_NAND_HDR_SIZE      (24u)           /* One page header copy (plan 8.1) */
 #define SSF_NAND_MAX_CODEWORDS (16u)
 #define SSF_NAND_MAP_SIZE      ((SSF_NAND_MAX_BLOCKS + 7u) / 8u)
 #define SSF_NAND_IMAGE_MAP_SIZE ((SSF_NAND_MAX_PAGES_PER_BLOCK + 7u) / 8u)
@@ -74,6 +74,7 @@
 #define SSF_NAND_FLAG_FIRST  (0x04u)       /* First page of a log record */
 
 #define SSF_NAND_GEN_MAX       (0xfffffffeul)   /* Last generation, so that the next never wraps */
+#define SSF_NAND_SEQ_MAX       (0xfffffffful)   /* The page sequence stops here */
 #define SSF_NAND_KEEP_WEAR     (1000u)     /* A kept block is used if this much less worn */
 
 /* Block states */
@@ -95,8 +96,9 @@
                                            /* write failed: NAND may hold more than RAM knows   */
 #define SSF_NAND_SECTOR_SCRUB   (0x04u)    /* A read corrected bits at the threshold (ND12) */
 #define SSF_NAND_SECTOR_DECAYED (0x08u)    /* Newest block's commit is gone: fails until erased */
-#define SSF_NAND_SECTOR_MOUNTED (0x10u)    /* Its log is as Mount found it: a cut may have left */
-                                           /* its last record marginal (F2-01) */
+#define SSF_NAND_SECTOR_WEAK    (0x10u)    /* Mounted: it holds the last page written, which a */
+                                           /* cut may have left marginal: rewritten before any */
+                                           /* other program or erase (F2-11)                   */
 #define SSF_NAND_SECTOR_REWRITE (SSF_NAND_SECTOR_SUSPECT | SSF_NAND_SECTOR_SCRUB)
 
 /* What a page read holds (readKind) */
@@ -120,6 +122,7 @@ typedef struct
     uint32_t offset;                   /* Virtual offset (log, image); erase count (commit) */
     uint16_t len;                      /* Payload length (log, image); image pages (commit) */
     uint32_t crc;                      /* Payload CRC-32 */
+    uint32_t sequence;                 /* Of the page's program, over the whole device */
 } SSFNANDHdr_t;
 
 /* A log record being assembled from its pages, in a mount scan or a program */
@@ -261,7 +264,7 @@ static uint32_t _SSFNANDPayloadCRC(const SSFNAND_t *nand, const uint8_t *buf)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Writes hdr as a 20-byte header copy to out (LE, CRC-16 over bytes 0..17).                     */
+/* Writes hdr as a 24-byte header copy to out (LE, CRC-16 over bytes 0..21).                     */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFNANDEncodeHdr(const SSFNANDHdr_t *hdr, uint8_t *out)
 {
@@ -285,9 +288,13 @@ static void _SSFNANDEncodeHdr(const SSFNANDHdr_t *hdr, uint8_t *out)
     out[15] = (uint8_t)(hdr->crc >> 8);
     out[16] = (uint8_t)(hdr->crc >> 16);
     out[17] = (uint8_t)(hdr->crc >> 24);
+    out[18] = (uint8_t)hdr->sequence;
+    out[19] = (uint8_t)(hdr->sequence >> 8);
+    out[20] = (uint8_t)(hdr->sequence >> 16);
+    out[21] = (uint8_t)(hdr->sequence >> 24);
     crc = SSFCRC16(out, SSF_NAND_HDR_SIZE - 2u, SSF_CRC16_INITIAL);
-    out[18] = (uint8_t)crc;
-    out[19] = (uint8_t)(crc >> 8);
+    out[22] = (uint8_t)crc;
+    out[23] = (uint8_t)(crc >> 8);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -298,7 +305,7 @@ static bool _SSFNANDDecodeHdr(const uint8_t *in, SSFNANDHdr_t *hdrOut)
 {
     uint16_t crc = SSFCRC16(in, SSF_NAND_HDR_SIZE - 2u, SSF_CRC16_INITIAL);
 
-    if ((in[18] != (uint8_t)crc) || (in[19] != (uint8_t)(crc >> 8))) return false;
+    if ((in[22] != (uint8_t)crc) || (in[23] != (uint8_t)(crc >> 8))) return false;
     hdrOut->kind = in[0];
     hdrOut->flags = in[1];
     hdrOut->sector = (uint16_t)(in[2] | ((uint16_t)in[3] << 8));
@@ -309,6 +316,8 @@ static bool _SSFNANDDecodeHdr(const uint8_t *in, SSFNANDHdr_t *hdrOut)
     hdrOut->len = (uint16_t)(in[12] | ((uint16_t)in[13] << 8));
     hdrOut->crc = (uint32_t)in[14] | ((uint32_t)in[15] << 8) | ((uint32_t)in[16] << 16) |
                   ((uint32_t)in[17] << 24);
+    hdrOut->sequence = (uint32_t)in[18] | ((uint32_t)in[19] << 8) | ((uint32_t)in[20] << 16) |
+                       ((uint32_t)in[21] << 24);
     return hdrOut->generation <= SSF_NAND_GEN_MAX;
 }
 
@@ -376,6 +385,8 @@ static bool _SSFNANDReadPage(SSFNAND_t *nand, uint16_t block, uint16_t page, uin
         (nand->blockState[block] == SSF_NAND_BLOCK_ACTIVE))
     { nand->sector[nand->blockSector[block]].flags |= SSF_NAND_SECTOR_SCRUB; }
     *kindOut = _SSFNANDClassify(nand, ecc, hdrOut);
+    if ((*kindOut >= SSF_NAND_PAGE_HDR) && (hdrOut->sequence > nand->sequence))
+    { nand->sequence = hdrOut->sequence; }
     nand->readBlock = block;
     nand->readPage = page;
     nand->readKind = *kindOut;
@@ -385,7 +396,8 @@ static bool _SSFNANDReadPage(SSFNAND_t *nand, uint16_t block, uint16_t page, uin
 
 /* --------------------------------------------------------------------------------------------- */
 /* Finishes the page in writeBuf, whose first payloadSize bytes hold its payload: moves the      */
-/* payload into place around the header copies, sets hdr's payload CRC and writes both copies.   */
+/* payload into place around the header copies, sets hdr's payload CRC and page sequence, and    */
+/* writes both copies.                                                                           */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFNANDFinishPage(SSFNAND_t *nand, SSFNANDHdr_t *hdr)
 {
@@ -397,6 +409,8 @@ static void _SSFNANDFinishPage(SSFNAND_t *nand, SSFNANDHdr_t *hdr)
     memmove(&buf[b + SSF_NAND_HDR_SIZE], &buf[r1], nand->payloadSize - r1);
     memmove(&buf[SSF_NAND_HDR_SIZE], buf, r1);
     hdr->crc = _SSFNANDPayloadCRC(nand, buf);
+    if (nand->sequence < SSF_NAND_SEQ_MAX) nand->sequence++;
+    hdr->sequence = nand->sequence;
     _SSFNANDEncodeHdr(hdr, buf);
     _SSFNANDEncodeHdr(hdr, &buf[b]);
 }
@@ -870,36 +884,24 @@ static uint32_t _SSFNANDLogPages(const SSFNAND_t *nand, uint32_t len)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Looks again at the last log record of sector s, which a cut before the mount may have left    */
-/* marginal: *isGoneOut is true if Mount indexed it and its last page no longer reads (F2-01),   */
-/* with *firstOut its first page. Returns false if a port read failed.                           */
+/* Looks again at the last log record of sector s, if a cut before the mount may have left it    */
+/* marginal. Returns false if a port read failed, or if Mount indexed the record and its last    */
+/* page no longer reads: the upper volume counts on it, so nothing more is written until a new   */
+/* mount drops it, with the data from before the cut still in place (F2-01, F2-11).              */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFNANDIsLastGone(SSFNAND_t *nand, uint16_t s, uint16_t *firstOut, bool *isGoneOut)
+static bool _SSFNANDCheckLast(SSFNAND_t *nand, uint16_t s)
 {
     const SSFNANDSector_t *sec = &nand->sector[s];
     SSFNANDHdr_t hdr;
     uint16_t p = (uint16_t)(sec->nextPage - 1u);
     uint8_t kind;
 
-    *isGoneOut = false;
-    /* Has it been in use since the mount, or is its last page no indexed record's? */
-    if (((sec->flags & SSF_NAND_SECTOR_MOUNTED) == 0) || (p <= sec->commitPage) ||
+    if (((sec->flags & SSF_NAND_SECTOR_WEAK) == 0) || (p <= sec->commitPage) ||
         (nand->logLen[s][p] == 0)) return true;
-
     nand->isReadValid = false;
     if (_SSFNANDReadPage(nand, sec->block, p, &kind, &hdr) == false) return false;
-    if (kind == SSF_NAND_PAGE_GOOD) return true;
-
-    /* Gone: the pages before it that say more follows are the same record's */
-    for (; (p > (sec->commitPage + 1u)) && (nand->logLen[s][p - 1u] != 0); p--)
-    {
-        if (_SSFNANDReadPage(nand, sec->block, (uint16_t)(p - 1u), &kind, &hdr) == false)
-        { return false; }
-        if ((kind < SSF_NAND_PAGE_HDR) || ((hdr.flags & SSF_NAND_FLAG_MORE) == 0)) break;
-    }
-    *firstOut = p;
-    *isGoneOut = true;
-    return true;
+    if (kind != SSF_NAND_PAGE_GOOD) nand->isRemountNeeded = true;
+    return kind == SSF_NAND_PAGE_GOOD;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -927,10 +929,8 @@ static bool _SSFNANDCompact(SSFNAND_t *nand, uint16_t s, uint32_t within, const 
     uint16_t b;
     uint16_t k;
     uint8_t kind;
-    uint16_t first;
     bool isOK;
     bool isRestart;
-    bool isGone;
 
     *isMergedOut = true;
     for (;;)
@@ -958,17 +958,8 @@ static bool _SSFNANDCompact(SSFNAND_t *nand, uint16_t s, uint32_t within, const 
                 /* A port failure is not the data's: give up rather than mark the page */
                 if (nand->isPortFailed) return false;
 
-                /* Is it the record a cut left marginal, good at the mount and gone now? */
-                if (_SSFNANDIsLastGone(nand, s, &first, &isGone) == false) return false;
-                if (isGone)
-                {
-                    /* Yes, spare the older data around it. In a program, drop it as a mount   */
-                    /* now would and fail, as the upper volume may have built on it: the next  */
-                    /* one goes on. The task leaves it, for a program to report                */
-                    if (data == NULL) return false;
-                    for (; first < sec->nextPage; first++) nand->logLen[s][first] = 0;
-                    return false;
-                }
+                /* Nor is a record that a cut left marginal, good at the mount and gone now */
+                if (_SSFNANDCheckLast(nand, s) == false) return false;
 
                 /* Does the program have bytes in the page? */
                 if (a < e)
@@ -1034,6 +1025,34 @@ static bool _SSFNANDCompact(SSFNAND_t *nand, uint16_t s, uint32_t within, const 
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Before the first program or erase after a mount: rewrites each sector whose last page a cut   */
+/* may have left marginal, as the upper volumes count on it and may, for one, erase what it      */
+/* replaces (F2-11). Leaves sector but to the caller, which gives it a new block. Returns false  */
+/* if not all could be, or a new mount is needed.                                                */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFNANDFirm(SSFNAND_t *nand, uint16_t but)
+{
+    SSFNANDSector_t *sec;
+    uint16_t s;
+    bool isMerged;
+    bool isOK = true;
+
+    if (nand->isRemountNeeded) return false;
+    for (s = 0; isOK && (s < nand->sectorCount); s++)
+    {
+        /* A sector out of generations takes no more blocks: left as it is */
+        sec = &nand->sector[s];
+        if ((s == but) || ((sec->flags & SSF_NAND_SECTOR_WEAK) == 0) ||
+            (sec->nextGeneration > SSF_NAND_GEN_MAX)) continue;
+
+        /* An empty commit alone: a new one does, else the sector is compacted */
+        if ((sec->commitPage == 0) && (sec->nextPage == 1u)) isOK = _SSFNANDAlloc(nand, s);
+        else isOK = _SSFNANDCompact(nand, s, 0, NULL, 0, &isMerged);
+    }
+    return isOK;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Logs len bytes of data at within to sector s's active block, which has room. Returns false at */
 /* the first page that fails (ND08), with none of the record indexed, though its pages may be    */
 /* good.                                                                                         */
@@ -1096,6 +1115,7 @@ static bool _SSFNANDProgramBody(SSFNAND_t *nand, uint16_t s, uint32_t within, co
     bool isCompact = false;
     bool isMerged;
 
+    if (_SSFNANDFirm(nand, s) == false) return false;
     if (sec->block == SSF_NAND_NONE)
     {
         if (pages >= nand->geo.pagesPerBlock) isCompact = true;
@@ -1430,6 +1450,39 @@ static void _SSFNANDMountFailed(SSFNAND_t *nand, const uint8_t *failed)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Marks the sectors whose last used page a cut may have left marginal: the one with the newest  */
+/* page of all, any whose last page does not read, and all once the page sequence has run out.   */
+/* Returns false if a port read failed.                                                          */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFNANDMountWeak(SSFNAND_t *nand)
+{
+    SSFNANDSector_t *sec;
+    SSFNANDSector_t *newest = NULL;
+    SSFNANDHdr_t hdr;
+    uint32_t sequence = 0;
+    uint16_t s;
+    uint8_t kind;
+
+    for (s = 0; s < nand->sectorCount; s++)
+    {
+        sec = &nand->sector[s];
+        if ((sec->block == SSF_NAND_NONE) || ((sec->flags & SSF_NAND_SECTOR_DECAYED) != 0))
+        { continue; }
+        if (_SSFNANDReadPage(nand, sec->block, (uint16_t)(sec->nextPage - 1u), &kind,
+                             &hdr) == false) return false;
+        if ((kind != SSF_NAND_PAGE_GOOD) || (nand->sequence == SSF_NAND_SEQ_MAX))
+        { sec->flags |= SSF_NAND_SECTOR_WEAK; }
+        else if (hdr.sequence >= sequence)
+        {
+            sequence = hdr.sequence;
+            newest = sec;
+        }
+    }
+    if (newest != NULL) newest->flags |= SSF_NAND_SECTOR_WEAK;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Mounts the layer on the device behind portCtx: reads page 0 of every block (and the commit    */
 /* page of image blocks) and the log of each active block, writes nothing (DR03, plan 8.3, 9.1). */
 /* Returns false if a port read failed, leaving nand unmounted.                                  */
@@ -1473,8 +1526,9 @@ bool SSFNANDMount(SSFNAND_t *nand, void *portCtx, const SSFNANDGeometry_t *geo,
         if (nand->sector[s].block == SSF_NAND_NONE) continue;
         if ((nand->sector[s].flags & SSF_NAND_SECTOR_DECAYED) == 0)
         { isOK = _SSFNANDScanLog(nand, s); }
-        nand->sector[s].flags |= SSF_NAND_SECTOR_SUSPECT | SSF_NAND_SECTOR_MOUNTED;
+        nand->sector[s].flags |= SSF_NAND_SECTOR_SUSPECT;
     }
+    if (isOK) isOK = _SSFNANDMountWeak(nand);
     if (isOK == false)
     {
         memset(nand, 0, sizeof(SSFNAND_t));
@@ -1597,7 +1651,9 @@ bool SSFNANDEraseStart(void *ctx, uint32_t offset)
     if ((sec->block != SSF_NAND_NONE) &&
         ((sec->commitPage != 0) || (sec->nextPage > 1u) ||
          ((sec->flags & (SSF_NAND_SECTOR_LOST | SSF_NAND_SECTOR_REWRITE)) != 0)))
-    { isOK = _SSFNANDAlloc(nand, s); }
+    {
+        isOK = _SSFNANDCheckLast(nand, s) && _SSFNANDFirm(nand, s) && _SSFNANDAlloc(nand, s);
+    }
     SSF_NAND_THREAD_SYNC_RELEASE(nand);
     return isOK;
 }
@@ -1651,6 +1707,23 @@ static bool _SSFNANDPatrol(SSFNAND_t *nand)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if programs and erases fail until the volumes and nand are mounted again: a page */
+/* a power cut left marginal read at Mount and no longer does (F2-11).                           */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFNANDIsRemountNeeded(SSFNAND_t *nand)
+{
+    bool isNeeded;
+
+    SSF_REQUIRE(nand != NULL);
+    SSF_REQUIRE(nand->magic == SSF_NAND_MAGIC);
+
+    SSF_NAND_THREAD_SYNC_ACQUIRE(nand);
+    isNeeded = nand->isRemountNeeded;
+    SSF_NAND_THREAD_SYNC_RELEASE(nand);
+    return isNeeded;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Background step for the app to pump (ND11, plan 9.4, 10.2..10.4), one of, in order: erases    */
 /* the least-worn free, stale or garbage block while fewer than SSF_NAND_PRE_ERASED are erased   */
 /* ahead; compacts a sector marked for a scrub; reads one page on patrol. Returns true if it     */
@@ -1682,7 +1755,8 @@ bool SSFNANDTask(SSFNAND_t *nand)
             ((nand->sector[s].flags & SSF_NAND_SECTOR_SCRUB) == 0) ||
             ((nand->sector[s].flags & SSF_NAND_SECTOR_DECAYED) != 0)) continue;
         /* On failure the mark goes: a later read or program finds the sector again */
-        if (_SSFNANDCompact(nand, s, 0, NULL, 0, &isMerged) == false)
+        if ((_SSFNANDFirm(nand, s) == false) ||
+            (_SSFNANDCompact(nand, s, 0, NULL, 0, &isMerged) == false))
         { nand->sector[s].flags &= (uint8_t)((~SSF_NAND_SECTOR_SCRUB) & 0xFFu); }
         isWork = true;
     }

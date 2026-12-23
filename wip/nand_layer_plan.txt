@@ -442,6 +442,12 @@ ND18 Suspect sectors and the task (ND04 b, ND12 b; for N04).   DECIDED 2026-12-1
      (c) Never from the task: only the first write.
      Recommended and chosen (a): no wear from reboots; catches marginal pages that show bit
      errors; a page that reads clean until it fails waits for the next write.
+     Amended 2026-12-23 (F2-11 of wip/fs_full_audit.txt), approved by the user: before the first
+     program or erase after a mount the layer rewrites the sector that holds the newest page of
+     the device (page sequence, 8.1) and any whose last page does not read; if the newest record
+     is gone by then, it writes nothing until a new mount. The upper volumes act on what they
+     read at their mount, in other sectors too, so ND04's rewrite of each sector at its own
+     first write came too late. Format change: a new Format is needed.
 
 5. SIZING (to fill once ND05, ND09, ND10 are decided)
 -----------------------------------------------------
@@ -643,15 +649,16 @@ ND18 Suspect sectors and the task (ND04 b, ND12 b; for N04).   DECIDED 2026-12-1
 8. N02 DESIGN (2026-12-12; refines 3.2..3.3, follows the decisions)
 --------------------------------------------------------------------
 8.1 Page format. The layer programs only the data area; the spare is passed as all 0xFF.
-  Header, 20 bytes LE, stored twice (ND07 refined): at data offset 0 and at the start of the
-  last codeword (S - 20 when the part has one codeword).
+  Header, 24 bytes LE, stored twice (ND07 refined): at data offset 0 and at the start of the
+  last codeword (S - 24 when the part has one codeword).
     0 kind: 'H' commit, 'I' image, 'L' log     1 flags: MORE (log record continues), EMPTY,
                                                   FIRST (first page of a log record)
     2 virtual sector (device-wide index)        4 generation g
     8 virtual offset (I, L) / block erase count (H)
    12 payload length (I, L) / image page count I (H)
-   14 payload CRC-32                           18 header CRC-16 over bytes 0..17
-  Payload: the data area without the two copies, in order; Pp = S - 40 bytes per page.
+   14 payload CRC-32                           18 page sequence, over the whole device
+   22 header CRC-16 over bytes 0..21
+  Payload: the data area without the two copies, in order; Pp = S - 48 bytes per page.
   A header copy is good when its CRC-16 passes, even on an UNCORRECTABLE page (ND07: the
   page's range stays known); the payload is good when the page is not UNCORRECTABLE and
   its CRC-32 passes.

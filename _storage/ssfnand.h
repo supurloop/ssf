@@ -131,6 +131,8 @@ typedef struct SSFNAND
     uint8_t readKind;                  /* What readBuf holds, SSF_NAND_PAGE_ */
     bool isReadValid;
     bool isPortFailed;                 /* A port read failed since last cleared */
+    bool isRemountNeeded;              /* No writes until a new mount (F2-11) */
+    uint32_t sequence;                 /* Highest page sequence written or read */
     SSFNANDEcc_t readEcc;              /* ECC result of the last port read */
     uint16_t patrolSector;             /* Next page the task's patrol reads (plan 10.3) */
     uint16_t patrolPage;
@@ -153,6 +155,7 @@ bool SSFNANDRead(void *ctx, uint32_t offset, uint8_t *dataOut, size_t len);
 bool SSFNANDProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len);
 bool SSFNANDEraseStart(void *ctx, uint32_t offset);
 bool SSFNANDIsBusy(void *ctx);
+bool SSFNANDIsRemountNeeded(SSFNAND_t *nand);
 bool SSFNANDTask(SSFNAND_t *nand);
 
 /* --------------------------------------------------------------------------------------------- */

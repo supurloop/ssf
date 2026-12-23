@@ -422,6 +422,112 @@ static void _utGenCheckConsistent(const SSFX509GenParams_t *p, const uint8_t *si
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Adds one to the DER length after the tag at der; the length field must keep its size.         */
+/* --------------------------------------------------------------------------------------------- */
+static void _utBumpDerLen(uint8_t *derInOut)
+{
+    SSF_REQUIRE(derInOut != NULL);
+
+    /* Is it the three octet form? */
+    if (derInOut[1] == 0x82u)
+    {
+        /* Yes, big-endian in the last two */
+        SSF_ASSERT(derInOut[3] != 0xFFu);
+        derInOut[3]++;
+    }
+    else
+    {
+        /* No, the two octet form */
+        SSF_ASSERT((derInOut[1] == 0x81u) && (derInOut[2] != 0xFFu));
+        derInOut[2]++;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Puts one more octet in front of the serial number of a certificate, by hand.                  */
+/* --------------------------------------------------------------------------------------------- */
+static void _utGrowSerial(uint8_t *certDerInOut, size_t certDerSize, uint32_t *certDerLenInOut)
+{
+    SSFX509Cert_t cert;
+    size_t pos;
+
+    SSF_REQUIRE(certDerInOut != NULL);
+    SSF_REQUIRE(certDerLenInOut != NULL);
+    SSF_REQUIRE(*certDerLenInOut < certDerSize);
+
+    SSF_ASSERT(SSFX509Parse(certDerInOut, *certDerLenInOut, &cert) == true);
+    pos = (size_t)(cert.serial - certDerInOut);
+    memmove(&certDerInOut[pos + 1u], &certDerInOut[pos], *certDerLenInOut - pos);
+    certDerInOut[pos] = 0x01u;
+    certDerInOut[pos - 1u]++;
+    _utBumpDerLen(certDerInOut);
+    /* The TBSCertificate starts after the outer tag and its three length octets */
+    SSF_ASSERT(certDerInOut[1] == 0x82u);
+    _utBumpDerLen(&certDerInOut[4]);
+    (*certDerLenInOut)++;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Tests both encoders take a serial number of at most 20 octets, its sign octet included.       */
+/* --------------------------------------------------------------------------------------------- */
+static void _utGenSerialBound(void)
+{
+    /* The length of the serial, its first two bytes, and whether RFC 5280 4.1.2.2 allows it */
+    static const struct
+    {
+        uint32_t len;
+        uint8_t first;
+        uint8_t second;
+        bool isAllowed;
+    } cases[] =
+    {
+        { 1u, 0x80u, 0x00u, true },  { 19u, 0xFFu, 0x01u, true },  { 20u, 0x7Fu, 0xFFu, true },
+        { 20u, 0x80u, 0x00u, false }, { 20u, 0xB3u, 0x01u, false }, { 21u, 0x00u, 0x7Fu, true },
+        { 21u, 0x00u, 0x80u, false }, { 21u, 0x01u, 0x00u, false }, { 40u, 0x12u, 0x34u, false }
+    };
+    static uint8_t out[SSF_X509_CONFIG_MAX_CERT_SIZE];
+    static const uint8_t sig[] = { 0x30, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x01 };
+    uint8_t serial[40];
+    uint8_t pub[65];
+    SSFX509GenParams_t p;
+    SSFX509Cert_t cert;
+    uint32_t len;
+    size_t i;
+
+    memset(pub, 0x5A, sizeof(pub));
+    pub[0] = 0x04u;
+    for (i = 0; i < (sizeof(cases) / sizeof(cases[0])); i++)
+    {
+        memset(serial, 0xC5, sizeof(serial));
+        serial[0] = cases[i].first;
+        serial[1] = cases[i].second;
+        _utGenBaseParams(&p, serial, pub, sizeof(pub));
+        p.serialLen = cases[i].len;
+        /* Is this serial allowed? */
+        if (cases[i].isAllowed)
+        {
+            /* Yes, it is encoded and read back */
+            _utGenCheckConsistent(&p, sig, sizeof(sig), out, sizeof(out), &cert);
+            SSF_ASSERT(cert.serialLen <= 20u);
+        }
+        else
+        {
+            /* No, both passes of both encoders refuse it */
+            len = 1u;
+            SSF_ASSERT((SSFX509EncodeTBS(NULL, 0, &p, &len) == false) && (len == 0u));
+            len = 1u;
+            SSF_ASSERT((SSFX509EncodeTBS(out, sizeof(out), &p, &len) == false) && (len == 0u));
+            len = 1u;
+            SSF_ASSERT((SSFX509EncodeCert(NULL, 0, &p, sig, sizeof(sig), &len) == false) &&
+                       (len == 0u));
+            len = 1u;
+            SSF_ASSERT((SSFX509EncodeCert(out, sizeof(out), &p, sig, sizeof(sig), &len) ==
+                        false) && (len == 0u));
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Generates a P-256 key, self-signs p with it, and returns the certificate DER length, else 0.  */
 /* --------------------------------------------------------------------------------------------- */
 static uint32_t _utSelfSign(SSFX509GenParams_t *p, uint8_t *pubKey, size_t pubKeySize,
@@ -3473,6 +3579,9 @@ void SSFX509UnitTest(void)
 
     /* ---- Raw fields: Name values and AlgorithmIdentifier parameters are strict DER ---- */
     _UTRawFieldsDER();
+
+    /* ---- Generation: a serial number SSFX509Parse would refuse is not encoded ---- */
+    _utGenSerialBound();
 
 #if _UT_RSA_PSS_VERIFY == 1
     /* ---- RSASSA-PSS-params: strict fields, MGF1 over the supported [0] hash ---- */
@@ -6932,6 +7041,9 @@ void SSFX509UnitTest(void)
         static uint8_t privKey[SSF_ECDSA_MAX_PRIV_KEY_SIZE];
         static uint8_t pubKey[SSF_ECDSA_MAX_PUB_KEY_SIZE];
         size_t pubKeyLen;
+        static uint8_t certDer[SSF_X509_CONFIG_MAX_CERT_SIZE];
+        uint32_t certDerLen;
+        static SSFX509Cert_t parsed;
 
         memset(privKey, 0, sizeof(privKey));
         SSF_ASSERT(SSFECDSAKeyGen(_UT_CURVE, privKey, sizeof(privKey),
@@ -6945,9 +7057,6 @@ void SSFX509UnitTest(void)
             uint8_t tbsHash[32]; \
             static uint8_t sig[SSF_ECDSA_MAX_SIG_SIZE]; \
             size_t sigLen; \
-            static uint8_t certDer[SSF_X509_CONFIG_MAX_CERT_SIZE]; \
-            uint32_t certDerLen; \
-            static SSFX509Cert_t parsed; \
             memset(&p, 0, sizeof(p)); \
             p.pathLenConstraint = -1; \
             p.version = 2u; \
@@ -6998,14 +7107,19 @@ void SSFX509UnitTest(void)
             _SERIAL_CASE(s, sizeof(s), true);
         }
 
-        /* Case 4: 21-octet serial -> reject */
+        /* Case 4: a serial grown by hand from 19 to 20 octets -> accept, to 21 -> reject */
         {
-            static const uint8_t s[21] = {
-                0x01u, 0x02u, 0x03u, 0x04u, 0x05u, 0x06u, 0x07u, 0x08u,
-                0x09u, 0x0Au, 0x0Bu, 0x0Cu, 0x0Du, 0x0Eu, 0x0Fu, 0x10u,
-                0x11u, 0x12u, 0x13u, 0x14u, 0x15u
+            static const uint8_t s[19] = {
+                0x02u, 0x03u, 0x04u, 0x05u, 0x06u, 0x07u, 0x08u, 0x09u,
+                0x0Au, 0x0Bu, 0x0Cu, 0x0Du, 0x0Eu, 0x0Fu, 0x10u, 0x11u,
+                0x12u, 0x13u, 0x14u
             };
-            _SERIAL_CASE(s, sizeof(s), false);
+            _SERIAL_CASE(s, sizeof(s), true);
+            _utGrowSerial(certDer, sizeof(certDer), &certDerLen);
+            SSF_ASSERT(SSFX509Parse(certDer, certDerLen, &parsed) == true);
+            SSF_ASSERT(parsed.serialLen == 20u);
+            _utGrowSerial(certDer, sizeof(certDer), &certDerLen);
+            SSF_ASSERT(SSFX509Parse(certDer, certDerLen, &parsed) == false);
         }
 
         /* Case 5: high-bit serial is unsigned; the generator adds 0x00 (AUDIT ASN1-6) */

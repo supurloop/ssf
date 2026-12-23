@@ -50,6 +50,9 @@
 /* Longest RFC 7093 key identifier method is SHA-512 */
 #define _UB_KEY_IDENTIFIER          (64u)
 
+/* RFC 5280 Sec. 4.1.2.2 bound on the serial number INTEGER content, sign octet included */
+#define _UB_SERIAL_NUMBER           (20u)
+
 /* Content emitter: true with *derLenOut = content octets written, or needed if derOutOpt NULL */
 typedef bool (*_EncContentFn_t)(uint8_t *derOutOpt, uint32_t derSize, const void *ctx,
                                 uint32_t *derLenOut);
@@ -1371,6 +1374,9 @@ static bool _SSFX509EncTBSContent(uint8_t *derOutOpt, uint32_t derSize, const vo
     SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
     SSF_REQUIRE(p != NULL);
     SSF_REQUIRE(derLenOut != NULL);
+
+    /* Is the serial number, less its tag and length octets, over its bound? */
+    if (_SSFX509EncUInt(NULL, 0, p->serial, p->serialLen) > (_UB_SERIAL_NUMBER + 2u)) return false;
 
     /* Is the version present (v1 omits the field)? */
     if (p->version >= 1u)

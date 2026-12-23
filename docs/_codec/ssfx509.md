@@ -41,8 +41,9 @@ generation needs `ssfx509.c`. `ssfx509_int.h` is private to them.
 - **Generation is bounded.** The encoders return `false` from both passes for output over
   [`SSF_X509_CONFIG_MAX_CERT_SIZE`](#cfg-max-cert-size); a Name attribute over its RFC 5280
   Appendix A bound, counted in bytes (CN, O, OU 64; ST, L 128; C exactly 2); a `dNSName` over
-  253 octets; a key identifier over 64 octets; a time after `9999-12-31T23:59:59Z`; an
-  `issuerRaw` that is not exactly one `SEQUENCE`; or a Name value that is not well-formed UTF-8 ([`SSFUTF8IsValid()`](ssfutf8.md#ssfutf8isvalid)).
+  253 octets; a key identifier over 64 octets; a serial number over 20 octets, counting the zero
+  octet DER adds when the top bit is set (clear that bit in a random 20-byte serial); a
+  time after `9999-12-31T23:59:59Z`; an `issuerRaw` that is not exactly one `SEQUENCE`; or a Name value that is not well-formed UTF-8 ([`SSFUTF8IsValid()`](ssfutf8.md#ssfutf8isvalid)).
   Device data such as a serial number is therefore a data error to report, not a value to pass
   through. Values are `UTF8String`, except `countryName` (`PrintableString`). The parser has no
   size limit.

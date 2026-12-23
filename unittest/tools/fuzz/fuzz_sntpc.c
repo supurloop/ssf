@@ -21,6 +21,7 @@
 /*     + delay / 2 mapped into the era window, and inside the window.                            */
 /*                                                                                               */
 /* Mode C (bit 0 set): the client, started on three servers over a mock datagram transport.     */
+/* Byte 0 bits 1..2 pick rateFloorSec: 0 (the default), 60, 3600 or 7200.                        */
 /* Each query's open() takes the next record from the input:                                    */
 /*   record byte  bits 0..1 action: 0 the query is answered, 1 open() refuses, 2 pollOpen() is   */
 /*                ERROR, 3 send() is ERROR; bits 2..4 datagram count (0..7, at most 4 are read   */
@@ -34,7 +35,9 @@
 /* Checked: no SSF assertion; each time delivered is what the parser alone returns for the last  */
 /* datagram served, with the query's nonce, t1 and the time's localTick; at most one time per    */
 /* query; events in range with serverIndex < 3; each KoD event matches the reply the client      */
-/* parsed; after RATE the server's pollSec doubled (capped); a server disabled by DENY or RSTR   */
+/* parsed; after RATE the server's pollSec doubled (capped); a server that sent RATE is not      */
+/* failed over to within the floor, and a retry wait ends past its server's floor (kept here     */
+/* from the opens, apart from the client's own record); a server disabled by DENY or RSTR        */
 /* is never opened again, and nothing is opened after ALL_SERVERS_DISABLED; one open at a time   */
 /* and every one closed; no callback but STOPPED after Stop, and STOPPED exactly once.           */
 /*                                                                                               */
@@ -298,6 +301,10 @@ static struct
     uint32_t closes;
     uint32_t timesThisQuery;
     bool isDisabled[FUZZ_SNTPC_SERVERS];
+    bool isRated[FUZZ_SNTPC_SERVERS];   /* Sent RATE */
+    SSFPortTick_t opened[FUZZ_SNTPC_SERVERS];  /* Tick of the last open */
+    SSFPortTick_t floor;                /* rateFloorSec in ticks */
+    bool isWaitEnded;                   /* The next open follows a wait ended early */
     bool isAllDisabled;
     bool isStopCalled;
     uint32_t stoppedEvents;
@@ -320,6 +327,11 @@ static bool _FuzzOpen(SSFNetTransport_t *t, SSFCStrIn_t hostStr, size_t hostSize
     }
     FUZZ_SNTPC_CHECK(_fc.server < FUZZ_SNTPC_SERVERS);
     FUZZ_SNTPC_CHECK(_fc.isDisabled[_fc.server] == false);
+    /* A failover open: not a server still inside its floor */
+    FUZZ_SNTPC_CHECK(_fc.isWaitEnded || (_fc.isRated[_fc.server] == false) ||
+                     ((SSFPortGetTick64() - _fc.opened[_fc.server]) >= _fc.floor));
+    _fc.isWaitEnded = false;
+    _fc.opened[_fc.server] = SSFPortGetTick64();
     _fc.opens++;
     _fc.timesThisQuery = 0;
     _fc.hasLast = false;
@@ -453,6 +465,7 @@ static void _FuzzEvent(void *ctx, SSFSNTPCEvent_t event, uint8_t serverIndex)
         break;
     case SSF_SNTPC_EVENT_SERVER_KOD_RATE:
         FUZZ_SNTPC_CHECK(_SSFSNTPCUTView->reply == SSF_SNTPC_REPLY_KOD_RATE);
+        _fc.isRated[serverIndex] = true;
         /* Reported after the doubling */
         prev = _SSFSNTPCUTView->servers[serverIndex].pollSec;
         FUZZ_SNTPC_CHECK((prev == SSF_SNTPC_POLL_SEC_MAX) ||
@@ -478,6 +491,7 @@ static void _FuzzEvent(void *ctx, SSFSNTPCEvent_t event, uint8_t serverIndex)
 /* --------------------------------------------------------------------------------------------- */
 static void _FuzzClient(const uint8_t *data, size_t size)
 {
+    static const uint32_t floors[] = { 0, 60u, 3600u, 7200u };
     SSFSNTPCServer_t servers[FUZZ_SNTPC_SERVERS];
     SSFSNTPCOpts_t opts;
     SSFSNTPCState_t state;
@@ -498,6 +512,10 @@ static void _FuzzClient(const uint8_t *data, size_t size)
     opts.serverCount = FUZZ_SNTPC_SERVERS;
     opts.pollSec = SSF_SNTPC_POLL_SEC_MIN;
     opts.startJitterMax = 1u;
+    opts.rateFloorSec = floors[(data[0] >> 1) & 3u];
+    _fc.floor = (SSFPortTick_t)((opts.rateFloorSec == 0) ? 7200u : opts.rateFloorSec) *
+                SSF_TICKS_PER_SEC;
+    _fc.isWaitEnded = true;
     FUZZ_SNTPC_CHECK(SSFSNTPCStart(&opts));
 
     for (i = 0; i < FUZZ_SNTPC_MAX_ROUNDS; i++)
@@ -519,11 +537,20 @@ static void _FuzzClient(const uint8_t *data, size_t size)
         if ((state == SSF_SNTPC_STATE_WAIT_START) || (state == SSF_SNTPC_STATE_WAIT_POLL) ||
             (state == SSF_SNTPC_STATE_WAIT_RETRY))
         {
+            /* A retry wait ends once the server picked for it may be asked */
+            if (state == SSF_SNTPC_STATE_WAIT_RETRY)
+            {
+                k = _SSFSNTPCUTView->serverIndex;
+                FUZZ_SNTPC_CHECK((_fc.isRated[k] == false) ||
+                                 ((SSFPortGetTick64() + _ssfsntpcUTLastWait) >=
+                                  (_fc.opened[k] + _fc.floor)));
+            }
             /* Used up? Else end the wait now */
             if ((_fc.pos >= _fc.inLen) || (_fc.opens >= FUZZ_SNTPC_MAX_QUERIES)) break;
             FUZZ_TRACE("C wait %d ends\n", (int)state);
             /* The wait ends in a new query; one that fails at once may return to this state */
             opens = _fc.opens;
+            _fc.isWaitEnded = true;
             SSFSMPutEvent(SSF_SM_SNTPC, SSF_SM_EVENT_SNTPC_TO_WAIT);
             for (k = 0; (k < 8u) && (_fc.opens == opens); k++) (void)SSFSMTask(NULL);
             FUZZ_SNTPC_CHECK(_fc.opens > opens);

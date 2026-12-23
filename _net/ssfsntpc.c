@@ -163,6 +163,14 @@ static bool _SSFSNTPCOptsOK(const SSFSNTPCOpts_t *opts)
         /* Yes */
         return false;
     }
+    /* Is a shortest retry after a RATE given, and out of range? */
+    if ((opts->rateFloorSec != 0) &&
+        ((opts->rateFloorSec < SSF_SNTPC_RATE_FLOOR_SEC_MIN) ||
+         (opts->rateFloorSec > SSF_SNTPC_RATE_FLOOR_SEC_MAX)))
+    {
+        /* Yes */
+        return false;
+    }
     if (opts->resolveTimeout > SSF_SNTPC_TIMEOUT_MAX) return false;
     if (opts->replyTimeout > SSF_SNTPC_TIMEOUT_MAX) return false;
     return true;
@@ -532,6 +540,17 @@ static bool _SSFSNTPCPumpAwaitReply(SSFPortTick_t *nextTimeoutInOutOpt)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Holds off retries of sv, a server that has sent RATE, for rateFloorSec from now.              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSNTPCHoldOff(SSFSNTPCServerCtx_t *sv)
+{
+    SSF_REQUIRE(sv != NULL);
+
+    sv->notBefore = SSFPortGetTick64() +
+                    ((SSFPortTick_t)_ssfsntpc.rateFloorSec * SSF_TICKS_PER_SEC);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Begins a query of the current server: a new query tag, open(), the resolve timeout (OPENING). */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFSNTPCBeginQuery(void)
@@ -566,9 +585,10 @@ static void _SSFSNTPCBeginQuery(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns the next enabled server not failed this pass, from index from; MAX_SERVERS if none.   */
+/* Returns the next enabled server not failed this pass that may be queried at tick at, from     */
+/* index from; MAX_SERVERS if none.                                                              */
 /* --------------------------------------------------------------------------------------------- */
-static uint8_t _SSFSNTPCNextServer(uint8_t from)
+static uint8_t _SSFSNTPCNextServer(uint8_t from, SSFPortTick_t at)
 {
     uint8_t i;
     uint8_t idx;
@@ -581,9 +601,41 @@ static uint8_t _SSFSNTPCNextServer(uint8_t from)
         idx = (uint8_t)((from + i) % _ssfsntpc.serverCount);
         if (_ssfsntpc.servers[idx].isDisabled) continue;
         if ((_ssfsntpc.failedInPass & (1u << idx)) != 0) continue;
+        if (_ssfsntpc.servers[idx].notBefore > at) continue;
         return idx;
     }
     return SSF_SNTPC_CONFIG_MAX_SERVERS;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Begins a new pass: picks its first server and returns the wait until it, backoff or longer.   */
+/* --------------------------------------------------------------------------------------------- */
+static SSFPortTick_t _SSFSNTPCPlanPass(void)
+{
+    SSFPortTick_t now = SSFPortGetTick64();
+    SSFPortTick_t at = now + _SSFSNTPCJitter(_ssfsntpc.backoff);
+    uint8_t first;
+    uint8_t i;
+
+    _ssfsntpc.failedInPass = 0;
+    first = _SSFSNTPCNextServer(0, at);
+    /* Is every enabled server held off past the backoff? */
+    if (first == SSF_SNTPC_CONFIG_MAX_SERVERS)
+    {
+        /* Yes, wait for the first that may be queried */
+        for (i = 0; i < _ssfsntpc.serverCount; i++)
+        {
+            if (_ssfsntpc.servers[i].isDisabled) continue;
+            if ((first == SSF_SNTPC_CONFIG_MAX_SERVERS) || (_ssfsntpc.servers[i].notBefore < at))
+            {
+                first = i;
+                at = _ssfsntpc.servers[i].notBefore;
+            }
+        }
+    }
+    /* None is enabled only when stopped from the callback that reported the last one disabled */
+    if (first != SSF_SNTPC_CONFIG_MAX_SERVERS) _ssfsntpc.serverIndex = first;
+    return at - now;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -591,11 +643,15 @@ static uint8_t _SSFSNTPCNextServer(uint8_t from)
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFSNTPCFailover(void)
 {
+    SSFSNTPCServerCtx_t *sv;
     uint8_t next;
     uint8_t i;
 
     SSF_REQUIRE(_ssfsntpc.serverIndex < _ssfsntpc.serverCount);
 
+    /* Has this server sent RATE since Start? Then its retry waits from the end of this query */
+    sv = &_ssfsntpc.servers[_ssfsntpc.serverIndex];
+    if (sv->notBefore != 0) _SSFSNTPCHoldOff(sv);
     _ssfsntpc.failedInPass |= (uint8_t)(1u << _ssfsntpc.serverIndex);
 
     /* Stopped from the event callback? */
@@ -617,7 +673,7 @@ static void _SSFSNTPCFailover(void)
     }
 
     /* No, another server left in this pass? */
-    next = _SSFSNTPCNextServer((uint8_t)(_ssfsntpc.serverIndex + 1u));
+    next = _SSFSNTPCNextServer((uint8_t)(_ssfsntpc.serverIndex + 1u), SSFPortGetTick64());
     if (next == SSF_SNTPC_CONFIG_MAX_SERVERS)
     {
         /* No, the pass failed: back off, reported every pass */
@@ -685,6 +741,7 @@ static void _SSFSNTPCOnReply(void)
         /* Query this server less often: stay on it, wait its doubled interval */
         sv->pollSec = ((2u * sv->pollSec) < SSF_SNTPC_POLL_SEC_MAX) ? (2u * sv->pollSec) :
                                                                       SSF_SNTPC_POLL_SEC_MAX;
+        _SSFSNTPCHoldOff(sv);
         _ssfsntpc.failedInPass = 0;
         _SSFSNTPCReport(SSF_SNTPC_EVENT_SERVER_KOD_RATE, _ssfsntpc.serverIndex);
         SSFSMTran(_SSFSNTPCStateWaitPoll);
@@ -869,7 +926,7 @@ static void _SSFSNTPCStateWaitPoll(SSFSMEventId_t eid, const SSFSMData_t *data,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Handles state machine events in WAIT_RETRY: the backoff after a failed pass.                  */
+/* Handles state machine events in WAIT_RETRY: the wait after a failed pass.                     */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFSNTPCStateWaitRetry(SSFSMEventId_t eid, const SSFSMData_t *data,
                                     SSFSMDataLen_t dataLen, SSFVoidFn_t *superHandler)
@@ -882,7 +939,7 @@ static void _SSFSNTPCStateWaitRetry(SSFSMEventId_t eid, const SSFSMData_t *data,
     {
     case SSF_SM_EVENT_ENTRY:
         _ssfsntpc.state = SSF_SNTPC_STATE_WAIT_RETRY;
-        _SSFSNTPCStartWait(_SSFSNTPCJitter(_ssfsntpc.backoff));
+        _SSFSNTPCStartWait(_SSFSNTPCPlanPass());
         /* The next failed pass waits twice as long, up to pollSec */
         _ssfsntpc.backoff *= 2u;
         if (_ssfsntpc.backoff > ((SSFPortTick_t)_ssfsntpc.pollSec * SSF_TICKS_PER_SEC))
@@ -890,10 +947,7 @@ static void _SSFSNTPCStateWaitRetry(SSFSMEventId_t eid, const SSFSMData_t *data,
         break;
     case SSF_SM_EVENT_SNTPC_TO_WAIT:
         if (_ssfsntpc.isStarted == false) break;   /* Stopped: no new query */
-        /* A new pass, from the first enabled server */
-        _ssfsntpc.failedInPass = 0;
-        _ssfsntpc.serverIndex = _SSFSNTPCNextServer(0);
-        SSF_ASSERT(_ssfsntpc.serverIndex < _ssfsntpc.serverCount);
+        /* A new pass, from the server picked on entry */
         SSFSMTran(_SSFSNTPCStateOpening);
         break;
     default:
@@ -1004,6 +1058,8 @@ bool SSFSNTPCStart(const SSFSNTPCOpts_t *opts)
                                                          opts->replyTimeout;
     _ssfsntpc.startJitterMax = (opts->startJitterMax == 0) ? SSF_SNTPC_START_JITTER_DEFAULT :
                                                              opts->startJitterMax;
+    _ssfsntpc.rateFloorSec = (opts->rateFloorSec == 0) ? SSF_SNTPC_RATE_FLOOR_SEC_DEFAULT :
+                                                         opts->rateFloorSec;
     memset(_ssfsntpc.servers, 0, sizeof(_ssfsntpc.servers));
     for (i = 0; i < opts->serverCount; i++)
     {

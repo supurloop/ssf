@@ -57,6 +57,9 @@ extern "C" {
 #define SSF_SNTPC_TIMEOUT_DEFAULT       (SSF_TICKS_PER_SEC * 10u)    /* Resolve and reply */
 #define SSF_SNTPC_TIMEOUT_MAX           (SSF_TICKS_PER_SEC * 60u)
 #define SSF_SNTPC_START_JITTER_DEFAULT  (SSF_TICKS_PER_SEC * 10u)
+#define SSF_SNTPC_RATE_FLOOR_SEC_MIN    (60ul)                       /* 1 minute */
+#define SSF_SNTPC_RATE_FLOOR_SEC_DEFAULT (7200ul)                    /* 2 hours */
+#define SSF_SNTPC_RATE_FLOOR_SEC_MAX    (7200ul)                     /* RFC 8633 section 5.4 */
 
 /* ssfsm pool floor: the timers and events the client can hold at once (ssfsntpc.md sizing) */
 #define SSF_SNTPC_SM_TIMERS             (1u)
@@ -69,7 +72,7 @@ typedef enum
     SSF_SNTPC_STATE_WAIT_START,           /* Started; random delay before the first query */
     SSF_SNTPC_STATE_OPENING,              /* Resolving the server name, opening the socket */
     SSF_SNTPC_STATE_AWAIT_REPLY,          /* Request sent; waiting for the reply */
-    SSF_SNTPC_STATE_WAIT_POLL,            /* Synchronized; waiting for the next poll */
+    SSF_SNTPC_STATE_WAIT_POLL,            /* After a time or a RATE; waiting for the poll */
     SSF_SNTPC_STATE_WAIT_RETRY,           /* No server answered; backing off */
     SSF_SNTPC_STATE_DISABLED,             /* Every server sent DENY or RSTR; idle until Stop() */
     SSF_SNTPC_STATE_MAX
@@ -103,6 +106,7 @@ typedef struct
     SSFPortTick_t resolveTimeout;    /* 0 => 10 s; <= 60 s. Name lookup */
     SSFPortTick_t replyTimeout;      /* 0 => 10 s; <= 60 s. Request sent to reply */
     SSFPortTick_t startJitterMax;    /* 0 => 10 s. First query at a random 0..startJitterMax */
+    uint32_t rateFloorSec;           /* 0 => 7200; else 60..7200. Shortest retry after a RATE */
 } SSFSNTPCOpts_t;
 
 typedef struct
@@ -152,6 +156,7 @@ typedef struct
     uint16_t port;
     uint32_t pollSec;                /* Starts at the global pollSec; KoD RATE doubles it */
     bool isDisabled;                 /* KoD DENY or RSTR received */
+    SSFPortTick_t notBefore;         /* Earliest retry tick; 0 until the server sends RATE */
 } SSFSNTPCServerCtx_t;
 
 typedef struct
@@ -169,6 +174,7 @@ typedef struct
     SSFPortTick_t resolveTimeout;
     SSFPortTick_t replyTimeout;
     SSFPortTick_t startJitterMax;
+    uint32_t rateFloorSec;
     SSFSNTPCServerCtx_t servers[SSF_SNTPC_CONFIG_MAX_SERVERS];
     uint8_t serverIndex;             /* The server being queried */
     uint64_t nonce;                  /* The request's Transmit Timestamp */

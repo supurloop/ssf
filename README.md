@@ -305,7 +305,7 @@ Non-blocking network protocol clients, an HTTP server, and the byte stream trans
 | [HTTP Server](docs/_net/ssfhttpd.md) | HTTP/1.1 server for browser (AJAX) apps: several listeners and connections, routes, streamed bodies, Server-Sent Events, CORS, static files | 11.0–16.0 KB | 2.1 KB–8.1 MB | 760 B–1.1 KB | — | No⁷³ |
 | [MQTT Packet](docs/_net/ssfmqttc.md#resources) | MQTT 3.1.1 control packet framing, encoding and decoding | 2.8 KB | — | 170 B | — | Yes |
 | [MQTT Client](docs/_net/ssfmqttc.md) | MQTT 3.1.1 client, QoS 0 and 1, single connection | 8.2 KB | 380 B | 480–510 B | [Yes](docs/_net/ssfmqttc.md#resources) | No⁶⁴ |
-| [SNTP Client](docs/_net/ssfsntpc.md) | SNTPv4 client (RFC 5905) over UDP: up to 3 servers, failover, retry backoff, Kiss-o'-Death | 3.8–3.9 KB | 330 B–1.1 KB | 730–740 B | — | No⁶⁴ |
+| [SNTP Client](docs/_net/ssfsntpc.md) | SNTPv4 client (RFC 5905) over UDP: up to 3 servers, failover, retry backoff, Kiss-o'-Death | 4.0–4.1 KB | 350 B–1.1 KB | 740–750 B | — | No⁶⁴ |
 | [AWS Fleet Provisioning](docs/_net/ssfawsprov.md) | AWS IoT Core Fleet Provisioning over MQTT (CreateCertificateFromCsr, RegisterThing) | 8.7–8.9 KB | 32 B | 3.7–9.0 KB | — | No⁶⁴ |
 
 ⁶⁴ Singleton client driven by [ssfsm](_fsm/README.md): call it from the thread that runs `SSFSMTask()`.

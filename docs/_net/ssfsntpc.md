@@ -48,16 +48,19 @@ It does not use [ssfrtc](../_time/ssfrtc.md); the time callback may set it ([Acc
 - **Failover.** The client stays on a server while it answers. A failed query reports
   `SSF_SNTPC_EVENT_SERVER_NO_REPLY` or `_BAD_REPLY` and moves to the next enabled server not yet
   failed in this pass. When all have failed, `SSF_SNTPC_EVENT_ALL_SERVERS_FAILED` is reported and
-  the client backs off, then restarts at the first server.
+  the client backs off, then restarts at the first server. Both skip a server held off after a
+  RATE.
 - **Waits** (each ±10%): after a time, the server's `pollSec` (at least 1 h); after a failed
-  pass, 64 s doubling up to `pollSec`, reset by a time. The first query waits a random 0 to
-  `startJitterMax`.
+  pass, 64 s doubling up to `pollSec`, reset by a time, or longer if every enabled server is held
+  off after a RATE. The first query waits a random 0 to `startJitterMax`.
 - **Kiss-o'-Death**, believed only after the length, header and nonce checks:
   - DENY or RSTR disables the server until the next Start and fails over. When all are disabled,
     `SSF_SNTPC_EVENT_ALL_SERVERS_DISABLED` is reported and the client idles in DISABLED until
     `SSFSNTPCStop()`.
   - RATE doubles that server's interval (up to 7 days) until the next Start; the client waits it
-    on the same server, with no time and no failover.
+    on the same server, with no time and no failover. If a later query fails, that server is not
+    asked again until `rateFloorSec` after the failure; other servers still are. This too lasts
+    until the next Start.
   - Other codes are a bad reply; the server stays enabled.
 - **The loop.** State changes, timers and callbacks run in ssfsm handlers; `SSFSNTPCTask()`
   only does transport I/O. Run `SSFSMTask()`, then `SSFSNTPCTask()`, then wait up to the lower
@@ -265,7 +268,7 @@ Optional. `serverIndex` indexes `SSFSNTPCOpts_t.servers`.
 | `SSF_SNTPC_EVENT_SERVER_BAD_REPLY` | the server | Refused after the origin check, or an unknown Kiss-o'-Death code |
 | `SSF_SNTPC_EVENT_SERVER_KOD_DENY` | the server | Disabled until the next Start |
 | `SSF_SNTPC_EVENT_SERVER_KOD_RSTR` | the server | Disabled until the next Start |
-| `SSF_SNTPC_EVENT_SERVER_KOD_RATE` | the server | Interval doubled (at most 7 days) |
+| `SSF_SNTPC_EVENT_SERVER_KOD_RATE` | the server | Interval doubled (at most 7 days); retries at least `rateFloorSec` apart |
 | `SSF_SNTPC_EVENT_ALL_SERVERS_FAILED` | last tried | Pass failed; backoff starts |
 | `SSF_SNTPC_EVENT_ALL_SERVERS_DISABLED` | last disabled | Idle in DISABLED until Stop |
 | `SSF_SNTPC_EVENT_STOPPED` | 0 | Stop finished |
@@ -289,9 +292,15 @@ callback calls `SSFSNTPCStop()`, nothing more is reported.
 | `resolveTimeout` | 10 s | up to 60 s, in ticks | Name lookup limit |
 | `replyTimeout` | 10 s | up to 60 s, in ticks | Reply limit |
 | `startJitterMax` | 10 s | any, in ticks | First query at a random 0 to this |
+| `rateFloorSec` | 7200 (2 h) | 60 to 7200 | Shortest time from a failed query to its retry, for a server that has sent RATE |
 
 **Choosing servers.** With the [NTP Pool](https://www.ntppool.org), get a vendor zone and list its
 numbered names (`0.<vendor>.pool.ntp.org`, `1.<vendor>...`), not bare `pool.ntp.org`.
+
+**Choosing `rateFloorSec`.** Keep the default for public servers: RFC 5905 §7.4 requires a client
+to slow down after a RATE, and RFC 8633 §5.4 gives 2 h as the longest interval to back off to. Set
+it lower only when the device's operator also runs the NTP servers. At 60 s a RATE hardly slows the
+first retry, as the backoff already starts at about 64 s.
 
 [`_opt/ssfsntpc_opt.h`](../../_opt/ssfsntpc_opt.h):
 
@@ -316,7 +325,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 3.8–3.9 KB | 330 B–1.1 KB | 730–740 B | — |
+| 4.0–4.1 KB | 350 B–1.1 KB | 740–750 B | — |
 
 - **Static RAM:** `SSF_SNTPC_CONFIG_MAX_SERVERS` × `SSF_SNTPC_CONFIG_MAX_HOST_SIZE` plus fixed state.
 - **Peak Stack:** `SSFSNTPCTask()`; the transport's `open()` and `eventFn` add their own on top of up to about 240 B.
@@ -450,7 +459,8 @@ Asserts if not initialized, from a callback, or unless STOPPED.
 | `opts` | in | `const SSFSNTPCOpts_t *` | [Options](#configuration); may be discarded after the call. Non-`NULL`, as are `servers` and its first `serverCount` hosts. |
 
 **Returns:** `true` if started; `false`, with nothing changed, if a field is outside the
-[accepted range](#configuration) (count, host length, `:` in a host, `pollSec`, timeouts).
+[accepted range](#configuration) (count, host length, `:` in a host, `pollSec`, timeouts,
+`rateFloorSec`).
 
 **Example:**
 
@@ -536,7 +546,8 @@ SSFSNTPCState_t SSFSNTPCGetState(void);
 ```
 
 Returns the [state](#lifecycle). After Stop it keeps the started state until ssfsm handles the
-stop. Asserts if not initialized.
+stop. Asserts if not initialized. WAIT_POLL does not show that the time is known, as a RATE leads
+there too: note that in the [time callback](#cb-time), as the [Example](#example) does.
 
 **Returns:** the state.
 
@@ -544,8 +555,9 @@ stop. Asserts if not initialized.
 
 <!-- doccheck: body -->
 ```c
-bool isSynced = (SSFSNTPCGetState() == SSF_SNTPC_STATE_WAIT_POLL);
-(void)isSynced;
+/* After SSFSNTPCStop(): may the client be started again, or deinitialized? */
+bool isStopped = (SSFSNTPCGetState() == SSF_SNTPC_STATE_STOPPED);
+(void)isStopped;
 ```
 
 <a id="known-trade-offs"></a>
@@ -557,6 +569,7 @@ bool isSynced = (SSFSNTPCGetState() == SSF_SNTPC_STATE_WAIT_POLL);
 - **No authentication** ([Security](#security)) and **no clock discipline** ([Accuracy](#accuracy)).
 - **First address only:** a name whose first address is down fails that query.
 - **RATE holds the client on that server** for the doubled interval, with no time meanwhile.
+  If the query after it is lost, a lone server is not asked again for `rateFloorSec`.
 - **DISABLED needs Stop and Start** from the application.
 - Failure events repeat on every failed pass, at most once per `pollSec` once backed off.
 - **IPv4 only.**

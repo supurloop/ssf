@@ -550,6 +550,23 @@ static void _SSFSNTPCUTValidate(void)
     _SSFSNTPCUTAccepted(&opts);
     SSF_ASSERT(_SSFSNTPCUTView->pollSec == SSF_SNTPC_POLL_SEC_MAX);
 
+    /* Shortest retry after a RATE */
+    _SSFSNTPCUTOpts(&opts, servers, 1);
+    opts.rateFloorSec = 1;
+    _SSFSNTPCUTRefused(&opts);
+    opts.rateFloorSec = 59u;
+    _SSFSNTPCUTRefused(&opts);
+    opts.rateFloorSec = 7201u;
+    _SSFSNTPCUTRefused(&opts);
+    opts.rateFloorSec = UINT32_MAX;
+    _SSFSNTPCUTRefused(&opts);
+    opts.rateFloorSec = 60u;
+    _SSFSNTPCUTAccepted(&opts);
+    SSF_ASSERT(_SSFSNTPCUTView->rateFloorSec == 60u);
+    opts.rateFloorSec = 7200u;
+    _SSFSNTPCUTAccepted(&opts);
+    SSF_ASSERT(_SSFSNTPCUTView->rateFloorSec == 7200u);
+
     /* Timeouts */
     _SSFSNTPCUTOpts(&opts, servers, 1);
     opts.resolveTimeout = SSF_SNTPC_TIMEOUT_MAX + 1u;
@@ -586,12 +603,14 @@ static void _SSFSNTPCUTDefaults(void)
     SSF_ASSERT(_SSFSNTPCUTView->resolveTimeout == SSF_SNTPC_TIMEOUT_DEFAULT);
     SSF_ASSERT(_SSFSNTPCUTView->replyTimeout == SSF_SNTPC_TIMEOUT_DEFAULT);
     SSF_ASSERT(_SSFSNTPCUTView->startJitterMax == SSF_SNTPC_START_JITTER_DEFAULT);
+    SSF_ASSERT(_SSFSNTPCUTView->rateFloorSec == 7200u);
     for (i = 0; i < SSF_SNTPC_CONFIG_MAX_SERVERS; i++)
     {
         SSF_ASSERT(strcmp(_SSFSNTPCUTView->servers[i].host, servers[i].host) == 0);
         SSF_ASSERT(_SSFSNTPCUTView->servers[i].port == SSF_SNTPC_PORT_DEFAULT);
         SSF_ASSERT(_SSFSNTPCUTView->servers[i].pollSec == SSF_SNTPC_POLL_SEC_DEFAULT);
         SSF_ASSERT(_SSFSNTPCUTView->servers[i].isDisabled == false);
+        SSF_ASSERT(_SSFSNTPCUTView->servers[i].notBefore == 0);
     }
     SSFSNTPCStop();
     _SSFSNTPCUTDrain();
@@ -605,6 +624,7 @@ static void _SSFSNTPCUTDefaults(void)
     opts.resolveTimeout = 3u;
     opts.replyTimeout = 4u;
     opts.startJitterMax = 5u;
+    opts.rateFloorSec = 600u;
     SSF_ASSERT(SSFSNTPCStart(&opts));
     memset(host, 'x', sizeof(host) - 1u);
     servers[0].port = 9u;
@@ -617,6 +637,7 @@ static void _SSFSNTPCUTDefaults(void)
     SSF_ASSERT(_SSFSNTPCUTView->resolveTimeout == 3u);
     SSF_ASSERT(_SSFSNTPCUTView->replyTimeout == 4u);
     SSF_ASSERT(_SSFSNTPCUTView->startJitterMax == 5u);
+    SSF_ASSERT(_SSFSNTPCUTView->rateFloorSec == 600u);
     SSFSNTPCStop();
     _SSFSNTPCUTDrain();
 
@@ -1736,6 +1757,93 @@ static void _SSFSNTPCUTOpened(uint32_t from, const char *exp)
     for (i = 0; exp[i] != 0; i++) SSF_ASSERT(_utFake.openLog[from + i] == (uint8_t)(exp[i] - '0'));
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* Asserts the last wait started ends when a server queried in this second may be asked again.   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSNTPCUTWaitFloor(uint32_t floorSec)
+{
+    SSF_ASSERT(_ssfsntpcUTLastWait <= ((SSFPortTick_t)floorSec * SSF_TICKS_PER_SEC));
+    SSF_ASSERT(_ssfsntpcUTLastWait >= ((SSFPortTick_t)(floorSec - 1u) * SSF_TICKS_PER_SEC));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* T34a one server: retries after a RATE wait for the floor or the backoff, the later.           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSNTPCUTRateFloor(void)
+{
+    static const uint32_t floors[] = { 0, 60u, 600u, 7200u };
+    static const uint32_t backoffs[] = { 64u, 128u, 256u, 512u, 1024u, 2048u, 3600u, 3600u };
+    SSFSNTPCOpts_t opts;
+    SSFSNTPCServer_t servers[SSF_SNTPC_CONFIG_MAX_SERVERS];
+    uint32_t f;
+    uint32_t i;
+
+    _SSFSNTPCUTInit();
+    for (f = 0; f < (sizeof(floors) / sizeof(floors[0])); f++)
+    {
+        uint32_t floorSec = (floors[f] == 0) ? 7200u : floors[f];
+
+        _SSFSNTPCUTStart3(&opts, servers, SSF_SNTPC_POLL_SEC_MIN);
+        opts.serverCount = 1u;
+        opts.rateFloorSec = floors[f];
+        _SSFSNTPCUTSrv(0, SSF_SNTPC_UT_SRV_KOD, "RATE");
+        SSF_ASSERT(SSFSNTPCStart(&opts));
+        _SSFSNTPCUTRunOpens(1u, SSF_SNTPC_STATE_WAIT_POLL);
+        /* The normal poll keeps the doubled interval, whatever the floor */
+        _SSFSNTPCUTWaitNear((SSFPortTick_t)SSF_SNTPC_POLL_SEC_MIN * 2u * SSF_TICKS_PER_SEC);
+
+        /* Each lost query: the later of the floor and the backoff */
+        _SSFSNTPCUTSrv(0, SSF_SNTPC_UT_SRV_SILENT, NULL);
+        for (i = 0; i < (sizeof(backoffs) / sizeof(backoffs[0])); i++)
+        {
+            SSFPortTick_t b = (SSFPortTick_t)backoffs[i] * SSF_TICKS_PER_SEC;
+
+            _SSFSNTPCUTNext(2u + i, SSF_SNTPC_STATE_WAIT_RETRY);
+            SSF_ASSERT(_ssfsntpcUTLastWait >=
+                       ((SSFPortTick_t)(floorSec - 1u) * SSF_TICKS_PER_SEC));
+            /* Is the floor past any jitter of the backoff? */
+            if (((SSFPortTick_t)(floorSec - 1u) * SSF_TICKS_PER_SEC) > (b + (b / 10u)))
+            {
+                /* Yes, it sets the wait */
+                _SSFSNTPCUTWaitFloor(floorSec);
+            }
+            else { /* No */ _SSFSNTPCUTWaitNear(b); }
+        }
+
+        /* A new Start forgets the RATE */
+        _SSFSNTPCUTStopAll();
+        SSF_ASSERT(SSFSNTPCStart(&opts));
+        _SSFSNTPCUTRunOpens(10u, SSF_SNTPC_STATE_WAIT_RETRY);
+        SSF_ASSERT(_SSFSNTPCUTView->servers[0].notBefore == 0);
+        _SSFSNTPCUTWaitNear((SSFPortTick_t)64u * SSF_TICKS_PER_SEC);
+        _SSFSNTPCUTStopAll();
+    }
+
+    /* The floor counts from the end of the lost query, not from its start before the lookup */
+    _SSFSNTPCUTStart3(&opts, servers, SSF_SNTPC_POLL_SEC_MIN);
+    opts.serverCount = 1u;
+    opts.replyTimeout = SSF_TICKS_PER_SEC / 4u;
+    _SSFSNTPCUTSrv(0, SSF_SNTPC_UT_SRV_KOD, "RATE");
+    SSF_ASSERT(SSFSNTPCStart(&opts));
+    _SSFSNTPCUTRunOpens(1u, SSF_SNTPC_STATE_WAIT_POLL);
+    _SSFSNTPCUTSrv(0, SSF_SNTPC_UT_SRV_SILENT, NULL);
+    _SSFSNTPCUTNext(2u, SSF_SNTPC_STATE_WAIT_RETRY);
+    SSF_ASSERT((_ssfsntpcUTLastWait + (SSF_TICKS_PER_SEC / 8u)) >=
+               ((SSFPortTick_t)7200u * SSF_TICKS_PER_SEC));
+    _SSFSNTPCUTStopAll();
+
+    /* Stopped from the callback that reports the last server disabled: nothing to pick */
+    _SSFSNTPCUTStart3(&opts, servers, 0);
+    opts.serverCount = 1u;
+    _SSFSNTPCUTSrv(0, SSF_SNTPC_UT_SRV_KOD, "DENY");
+    _utCbMode = SSF_SNTPC_UT_CB_STOP;
+    SSF_ASSERT(SSFSNTPCStart(&opts));
+    _SSFSNTPCUTRunOpens(1u, SSF_SNTPC_STATE_STOPPED);
+    _utCbMode = SSF_SNTPC_UT_CB_NONE;
+    _SSFSNTPCUTStopAll();
+    SSFSNTPCDeInit();
+}
+
 /* T30 to T37 are scenarios over exactly 3 servers; T40 covers any SSF_SNTPC_CONFIG_MAX_SERVERS */
 #if SSF_SNTPC_CONFIG_MAX_SERVERS == 3u
 /* --------------------------------------------------------------------------------------------- */
@@ -1977,6 +2085,86 @@ static void _SSFSNTPCUTRate(void)
     SSFSNTPCDeInit();
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* T34b three servers: failover and new passes skip a server until its floor after a RATE.       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFSNTPCUTRateSkip(void)
+{
+    /* The client context, to move a server's floor without waiting for it */
+    SSFSNTPC_t *cl = (SSFSNTPC_t *)_SSFSNTPCUTView;
+    SSFSNTPCOpts_t opts;
+    SSFSNTPCServer_t servers[3];
+    uint8_t i;
+
+    _SSFSNTPCUTInit();
+
+    /* Server 0 sends RATE, then a time, then is lost: the time does not lift its floor */
+    _SSFSNTPCUTStart3(&opts, servers, SSF_SNTPC_POLL_SEC_MIN);
+    _SSFSNTPCUTSrv(0, SSF_SNTPC_UT_SRV_KOD, "RATE");
+    _SSFSNTPCUTSrv(1u, SSF_SNTPC_UT_SRV_SILENT, NULL);
+    _SSFSNTPCUTSrv(2u, SSF_SNTPC_UT_SRV_SILENT, NULL);
+    SSF_ASSERT(SSFSNTPCStart(&opts));
+    _SSFSNTPCUTRunOpens(1u, SSF_SNTPC_STATE_WAIT_POLL);
+    _SSFSNTPCUTSrv(0, SSF_SNTPC_UT_SRV_REPLY, NULL);
+    _SSFSNTPCUTNext(2u, SSF_SNTPC_STATE_WAIT_POLL);
+    SSF_ASSERT(_utTimeCount == 1u);
+    _SSFSNTPCUTSrv(0, SSF_SNTPC_UT_SRV_SILENT, NULL);
+    _SSFSNTPCUTNext(5u, SSF_SNTPC_STATE_WAIT_RETRY);
+    _SSFSNTPCUTOpened(2u, "012");
+
+    /* The next passes are servers 1 and 2 alone, on the normal backoff */
+    _SSFSNTPCUTWaitNear((SSFPortTick_t)64u * SSF_TICKS_PER_SEC);
+    _SSFSNTPCUTNext(7u, SSF_SNTPC_STATE_WAIT_RETRY);
+    _SSFSNTPCUTOpened(5u, "12");
+    _SSFSNTPCUTWaitNear((SSFPortTick_t)128u * SSF_TICKS_PER_SEC);
+    SSF_ASSERT(_utEventCount[SSF_SNTPC_EVENT_ALL_SERVERS_FAILED] == 2u);
+
+    /* Its floor passes during a pass: failover reaches it, and it is held again */
+    cl->servers[0].notBefore = SSFPortGetTick64();
+    _SSFSNTPCUTNext(10u, SSF_SNTPC_STATE_WAIT_RETRY);
+    _SSFSNTPCUTOpened(7u, "120");
+    _SSFSNTPCUTNext(12u, SSF_SNTPC_STATE_WAIT_RETRY);
+    _SSFSNTPCUTOpened(10u, "12");
+
+    /* Its floor passes during the backoff: skipped now, first in the pass after it */
+    cl->servers[0].notBefore = SSFPortGetTick64() + (SSF_TICKS_PER_SEC * 200u);
+    _SSFSNTPCUTNext(14u, SSF_SNTPC_STATE_WAIT_RETRY);
+    _SSFSNTPCUTOpened(12u, "12");
+    _SSFSNTPCUTWaitNear((SSFPortTick_t)1024u * SSF_TICKS_PER_SEC);
+    cl->servers[0].notBefore = SSFPortGetTick64();    /* As if the backoff had passed */
+    _SSFSNTPCUTNext(17u, SSF_SNTPC_STATE_WAIT_RETRY);
+    _SSFSNTPCUTOpened(14u, "012");
+    _SSFSNTPCUTStopAll();
+
+    /* Every server held: each in turn sends RATE and is then lost */
+    _SSFSNTPCUTStart3(&opts, servers, SSF_SNTPC_POLL_SEC_MIN);
+    for (i = 0; i < 3u; i++) _SSFSNTPCUTSrv(i, SSF_SNTPC_UT_SRV_KOD, "RATE");
+    SSF_ASSERT(SSFSNTPCStart(&opts));
+    _SSFSNTPCUTRunOpens(1u, SSF_SNTPC_STATE_WAIT_POLL);
+    _SSFSNTPCUTSrv(0, SSF_SNTPC_UT_SRV_SILENT, NULL);
+    _SSFSNTPCUTNext(3u, SSF_SNTPC_STATE_WAIT_POLL);
+    _SSFSNTPCUTSrv(1u, SSF_SNTPC_UT_SRV_SILENT, NULL);
+    _SSFSNTPCUTNext(5u, SSF_SNTPC_STATE_WAIT_POLL);
+    _SSFSNTPCUTSrv(2u, SSF_SNTPC_UT_SRV_SILENT, NULL);
+    _SSFSNTPCUTNext(6u, SSF_SNTPC_STATE_WAIT_RETRY);
+    _SSFSNTPCUTOpened(0, "001122");
+    /* The wait ends at the first floor to pass: server 0, asked longest ago; then server 1 */
+    _SSFSNTPCUTWaitFloor(7200u);
+    _SSFSNTPCUTNext(7u, SSF_SNTPC_STATE_WAIT_RETRY);
+    _SSFSNTPCUTWaitFloor(7200u);
+    _SSFSNTPCUTNext(8u, SSF_SNTPC_STATE_WAIT_RETRY);
+    _SSFSNTPCUTOpened(6u, "01");
+
+    /* A disabled server is not picked, however early its floor */
+    cl->servers[0].isDisabled = true;
+    cl->servers[0].notBefore = 1u;
+    _SSFSNTPCUTNext(9u, SSF_SNTPC_STATE_WAIT_RETRY);
+    _SSFSNTPCUTNext(10u, SSF_SNTPC_STATE_WAIT_RETRY);
+    _SSFSNTPCUTOpened(8u, "21");
+    _SSFSNTPCUTStopAll();
+    SSFSNTPCDeInit();
+}
+
 #endif /* SSF_SNTPC_CONFIG_MAX_SERVERS == 3u */
 
 /* --------------------------------------------------------------------------------------------- */
@@ -2202,7 +2390,9 @@ void SSFSNTPCUnitTest(void)
     _SSFSNTPCUTBackoff();
     _SSFSNTPCUTDisable();
     _SSFSNTPCUTRate();
+    _SSFSNTPCUTRateSkip();
 #endif
+    _SSFSNTPCUTRateFloor();
     _SSFSNTPCUTAllServers();
     _SSFSNTPCUTStale();
     _SSFSNTPCUTStopQuiet();

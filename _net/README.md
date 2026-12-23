@@ -368,10 +368,10 @@ ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
   2,443 with the defaults, whose largest ClientHello is a ClientHello2 carrying a
   SecP384r1MLKEM1024 share; 1,990 with X25519MLKEM768 alone; 2 more for each ML-DSA scheme
   offered; with `SSF_TLSC_CONFIG_MAX_HRR_COOKIE` set, up to that + 6 more): the ClientHello goes
-  out as one plaintext record. With a cookie promised, ALPN may be at most 219 whatever the
+  out as one plaintext record. With a cookie promised, ALPN may be at most 217 whatever the
   groups. `SSF_TLS_CONFIG_MAX_ALPN_LEN`
-  may be at most `SSF_TLSC_CH_SIZE - 6 - SSF_TLSC_CH1_MAX_NO_ALPN` (219 with no hybrid): the
-  largest ClientHello1 without ALPN (a 255-byte host name in server_name) is 543 bytes (1,769
+  may be at most `SSF_TLSC_CH_SIZE - 6 - SSF_TLSC_CH1_MAX_NO_ALPN` (217 with no hybrid): the
+  largest ClientHello1 without ALPN (a 255-byte host name in server_name) is 545 bytes (1,771
   with the defaults; 2 more for each ML-DSA scheme), and ALPN adds 6 bytes plus the list.
 - `SSF_TLSC_CONFIG_GROUP_*` (0, 1 or 2; see above): each needs its ML-KEM set and curve when not
   0, at most one may be 2, and `SSF_TLSC_CONFIG_PQ_ONLY` 1 needs one at 2.
@@ -495,7 +495,7 @@ ssfx509 and the crypto modules it uses add their own.
   preference order: e.g. `"x-amzn-mqtt-ca"` for AWS IoT MQTT on port 443. Nothing is copied: the
   array and strings must stay valid and unchanged while the session can connect. Each name is a
   NUL-terminated string of 1..255 bytes; the names, each plus one length byte, must total at most
-  `SSF_TLS_CONFIG_MAX_ALPN_LEN` (default 32, at most 219). Returns false, leaving none set,
+  `SSF_TLS_CONFIG_MAX_ALPN_LEN` (default 32, at most 217). Returns false, leaving none set,
   otherwise. Pass NULL, 0 to clear. Call while the session is not open.
   - The server's answer must be exactly one of the offered names (else illegal_parameter). A
     server may also answer with none: the handshake still succeeds, and `SSFTLSCGetALPN()` says

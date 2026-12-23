@@ -139,6 +139,11 @@ then its CertificateVerify. The refusals: unknown_ca, bad_certificate, unsupport
 certificate_expired, certificate_unknown (wrong purpose, or no trusted time), decrypt_error (the
 signature), and illegal_parameter (a scheme the server did not offer).
 
+The certificates may be signed with ECDSA P-256 / SHA-256 or P-384 / SHA-384, Ed25519, RSA-PSS
+with SHA-256 or SHA-384, RSA PKCS#1 v1.5 with SHA-256, SHA-384 or SHA-512, or ML-DSA, as far as
+the build has them. The client's own CertificateVerify may use any of these but PKCS#1, which
+TLS 1.3 allows in certificates only.
+
 After a chain verifies, the optional check set with
 [`SetClientCertCheck`](#ssftlsdlistenersetclientcertcheck) sees the leaf and may refuse it
 (access_denied), for example to allow only known devices. Once connected the child keeps only

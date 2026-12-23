@@ -172,6 +172,7 @@ typedef struct SSFTLSTraceCtx
 #define SSF_TLS_SIG_RSA_PSS_RSAE_SHA384    (0x0805u)
 #define SSF_TLS_SIG_RSA_PKCS1_SHA256       (0x0401u)
 #define SSF_TLS_SIG_RSA_PKCS1_SHA384       (0x0501u)
+#define SSF_TLS_SIG_RSA_PKCS1_SHA512       (0x0601u)
 #define SSF_TLS_SIG_ED25519                (0x0807u)
 /* ML-DSA (draft-ietf-tls-mldsa-06 3): pure ML-DSA, empty context, over the raw content */
 #define SSF_TLS_SIG_MLDSA44                (0x0904u)

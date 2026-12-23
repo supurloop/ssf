@@ -2769,12 +2769,14 @@ static void _SSFTLSDUnitTestHrr(void)
 /* The key types the server signs with, as its build and the client's can */
 #if !defined(SSF_ECDSA_CONFIG_ENABLE_SIGN) || !defined(SSF_RSA_ANY_ENABLED) || \
     !defined(SSF_RSA_CONFIG_ENABLE_PSS) || !defined(SSF_MLDSA_CONFIG_ENABLE_SIGN) || \
-    !defined(SSF_TLSC_CONFIG_MLDSA)
+    !defined(SSF_TLSC_CONFIG_MLDSA) || !defined(SSF_RSA_CONFIG_ENABLE_PKCS1_V15)
 #error The loopback key gates need their options defined (a missing include drops a key type).
 #endif
 #define UT_LOOP_ECDSA (SSF_ECDSA_CONFIG_ENABLE_SIGN == 1)
 #define UT_LOOP_PSS ((SSF_RSA_ANY_ENABLED == 1) && (SSF_RSA_CONFIG_ENABLE_PSS == 1) && \
                      (SSF_RSA_CONFIG_ENABLE_2048 == 1))
+#define UT_LOOP_PKCS1 ((SSF_RSA_ANY_ENABLED == 1) && (SSF_RSA_CONFIG_ENABLE_PKCS1_V15 == 1) && \
+                       (SSF_RSA_CONFIG_ENABLE_2048 == 1))
 #define UT_LOOP_MLDSA(n) ((SSF_MLDSA_CONFIG_ENABLE_##n == 1) && \
                           (SSF_MLDSA_CONFIG_ENABLE_SIGN == 1) && (SSF_TLSC_CONFIG_MLDSA != 0u))
 
@@ -2795,11 +2797,11 @@ typedef struct
                       SSF_TLS_AEAD_TAG_SIZE)
 #define UT_CLI_MLDSA(pkSize) ((SSF_TLSC_CONFIG_MLDSA == 2u) && ((pkSize) <= UT_SRV_STASH))
 
-/* Whether hsBuf holds the largest EncryptedExtensions (server_name, a 255-byte ALPN name,  */
-/* record_size_limit) and CertificateRequest (9 schemes), a CertificateVerify of sigMax and */
-/* a SHA-384 Finished, as SetCert asks                                                       */
+/* Whether hsBuf holds the largest EncryptedExtensions (server_name, a 255-byte ALPN name,   */
+/* record_size_limit) and CertificateRequest (11 schemes), a CertificateVerify of sigMax and */
+/* a SHA-384 Finished, as SetCert asks                                                        */
 #define UT_LOOP_FITS(sigMax) \
-    (((6u + 4u + (7u + 255u) + 6u) + (13u + 18u) + 8u + (sigMax) + (4u + 48u)) <= \
+    (((6u + 4u + (7u + 255u) + 6u) + (13u + 22u) + 8u + (sigMax) + (4u + 48u)) <= \
      SSF_TLSD_HSBUF_SIZE)
 
 static const UTLoopKey_t _utLoopKeys[] = {
@@ -3272,10 +3274,28 @@ static const UTLoopKey_t _utLoopUntrusted = {
     _utLoopUntrustedCert, sizeof(_utLoopUntrustedCert), _utLoopUntrustedKey,
     sizeof(_utLoopUntrustedKey), 64u, true
 };
+#if UT_LOOP_PSS
+static const UTLoopKey_t _utLoopRsaKey = {
+    _utLoopRsa2048Cert, sizeof(_utLoopRsa2048Cert), _utLoopRsa2048Key, sizeof(_utLoopRsa2048Key),
+    256u, true
+};
+#endif
 static const UTLoopKey_t _utLoopEd25519 = {
     _utLoopEd25519Cert, sizeof(_utLoopEd25519Cert), _utLoopEd25519Key, sizeof(_utLoopEd25519Key),
     64u, true
 };
+#if UT_LOOP_PKCS1
+/* Client leaves signed by an RSA CA with PKCS#1 v1.5, and that CA */
+static const UTLoopKey_t _utLoopRsaCaLeaves[] = {
+    { _utLoopRsaCaSha256Cert, sizeof(_utLoopRsaCaSha256Cert), _utLoopRsaCaSha256Key,
+      sizeof(_utLoopRsaCaSha256Key), 64u, true },
+    { _utLoopRsaCaSha512Cert, sizeof(_utLoopRsaCaSha512Cert), _utLoopRsaCaSha512Key,
+      sizeof(_utLoopRsaCaSha512Key), 64u, true },
+};
+static const uint8_t *_utLoopRsaCa[1] = { _utLoopRsaCaCert };
+static const uint32_t _utLoopRsaCaLens[1] = { sizeof(_utLoopRsaCaCert) };
+static const SSFTLSRecTrustStore_t _utLoopRsaTrust = { _utLoopRsaCa, _utLoopRsaCaLens, 1u };
+#endif
 static uint32_t _utCertFnCalls;      /* Calls of the client certificate check */
 static bool _utCertFnAccept;         /* What it answers */
 static uint8_t _utCertFnHash[SSF_TLSD_PEER_CERT_HASH_SIZE]; /* The SHA-256 of the leaf it saw */
@@ -4101,6 +4121,20 @@ static void _SSFTLSDUnitTestClientAuth(void)
     SSF_ASSERT(_utCertFnCalls == calls);
     _UTLoopEnd();
 
+#if UT_LOOP_PKCS1
+    /* Certificates an RSA CA signed with PKCS#1: the client sends one only if that is offered */
+    SSF_ASSERT(SSFTLSDListenerSetClientAuth(&_utLs, SSF_TLSD_CLIENT_AUTH_REQUIRE,
+                                            &_utLoopRsaTrust));
+    for (k = 0; k < (sizeof(_utLoopRsaCaLeaves) / sizeof(_utLoopRsaCaLeaves[0])); k++)
+    {
+        _utLoopCliCert = &_utLoopRsaCaLeaves[k];
+        _UTLoopStart(&_utLoopTrust, NULL, 0);
+        SSF_ASSERT(_UTLoopRun() == SSF_NET_IO_SUCCESS);
+        _UTLoopPeerIs(&_utLoopRsaCaLeaves[k]);
+        _UTLoopEnd();
+    }
+#endif
+
     _utLoopCliCert = NULL;
     SSF_ASSERT(SSFTLSDListenerSetClientAuth(&_utLs, SSF_TLSD_CLIENT_AUTH_NONE, NULL));
     _UTTeardown();
@@ -4147,6 +4181,12 @@ static void _SSFTLSDUnitTestClientAuthFail(void)
     _UTLoopFailAuth(SSF_TLS_ALERT_ILLEGAL_PARAMETER);
     _ssftlsdUTInject.cvScheme = SSF_TLS_SIG_RSA_PKCS1_SHA256;
     _UTLoopFailAuth(SSF_TLS_ALERT_ILLEGAL_PARAMETER);
+#if UT_LOOP_PSS
+    /* PKCS#1 is offered for certificates only: not for a CertificateVerify, RSA key or not */
+    _utLoopCliCert = &_utLoopRsaKey;
+    _UTLoopFailAuth(SSF_TLS_ALERT_ILLEGAL_PARAMETER);
+    _utLoopCliCert = &_utLoopEd25519;
+#endif
     _ssftlsdUTInject.cvScheme = 0;
 
 #if (SSF_TLSD_CONFIG_ALLOW_VALIDITY_OPT_OUT == 1) && (SSF_TLSC_CONFIG_ALLOW_VALIDITY_OPT_OUT == 1)

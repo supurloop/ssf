@@ -3220,7 +3220,7 @@ static void _SSFTLSCUTAlpn(void)
                     (2u * (_UT_TLSC_NO(SSF_EC_CONFIG_ENABLE_P256) +
                            _UT_TLSC_NO(SSF_EC_CONFIG_ENABLE_P384) +
                            (2u * _UT_TLSC_NO(_UT_TLSC_HAS_PSS)) +
-                           (2u * _UT_TLSC_NO(_UT_TLSC_HAS_PKCS1)))) -
+                           (3u * _UT_TLSC_NO(_UT_TLSC_HAS_PKCS1)))) -
                     (101u * (((SSF_EC_CONFIG_ENABLE_P384 != 1) || _UT_TLSC_PQ_ONLY) ? 1u : 0u)) -
                     (36u * (_UT_TLSC_PQ_ONLY ? 1u : 0u))));
 #if (SSF_TLSC_CONFIG_MAX_HRR_COOKIE != 0u) && \

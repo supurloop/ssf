@@ -181,7 +181,7 @@ typedef struct SSFTLSCCryptoWork
                            SSF_TLSC_PQ_CH_EXTRA : \
                            (SSF_TLSC_PQ_CH2_EXTRA + SSF_TLSC_COOKIE_CH2_EXTRA)))
 /* The largest ClientHello1 without ALPN (a 255-byte host name in server_name) */
-#define SSF_TLSC_CH1_MAX_NO_ALPN (543u + SSF_TLSC_PQ_CH_EXTRA + SSF_TLSC_MLDSA_CH_EXTRA)
+#define SSF_TLSC_CH1_MAX_NO_ALPN (545u + SSF_TLSC_PQ_CH_EXTRA + SSF_TLSC_MLDSA_CH_EXTRA)
 /* The server key held from Certificate to CertificateVerify: an ML-DSA key is the largest */
 #if (SSF_TLSC_CONFIG_MLDSA != 0u) && (SSF_MLDSA_CONFIG_ENABLE_87 == 1)
 #define SSF_TLSC_MLDSA_PK_SIZE (2592u)

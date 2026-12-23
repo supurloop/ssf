@@ -9,8 +9,10 @@ leaf names loop.example (subjectAltName), has digitalSignature, serverAuth and c
 it serves as a server's or a client's certificate), and is valid from 2025 to 2125. Three
 more Ed25519 leaves, for the client authentication failures: one with serverAuth only, one
 that expired in 2021, and one from another Ed25519 root ("SSF Test Other CA", not trusted).
-Each key is PKCS#8 (ML-DSA in the seed-only form), as SSFPKeyDecodeDER() reads it. The
-ML-DSA arrays sit under their SSF_MLDSA_CONFIG_ENABLE_* switches.
+Two more Ed25519 leaves, for clients, come from an RSA-2048 root ("SSF Test RSA CA") that signs
+with PKCS#1 v1.5: SHA-256 and SHA-512. Each key is PKCS#8 (ML-DSA in the seed-only form), as
+SSFPKeyDecodeDER() reads it. The ML-DSA arrays sit under their SSF_MLDSA_CONFIG_ENABLE_*
+switches.
 
 Oracle (a black box): the openssl command line tool (3.5 or later, for ML-DSA) makes the keys
 and certificates and verifies each chain. The keys are random: a rerun writes new ones.
@@ -84,12 +86,18 @@ def main():
                 '-set_serial', '1', *DAYS, '-addext', 'basicConstraints=critical,CA:TRUE',
                 '-addext', 'keyUsage=critical,keyCertSign', '-out', p('other.pem'))
 
-        def leaf(name, gen, eku, days, serial, ca='ca'):
+        openssl('genpkey', '-algorithm', 'RSA', '-pkeyopt', 'rsa_keygen_bits:2048',
+                '-out', p('rsa.key'))
+        openssl('req', '-x509', '-new', '-key', p('rsa.key'), '-subj', '/CN=SSF Test RSA CA',
+                '-set_serial', '1', *DAYS, '-addext', 'basicConstraints=critical,CA:TRUE',
+                '-addext', 'keyUsage=critical,keyCertSign', '-sha256', '-out', p('rsa.pem'))
+
+        def leaf(name, gen, eku, days, serial, ca='ca', md=()):
             key, csr, pem = p(name + '.key'), p(name + '.csr'), p(name + '.pem')
             openssl('genpkey', *gen, '-out', key)
             openssl('req', '-new', '-key', key, '-subj', '/CN=loop.example', '-out', csr)
             openssl('x509', '-req', '-in', csr, '-CA', p(ca + '.pem'), '-CAkey', p(ca + '.key'),
-                    '-set_serial', str(serial), *days, '-extfile', extfile(eku), '-out', pem)
+                    '-set_serial', str(serial), *days, '-extfile', extfile(eku), *md, '-out', pem)
             return key, pem
         out.append('/* The trust anchor */')
         out.append(carr('_utLoopCaCert', openssl('x509', '-in', p('ca.pem'), '-outform', 'DER')))
@@ -111,6 +119,19 @@ def main():
             out.append('/* Ed25519 leaf from %s, %s, valid %s to %s, and its key */' %
                        ('the loop CA' if ca == 'ca' else 'another CA', eku, days[1][:4],
                         days[3][:4]))
+            out.append(carr('_utLoop%sCert' % name,
+                            openssl('x509', '-in', pem, '-outform', 'DER')))
+            out.append(carr('_utLoop%sKey' % name, openssl('pkey', '-in', key, '-outform', 'DER')))
+        out.append('/* The RSA trust anchor, which signs with PKCS#1 v1.5 */')
+        out.append(carr('_utLoopRsaCaCert',
+                        openssl('x509', '-in', p('rsa.pem'), '-outform', 'DER')))
+        for serial, md in enumerate(('sha256', 'sha512'), 2):
+            name = 'RsaCa' + md.capitalize()
+            key, pem = leaf(name, ('-algorithm', 'ED25519'), 'clientAuth', DAYS, serial, 'rsa',
+                            ('-' + md,))
+            openssl('verify', '-CAfile', p('rsa.pem'), '-purpose', 'sslclient', pem)
+            out.append('/* Ed25519 client leaf from the RSA CA, %sWithRSAEncryption, and its '
+                       'key */' % md)
             out.append(carr('_utLoop%sCert' % name,
                             openssl('x509', '-in', pem, '-outform', 'DER')))
             out.append(carr('_utLoop%sKey' % name, openssl('pkey', '-in', key, '-outform', 'DER')))

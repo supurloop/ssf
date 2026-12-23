@@ -80,13 +80,13 @@
 #error SSF_TLSC_CH_SIZE is too small for an RSA CertificateVerify and Finished (mutual TLS).
 #endif
 #if (SSF_TLSC_CH1_MAX_NO_ALPN + 6u + SSF_TLS_CONFIG_MAX_ALPN_LEN) > SSF_TLSC_CH_SIZE
-#error SSF_TLS_CONFIG_MAX_ALPN_LEN must be at most 219 for the ClientHello to fit.
+#error SSF_TLS_CONFIG_MAX_ALPN_LEN must be at most 217 for the ClientHello to fit.
 #endif
 /* Fixed part, ALPN, the longest ClientHello2 share and the promised cookie; an overestimate */
 #if (SSF_TLSC_CONFIG_MAX_HRR_COOKIE != 0u) && \
-    ((543u + SSF_TLSC_MLDSA_CH_EXTRA + 6u + SSF_TLS_CONFIG_MAX_ALPN_LEN + \
+    ((545u + SSF_TLSC_MLDSA_CH_EXTRA + 6u + SSF_TLS_CONFIG_MAX_ALPN_LEN + \
       SSF_TLSC_PQ_CH2_EXTRA + SSF_TLSC_COOKIE_CH2_EXTRA) > SSF_TLSC_CH_SIZE)
-#error SSF_TLS_CONFIG_MAX_ALPN_LEN must be at most 219 with SSF_TLSC_CONFIG_MAX_HRR_COOKIE set.
+#error SSF_TLS_CONFIG_MAX_ALPN_LEN must be at most 217 with SSF_TLSC_CONFIG_MAX_HRR_COOKIE set.
 #endif
 
 /* Advertise, accept and use only the curves and RSA paddings compiled into this build */
@@ -503,7 +503,7 @@ static bool _SSFTLSCBuildClientHello(SSFTLSCSession_t *s, const uint8_t random[3
 #define _SSF_TLSC_NGROUPS (1u + SSF_TLSC_PQ_NLISTED + (_SSF_TLSC_P256 ? 1u : 0u) + \
                            (_SSF_TLSC_P384 ? 1u : 0u))
 #define _SSF_TLSC_NSIGALGS ((_SSF_TLSC_P256 ? 1u : 0u) + (_SSF_TLSC_P384 ? 1u : 0u) + \
-                            (_SSF_TLSC_PSS ? 2u : 0u) + (_SSF_TLSC_PKCS1 ? 2u : 0u) + 1u + \
+                            (_SSF_TLSC_PSS ? 2u : 0u) + (_SSF_TLSC_PKCS1 ? 3u : 0u) + 1u + \
                             (SSF_TLSC_MLDSA_CH_EXTRA / 2u))
     _SSFTLSCW16(&w, SSF_TLS_EXT_SUPPORTED_GROUPS);
     _SSFTLSCW16(&w, (uint16_t)(2u + (2u * _SSF_TLSC_NGROUPS)));
@@ -556,6 +556,7 @@ static bool _SSFTLSCBuildClientHello(SSFTLSCSession_t *s, const uint8_t random[3
     /* rsa_pkcs1_*: certificate signatures only, never accepted in CertificateVerify */
     _SSFTLSCW16(&w, SSF_TLS_SIG_RSA_PKCS1_SHA256);
     _SSFTLSCW16(&w, SSF_TLS_SIG_RSA_PKCS1_SHA384);
+    _SSFTLSCW16(&w, SSF_TLS_SIG_RSA_PKCS1_SHA512);
 #endif
     _SSFTLSCW16(&w, SSF_TLS_SIG_ED25519);
 #undef _SSF_TLSC_NGROUPS
@@ -2756,11 +2757,11 @@ static bool _SSFTLSCCertSigInList(const SSFX509Cert_t *cert, const uint8_t *algs
     case SSF_X509_SIG_ALG_ED25519:
         return _SSFTLSCSchemeInList(SSF_TLS_SIG_ED25519, algs, algsLen);
     case SSF_X509_SIG_ALG_RSA_PKCS1_SHA256:
-        return _SSFTLSCSchemeInList(0x0401u, algs, algsLen);
+        return _SSFTLSCSchemeInList(SSF_TLS_SIG_RSA_PKCS1_SHA256, algs, algsLen);
     case SSF_X509_SIG_ALG_RSA_PKCS1_SHA384:
-        return _SSFTLSCSchemeInList(0x0501u, algs, algsLen);
+        return _SSFTLSCSchemeInList(SSF_TLS_SIG_RSA_PKCS1_SHA384, algs, algsLen);
     case SSF_X509_SIG_ALG_RSA_PKCS1_SHA512:
-        return _SSFTLSCSchemeInList(0x0601u, algs, algsLen);
+        return _SSFTLSCSchemeInList(SSF_TLS_SIG_RSA_PKCS1_SHA512, algs, algsLen);
     case SSF_X509_SIG_ALG_RSA_PSS_SHA256:
         return _SSFTLSCSchemeInList(SSF_TLS_SIG_RSA_PSS_RSAE_SHA256, algs, algsLen) ||
                _SSFTLSCSchemeInList(0x0809u, algs, algsLen);

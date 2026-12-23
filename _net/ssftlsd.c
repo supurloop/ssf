@@ -101,8 +101,8 @@
 #define SSF_TLSD_FIN_MAX (4u + SSF_TLS_MAX_HASH_SIZE)
 /* Most 0-RTT record bytes skipped for a client that sent early_data (RFC 8446 4.2.10) */
 #define SSF_TLSD_EARLY_SKIP_MAX (65536ul)
-/* CertificateRequest: an empty context and signature_algorithms of at most 9 schemes */
-#define SSF_TLSD_CR_MAX (4u + 1u + 2u + (6u + (2u * 9u)))
+/* CertificateRequest: an empty context and signature_algorithms of at most 11 schemes */
+#define SSF_TLSD_CR_MAX (4u + 1u + 2u + (6u + (2u * 11u)))
 /* The signed content of a CertificateVerify: 64 spaces, a 33-byte context string, its 0 */
 #define SSF_TLSD_CV_PREFIX (64u + 33u + 1u)
 /* The largest ServerHello: a 32-byte session id and SecP384r1MLKEM1024's share */
@@ -151,6 +151,7 @@ typedef struct
 #define _SSF_TLSD_H384 ((SSF_MLKEM_CONFIG_ENABLE_1024 == 1) && _SSF_TLSD_P384)
 #define _SSF_TLSD_ECDSA_SIGN (SSF_ECDSA_CONFIG_ENABLE_SIGN == 1)
 #define _SSF_TLSD_PSS ((SSF_RSA_ANY_ENABLED == 1) && (SSF_RSA_CONFIG_ENABLE_PSS == 1))
+#define _SSF_TLSD_PKCS1 ((SSF_RSA_ANY_ENABLED == 1) && (SSF_RSA_CONFIG_ENABLE_PKCS1_V15 == 1))
 #define _SSF_TLSD_MLDSA_SIGN (SSF_MLDSA_ENABLE && (SSF_MLDSA_CONFIG_ENABLE_SIGN == 1))
 /* An ML-DSA set's client key is verified if its public key fits the stash, sendRecordBuf */
 #define _SSF_TLSD_STASH (SSF_TLS_RECORD_HEADER_SIZE + SSF_TLSD_CONFIG_MAX_SEND_RECORD + 1u + \
@@ -169,7 +170,9 @@ typedef struct
 SSFTLSDUTInject_t _ssftlsdUTInject;
 #endif
 
-/* The schemes a client CertificateVerify may use, offered in CertificateRequest */
+/* The schemes offered in CertificateRequest. rsa_pkcs1_* is for certificate signatures only     */
+/* (RFC 9846 4.3.3): it fits no key in SSFTLSRecSchemeMatchesKey(), so a client CertificateVerify */
+/* that uses it is refused.                                                                      */
 static const uint16_t _SSFTLSDVerifySchemes[] = {
 #if _SSF_TLSD_P256
     SSF_TLS_SIG_ECDSA_SECP256R1_SHA256,
@@ -181,6 +184,11 @@ static const uint16_t _SSFTLSDVerifySchemes[] = {
 #if _SSF_TLSD_PSS
     SSF_TLS_SIG_RSA_PSS_RSAE_SHA256,
     SSF_TLS_SIG_RSA_PSS_RSAE_SHA384,
+#endif
+#if _SSF_TLSD_PKCS1
+    SSF_TLS_SIG_RSA_PKCS1_SHA256,
+    SSF_TLS_SIG_RSA_PKCS1_SHA384,
+    SSF_TLS_SIG_RSA_PKCS1_SHA512,
 #endif
 #if _SSF_TLSD_V44
     SSF_TLS_SIG_MLDSA44,
@@ -1804,7 +1812,7 @@ static size_t _SSFTLSDBuildCR(uint8_t *crOut)
     size_t i;
 
     SSF_REQUIRE(crOut != NULL);
-    SSF_REQUIRE(n <= 9u);
+    SSF_REQUIRE(n <= 11u);
 
     /* An empty certificate_request_context: the handshake's own request (4.3.2) */
     crOut[0] = SSF_TLS_HS_CERTIFICATE_REQUEST;

@@ -320,6 +320,7 @@ static void _SSFHTTPCEventDone(SSFHTTPCConn_t *conn, SSFHTTPCEvent_t event,
     SSF_REQUIRE(conn != NULL);
 
     _SSFHTTPCEvent(conn, event, reason);
+    /* Did the app close or cancel from its callback? */
     if (conn->isCancelling || conn->isClosing) return;
     _SSFHTTPCDone(conn, result, status);
 }
@@ -448,8 +449,7 @@ static bool _SSFHTTPCAddDecField(uint8_t *bufOut, size_t bufSize, size_t *lenInO
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true with req's fields appended to the head, *isAcceptEncodingOut set if one is       */
-/* Accept-Encoding; false if one is a field ssfhttpc owns, refused, or too large.                */
+/* Returns true with req's fields appended to the head, noting Accept-Encoding, else false.      */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFHTTPCAddAppFields(uint8_t *bufOut, size_t bufSize, size_t *lenInOut,
                                   const SSFHTTPCReq_t *req, bool *isAcceptEncodingOut)
@@ -481,8 +481,7 @@ static bool _SSFHTTPCAddAppFields(uint8_t *bufOut, size_t bufSize, size_t *lenIn
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true with Accept-Encoding: identity unless isAcceptEncoding, then req's body framing  */
-/* field (if any), appended to the head; false if refused or too large.                          */
+/* Returns true with any Accept-Encoding: identity and body framing field appended, else false.  */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFHTTPCAddFramingField(uint8_t *bufOut, size_t bufSize, size_t *lenInOut,
                                      const SSFHTTPCReq_t *req, bool isAcceptEncoding)
@@ -966,13 +965,13 @@ static void _SSFHTTPCPullBody(SSFHTTPCConn_t *conn)
     if (isChunked) dataOff = SSF_HTTP_HDR_CHUNK_BEGIN_MAX_LEN;
     dataRoom = room - dataOff - (isChunked ? (2u + 5u) : 0u);
 
-    /* Does the app end the request, give a piece, or close or cancel from its callback? */
     _ssfhttpcCallbackDepth++;
     isGiven = conn->req.bodyOutFnOpt(conn->req.ctxOpt, conn, &area[dataOff], dataRoom, &len,
                                      &isEnd);
     _ssfhttpcCallbackDepth--;
+    /* Did the app close or cancel from its callback? */
     if (conn->isClosing || conn->isCancelling) return;
-    /* Did the app end the request? */
+    /* No, did it end the request? */
     if (isGiven == false)
     {
         /* Yes */
@@ -1122,8 +1121,7 @@ static void _SSFHTTPCComplete(SSFHTTPCConn_t *conn, uint16_t status, size_t mess
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns SSF_HTTPC_RESULT_OK if a final head's Transfer-Encoding te, Content-Length cl of len  */
-/* and HTTP/1.versionMinor frame a body within maxBodyLen (0: no cap), else the failure.         */
+/* Returns OK if a final head's fields frame a body within maxBodyLen (0: no cap), else why not. */
 /* --------------------------------------------------------------------------------------------- */
 static SSFHTTPCResult_t _SSFHTTPCFramingResult(SSFHTTPHdrTE_t te, SSFHTTPHdrCL_t cl, uint64_t len,
                                                uint8_t versionMinor, uint64_t maxBodyLen)
@@ -1242,8 +1240,9 @@ static void _SSFHTTPCHead(SSFHTTPCConn_t *conn)
     isAccepted = ((conn->req.headFnOpt == NULL) ||
                   conn->req.headFnOpt(conn->req.ctxOpt, conn, conn->rxBuf, &resp));
     _ssfhttpcCallbackDepth--;
+    /* Did the app close or cancel from its callback? */
     if (conn->isClosing || conn->isCancelling) return;
-    /* Refused? */
+    /* No, did it refuse the response? */
     if (isAccepted == false)
     {
         /* Yes, the request ends with the status it got */
@@ -1939,6 +1938,7 @@ bool SSFHTTPCBasicAuth(SSFCStrIn_t userStr, SSFCStrIn_t passStr, SSFCStrOut_t au
     }
     for (i = 0; i < passLen; i++)
     {
+        /* Is it a control character? */
         if (((uint8_t)passStr[i] < 0x20u) || ((uint8_t)passStr[i] == 0x7Fu)) return false;
     }
 
@@ -2026,8 +2026,7 @@ bool SSFHTTPCCancel(SSFHTTPCConn_t *conn)
     isPosted = conn->isCancelling;
     conn->isCancelling = true;
     _SSFHTTPCDone(conn, SSF_HTTPC_RESULT_CANCELLED, conn->status);
-    /* Is this Cancel() still to be posted? If doneFn closed conn, its CLOSE ends it and may have */
-    /* freed the slot already, or the slot may be a new connection: neither is cancelling         */
+    /* Is its CANCEL still to be posted, conn neither closed nor its slot freed by doneFn? */
     if ((isPosted == false) && conn->isCancelling && (conn->isClosing == false))
     {
         /* Yes */
@@ -2437,8 +2436,7 @@ static bool _SSFHTTPCPumpSending(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeou
     /* Read while sending: an early answer or close, or stale bytes before any request byte */
     if (conn->isReused && (conn->txSent == 0u)) isMore = _SSFHTTPCPumpStale(conn);
     else isMore = _SSFHTTPCPumpRecv(conn);
-    /* A callback that read may have cancelled, and requested again on top (HTTPC-3): the cancel */
-    /* closes first, so nothing more may go out on this connection                             */
+    /* Is it done, or closed or cancelled by a callback, so that nothing more may go out? */
     if (conn->isOutcomePosted || (conn->state != SSF_HTTPC_STATE_SENDING) || conn->isCancelling ||
         conn->isClosing) return false;
 

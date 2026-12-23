@@ -144,8 +144,7 @@ static bool _SSFHTTPHdrIsVChar(uint8_t c)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Takes byte v (0..7) of HTTP-version, "HTTP/" DIGIT "." DIGIT (RFC 9112 2.3), setting the      */
-/* digits; false if c is not valid there.                                                        */
+/* Takes byte v of HTTP-version, "HTTP/" DIGIT "." DIGIT (RFC 9112 2.3); false if not valid.     */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFHTTPHdrVersionByte(uint8_t c, size_t v, uint8_t *majorOut, uint8_t *minorOut)
 {
@@ -377,7 +376,7 @@ bool SSFHTTPHdrReqBegin(uint8_t *bufOut, size_t bufSize, size_t *lenOut, SSFCStr
         { portText[i] = (char)('0' + (p % 10u)); }
     }
 
-    /* No, summed in 64 bits so the sum of lengths that each fit cannot wrap */
+    /* Summed in 64 bits so the sum of lengths that each fit cannot wrap */
     need = ((uint64_t)methodLen + 1u + (uint64_t)targetLen +
             (sizeof(SSF_HTTP_HDR_VERSION_TEXT) - 1u) + (sizeof(SSF_HTTP_HDR_HOST_TEXT) - 1u) +
             (uint64_t)hostLen + (uint64_t)portLen + 2u);
@@ -695,8 +694,7 @@ static SSFHTTPHdrParse_t _SSFHTTPHdrScanField(SSFHTTPHdrScan_t *sc, uint8_t c, s
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Takes byte i (0..11) of the status line's "HTTP/x.y nnn" (RFC 9112 4), setting the version    */
-/* digits and adding a status digit to *statusInOut; false if c is not valid there.              */
+/* Takes byte i of a status line's "HTTP/x.y nnn" (RFC 9112 4); false if c is not valid there.   */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFHTTPHdrStatusByte(uint8_t c, size_t i, SSFHTTPHdrResponse_t *respOut,
                                   uint16_t *statusInOut)
@@ -750,7 +748,7 @@ SSFHTTPHdrParse_t SSFHTTPHdrParseResponse(const uint8_t *buf, size_t bufLen,
             /* Is it the last digit of the status code? */
             if (i == (SSF_HTTP_HDR_STATUS_LINE_MIN - 1u))
             {
-                /* Yes */
+                /* Yes, it must be 100 to 599 (RFC 9110 15) */
                 if ((status < 100u) || (status > 599u)) return SSF_HTTP_HDR_MALFORMED;
                 respOut->status = status;
                 sc.st = SSF_HTTP_HDR_ST_STATUS_END;
@@ -1114,6 +1112,7 @@ static bool _SSFHTTPHdrHasToken(const uint8_t *buf, const SSFHTTPHdrFieldRef_t *
         /* Empty elements are skipped (RFC 9110 5.6.1) */
         while (_SSFHTTPHdrNextElement(v, vLen, &pos, &start, &end))
         {
+            /* Is it the token? */
             if ((end > start) && _SSFHTTPHdrEquals(&v[start], end - start, tokenStr, true))
             { return true; }
         }
@@ -1488,8 +1487,7 @@ static void _SSFHTTPHdrChunkLineEnd(SSFHTTPHdrChunked_t *dec)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns the chunk-ext state after byte c in state, one of the name states (EXT_BWS to         */
-/* EXT_NAME_BWS); MALFORMED if c is not valid there, SIZE_LF at the CR that ends the line.       */
+/* Returns the chunk-ext state after byte c in name state EXT_BWS to EXT_NAME_BWS, or MALFORMED. */
 /* --------------------------------------------------------------------------------------------- */
 static uint8_t _SSFHTTPHdrChunkExtName(uint8_t state, uint8_t c, bool isBws)
 {
@@ -1532,8 +1530,7 @@ static uint8_t _SSFHTTPHdrChunkExtName(uint8_t state, uint8_t c, bool isBws)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns the chunk-ext state after byte c in state, one of the value states (EXT_VAL_FIRST to  */
-/* EXT_VAL_END); MALFORMED if c is not valid there, SIZE_LF at the CR that ends the line.        */
+/* Returns the chunk-ext state after c in value state EXT_VAL_FIRST to _END, or MALFORMED.       */
 /* --------------------------------------------------------------------------------------------- */
 static uint8_t _SSFHTTPHdrChunkExtValue(uint8_t state, uint8_t c, bool isBws)
 {
@@ -1622,8 +1619,7 @@ void SSFHTTPHdrChunkedInit(SSFHTTPHdrChunked_t *dec)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Counts byte c against the chunk-size line or trailer section length limit; false, with the    */
-/* stream MALFORMED, if it passes one.                                                           */
+/* Counts c against the chunk-size line or trailer limit; false, now MALFORMED, if over it.      */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFHTTPHdrChunkCount(SSFHTTPHdrChunked_t *dec, uint8_t c)
 {
@@ -1699,8 +1695,7 @@ static void _SSFHTTPHdrChunkSizeLine(SSFHTTPHdrChunked_t *dec, uint8_t c)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Steps the CRLF after chunk-data and the trailer section (RFC 9112 7.1.2) with byte c, up to   */
-/* the CR of the final CRLF.                                                                     */
+/* Steps the CRLF after chunk-data and the trailer section (RFC 9112 7.1.2) with byte c.         */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPHdrChunkTrailer(SSFHTTPHdrChunked_t *dec, uint8_t c)
 {

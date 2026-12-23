@@ -45,8 +45,7 @@ extern "C" {
 #define SSF_HTTPC_CONFIG_SHUTDOWN_TICKS         (SSF_TICKS_PER_SEC * 2u)
 #endif
 
-/* 1 allows https connections (tlsOpt); 0 compiles the TLS calls out, so a build that only */
-/* opens plain TCP does not link ssftlsc and the crypto it needs; see ssfhttpc.md */
+/* 1 allows https connections (tlsOpt); 0 keeps ssftlsc and its crypto out of the build */
 #ifndef SSF_HTTPC_CONFIG_ENABLE_TLS
 #define SSF_HTTPC_CONFIG_ENABLE_TLS             (1u)
 #endif

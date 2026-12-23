@@ -8,7 +8,7 @@
 extern "C" {
 #endif
 
-/* Maximum fields a parsed response head may hold, 1..255; CDNs send 25 or more (HTTPC-V02) */
+/* Maximum fields a parsed response head may hold, 1..255; CDNs send 25 or more */
 #ifndef SSF_HTTP_CONFIG_MAX_FIELDS
 #define SSF_HTTP_CONFIG_MAX_FIELDS              (48u)
 #endif

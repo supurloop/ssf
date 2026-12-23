@@ -269,6 +269,7 @@ static bool _SSFHTTPDAllowAdd(SSFCStrOut_t allowStrOut, size_t allowStrSize, SSF
         const char *end = strchr(p, ',');
         size_t tLen = (end == NULL) ? _SSFHTTPDStrLen(p) : (size_t)(end - p);
 
+        /* Is it this one? */
         if ((tLen == mLen) && (memcmp(p, method, mLen) == 0)) return true;
         p += tLen;
         if (*p == ',') p += 2u;
@@ -401,8 +402,10 @@ static bool _SSFHTTPDIsETag(SSFCStrIn_t str)
 
     SSF_REQUIRE(str != NULL);
 
+    /* Is it a weak tag, whose W/ comes before the quoted tag? */
     if ((str[0] == 'W') && (str[1] == '/')) str += 2;
     len = _SSFHTTPDStrLen(str);
+    /* Is it not quoted? */
     if ((len < 2u) || (str[0] != '"') || (str[len - 1u] != '"')) return false;
     /* etagc is '!' or '#'..'~' (no more than a field value allows); obs-text is not taken */
     for (i = 1u; i < (len - 1u); i++)
@@ -734,7 +737,7 @@ static bool _SSFHTTPDAccept(uint8_t index)
             /* No, leave new connections waiting in the listener's backlog */
             return false;
         }
-        /* Yes, if a connection is waiting, it replaces the one idle longest (D08) */
+        /* Yes, if a connection is waiting, it replaces the one idle longest */
         if (l->accept(l, _ssfhttpd.spare, &peer) != SSF_NET_IO_SUCCESS) return false;
         _SSFHTTPDConnClose(conn);
         t = conn->transport;
@@ -899,7 +902,7 @@ static void _SSFHTTPDRespondPlain(SSFHTTPDConn_t *conn, uint16_t status, SSFCStr
         _SSFHTTPDAddField(conn, "Content-Length", lenStr);
     }
     SSF_ASSERT(SSFHTTPHdrReqEnd(conn->tx, sizeof(conn->tx), &conn->txLen));
-    /* HEAD gets the head only (RFC 9110 9.3.2) */
+    /* Does a body follow? HEAD gets the head only (RFC 9110 9.3.2) */
     if ((status != 204u) && (conn->isHead == false))
     {
         SSF_ASSERT((conn->txLen + reasonLen + 1u) <= sizeof(conn->tx));
@@ -1025,6 +1028,7 @@ static bool _SSFHTTPDIsKnownMethod(SSFCStrIn_t method)
     {
         SSFCStrIn_t m = _ssfhttpd.opts.routesOpt[i].methodOpt;
 
+        /* Does the route name it? */
         if ((m != NULL) && _SSFHTTPDStrEq(method, m)) return true;
     }
     return false;
@@ -1045,12 +1049,11 @@ static bool _SSFHTTPDIsIPv4(const char *s, size_t len)
         uint16_t val = 0;
         uint8_t digits = 0;
 
-        /* Does a part after the first lack its dot? */
+        /* Is it a part after the first? */
         if (part > 0)
         {
-            /* Yes, not an address */
+            /* Yes, a dot must come before it */
             if ((i >= len) || (s[i] != '.')) return false;
-            /* No, skip it */
             i++;
         }
         /* 1..3 digits, 0..255 */
@@ -1060,6 +1063,7 @@ static bool _SSFHTTPDIsIPv4(const char *s, size_t len)
             i++;
             digits++;
         }
+        /* Is it no digits, or too large? */
         if ((digits == 0) || (val > 255u)) return false;
     }
     return i == len;
@@ -1345,7 +1349,7 @@ static void _SSFHTTPDAbort(SSFHTTPDConn_t *conn, uint16_t status, SSFPortTick_t 
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Runs handler for conn's request; 500 and close if it starts no response (D04).                */
+/* Runs handler for conn's request; 500 and close if it starts no response.                      */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPDCallHandler(SSFHTTPDConn_t *conn, SSFHTTPDHandlerFn_t handler, void *ctxOpt,
                                  SSFPortTick_t now)
@@ -1534,7 +1538,7 @@ static bool _SSFHTTPDStreamStep(SSFHTTPDConn_t *conn, SSFPortTick_t now)
             _SSFHTTPDAbort(conn, 500u, now);
             return true;
         }
-        /* No, drop what it took; the rest is offered again (back-pressure, D05) */
+        /* No, drop what it took; the rest is offered again (back-pressure) */
         conn->isClose = isCloseDecided;
         conn->state = SSF_HTTPD_CONN_READ_BODY;
         memmove(&conn->rx[headLen], &conn->rx[headLen + taken], conn->rxLen - headLen - taken);
@@ -1551,7 +1555,7 @@ static bool _SSFHTTPDStreamStep(SSFHTTPDConn_t *conn, SSFPortTick_t now)
     }
     /* No, is more to come? */
     if (isDone == false) return false;
-    /* No, the end call must respond (D04) */
+    /* No, the end call must respond */
     conn->consumeLen = (conn->frame == SSF_HTTPD_FRAME_CHUNKED) ? conn->rawOff : headLen;
     _SSFHTTPDEnterApp(conn);
     (void)conn->bodyInFn(conn->handlerCtx, &conn->req, (const uint8_t *)"", 0, &taken, true);
@@ -2064,7 +2068,7 @@ static bool _SSFHTTPDServeStatic(SSFHTTPDConn_t *conn, SSFCStrIn_t path, bool is
         (_SSFHTTPDCallAuth(conn, _ssfhttpd.opts.staticAuthFnOpt,
                            _ssfhttpd.opts.staticAuthCtxOpt) == false))
     {
-        /* Yes, first, as for a route (D11); a path's files share the rule */
+        /* Yes, first, as for a route; a path's files share the rule */
         _SSFHTTPDRespondPlain(conn, 401u, NULL, isUnread, now);
         return true;
     }
@@ -2227,7 +2231,7 @@ static uint16_t _SSFHTTPDRoute(SSFHTTPDConn_t *conn, SSFCStrIn_t method, bool is
     SSF_REQUIRE(method != NULL);
 
 #if SSF_HTTPD_CONFIG_ENABLE_CORS == 1
-    /* A CORS preflight is answered by the server, before credentials are checked (D12) */
+    /* A CORS preflight is answered by the server, before credentials are checked */
     if (_SSFHTTPDPreflight(conn, method, isUnread, now)) return 0;
 #endif
 
@@ -2240,7 +2244,7 @@ static uint16_t _SSFHTTPDRoute(SSFHTTPDConn_t *conn, SSFCStrIn_t method, bool is
         if ((sel->authFnOpt != NULL) &&
             (_SSFHTTPDCallAuth(conn, sel->authFnOpt, sel->ctxOpt) == false))
         {
-            /* Yes, before any body is read (D11) */
+            /* Yes, before any body is read */
             return 401u;
         }
         /* No, run it */
@@ -2443,6 +2447,7 @@ static bool _SSFHTTPDIsHostValue(const uint8_t *v, size_t len)
     {
         /* Yes, parsed as the authority of "//[...]", which is then IPv6 or IPvFuture */
         while ((i < len) && (v[i] != ']')) i++;
+        /* Is "]" missing, or the literal longer than any valid one? */
         if ((i == len) || ((i + 1u) > SSF_HTTPD_IP_LITERAL_MAX_LEN)) return false;
         i++;
         lit[0] = '/';
@@ -2465,7 +2470,7 @@ static bool _SSFHTTPDIsHostValue(const uint8_t *v, size_t len)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Sets whether conn closes after answering its checked request (RFC 9112 9.3, D09).             */
+/* Sets whether conn closes after answering its checked request (RFC 9112 9.3).                  */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPDDecidePersistence(SSFHTTPDConn_t *conn)
 {
@@ -2641,6 +2646,7 @@ static bool _SSFHTTPDPumpReadHead(SSFHTTPDConn_t *conn, SSFPortTick_t now)
         _SSFHTTPDConnClose(conn);
         return true;
     }
+    /* No, did no bytes come? */
     if ((res != SSF_NET_IO_SUCCESS) || (got == 0)) return false;
     SSF_ASSERT(got <= (sizeof(conn->rx) - conn->rxLen));
     /* Is this the first byte of the next request? */
@@ -2672,8 +2678,10 @@ static bool _SSFHTTPDPumpContinue(SSFHTTPDConn_t *conn, SSFPortTick_t now)
 
     res = conn->transport->send(conn->transport, &conn->tx[conn->txOff],
                                 conn->txLen - conn->txOff, &sent);
+    /* Did bytes go? */
     if ((res == SSF_NET_IO_SUCCESS) && (sent > 0))
     {
+        /* Yes */
         SSF_ASSERT(sent <= (conn->txLen - conn->txOff));
         conn->txOff += sent;
         conn->deadline = now + _ssfhttpd.opts.sendIdleTimeout;
@@ -2738,6 +2746,7 @@ static bool _SSFHTTPDPumpReadBody(SSFHTTPDConn_t *conn, SSFPortTick_t now)
         _SSFHTTPDConnClose(conn);
         return true;
     }
+    /* No, did no bytes come? */
     if ((res != SSF_NET_IO_SUCCESS) || (got == 0)) return false;
     SSF_ASSERT(got <= (sizeof(conn->rx) - conn->rxLen));
     conn->rxLen += got;
@@ -3071,6 +3080,7 @@ static bool _SSFHTTPDPumpSse(SSFHTTPDConn_t *conn, SSFPortTick_t now)
         _SSFHTTPDConnClose(conn);
         return true;
     }
+    /* No, did bytes come? */
     if ((res == SSF_NET_IO_SUCCESS) && (got > 0)) isProgress = true;
 
     /* No, is everything queued sent? */
@@ -3107,8 +3117,10 @@ static bool _SSFHTTPDPumpSse(SSFHTTPDConn_t *conn, SSFPortTick_t now)
 
     res = conn->transport->send(conn->transport, &conn->tx[conn->txOff],
                                 conn->txLen - conn->txOff, &sent);
+    /* Did bytes go? */
     if ((res == SSF_NET_IO_SUCCESS) && (sent > 0))
     {
+        /* Yes */
         SSF_ASSERT(sent <= (conn->txLen - conn->txOff));
         conn->txOff += sent;
         conn->deadline = now + _ssfhttpd.opts.sendIdleTimeout;
@@ -3173,8 +3185,10 @@ static bool _SSFHTTPDPumpSend(SSFHTTPDConn_t *conn, SSFPortTick_t now)
 
     res = conn->transport->send(conn->transport, &conn->tx[conn->txOff],
                                 conn->txLen - conn->txOff, &sent);
+    /* Did bytes go? */
     if ((res == SSF_NET_IO_SUCCESS) && (sent > 0))
     {
+        /* Yes */
         SSF_ASSERT(sent <= (conn->txLen - conn->txOff));
         conn->txOff += sent;
         conn->deadline = now + _ssfhttpd.opts.sendIdleTimeout;
@@ -3255,6 +3269,7 @@ static bool _SSFHTTPDPumpLinger(SSFHTTPDConn_t *conn, SSFPortTick_t now)
     }
     /* No, read and discard */
     res = conn->transport->recv(conn->transport, conn->rx, sizeof(conn->rx), &got);
+    /* Did bytes come? */
     if ((res == SSF_NET_IO_SUCCESS) && (got > 0)) return true;
     /* Did the client close? */
     if ((res == SSF_NET_IO_CLOSED) || (res == SSF_NET_IO_ERROR))
@@ -3644,13 +3659,13 @@ static SSFHTTPDConn_t *_SSFHTTPDRespCheck(SSFHTTPDReq_t *req, uint16_t status,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Drops a response that did not fit from tx, so nothing of it is sent later (HTTPD-4); false.   */
-/* In HANDLER state tx holds nothing unsent: any 100 Continue went out before the body was read. */
+/* Drops a response that did not fit from tx, so nothing of it is sent later; returns false.     */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFHTTPDRespNone(SSFHTTPDConn_t *conn)
 {
     SSF_REQUIRE(conn != NULL);
 
+    /* tx holds nothing else unsent: any 100 Continue went out before the body was read */
     conn->txLen = 0;
     conn->txOff = 0;
     return false;
@@ -4117,6 +4132,7 @@ bool SSFHTTPDQueryParam(const SSFHTTPDReq_t *req, SSFCStrIn_t nameStr, SSFCStrOu
                       ((uint8_t)nameStr[n] == b);
             n++;
         }
+        /* Is it a non-empty name that equals nameStr? */
         if (isMatch && (nameStr[n] == 0) && (nameEnd > pos))
         {
             /* Yes, decode the value */
@@ -4268,6 +4284,7 @@ bool SSFHTTPDBasicCredentials(const SSFHTTPDReq_t *req, SSFCStrOut_t userStrOut,
         {
             uint8_t c = bin[k];
 
+            /* Is it a control character? */
             if ((c < 0x20u) || (c == 0x7Fu)) goto fail;
             /* Is it the first ':', which ends user-id? */
             if ((isPass == false) && (c == ':'))

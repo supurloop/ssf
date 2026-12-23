@@ -47,7 +47,7 @@ code uses, and the `_crypto`-wide profile, which sets defaults for
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| <a id="ssf-crypt-config-ct-mul32"></a>`SSF_CRYPT_CONFIG_CT_MUL32` | `SSF_CRYPT_CT_MUL32_AUTO` | `SSF_CT_MUL32` / `SSF_CT_SMUL32`: `NATIVE` (`0`) the C product, `HELPER` (`1`) branch-free 16 × 16 pieces (no library call), `AUTO` (`2`) `HELPER` when the compiler defines `__ARM_ARCH_6M__` or `__ARM_ARCH_8M_BASE__` (Cortex-M0 / M0+ / M23), else `NATIVE`. Set `HELPER` on cores whose 32 × 32 → 64 multiply is a library call (RV32I / RV32E without M, MSP430, AVR, other 8 / 16-bit cores) or takes operand-dependent time (Cortex-M3's `UMULL` / `SMULL`), and on ARMv6-M / ARMv8-M Baseline with a compiler that does not define those ACLE macros. Any other value is a compile error. |
+| <a id="ssf-crypt-config-ct-mul32"></a>`SSF_CRYPT_CONFIG_CT_MUL32` | `SSF_CRYPT_CT_MUL32_AUTO` | `SSF_CT_MUL32` / `SSF_CT_SMUL32`: `SSF_CRYPT_CT_MUL32_NATIVE` the C product, `SSF_CRYPT_CT_MUL32_HELPER` branch-free 16 × 16 pieces (no library call), `SSF_CRYPT_CT_MUL32_AUTO` `HELPER` when the compiler defines `__ARM_ARCH_6M__` or `__ARM_ARCH_8M_BASE__` (Cortex-M0 / M0+ / M23), else `NATIVE`. Set `HELPER` on cores whose 32 × 32 → 64 multiply is a library call (RV32I / RV32E without M, MSP430, AVR, other 8 / 16-bit cores) or takes operand-dependent time (Cortex-M3's `UMULL` / `SMULL`), and on ARMv6-M / ARMv8-M Baseline with a compiler that does not define those ACLE macros. Any other value, or a misspelled name, is a compile error. |
 | `SSF_CRYPT_CONFIG_PROFILE` | `SSF_CRYPT_PROFILE_CUSTOM` | `MIN_MEMORY`, `CUSTOM` or `MAX_PERF`; see the table below. |
 
 | Profile | Sets | Effect |

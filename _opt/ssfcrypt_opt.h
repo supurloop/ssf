@@ -24,9 +24,10 @@ extern "C" {
 #endif
 
 /* SSF_CT_MUL32 / SSF_CT_SMUL32, the 32 x 32 -> 64 multiply of constant-time code (ssfcrypt.md) */
-#define SSF_CRYPT_CT_MUL32_NATIVE     (0u)  /* The C product: the core's widening multiply */
+/* None is 0, the value #if gives a misspelled name, so that one is a compile error */
 #define SSF_CRYPT_CT_MUL32_HELPER     (1u)  /* Branch-free 16 x 16 pieces, no library call */
 #define SSF_CRYPT_CT_MUL32_AUTO       (2u)  /* HELPER on ARMv6-M / ARMv8-M Baseline, else NATIVE */
+#define SSF_CRYPT_CT_MUL32_NATIVE     (3u)  /* The C product: the core's widening multiply */
 
 /* Set HELPER where the multiply is a library call or takes data-dependent time (ssfcrypt.md) */
 #ifndef SSF_CRYPT_CONFIG_CT_MUL32

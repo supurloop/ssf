@@ -166,9 +166,9 @@ extern "C" {
 #define SSF_CRYPT_PROFILE_CUSTOM      (2u)
 #define SSF_CRYPT_PROFILE_MAX_PERF    (3u)
 
-#define SSF_CRYPT_CT_MUL32_NATIVE     (0u)
 #define SSF_CRYPT_CT_MUL32_HELPER     (1u)
 #define SSF_CRYPT_CT_MUL32_AUTO       (2u)
+#define SSF_CRYPT_CT_MUL32_NATIVE     (3u)
 #define SSF_CRYPT_CONFIG_CT_MUL32  SSF_CRYPT_CT_MUL32_AUTO
 
 #define SSF_CRYPT_CONFIG_PROFILE  ${profile}

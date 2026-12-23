@@ -25,7 +25,7 @@ Slices (IDs are stable; status is updated in place)
                         before slice 10)                                       B11-  DONE
 
 SUMMARY
-36 findings: 0 High, 4 Medium, 11 Low, 21 Info. The four Medium are fixed.
+36 findings: 0 High, 4 Medium, 11 Low, 21 Info. The four Medium and eleven Low are done.
 Apart from the four Medium findings, every primitive gave the right result for realistic input that
 meets its contract, on every option variant and target tried, big-endian included. No
 forged or altered signature, tag, certificate chain or CMS message was accepted. The findings are
@@ -38,7 +38,7 @@ Medium, in suggested order of work
   DONE B5-01   Ed25519 Sign does not always detect a wrong public key, though the docs say it does
   DONE B4-01   a valid short scalar can assert in the P-256 / P-384 base multiply
   DONE B9-01   the certificate encoder writes serial numbers that SSFX509Parse refuses
-Low      B1-01, B1-02, B3-01, B4-02, B6-01, B6-02, B7-01, B9-02, B9-03, B10-01, B11-02
+Low      DONE: B1-01, B1-02, B3-01, B4-02, B6-01, B6-02, B7-01, B9-02, B9-03, B10-01, B11-02
 Info     B2-01, B3-02 to B3-06, B4-03, B4-04, B5-03, B5-04, B6-03, B6-04, B7-02, B9-04,
          B10-02 to B10-06, B11-01, B11-03
 
@@ -67,6 +67,9 @@ B1-01  Low  [experiment] [recheck: reproduced]  new
   Expected: ssfcrypt.md: "Any other value is a compile error."
   Fix:      Number the values from 1, as the profiles are. Also ssfcrypt.md and the numeric uses in
             unittest/tools/config-matrix (features.sh:291, run.sh:169).
+  Done:     2026-12-23. HELPER and AUTO keep 1 and 2, NATIVE is now 3, so a misspelled name (0 in
+            #if) is a compile error and no existing setting changes meaning. config-matrix run.sh
+            follows.
 
 B1-02  Low  [reading] [recheck: code read]  new
   Where:    ssfport.c, SSFPortGetEntropy (POSIX branch); docs/ssfport.md:220
@@ -74,6 +77,9 @@ B1-02  Low  [reading] [recheck: code read]  new
             function returns true. A key made early in a first boot could be predictable.
   Expected: ssfport.md: false if no entropy is available.
   Fix:      getrandom() on Linux, or state the limit in ssfport.md. Not reproduced.
+  Done:     2026-12-23. Documented, not changed: ssfport.md says not to make long-term keys early
+            in a first Linux boot, and how to wait. No getrandom() path, to keep the port free of
+            more platform-specific code. The wrong comment in ssfsntpc.c is corrected.
 
 Not checked: Windows and Apple branches (read only), Cortex-M hardware, 16-bit targets, stack
 residue after hashing. Passed on to later slices: SHA-1/SHA-2 take uint32_t lengths, so each caller
@@ -113,6 +119,7 @@ B3-01  Low  [experiment] [recheck: code read]  follow-up to BN-02
             that values derived from n are wiped. ssfrsa is documented to scrub its own stack, so
             mostly direct users of ssfbn are affected. 32 bits do not break RSA.
   Fix:      Wipe mont.mp in each, or list them in ssfbn.md's stack residue note.
+  Done:     2026-12-23. mp is wiped in all five functions, and the scrub hook sees it.
 
 B3-02  Info (reviewer: Low)  [experiment] [recheck: code read]  left over from the BN-04 fix
   Where:    ssfbn.c:1871, 1915; ssfbn.md, the m rows of SSFBNModMulCT / SSFBNModMulCTOdd
@@ -164,9 +171,10 @@ B4-01  Medium  [experiment] [recheck: reproduced, gcc and clang, -O0 and -O2]  n
   Expected: ssfec.md:431: 0 <= k < n is accepted; ssfec.c:1057 allows k->len <= limbs.
   Fix:      SSFBNSetZero(&kPad, c->limbs) before the copy, and a unit test with a short scalar over
             a filled stack.
-  Done:     2026-12-23. kPad is zeroed first. New test _SSFECUTShortScalar. Unit test builds hid the
-            fault: SSFBN_DEFINE filled new numbers with 0xA5A5A5A5, which is below n. The fill
-            (SSF_BN_UT_UNINIT_FILL, ssfbn.h) is now 0xFFFFFFFF, and the test fails on the old code.
+  Done:     2026-12-23. kPad is zeroed first. New test _SSFECUTShortScalar. Unit test builds hid
+            the fault: SSFBN_DEFINE filled new numbers with 0xA5A5A5A5, which is below n. The fill
+            (SSF_BN_UT_UNINIT_FILL, ssfbn.h) is now 0xFFFFFFFF, and the test fails on the old
+            code.
 
 B4-02  Low  [experiment]  new
   Where:    _opt/ssfecdsa_opt.h (stack scrub size 4608); ssfecdsa.md
@@ -174,6 +182,10 @@ B4-02  Low  [experiment]  new
             540 to 2,400 stack bytes stay (x86-64). The option comment says the deepest call chain
             is covered. A search of those bytes for d, k, 1/k and related values found nothing.
   Fix:      A larger default when VERIFY_AFTER_SIGN is 1 (measure on the targets), or say so.
+  Done:     2026-12-23. SIGN_STACK_SCRUB_SIZE defaults to 7168 with VERIFY_AFTER_SIGN. Nothing is
+            left in 16 x86-64 builds. Also found: without the fixed-base tables plain signing
+            needs 4,720 bytes on Cortex-M and 6,760 on x86-64, over the old 4,608. That case
+            defaults to 5120, and ssfecdsa.md gives the sizes to set on 64-bit hosts.
 
 B4-03  Info  [experiment]  new
   Where:    ssfecdsa.md:45-46
@@ -211,9 +223,9 @@ B5-01  Medium (reviewer: Low)  [experiment] [recheck: argument and code]  new
             derives pubKey from the seed, so its keys are safe.
   Fix:      Compute [a]B in Sign and compare it with pubKey (one more base multiply), or document
             that pubKey must be trusted.
-  Done:     2026-12-23. Sign's self-check uses h + L when h is even. An odd multiplier
-            cannot cancel a small-order part, and [L]A is the identity for the true key. 0 of 1,050
-            keys off by a point of order 2, 4 or 8 pass; the old code passed 231. Signing time is
+  Done:     2026-12-23. Sign's self-check uses h + L when h is even. An odd multiplier cannot
+            cancel a small-order part, and [L]A is the identity for the true key. 0 of 1,050 keys
+            off by a point of order 2, 4 or 8 pass; the old code passed 231. Signing time is
             unchanged. Verify's own verdicts are unchanged.
 
 B5-02  Medium (reviewer: Low)  [experiment] [recheck: reproduced, key recovered]  new
@@ -225,8 +237,8 @@ B5-02  Medium (reviewer: Low)  [experiment] [recheck: reproduced, key recovered]
   Fix:      Keep R in a local until msg has been hashed the second time, or document that sigOut
             must
             not overlap any input.
-  Done:     2026-12-23. The signature is built in a local and copied out after the
-            self-check, so sigOut may overlap any input. The docs say so.
+  Done:     2026-12-23. The signature is built in a local and copied out after the self-check, so
+            sigOut may overlap any input. The docs say so.
 
 B5-03  Info  [experiment]  new
   Where:    ssfx25519.md:202
@@ -257,6 +269,7 @@ B6-01  Low  [experiment] [recheck: reproduced]  new
             length 0, and writing overruns the buffer.
   Needs:    A 4 GiB magnitude, so not on a 32-bit target; no caller is near it.
   Fix:      Guard with 7.
+  Done:     2026-12-23. The guard is 7.
 
 B6-02  Low  [experiment] [recheck: code read]  new
   Where:    ssfrsa.c:351-363, 502-519, reached from SSFRSAKeyGen
@@ -265,6 +278,8 @@ B6-02  Low  [experiment] [recheck: code read]  new
             private key encoding in the caller's buffer.
   Expected: ssfrsa.md: any size of at least the maximum is valid; secrets wiped on every return.
   Fix:      Clamp both sizes to the SSF_RSA_MAX_*_DER_SIZE constants first.
+  Done:     2026-12-23. KeyGen passes the encoder the SSF_RSA_MAX_*_DER_SIZE constants, not the
+            caller's sizes.
 
 B6-03  Info  [reading] [recheck]  new
   Where:    _opt/ssfrsa_opt.h:11-14
@@ -303,6 +318,8 @@ B7-01  Low  [experiment] [recheck: reproduced on x86-64]  new; related to HASH-0
   Expected: ssfsha3.md says only "a few 64-bit locals" are not wiped.
   Fix:      A stack scrub after the last secret hash in ssfmlkem, as ssfed25519 and ssfrsa have; or
             state the residue in ssfsha3.md and ssfmlkem.md and advise -Os for ssfsha3.
+  Done:     2026-12-23. Documented, not changed: ssfsha3.md and ssfmlkem.md state what -O3 leaves
+            and advise -Os. A scrub would cost every SHA-3 user stack and time.
 
 B7-02  Info  [reading] [recheck: arithmetic agrees]  new
   Where:    ssfmldsa.c:111, 65; ssfmldsa.h:210; ssfmldsa.md:72; the unit test
@@ -344,8 +361,8 @@ B9-01  Medium  [experiment] [recheck: code and docs read]  new
             certificate, so half of all random 20-byte serials give one SSF cannot use.
   Expected: RFC 5280 4.1.2.2: at most 20 octets. ssfx509.md: parameters outside RFC 5280 trap.
   Fix:      Trap or return false when serial plus sign octet is over 20; state the bound.
-  Done:     2026-12-23. Both encoders return false for a serial over 20 octets, sign
-            octet included. The other cases in R7-02 are open.
+  Done:     2026-12-23. Both encoders return false for a serial over 20 octets, sign octet
+            included. The other cases in R7-02 are open.
 
 B9-02  Low  [experiment] [recheck: code read]  known: noted in crypto_audit.txt:1080-1083
   Where:    ssfx509path.c:916, 932 (path length), 948, 978 (name constraints)
@@ -353,6 +370,9 @@ B9-02  Low  [experiment] [recheck: code read]  known: noted in crypto_audit.txt:
             valid key-rollover chains are refused. It fails closed, and is not in the docs.
   Expected: RFC 5280 6.1.3 (b), (c); 6.1.4 (l).
   Fix:      Exempt self-issued intermediates, or list it under Limitations.
+  Done:     2026-12-23. A self-issued CA is not counted in a path length and gets no name
+            constraints; the leaf always does. PKITS 4.6 agrees on 16 of 16 (was 14), x509-limbo
+            on two more, and no other result changed in either. Same defect as R7-01.
 
 B9-03  Low  [experiment]  new
   Where:    ssfx509enc.c:1052, 1155 (dNSName), 1259 (Key Usage), 1280 (raw extension)
@@ -361,6 +381,9 @@ B9-03  Low  [experiment]  new
             SSFX509Parse then refuses).
   Expected: RFC 5280 4.2.1.6, 4.2.1.3, 4.2; and the promise in B9-01.
   Fix:      Check them with the other parameters, or list them as the caller's duty.
+  Done:     2026-12-23. A dNSName or dNSName constraint with other than printable ASCII returns
+            false. A Key Usage with no bit or an undefined one, and a raw extension that repeats a
+            generated one, trap. The other cases in R7-02 are open.
 
 B9-04  Info  [experiment]  new
   Where:    ssfx509.md:44
@@ -395,6 +418,8 @@ B11-02  Low  [experiment] [recheck: code read]  new
             if it was signed as sent. OpenSSL refuses it. No forgery: the signer signed those bytes.
   Expected: RFC 5652 5.3, 5.4 (DER); ssfcms.md: "any DER error" fails the parse.
   Fix:      Refuse attributes out of order, or document that order is not checked.
+  Done:     2026-12-23. signedAttrs out of DER order fail the parse. ssfcms.md says other sets are
+            not checked.
 
 B11-03  Info  [experiment]  new
   Where:    ssfcms.c:703, 901; ssfcms.md:46
@@ -421,6 +446,7 @@ B10-01  Low  [experiment] [recheck: code read]  new
             CCM record encrypt the write IV is left on the dead stack, which undoes the nonce wipe
             at ssftls.c:458. The IV alone does not decrypt or forge anything.
   Fix:      SSFCryptSecureZero(a, sizeof(a)) next to the wipe of s.
+  Done:     2026-12-23. The counter block is wiped, and the scrub hook sees it.
 
 B10-02  Info  [reading] [recheck: README read]  new; also R9-04 in crypto_rfc_audit.txt
   Where:    _net/README.md:349; ssftls.md; the 2^24 key update defaults

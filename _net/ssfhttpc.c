@@ -459,6 +459,7 @@ static bool _SSFHTTPCAddAppFields(uint8_t *bufOut, size_t bufSize, size_t *lenIn
     SSF_REQUIRE(bufOut != NULL);
     SSF_REQUIRE(lenInOut != NULL);
     SSF_REQUIRE(req != NULL);
+    SSF_REQUIRE((req->fieldsOpt != NULL) || (req->fieldCount == 0u));
     SSF_REQUIRE(isAcceptEncodingOut != NULL);
 
     for (i = 0; i < req->fieldCount; i++)
@@ -489,6 +490,7 @@ static bool _SSFHTTPCAddFramingField(uint8_t *bufOut, size_t bufSize, size_t *le
     SSF_REQUIRE(bufOut != NULL);
     SSF_REQUIRE(lenInOut != NULL);
     SSF_REQUIRE(req != NULL);
+    SSF_REQUIRE(req->method != NULL);
 
     /* Without Accept-Encoding any coding is accepted (RFC 9110 12.5.3): no room for identity? */
     if ((isAcceptEncoding == false) &&
@@ -530,15 +532,19 @@ static bool _SSFHTTPCAddFramingField(uint8_t *bufOut, size_t bufSize, size_t *le
 static bool _SSFHTTPCBuildHead(const SSFHTTPCConn_t *conn, const SSFHTTPCReq_t *req,
                                size_t *lenOut)
 {
-    uint8_t *buf = conn->txBuf;
-    size_t size = conn->opts.txBufSize;
+    uint8_t *buf;
+    size_t size;
     size_t len;
-    uint16_t hostPort = conn->port;
+    uint16_t hostPort;
     bool isAcceptEncoding = false;
 
     SSF_REQUIRE(conn != NULL);
     SSF_REQUIRE(req != NULL);
     SSF_REQUIRE(lenOut != NULL);
+
+    buf = conn->txBuf;
+    size = conn->opts.txBufSize;
+    hostPort = conn->port;
 
     /* Is it the scheme's default port, left out of Host (RFC 9110 7.2)? */
     if (hostPort == ((conn->tls != NULL) ? SSF_HTTPC_PORT_HTTPS : SSF_HTTPC_PORT_HTTP))

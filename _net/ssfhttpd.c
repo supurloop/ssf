@@ -778,6 +778,8 @@ static void _SSFHTTPDSendStart(SSFHTTPDConn_t *conn, SSFPortTick_t now)
 static bool _SSFHTTPDTryAdd(SSFHTTPDConn_t *conn, SSFCStrIn_t nameStr, SSFCStrIn_t valueStr)
 {
     SSF_REQUIRE(conn != NULL);
+    SSF_REQUIRE(nameStr != NULL);
+    SSF_REQUIRE(valueStr != NULL);
 
     return SSFHTTPHdrReqAddField(conn->tx, sizeof(conn->tx), &conn->txLen, nameStr, valueStr);
 }
@@ -1167,6 +1169,7 @@ static bool _SSFHTTPDIsAllowedName(const char *host, size_t hostLen)
     uint8_t j;
 
     SSF_REQUIRE(host != NULL);
+    SSF_REQUIRE(_ssfhttpd.opts.allowedHostsOpt != NULL);
 
     for (j = 0; j < _ssfhttpd.opts.allowedHostCount; j++)
     {

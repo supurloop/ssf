@@ -1135,6 +1135,87 @@ static void _SSFNANDUTSuspect(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Fresh device with 3 records in sector 2, bytes [0, 300), and over an image if isImage; then a */
+/* cut in the last page of a record of len bytes at 300, good at the mount after it and gone     */
+/* once the device has aged. The model holds the acknowledged data only.                         */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTLastGoneSetup(bool isImage, uint32_t len)
+{
+    uint8_t i;
+
+    _SSFNANDUTFresh();
+    for (i = 0; i < 3u; i++)
+    {
+        if (isImage && (i == 2u)) SSF_ASSERT(_SSFNANDUTMount());
+        SSF_ASSERT(_SSFNANDUTProgram(2, (uint32_t)i * 100u, 100, (uint8_t)(i + 1u)));
+    }
+    if (isImage)
+    {
+        SSF_ASSERT(_ssfNANDUTNand.sector[2].commitPage == SSF_NAND_UT_P0_IMAGE);
+        SSF_ASSERT(_SSFNANDUTProgram(2, 900, 10, 9));
+    }
+    SSFNANDSimCutAt(&_ssfNANDUTSim, (len - 1u) / (SSF_NAND_UT_PAGE - 40u),
+                    SSF_NAND_SIM_CUT_MARGINAL);
+    SSF_ASSERT(_SSFNANDUTProgram(2, 300, len, 4) == false);
+    SSFNANDSimPowerOn(&_ssfNANDUTSim);
+    SSF_ASSERT(_SSFNANDUTMount());
+    SSF_ASSERT(SSFNANDRead(SSFNANDGetPart(&_ssfNANDUTNand, 0),
+                           (2u * SSF_NAND_UT_P0_SIZE) + 300u, _ssfNANDUTBuf, len));
+    _SSFNANDUTFill(4);
+    SSF_ASSERT(memcmp(_ssfNANDUTBuf, _ssfNANDUTData, len) == 0);
+    SSFNANDSimAge(&_ssfNANDUTSim);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a record a cut left marginal that reads at the mount and no longer when its sector */
+/* is next programmed (F2-01): that program fails and drops it, the next one works, and the      */
+/* older data stands.                                                                            */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTLastGone(void)
+{
+    uint16_t block;
+    uint16_t i;
+    uint8_t k;
+
+    /* A record of one page and of two, without and with an image below */
+    for (k = 0; k < 4u; k++)
+    {
+        _SSFNANDUTLastGoneSetup((k & 1u) != 0, ((k & 2u) != 0) ? 500u : 50u);
+        SSF_ASSERT(_SSFNANDUTReads(2, 0, 300));
+        SSF_ASSERT(_SSFNANDUTProgram(2, 850, 10, 5) == false);
+        SSF_ASSERT(_SSFNANDUTSectorIs(2, _ssfNANDUTModel));
+        SSF_ASSERT(_SSFNANDUTProgram(2, 850, 10, 5));
+        SSF_ASSERT(_SSFNANDUTProgram(2, 300, 50, 6));
+        _SSFNANDUTCheck();
+    }
+
+    /* The task compacts for a scrub: it does not hide the loss, the next program reports it */
+    _SSFNANDUTLastGoneSetup(false, 50);
+    block = _ssfNANDUTNand.sector[2].block;
+    SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, 1, 30, 1));
+    SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, 1, 31, 2));
+    SSF_ASSERT(_SSFNANDUTReads(2, 0, 100));
+    for (i = 0; i < 100u; i++) (void)SSFNANDTask(&_ssfNANDUTNand);
+    SSF_ASSERT(_ssfNANDUTNand.sector[2].block == block);
+    SSF_ASSERT(_SSFNANDUTReads(2, 0, 300));
+    SSF_ASSERT(_SSFNANDUTProgram(2, 850, 10, 5) == false);
+    SSF_ASSERT(_SSFNANDUTProgram(2, 850, 10, 5));
+    _SSFNANDUTCheck();
+
+    /* A record programmed since the mount was acknowledged: its loss is marked, not dropped, */
+    /* though a failed write has made the sector suspect                                       */
+    _SSFNANDUTFresh();
+    SSF_ASSERT(_SSFNANDUTProgram(2, 0, 100, 1));
+    SSF_ASSERT(_SSFNANDUTProgram(2, 100, 100, 2));
+    _ssfNANDUTNand.sector[2].flags |= SSF_NAND_UT_SECTOR_SUSPECT;
+    block = _ssfNANDUTNand.sector[2].block;
+    for (i = 30; i < 33u; i++) SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, 2, i, 1));
+    SSF_ASSERT(_SSFNANDUTProgram(2, 850, 10, 5));
+    SSF_ASSERT(_SSFNANDUTReads(2, 100, 1) == false);
+    SSF_ASSERT((_ssfNANDUTNand.sector[2].imageBad[0] & 1u) != 0);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests scrubbing (ND12, ND18, plan 10.2..10.4): corrected bits at the threshold mark the  */
 /* sector, the task or the next program rewrites it; the patrol finds pages no one reads; a      */
 /* suspect page scrubs at any correction.                                                        */
@@ -2194,6 +2275,7 @@ void SSFNANDUnitTest(void)
     _SSFNANDUTGrownBad();
     _SSFNANDUTTask();
     _SSFNANDUTSuspect();
+    _SSFNANDUTLastGone();
     _SSFNANDUTScrub();
     _SSFNANDUTAfterFailure();
     _SSFNANDUTOutage();

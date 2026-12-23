@@ -20,7 +20,7 @@ Slices (IDs are stable; status is updated in place)
    9  Whole             both over ssfnand, doc examples, test and tool coverage     F9-   DONE
 
 SUMMARY
-  Distinct findings: 84.  5 High, 26 Medium, 39 Low, 14 Info. Duplicates are counted once: F9-01 = F2-01,
+  Distinct findings: 85.  6 High, 26 Medium, 39 Low, 14 Info. Duplicates are counted once: F9-01 = F2-01,
   F9-02 = F2-02, F6-10 = F7-01, F6-02 = F7-04, F6-05 = F7-05.
   With cuts alone or single device failures, F9-03 is the only way found for ssffs or ssffsr to lose
             acknowledged data, in millions of operations. The other High ones need a weak, decayed or
@@ -31,7 +31,8 @@ SUMMARY
   High, in the order suggested for repair
     F9-03  ssffsr   each cut Append costs a sector; a few in a row empty the log        FIXED, Medium
     F2-02  ssfnand  corrected bits in erased pages lose a sector; the doc's port does it FIXED
-    F2-01  ssfnand  a log page going bad after Mount takes acknowledged data with it
+    F2-01  ssfnand  a log page going bad after Mount takes acknowledged data with it    FIXED
+    F2-11  ssfnand  a weak page the upper volume trusts dies after a reclaim: both copies lost    NEW
     F4-01  ssffs    one misread slot at Mount; later acknowledged writes lost, 2 or 3 sectors
     F4-03  ssffs    a cut slot and one decayed bit hide the later files of the sector
     F4-02  ssffs    a cut record beats a later acknowledged write                       (no fix settled)
@@ -43,7 +44,7 @@ SUMMARY
     ssfcfg          F3-01                                     example       F9-04
     tools           F1-01 F1-02 F1-03
 
-  The owner's decision is needed on: F1-03, F6-03, F7-03.
+  The owner's decision is needed on: F2-11, F1-03, F6-03, F7-03.
 
   Entries that wip/fs_fsr_assurance_audit.txt calls MET and these findings refute: C03 C08 AR05 AR08 AR11
   AR12 AR14 AR19 AS06 AS10 LR02 LR05 LR10 LR12 LR14 LR15 LR19 LS04 LS08. That file is not changed.
@@ -132,7 +133,7 @@ Not checked: big-endian or 32-bit runs, sizes in the docs, broken ports through 
 real flash.
 
 ------------------------------------------------------------------------------------------
-SLICE 2. NAND LAYER: 2 High, 2 Medium, 3 Low, 3 Info
+SLICE 2. NAND LAYER: 3 High, 2 Medium, 3 Low, 3 Info
 ------------------------------------------------------------------------------------------
 A random tester on a NAND model of its own, 12 geometries: with cuts, failures, worn and bad blocks and
 stable cut results, 1,200 seeds, 46,000 cuts, nothing lost; failures alone and corrected flips on used
@@ -152,6 +153,13 @@ F2-01  High  [experiment] [recheck: reproduced, code read]  new
   Needs:    One cut, and a page good at Mount and bad later in the same mount.
   Fix:      In Compact, if the sector is SUSPECT and its last record no longer reads, drop that record,
             as Mount does, and start over.
+  FIXED     2026-12-23, otherwise than named above. The program that finds the record gone drops it and
+            returns false; the next one works. Dropped with true, it left a hole of 0xFF under data the
+            upper volume wrote next, and ssffsr lost acknowledged records there. The task leaves such a
+            sector to the next program, which can report it. Only a record Mount indexed is dropped, never
+            one acknowledged since (flag SSF_NAND_SECTOR_MOUNTED).
+            hist.c mode 3, 1,600 seeds, bad: 160 before, 23 if dropped with true, 7 now (see F2-11).
+            Test: _SSFNANDUTLastGone; it fails on the old code and on 6 mutants of the new. +0.2 KB flash.
 
 F2-02  High  [experiment] [recheck: reproduced, code and doc read]  new
   Where:    ssfnand.c:318-326 _SSFNANDClassify; ssfnand.md:200 against the example port at :219
@@ -221,6 +229,20 @@ F2-10  Info  [experiment] [recheck: not repeated]  new. Test gaps
             simulator never makes a cut page read clean, a page go from bad to good, or a read fail while
             powered. Near the least block count the kept block can be the only one left, and a sector is
             then lost if the commit fails later; documented, but not in the sizing advice.
+
+F2-11  High  [experiment] [found while F2-01 was fixed; not rechecked]  new. NEEDS A DECISION
+  Where:    ssfnand.c SSFNANDEraseStart against a sector still suspect; seen through ssffs and ssffsr
+  What:     A cut leaves the last page of one sector weak. The upper volume mounts, reads it good and
+            acts on it in other sectors: ssffs takes the new version of a file and reclaims the sector of
+            the old one. The weak page then dies and both are gone, the old one acknowledged. Traced once
+            (p1, seed 76). Others give a removed file or an older record back.
+  Needs:    One cut, and a page good at Mount and bad later, before its own sector is written again. With
+            cuts and aging only: 6 of 1,600 seeds bad.
+  Tried:    In a copy, rewrite every suspect sector of the partition before its first erase after a
+            Mount: 6 bad became 3, and 7 (with failures and flips) became 5. The traced case is cured.
+            The rest have another cause, not traced.
+  Cost:     Up to one compaction per sector of the partition, all at once, on each boot that erases.
+  Probes:   /var/tmp/ssf-f202 (B: as fixed, F: with the rewrite; iso.sh runs them).
 
 Not checked: the shipped unit tests, program unit 1 over it, real threads, big-endian, wear spread,
 ssffsr over F2-01 to F2-04.

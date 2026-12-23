@@ -42,7 +42,9 @@ no heap.
 - **Power cuts:** an upper program is done once its last page lands, or once the commit of the
   compaction that holds it lands; until then the old data stands. Mount marks each sector's
   last used page suspect (a cut may have left it marginal), so the first program to each
-  sector after a mount compacts it. Mount only reads, so a reboot loop wears nothing. If that
+  sector after a mount compacts it. If the record that ends there read at Mount but no longer
+  does, that program returns `false` and drops the record, as a Mount now would; the older data
+  stands and the next program works. Mount only reads, so a reboot loop wears nothing. If that
   page is a commit, the block before it is kept until that program: should the commit fail, the
   next mount goes back to it. It is used earlier only if no other block is left or the others
   have over 1000 erases more. [`SSFNANDTask()`](#ssfnandtask) may then erase fewer blocks ahead.
@@ -291,9 +293,9 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 6.1 KB | — | 440 B | — |
+| 7.1 KB | — | 464 B | — |
 
-- Peak stack excludes the port's calls; with `ssfnandsim` as the port it is 944 B. An upper
+- Peak stack excludes the port's calls; with `ssfnandsim` as the port it is 984 B. An upper
   volume's peak stack adds `SSFNANDProgram()`'s. Mount's frame holds
   `SSF_NAND_MAX_BLOCKS / 8` bytes of it.
 - `SSFNAND_t` is caller-owned: about 80 + 2 x (`SSF_NAND_MAX_PAGE_SIZE` +
@@ -465,8 +467,9 @@ sector's last erase (`SSF_REQUIRE`).
 | `len` | in | `size_t` | ≥ 1; the bytes within one sector |
 
 **Returns:** `true` if programmed; `false` if no block could take it (none left, the port failed,
-or no log room for a program over unreadable data), with the old data still in place, or if the sector's commit page was lost (erase it
-first). Failed bytes may be programmed again, with any data; if nothing more is written to the
+or no log room for a program over unreadable data), with the old data still in place; if the
+record a power cut ended in read at Mount and is gone now, which drops it ([power cuts](#notes));
+or if the sector's commit page was lost (erase it first). Failed bytes may be programmed again, with any data; if nothing more is written to the
 sector, they may appear after a remount.
 
 <a id="ssfnanderasestart"></a>

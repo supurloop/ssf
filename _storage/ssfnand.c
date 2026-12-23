@@ -95,6 +95,8 @@
                                            /* write failed: NAND may hold more than RAM knows   */
 #define SSF_NAND_SECTOR_SCRUB   (0x04u)    /* A read corrected bits at the threshold (ND12) */
 #define SSF_NAND_SECTOR_DECAYED (0x08u)    /* Newest block's commit is gone: fails until erased */
+#define SSF_NAND_SECTOR_MOUNTED (0x10u)    /* Its log is as Mount found it: a cut may have left */
+                                           /* its last record marginal (F2-01) */
 #define SSF_NAND_SECTOR_REWRITE (SSF_NAND_SECTOR_SUSPECT | SSF_NAND_SECTOR_SCRUB)
 
 /* What a page read holds (readKind) */
@@ -868,6 +870,39 @@ static uint32_t _SSFNANDLogPages(const SSFNAND_t *nand, uint32_t len)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Looks again at the last log record of sector s, which a cut before the mount may have left    */
+/* marginal: *isGoneOut is true if Mount indexed it and its last page no longer reads (F2-01),   */
+/* with *firstOut its first page. Returns false if a port read failed.                           */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFNANDIsLastGone(SSFNAND_t *nand, uint16_t s, uint16_t *firstOut, bool *isGoneOut)
+{
+    const SSFNANDSector_t *sec = &nand->sector[s];
+    SSFNANDHdr_t hdr;
+    uint16_t p = (uint16_t)(sec->nextPage - 1u);
+    uint8_t kind;
+
+    *isGoneOut = false;
+    /* Has it been in use since the mount, or is its last page no indexed record's? */
+    if (((sec->flags & SSF_NAND_SECTOR_MOUNTED) == 0) || (p <= sec->commitPage) ||
+        (nand->logLen[s][p] == 0)) return true;
+
+    nand->isReadValid = false;
+    if (_SSFNANDReadPage(nand, sec->block, p, &kind, &hdr) == false) return false;
+    if (kind == SSF_NAND_PAGE_GOOD) return true;
+
+    /* Gone: the pages before it that say more follows are the same record's */
+    for (; (p > (sec->commitPage + 1u)) && (nand->logLen[s][p - 1u] != 0); p--)
+    {
+        if (_SSFNANDReadPage(nand, sec->block, (uint16_t)(p - 1u), &kind, &hdr) == false)
+        { return false; }
+        if ((kind < SSF_NAND_PAGE_HDR) || ((hdr.flags & SSF_NAND_FLAG_MORE) == 0)) break;
+    }
+    *firstOut = p;
+    *isGoneOut = true;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Compacts sector s into a fresh block whose image is its current bytes overlaid with len bytes */
 /* of data at within (plan 9.2): the program is done when the commit lands. An image page whose  */
 /* bytes do not all read is written blank and marked in the commit (ND17). A block whose program */
@@ -892,8 +927,10 @@ static bool _SSFNANDCompact(SSFNAND_t *nand, uint16_t s, uint32_t within, const 
     uint16_t b;
     uint16_t k;
     uint8_t kind;
+    uint16_t first;
     bool isOK;
     bool isRestart;
+    bool isGone;
 
     *isMergedOut = true;
     for (;;)
@@ -920,6 +957,18 @@ static bool _SSFNANDCompact(SSFNAND_t *nand, uint16_t s, uint32_t within, const 
             {
                 /* A port failure is not the data's: give up rather than mark the page */
                 if (nand->isPortFailed) return false;
+
+                /* Is it the record a cut left marginal, good at the mount and gone now? */
+                if (_SSFNANDIsLastGone(nand, s, &first, &isGone) == false) return false;
+                if (isGone)
+                {
+                    /* Yes, spare the older data around it. In a program, drop it as a mount   */
+                    /* now would and fail, as the upper volume may have built on it: the next  */
+                    /* one goes on. The task leaves it, for a program to report                */
+                    if (data == NULL) return false;
+                    for (; first < sec->nextPage; first++) nand->logLen[s][first] = 0;
+                    return false;
+                }
 
                 /* Does the program have bytes in the page? */
                 if (a < e)
@@ -1424,7 +1473,7 @@ bool SSFNANDMount(SSFNAND_t *nand, void *portCtx, const SSFNANDGeometry_t *geo,
         if (nand->sector[s].block == SSF_NAND_NONE) continue;
         if ((nand->sector[s].flags & SSF_NAND_SECTOR_DECAYED) == 0)
         { isOK = _SSFNANDScanLog(nand, s); }
-        nand->sector[s].flags |= SSF_NAND_SECTOR_SUSPECT;
+        nand->sector[s].flags |= SSF_NAND_SECTOR_SUSPECT | SSF_NAND_SECTOR_MOUNTED;
     }
     if (isOK == false)
     {

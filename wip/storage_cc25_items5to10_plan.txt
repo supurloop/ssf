@@ -6,7 +6,7 @@ Scope  : the last six functions over CC 25 in wip/storage_complexity_audit.txt, 
          _SSFFSWriteFileBody, _SSFFSMountLayout, _SSFFSFormatSectors.
 Goal   : CC <= 25, the helpers included. The same port calls in the same order, results and
          state; the same flash format; no larger peak stack. Rules: memory fs-refactor-rules.
-Status : DONE. End-of-pass checks not run yet.
+Status : DONE, the pass and its end-of-pass checks included (last section).
 
 One block of each function is moved as it was:
    #  Function              CC        Helper                  CC  What it holds
@@ -47,3 +47,25 @@ Differential (method: wip/ssffs_mountresolve_refactor_plan.txt; for ssffsr the s
   table 214, erase count not carried over by Format 69; new stream start not past the old end
   20 of 20, decayed newer head ignored 20 of 20. Unreadable headers not counted by Format: 0 of
   20; these histories never make a device that does not answer. Mutant LR13_fmt covers it.
+
+End-of-pass checks on c4f8c8e0 (items 1 to 10 together), 2026-12-22 and 23
+  Mutants, all: 218, 0 not as expected. wip/fs_t01_trace.txt regenerated; two lines change:
+  C12_lock (a race, caught at a different place from run to run) and AS10_b (the shared
+  _SSFFSIsHeaderFit now fails an earlier test).
+  features.sh, 15 fs* and 12 fsr* rows: all pass, 0 warnings.
+  Emulated targets, ssffs and ssffsr: 12 of 12 pass, 32-bit and big endian included.
+  Exhaustive decay (sharded, five builds as in wip/fs_i18_plan.txt 12): 10,551,296 cases, 0 failed.
+  deadstack, ctcheck (13 fs and fsr case names, 28 runs), fsresources, fscontract, fsbuildcheck
+  (73 cases) and fsrace: pass.
+  fsfuzz: 3 of 348 jobs fail, not from this pass: the same three fail the same way on 0095d671
+  (before item 4) and on the assurance baseline 6fc10183.
+
+Open: ssffs fuzz failures older than the pass (not triaged)
+  tools/fsfuzz/run.sh fails at its default seed. One-time read faults on 2 sectors (rdfault):
+    p1s4k enc 0 seed 31    write TOO_LARGE, op 110
+    p1s4k enc 1 seed 43    Mount KEY, op 98
+    p4s1k enc 1 seed 38    Mount KEY, op 120
+  From the differentials: rdfault p1s512 nsec 5 enc 0 seed 9016, Mount TOO_MANY_FILES, op 50; and
+  the four in wip/ssffs_reclaimsector_refactor_plan.txt. The one to look at first is the RESURRECT
+  there (p1s512ne fail nsec 3 seed 5040): Format returned OK, and a later remount read a file
+  written before it.

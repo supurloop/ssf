@@ -66,7 +66,7 @@ C11   Build and volume compatibility
       ssffsr_C11_ss                   _SSFFSRUTMount
       ssffsr_C11_ver                  _SSFFSRUTMount
 C12   Thread safety
-      ssffs_C12_lock                  _SSFFSUTEncrypt, _SSFFSUTThreads
+      ssffs_C12_lock                  _SSFFSUTEncrypt
       ssffs_C12_rel                   _SSFFSUTFormatCutFull, _SSFFSUTModel
       ssffs_C12_size                  fsrace
       ssffsr_C12_lock                 _SSFFSRUTThreads
@@ -205,7 +205,7 @@ AS10  File records, deletion records and headers are authentic
       ssffs_AS10_8_crc_not_over_tag   _SSFFSUTMountSuspect, _SSFFSUTVolumeSalt
       ssffs_AS10_9_forged_is_other    _SSFFSUTAuth
       ssffs_AS10_a_other_passed       _SSFFSUTAuth
-      ssffs_AS10_b_misplaced_ours     _SSFFSUTAuth
+      ssffs_AS10_b_misplaced_ours     _SSFFSUTMountSectors
       ssffs_AS10_c_tag_over_38        _SSFFSUTAuth
       ssffs_AS10_d_first_copy_only    _SSFFSUTAuth
       ssffs_AS10_f_hasother_crc_only  _SSFFSUTAuth

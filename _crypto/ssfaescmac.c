@@ -156,8 +156,7 @@ void SSFAESCMACUpdate(SSFAESCMACContext_t *ctx, const uint8_t *data, size_t data
         /* Is the held block full while more data follows? */
         if (ctx->xLen == SSF_AESCMAC_BLOCK_SIZE)
         {
-            /* Yes, it is not the last block: C_i = AES-K(C_{i-1} xor M_i). */
-            /* ctx magic checked above, so its key schedule is valid. */
+            /* Yes, not the last block: C_i = AES-K(C_{i-1} xor M_i); magic vouches for sched */
             _SSFAESKSBlockEncryptNoCheck(&ctx->sched, ctx->x, ctx->x);
             ctx->xLen = 0u;
         }

@@ -561,8 +561,7 @@ static bool _SSFRSAPrivKeyEncode(const SSFBN_t *n, const SSFBN_t *e, const SSFBN
 #endif /* SSF_RSA_CONFIG_ENABLE_KEYGEN */
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: peeks the next INTEGER under cursor, without moving it, for its magnitude with any  */
-/* leading zero bytes stripped; false if it is not an unsigned INTEGER.                         */
+/* Internal: peeks the next INTEGER's magnitude, zeros stripped; false if it is not unsigned.    */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFRSAPeekMagnitude(const SSFASN1Cursor_t *cursor, const uint8_t **bufOut,
                                  uint32_t *bufLenOut)

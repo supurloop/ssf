@@ -1334,10 +1334,11 @@ bool SSFMLDSACheckSecretKey(SSFMLDSAParam_t p, const uint8_t *sk, size_t skLen)
     _SSF_MLDSA_SCRUB(buf);
     return bad == 0u;
 }
+
 /* --------------------------------------------------------------------------------------------- */
-/* Sets rhoPP to rho'' = H(K || rnd || mu, 64) (FIPS 204 Algorithm 7 line 7). Not inlined, so  */
-/* its hash context stays out of the signer's frame.                                             */
+/* Sets rhoPP to rho'' = H(K || rnd || mu, 64) (FIPS 204 Algorithm 7 line 7).                    */
 /* --------------------------------------------------------------------------------------------- */
+/* Not inlined so its hash context stays out of the signer's frame */
 SSF_NOINLINE
 static void _SSFMLDSARhoPP(const uint8_t *sk, const uint8_t rnd[SSF_MLDSA_RND_SIZE],
                            const uint8_t mu[SSF_MLDSA_CRH_SIZE],
@@ -1359,8 +1360,7 @@ static void _SSFMLDSARhoPP(const uint8_t *sk, const uint8_t rnd[SSF_MLDSA_RND_SI
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Stage A: w = NTT^-1(A o NTT(y)) left in the NTT domain unreduced, y the mask of attempt     */
-/* kappa / l; each w[i] gathers l products of magnitude below q.                                */
+/* Stage A: w = A o NTT(y), left in the NTT domain unreduced; y is the mask from kappa.          */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMLDSAComputeW(const _SSFMLDSAParams_t *ps, const uint8_t *sk,
                               const uint8_t rhoPP[SSF_MLDSA_CRH_SIZE], uint16_t kappa,
@@ -1375,6 +1375,7 @@ static void _SSFMLDSAComputeW(const _SSFMLDSAParams_t *ps, const uint8_t *sk,
     SSF_REQUIRE(w != NULL);
     SSF_REQUIRE(work != NULL);
 
+    /* Each w[i] gathers l products of magnitude below q */
     memset(w, 0, sizeof(int32_t) * SSF_MLDSA_KMAX * SSF_MLDSA_N);
     for (j = 0; j < ps->l; j++)
     {
@@ -1388,9 +1389,9 @@ static void _SSFMLDSAComputeW(const _SSFMLDSAParams_t *ps, const uint8_t *sk,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Makes w canonical in the normal domain, in place, and writes c~ = H(mu || w1Encode(          */
-/* HighBits(w))) to sig. Not inlined, so its hash context stays out of the signer's frame.       */
+/* Makes w canonical in the normal domain; sigOut = c~ = H(mu || w1Encode(HighBits(w))).         */
 /* --------------------------------------------------------------------------------------------- */
+/* Not inlined so its hash context stays out of the signer's frame */
 SSF_NOINLINE
 static void _SSFMLDSAChallenge(const _SSFMLDSAParams_t *ps, const uint8_t mu[SSF_MLDSA_CRH_SIZE],
                                int32_t w[SSF_MLDSA_KMAX][SSF_MLDSA_N], int32_t work[SSF_MLDSA_N],
@@ -1428,8 +1429,7 @@ static void _SSFMLDSAChallenge(const _SSFMLDSAParams_t *ps, const uint8_t mu[SSF
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Replaces the polynomial work with c times it, in the normal domain and unreduced: NTT,        */
-/* multiply by cHat (Montgomery), inverse NTT.                                                   */
+/* Replaces the polynomial work with c times it, in the normal domain and unreduced.             */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMLDSATimesC(int32_t work[SSF_MLDSA_N], const int32_t cHat[SSF_MLDSA_N])
 {
@@ -1444,8 +1444,7 @@ static void _SSFMLDSATimesC(int32_t work[SSF_MLDSA_N], const int32_t cHat[SSF_ML
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Stage B: z = y + c s1, packed into sig's z; returns 1 if a coefficient reached           */
-/* gamma1 - beta, else 0 (every polynomial is made either way).                                  */
+/* Stage B: packs z = y + c s1; returns 1 if a coefficient reached gamma1 - beta, else 0.        */
 /* --------------------------------------------------------------------------------------------- */
 static uint32_t _SSFMLDSAComputeZ(const _SSFMLDSAParams_t *ps, const uint8_t *sk,
                                   const int32_t cHat[SSF_MLDSA_N],
@@ -1492,8 +1491,7 @@ static uint32_t _SSFMLDSAComputeZ(const _SSFMLDSAParams_t *ps, const uint8_t *sk
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Stage C: r = w - c s2, kept in w; returns 1 if a coefficient of LowBits(r) reached           */
-/* gamma2 - beta, else 0.                                                                        */
+/* Stage C: w = r = w - c s2; returns 1 if LowBits(r) reached gamma2 - beta, else 0.             */
 /* --------------------------------------------------------------------------------------------- */
 static uint32_t _SSFMLDSAComputeR(const _SSFMLDSAParams_t *ps, const uint8_t *sk,
                                   const int32_t cHat[SSF_MLDSA_N],
@@ -1532,9 +1530,7 @@ static uint32_t _SSFMLDSAComputeR(const _SSFMLDSAParams_t *ps, const uint8_t *sk
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Stage D: for each row, ||c t0|| < gamma2 and h = MakeHint(-c t0, r + c t0) (FIPS 204        */
-/* Algorithms 39, 20) written to sig's h in constant time; *countOut is the number of hints.     */
-/* Returns 1 if a coefficient of c t0 reached gamma2, else 0.                                    */
+/* Stage D: h = MakeHint(-c t0, r + c t0), *countOut hints; 1 if c t0 reached gamma2, else 0.    */
 /* --------------------------------------------------------------------------------------------- */
 static uint32_t _SSFMLDSAMakeHints(const _SSFMLDSAParams_t *ps, const uint8_t *sk,
                                    const int32_t cHat[SSF_MLDSA_N],
@@ -1555,6 +1551,7 @@ static uint32_t _SSFMLDSAMakeHints(const _SSFMLDSAParams_t *ps, const uint8_t *s
     SSF_REQUIRE(work != NULL);
     SSF_REQUIRE(countOut != NULL);
 
+    /* The hints (FIPS 204 Algorithms 39, 20) are written in constant time */
     t0 = &sk[_SSF_MLDSA_SK_T0_OFFSET(ps)];
     memset(h, 0, (size_t)ps->omega + ps->k);
     for (i = 0; i < ps->k; i++)

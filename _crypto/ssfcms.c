@@ -724,7 +724,7 @@ static bool _SSFCMSParseCertificates(const SSFASN1Cursor_t *certs, SSFCMSSignedD
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if der is a ContentInfo carrying SignedData, whose body is set in *sdOut.         */
+/* Returns true if der is a ContentInfo carrying SignedData, whose body is set in *sdOut.        */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFCMSParseOuter(const uint8_t *der, uint32_t derLen, SSFASN1Cursor_t *sdOut)
 {
@@ -823,7 +823,7 @@ static bool _SSFCMSParseEncap(SSFASN1Cursor_t *sdInOut, SSFCMSSignedData_t *sdOu
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the signerInfos SET at *sdInOut is read into sdOut; v3 signers set *needV3Out. */
+/* Returns true if the signerInfos SET at *sdInOut is read into sdOut; v3 sets *needV3Out.       */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFCMSParseSigners(SSFASN1Cursor_t *sdInOut, SSFCMSSignedData_t *sdOut,
                                 bool *needV3Out)
@@ -1301,8 +1301,7 @@ static bool _SSFCMSMessageDigestOk(const SSFCMSSignedData_t *sd, uint8_t idx,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if signer idx's certificate is found and its chain verifies for purpose.         */
-/* *failedInOut counts failed signature checks over every chain of one verify call.              */
+/* Returns true if signer idx's certificate is found and chains; *failedInOut counts failures.   */
 /* --------------------------------------------------------------------------------------------- */
 SSF_NOINLINE
 static bool _SSFCMSSignerChain(const SSFCMSSignedData_t *sd, uint8_t idx, const uint8_t **trustDer,
@@ -2001,8 +2000,7 @@ static bool _SSFCMSStreamDirectResult(const SSFCMSStreamContext_t *ctx,
 #endif /* SSF_LMS_ENABLE || SSF_MLDSA_ENABLE || SSF_SLHDSA_ENABLE */
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the content digest, finished in digest, and the signature of ctx's signer      */
-/* verify; the signedAttrs path of SSFCMSVerifyStreamEnd.                                        */
+/* Returns true if ctx's content digest, finished in digest, and its signer's signature verify.  */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFCMSStreamAttrsEnd(SSFCMSStreamContext_t *ctx, uint8_t *digest, uint32_t digestSize,
                                   SSFCMSVerifyResult_t *resultOut)
@@ -2014,18 +2012,22 @@ static bool _SSFCMSStreamAttrsEnd(SSFCMSStreamContext_t *ctx, uint8_t *digest, u
     SSF_REQUIRE(digestSize >= SSF_SHA2_512_BYTE_SIZE);
     SSF_REQUIRE(resultOut != NULL);
 
-    /* Finish the content digest, then check message-digest and the signature */
     digestLen = _SSFCMSDigestLen(ctx->alg);
+    /* Is the content digest SHA-384 or SHA-512? */
     if ((ctx->alg == SSF_CMS_DIGEST_SHA384) || (ctx->alg == SSF_CMS_DIGEST_SHA512))
     {
+        /* Yes */
         SSFSHA2_64End(&ctx->u.sha2_64, digest, digestSize);
     }
 #if SSF_SHA3_CONFIG_ENABLE == 1
+    /* No, is it a SHAKE? */
     else if ((ctx->alg == SSF_CMS_DIGEST_SHAKE256) || (ctx->alg == SSF_CMS_DIGEST_SHAKE128))
     {
+        /* Yes */
         SSFSHA3SpongeSqueeze(&ctx->u.shake, digest, (size_t)digestLen);
     }
 #endif /* SSF_SHA3_CONFIG_ENABLE */
+    /* No, it is SHA-256 */
     else SSFSHA256End(&ctx->u.sha256, digest, digestSize);
     return _SSFCMSMessageDigestOk(ctx->sd, ctx->signerIndex, digest, digestLen) &&
            _SSFCMSVerifySignerSig(ctx->sd, ctx->signerIndex, ctx->signerDer, ctx->signerDerLen,

@@ -37,7 +37,7 @@
 #include "ssfcrypt.h"
 #include "ssfusexport.h"
 
-/* Secret wipes; unit-test builds report each one, after it, to _ssfx25519ScrubTestHook (N6) */
+/* Secret wipes; unit-test builds report each one, after it, to _ssfx25519ScrubTestHook */
 #if SSF_CONFIG_X25519_UNIT_TEST == 1
 void (*_ssfx25519ScrubTestHook)(const void *buf, size_t len) = NULL;
 #define _SSF_X25519_WIPE(p, n) do { SSFCryptSecureZero((p), (n)); \

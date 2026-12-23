@@ -47,10 +47,10 @@
 #include "ssf.h"
 
 /* --------------------------------------------------------------------------------------------- */
-/* Galois Field GF(2^8) Base Operations */
+/* Galois Field GF(2^8) Base Operations                                                          */
 /* --------------------------------------------------------------------------------------------- */
 
-/* GF(2^8) logorithm lookup table */
+/* GF(2^8) logarithm lookup table */
 static const uint8_t _SSFRSGFLog[256] =
 {
     0x00, 0x00, 0x01, 0x19, 0x02, 0x32, 0x1A, 0xC6, 0x03, 0xDF, 0x33, 0xEE, 0x1B, 0x68, 0xC7, 0x4B,
@@ -146,8 +146,7 @@ static const uint8_t _SSFRSGFInv[256] =
 /* --------------------------------------------------------------------------------------------- */
 /* Galois Field GF(2^8) Base Polynomial Operations                                               */
 /* --------------------------------------------------------------------------------------------- */
-/* Holds a code word, and while decoding the product of the syndromes (SSF_RS_MAX_SYMBOLS + 1)  */
-/* and an error locator (up to SSF_RS_MAX_SYMBOLS + 1): 2 * SSF_RS_MAX_SYMBOLS + 1 at most       */
+/* Fits a code word and, in decoding, the product of the syndromes and an error locator */
 #define _SSF_RS_POLY_SIZE \
     (((SSF_RS_MAX_CHUNK_SIZE + SSF_RS_MAX_SYMBOLS) > ((2u * SSF_RS_MAX_SYMBOLS) + 1u)) ? \
      (SSF_RS_MAX_CHUNK_SIZE + SSF_RS_MAX_SYMBOLS) : ((2u * SSF_RS_MAX_SYMBOLS) + 1u))
@@ -343,12 +342,13 @@ static void _GFPolyDiv(GFPoly_t *dividendInOut, const GFPoly_t *divisor, GFPoly_
     for (m = 0; m <= (dividendInOut->len - divisor->len); m++)
     {
         coef = dividendInOut->array[m];
-        /* Leading coefficient non-zero? */
+        /* Is the leading coefficient non-zero? */
         if (coef != 0)
         {
             /* Yes, subtract coef times the divisor */
             for (n = 1; n < divisor->len; n++)
             {
+                /* Does this coefficient contribute? */
                 if (divisor->array[n] != 0)
                 { dividendInOut->array[m + n] ^= GF_MUL(divisor->array[n], coef); }
             }
@@ -487,11 +487,13 @@ static bool _RSFindErrorLocator(const GFPoly_t *synd, uint8_t nsym, GFPoly_t *er
         oldLoc.array[oldLoc.len] = 0;
         oldLoc.len++;
 
-        /* Iteratively estimate the errata locator and evaluator polynomials */
+        /* Is there a discrepancy? */
         if (delta != 0)
         {
+            /* Yes, is the shifted old locator longer than the current one? */
             if (oldLoc.len > errLocOut->len)
             {
+                /* Yes, exchange them, scaled */
                 _GFPolyScale(&oldLoc, delta, &newLoc);
                 _GFPolyScale(errLocOut, GF_INV(delta), &oldLoc);
                 _GFPolyCopy(&newLoc, errLocOut);
@@ -504,16 +506,17 @@ static bool _RSFindErrorLocator(const GFPoly_t *synd, uint8_t nsym, GFPoly_t *er
         }
     }
 
-    /* Check if the result is correct, that there's not too many errors to correct */
+    /* Is there a leading zero coefficient left to strip? */
     while ((errLocOut->len) && (errLocOut->array[0] == 0))
     {
         errLocOut->len--;
         memmove(&errLocOut->array[0], &errLocOut->array[1], errLocOut->len);
     }
     errs = errLocOut->len - 1;
+    /* Are there more errors than can be corrected? */
     if ((errs << 1) > nsym)
     {
-        /* Too many errors to correct */
+        /* Yes */
         return false;
     }
     return true;
@@ -531,16 +534,19 @@ static bool _RSFindErrors(const GFPoly_t *errLoc, uint8_t nmess, GFPoly_t *errPo
 
     for (i = 0; i < nmess; i++)
     {
+        /* Is this a root of the locator? */
         if (_GFPolyEval(errLoc, GF_POW(2, i)) == 0)
         {
+            /* Yes, it gives an error position */
             errPosOut->array[errPosOut->len] = (uint8_t) (nmess - 1 - i);
             errPosOut->len++;
         }
     }
 
+    /* Did the search find more or fewer errors than the locator has? */
     if (errPosOut->len != errs)
     {
-        /* Too many (or few) errors found by Chien Search for the errata locator polynomial */
+        /* Yes, not correctable */
         return false;
     }
     return true;
@@ -623,6 +629,7 @@ static bool _RSCorrectErrata(GFPoly_t *msgInOut, const GFPoly_t *synd, const GFP
         {
             if (j != i) { errLocPrime = GF_MUL(errLocPrime, GF_SUB(1, GF_MUL(xiInv, x.array[j]))); }
         }
+        /* Is it zero, so that the magnitude is undefined? */
         if (errLocPrime == 0) return false;
 
         y = _GFPolyEval(&errEvalRev, xiInv);
@@ -645,25 +652,26 @@ static bool _RSCorrectMsg(GFPoly_t *msgIn, uint8_t nsym, GFPoly_t *msgOut)
     /* Is message too long? */
     if (msgIn->len > 255) return false;
 
-    /* No, any errors? */
     _GFPolyCopy(msgIn, msgOut);
+    /* No, is it free of errors? */
     if (_RSCheckSynd(msgIn, nsym, &synd))
     {
-        /* No Errors */
+        /* Yes */
         return true;
     }
 
-    /* Are there more errors than nsym / 2, or does the search not find each one? */
+    /* No, are there more errors than nsym / 2, or does the search not find each one? */
     if (!_RSFindErrorLocator(&synd, nsym, &errLoc)) return false;
     _GFPolyCopyRev(&errLoc, &errLocRev);
     if (!_RSFindErrors(&errLocRev, (uint8_t) msgOut->len, &errPos)) return false;
 
-    /* No, unable to locate error? */
+    /* No, was no error located? */
     if (errPos.len == 0) return false;
 
-    /* No, able to correct errata? */
+    /* No, are the errata uncorrectable? */
     if (_RSCorrectErrata(msgOut, &synd, &errPos) == false) return false;
 
+    /* No, does the corrected message check? */
     return _RSCheckSynd(msgOut, nsym, &synd);
 }
 #endif /* SSF_RS_ENABLE_DECODING */
@@ -694,7 +702,7 @@ void SSFRSEncode(const uint8_t *msg, uint16_t msgLen, uint8_t *eccBufOut, uint16
     {
         SSF_ASSERT(eccBufSize >= eccNumBytes);
 
-        /* Last chunk? If yes update chunkSize */
+        /* Is this a short last chunk? */
         if (msgLen < chunkSize) chunkSize = (uint8_t) msgLen;
 
         /* Encode */
@@ -745,10 +753,10 @@ bool SSFRSDecode(uint8_t *rxInOut, uint16_t rxLen, uint16_t *msgLenOut, uint8_t 
     tmpChunkSize = chunkSize;
     while (tmpSize)
     {
-        /* If remaining message too small return false */
+        /* Is the rest too small to hold a message byte and its ECC? */
         if (tmpSize <= eccNumBytes) return false;
 
-        /* Last chunk? If yes update chunkSize */
+        /* Is this a short last chunk? */
         if ((tmpSize - eccNumBytes) < tmpChunkSize)
         { tmpChunkSize = (uint8_t) (tmpSize - eccNumBytes); }
 
@@ -764,13 +772,13 @@ bool SSFRSDecode(uint8_t *rxInOut, uint16_t rxLen, uint16_t *msgLenOut, uint8_t 
     *msgLenOut = 0;
     while (rxLen)
     {
-        /* Last chunk? If yes update chunkSize */
+        /* Is this a short last chunk? */
         if (rxLen < chunkSize) chunkSize = (uint8_t) rxLen;
 
-        /* Attempt correction, if it fails return false */
         memcpy(chunkIn.array, rxInOut, chunkSize);
         memcpy(&chunkIn.array[chunkSize], ecc, eccNumBytes);
         chunkIn.len = ((size_t) chunkSize) + eccNumBytes;
+        /* Is the chunk uncorrectable? */
         if (_RSCorrectMsg(&chunkIn, eccNumBytes, &chunkOut) == false)
         { return false; }
         SSF_ASSERT(chunkOut.len == (((size_t)chunkSize) + eccNumBytes));

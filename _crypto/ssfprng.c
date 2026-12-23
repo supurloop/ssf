@@ -43,7 +43,7 @@
 /* --------------------------------------------------------------------------------------------- */
 #define SSF_PRNG_MAGIC (0x584C5845)
 
-/* Secret wipes; unit-test builds report each one, after it, to _ssfprngScrubTestHook (N6) */
+/* Secret wipes; unit-test builds report each one, after it, to _ssfprngScrubTestHook */
 #if SSF_CONFIG_PRNG_UNIT_TEST == 1
 void (*_ssfprngScrubTestHook)(const void *buf, size_t len) = NULL;
 #define _SSF_PRNG_WIPE(p, n) do { SSFCryptSecureZero((p), (n)); \

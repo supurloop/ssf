@@ -264,8 +264,7 @@ static void _SSFECPointDouble(SSFECPoint_t *rOut, const SSFECPoint_t *p,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: Jacobian r = p + q (rOut may alias p or q). qAffine: q->z is 1 or 0, so skip Z2.    */
-/* dblP: Double(p) for the p == q case, or NULL when the caller guarantees p != q.               */
+/* Internal: r = p + q, may alias. qAffine: q->z is 1 or 0. dblP: Double(p), NULL if p != q.     */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFECPointAddCore(SSFECPoint_t *rOut, const SSFECPoint_t *p, const SSFECPoint_t *q,
                                const SSFECCurveParams_t *c, bool qAffine,
@@ -398,7 +397,7 @@ static void _SSFECPointAddCore(SSFECPoint_t *rOut, const SSFECPoint_t *p, const 
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: complete r = p + q, p == q included (rOut may alias p or q); see _SSFECPointAddCore. */
+/* Internal: complete r = p + q, p == q included; rOut may alias p or q.                         */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFECPointAddAny(SSFECPoint_t *rOut, const SSFECPoint_t *p, const SSFECPoint_t *q,
                               const SSFECCurveParams_t *c, bool qAffine)
@@ -984,9 +983,7 @@ void SSFECScalarMulDual(SSFECPoint_t *rOut, const SSFBN_t *u1, const SSFECPoint_
 /* --------------------------------------------------------------------------------------------- */
 /* pickedOut = table[mask] (row mask - 1 of [row][x, y][n] limbs), (0, 0) for mask 0; reads all. */
 /* --------------------------------------------------------------------------------------------- */
-/* Not inlined: inside _SSFECScalarMulComb the loop runs out of registers on ARMv6-M (each      */
-/* operand reloaded from the stack), and the mask array stays in this leaf frame, beside the    */
-/* comb's deeper multiply path rather than on top of it                                          */
+/* Not inlined: ARMv6-M runs out of registers in the caller; m stays off its multiply path */
 SSF_NOINLINE
 static void _SSFECCombSelect(SSFECPoint_t *pickedOut, const SSFBNLimb_t *table, uint16_t n,
                              uint32_t mask)

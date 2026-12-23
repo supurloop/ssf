@@ -123,6 +123,9 @@ record_overflow.
 | `SSF_TLSD_CONN_CLOSED` | Ended in order: the client's close_notify, or the server's then the client's close; keys wiped; `recv()`, `send()` and `shutdown()` return `CLOSED` |
 | `SSF_TLSD_CONN_ERROR` | Failed, or the TCP connection ended without close_notify (truncation); keys wiped; every call but `close()` returns `ERROR` |
 
+- **No DBC in the byte helpers** `_SSFTLSDGet16`, `_SSFTLSDPut16` and `_SSFTLSDPut24`: they run
+  per field on buffers the callers have bounded.
+
 <a id="client-auth"></a>
 
 ## [↑](#ssftlsd--tls-13-server) Client Certificates

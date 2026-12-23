@@ -230,6 +230,19 @@ static uint16_t _SSFTLSDGet16(const uint8_t *buf)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns the length of the NUL-terminated str.                                                 */
+/* --------------------------------------------------------------------------------------------- */
+static size_t _SSFTLSDStrLen(SSFCStrIn_t str)
+{
+    size_t len;
+
+    SSF_REQUIRE(str != NULL);
+
+    SSF_ASSERT(SSFStrLen(str, SIZE_MAX, &len));
+    return len;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if the list of 16-bit values list[0..listLen) holds v.                           */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFTLSDListHas(const uint8_t *list, size_t listLen, uint16_t v)
@@ -647,7 +660,10 @@ static bool _SSFTLSDSharesListed(const uint8_t *shares, size_t sharesLen, const 
         }
         /* Two shares for it, or one for a group not listed in supported_groups? */
         if (count > 1u) return false;
-        if ((count == 1u) && !_SSFTLSDListHas(groups, groupsLen, _SSFTLSDGroups[g])) return false;
+        if ((count == 1u) && (!_SSFTLSDListHas(groups, groupsLen, _SSFTLSDGroups[g])))
+        {
+            return false;
+        }
     }
     return true;
 }
@@ -777,7 +793,7 @@ static uint8_t _SSFTLSDChooseAlpn(const SSFTLSDListener_t *ls, const uint8_t *li
 
     for (i = 0; i < ls->alpnCount; i++)
     {
-        size_t n = strlen(ls->alpnProtos[i]);
+        size_t n = _SSFTLSDStrLen(ls->alpnProtos[i]);
         size_t pos;
 
         for (pos = 0; pos < listLen; pos += (1u + list[pos]))
@@ -1458,6 +1474,7 @@ static bool _SSFTLSDEcdhe(SSFECCurve_t curve, size_t coord, const uint8_t *peer,
     size_t secretLen = 0;
     bool isOk;
 
+    SSF_REQUIRE((coord > 0u) && (coord <= sizeof(priv)));
     SSF_REQUIRE(peer != NULL);
     SSF_REQUIRE(pubOut != NULL);
     SSF_REQUIRE(secretOut != NULL);
@@ -1619,11 +1636,14 @@ static SSF_NOINLINE void _SSFTLSDDeriveHandshakeKeys(SSFTLSDConn_t *c, const uin
     uint8_t key[SSF_TLS_MAX_KEY_SIZE];
     uint8_t iv[SSF_TLS_IV_SIZE];
     SSFTLSTranscript_t empty = { 0 };
-    const size_t hl = c->rec.hashLen;
+    size_t hl;
 
     SSF_REQUIRE(c != NULL);
+    SSF_REQUIRE((c->rec.hashLen > 0u) && (c->rec.hashLen <= SSF_TLS_MAX_HASH_SIZE));
     SSF_REQUIRE(secret != NULL);
+    SSF_REQUIRE(secretLen > 0u);
 
+    hl = c->rec.hashLen;
     SSFTLSTranscriptInit(&empty, c->rec.hash);
     SSFTLSTranscriptHash(&empty, emptyHash, sizeof(emptyHash));
     SSFTLSTranscriptDeInit(&empty);
@@ -1751,7 +1771,7 @@ static size_t _SSFTLSDBuildEE(const SSFTLSDConn_t *c, uint8_t *eeOut)
     {
         /* Yes */
         const char *name = c->alpnName;
-        size_t n = strlen(name);
+        size_t n = _SSFTLSDStrLen(name);
 
         _SSFTLSDPut16(&eeOut[i], SSF_TLS_EXT_ALPN);
         _SSFTLSDPut16(&eeOut[i + 2u], 3u + n);
@@ -2561,7 +2581,7 @@ static bool _SSFTLSDRecvClientHello(SSFTLSDConn_t *c, SSFTLSIOResult_t *rOut, ui
     if (first.isHrr)
     {
         /* Yes, did it change a choice, or keep early_data (4.1.2, 4.1.4, 4.2.10)? */
-        if (!_SSFTLSDSameChoice(c, &first) || c->isEarlyData)
+        if ((!_SSFTLSDSameChoice(c, &first)) || c->isEarlyData)
         {
             /* Yes */
             SSF_TLS_TRACE_HS_ERROR(&c->rec.trace, "ClientHello2 differs from ClientHello1");
@@ -2588,7 +2608,7 @@ static bool _SSFTLSDRecvClientHello(SSFTLSDConn_t *c, SSFTLSIOResult_t *rOut, ui
     c->rec.earlySkip = c->isEarlyData ? SSF_TLSD_EARLY_SKIP_MAX : 0u;
 #if SSF_CONFIG_TLSD_UNIT_TEST == 1
     /* Is early_data injected, with its bound (ClientHello1 only)? */
-    if ((_ssftlsdUTInject.earlySkip != 0u) && !first.isHrr)
+    if ((_ssftlsdUTInject.earlySkip != 0u) && (!first.isHrr))
     {
         c->isEarlyData = true;
         c->rec.earlySkip = _ssftlsdUTInject.earlySkip;

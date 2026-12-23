@@ -204,6 +204,7 @@ static SSFTLSIOResult_t _SSFTLSRecInnerSendOnce(SSFTLSRec_t *r, const uint8_t *d
     SSFNetIOResult_t ior;
 
     SSF_REQUIRE(r != NULL);
+    SSF_REQUIRE(r->inner != NULL);
     SSF_REQUIRE((data != NULL) || (len == 0u));
     SSF_REQUIRE(sentOut != NULL);
 
@@ -235,6 +236,7 @@ static SSFTLSIOResult_t _SSFTLSRecInnerRecvOnce(SSFTLSRec_t *r, uint8_t *dataOut
     SSFNetIOResult_t ior;
 
     SSF_REQUIRE(r != NULL);
+    SSF_REQUIRE(r->inner != NULL);
     SSF_REQUIRE((dataOut != NULL) || (dataSize == 0u));
     SSF_REQUIRE(recvdOut != NULL);
 
@@ -941,10 +943,11 @@ bool SSFTLSRecHandshakeAtRecordEnd(SSFTLSRec_t *r, const char *whatStr)
 /* --------------------------------------------------------------------------------------------- */
 size_t SSFTLSRecSendRecordMax(const SSFTLSRec_t *r)
 {
-    size_t max = r->maxSendRecord;
+    size_t max;
 
     SSF_REQUIRE(r != NULL);
 
+    max = r->maxSendRecord;
     /* Does the peer's record_size_limit leave less room, minus the content type byte? */
     if ((r->peerRecordLimit != 0u) && ((((size_t)r->peerRecordLimit) - 1u) < max))
     { max = ((size_t)r->peerRecordLimit) - 1u; }

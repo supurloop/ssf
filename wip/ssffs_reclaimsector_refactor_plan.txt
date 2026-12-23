@@ -1,0 +1,56 @@
+SSFFS RECLAIM SECTOR REFACTOR PLAN
+==================================
+Date   : 2026-12-22
+Scope  : _storage/ssffs.c: _SSFFSReclaimSector, CC 34, 76 lines, depth 5. It plans where a data
+         sector's live records go, moves them (current extents, needed tombstone; the previous
+         version is dropped), voids lost records, programs both obsolete units and erases. Item 4
+         of the CC <= 25 pass in wip/storage_complexity_audit.txt.
+Goal   : CC <= 25, the helpers included. The same port calls in the same order, results and
+         index for every flash image and fault; the same flash format; no larger peak stack.
+         Rules: memory fs-refactor-rules.
+Status : DONE (R1-R2). End-of-pass checks run once the pass is complete.
+
+Baseline (M4 -Os, HEAD 0095d671)
+  ssffs.o text 17503 B (SSF_CONFIG_FS_UNIT_TEST=0). Peaks: SSFFSMount 2200 B, SSFFSWriteFile
+  2320 B, SSFFSReclaim 1504 B.
+
+R1. Each block becomes a helper, moved as it was:
+      _SSFFSReclaimPlan       the step plan, live bytes recounted if needed (FS-16)   CC  6
+      _SSFFSReclaimCurrent    extents of the current version, decayed ones (FS-11)    CC 10
+      _SSFFSReclaimTomb       the needed tombstone pair, rebuilt if decayed (FS-8)    CC 11
+      _SSFFSReclaimPrevious   drops a previous version with an extent in the sector   CC  4
+      _SSFFSReclaimObsolete   programs both obsolete units                            CC  5
+    Current and Tomb exclude the sector themselves on an unreadable source, as before; their
+    false is the DEVICE return.
+R2. _SSFFSReclaimSector keeps the entry loop, the state changes and the order of the steps.
+    CC 34 -> 9.
+
+Checks
+  Mutants '^ssffs_' (the unmutated unit test passes first at PU 1, PU 16 and 512-byte sectors):
+  120, 0 not as expected. Seven patches rewritten to make the same change in the new code:
+  AR04, AR05_AR11_lateerase, AR05_AR11_novoid, AR08_copy, AR11_reb, C03_fs16, C08. The function
+  each of the 120 patches lands in was compared before and after: only AR04, AR08_copy,
+  AR11_reb, C03_fs16 and C08 moved, each to the helper that now holds its code.
+  Warnings: gcc strict counts unchanged (default, encryption off, PU 16, unit test off).
+  clang -Weverything adds 5 -Wreserved-identifier (one per helper) and 2
+  -Wunsafe-buffer-usage. namecheck: 0.
+  M4: text 17503 -> 17489 B; the three peaks are unchanged.
+
+Differential
+  Method as in wip/ssffs_mountresolve_refactor_plan.txt: tools/fsfuzz's tester from the old and
+  the new ssffs.c, without sanitizers, 328 jobs, whole -v output and a hash of every read and
+  busy poll compared.
+  Sensitivity, 5 histories a job: decayed extents not retried 6 jobs differ, live bytes not
+  moved after a failed second copy 37, obsolete unit programmed twice 179, previous version's
+  first extent ignored 64, sector not excluded after an unreadable tombstone 4.
+  Result: seed 5001, 100 histories a job: 32,800 histories, 9.8 million calls, 1.1 million
+  Mounts, 0.33 million cuts; 328 of 328 jobs identical. (Item 2 ran 2000 a job.)
+
+Tester failures in both the old and the new code (not from this refactor; not triaged, not fixed)
+  5 of the 32,800 histories, 4 distinct. To repeat: tools/fsfuzz tester, -o 300, run.sh's -i list.
+  p1s512ne fail   nsec 3 enc 0 seed 5040    RESURRECT at op 165: a file written before a
+                                            successful Format reads back after a later remount
+  p16s4k   fail   nsec 2 enc 1 seed 5023    remove DEVICE with no fault injected, op 193
+  p16s4k   fail   nsec 2 enc 1 seed 5045    the same
+  p16s4k   decayN nsec 5 enc 0, 1 seed 5074 Mount TOO_MANY_FILES, op 209 (wip/fs36_plan.txt saw
+                                            the same outcome in another history)

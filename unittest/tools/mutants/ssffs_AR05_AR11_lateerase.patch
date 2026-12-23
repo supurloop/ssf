@@ -4,7 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -3373,6 +3373,7 @@ static SSFFSOutcome_t _SSFFSEraseStart(S
+@@ -3513,6 +3513,7 @@ static SSFFSOutcome_t _SSFFSEraseStart(S
  
      sec = &vol->sector[v];
      SSF_REQUIRE(sec->state == SSF_FS_SECTOR_NEEDS_ERASE);
@@ -12,7 +12,7 @@ Caught-by: unit
      /* Did the erase fail to start? */
      if (SSF_FS_PORT_ERASE_START(vol->ctx, SSF_FS_SECTOR_OFFSET(v)) == false)
      {
-@@ -3846,9 +3847,6 @@ static SSFFSOutcome_t _SSFFSReclaimSecto
+@@ -4064,9 +4065,6 @@ static SSFFSOutcome_t _SSFFSReclaimSecto
          SSF_ASSERT(sec->liveBytes == 0);
          vol->activeSector = step.active;
  
@@ -21,4 +21,4 @@ Caught-by: unit
 -
          /* Program both obsolete units, so a torn erase cannot bring this sector back */
          sec->state = SSF_FS_SECTOR_NEEDS_ERASE;
-         for (c = 0; c < 2u; c++)
+         if (_SSFFSReclaimObsolete(vol, v) == false) return SSF_FS_OUTCOME_DEVICE;

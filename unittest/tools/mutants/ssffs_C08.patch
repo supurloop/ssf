@@ -4,11 +4,11 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -3857,7 +3857,6 @@ static SSFFSOutcome_t _SSFFSReclaimSecto
-             if (SSF_FS_PORT_READ(vol->ctx, SSF_FS_SECTOR_OFFSET(v) + SSF_FS_OBSOLETE_OFFSET(c),
-                                  unit, sizeof(unit)) == false) continue;
-             /* Is it programmed already, by an interrupted reclaim? */
--            if (_SSFFSIsErased(unit, sizeof(unit)) == false) continue;
-             memset(unit, 0, sizeof(unit));
-             if (_SSFFSProgramVerify(vol->ctx, SSF_FS_SECTOR_OFFSET(v) + SSF_FS_OBSOLETE_OFFSET(c),
-                                     unit, sizeof(unit)) == false) return SSF_FS_OUTCOME_DEVICE;
+@@ -4026,7 +4026,6 @@ static bool _SSFFSReclaimObsolete(SSFFSV
+         if (SSF_FS_PORT_READ(vol->ctx, SSF_FS_SECTOR_OFFSET(v) + SSF_FS_OBSOLETE_OFFSET(c),
+                              unit, sizeof(unit)) == false) continue;
+         /* Is it programmed already, by an interrupted reclaim? */
+-        if (_SSFFSIsErased(unit, sizeof(unit)) == false) continue;
+         memset(unit, 0, sizeof(unit));
+         if (_SSFFSProgramVerify(vol->ctx, SSF_FS_SECTOR_OFFSET(v) + SSF_FS_OBSOLETE_OFFSET(c),
+                                 unit, sizeof(unit)) == false) return false;

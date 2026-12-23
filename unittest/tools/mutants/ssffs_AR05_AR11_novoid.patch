@@ -4,7 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -3846,9 +3846,6 @@ static SSFFSOutcome_t _SSFFSReclaimSecto
+@@ -4064,9 +4064,6 @@ static SSFFSOutcome_t _SSFFSReclaimSecto
          SSF_ASSERT(sec->liveBytes == 0);
          vol->activeSector = step.active;
  
@@ -13,4 +13,4 @@ Caught-by: unit
 -
          /* Program both obsolete units, so a torn erase cannot bring this sector back */
          sec->state = SSF_FS_SECTOR_NEEDS_ERASE;
-         for (c = 0; c < 2u; c++)
+         if (_SSFFSReclaimObsolete(vol, v) == false) return SSF_FS_OUTCOME_DEVICE;

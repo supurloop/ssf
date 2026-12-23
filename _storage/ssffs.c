@@ -3871,23 +3871,178 @@ static bool _SSFFSHasRecordsIn(const SSFFSVol_t *vol, uint16_t v)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Plans the step that takes data sector v's live records into stepOut; false if none can.       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSReclaimPlan(SSFFSVol_t *vol, uint16_t v, SSFFSStep_t *stepOut)
+{
+    uint64_t after;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE((v < vol->sectorCount) && (stepOut != NULL));
+
+    /* Can no step take its live records? */
+    if (_SSFFSStepPlan(vol->sector, vol->sectorCount, vol->activeSector, v, stepOut, &after) ==
+        false) return false;
+    /* Is v planned as holding nothing live, though records are in it? A slot read that      */
+    /* failed brought its live bytes to 0 (FS-16): count them again, which counts at least   */
+    /* the slot of each record, so the plan gets a destination                               */
+    if ((stepOut->dest == SSF_FS_NO_SECTOR) && _SSFFSHasRecordsIn(vol, v))
+    {
+        _SSFFSCountLive(vol);
+        if (_SSFFSStepPlan(vol->sector, vol->sectorCount, vol->activeSector, v, stepOut,
+                           &after) == false) return false;
+        SSF_ASSERT(stepOut->dest != SSF_FS_NO_SECTOR);
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Copies the extents in v of ent's current version to dest; false on a device failure (v is     */
+/* excluded if a source was unreadable).                                                         */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSReclaimCurrent(SSFFSVol_t *vol, uint16_t v, SSFFSEntry_t *ent, uint16_t dest)
+{
+    SSFFSOutcome_t result;
+    uint8_t x;
+    bool isAgain;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE((v < vol->sectorCount) && (ent != NULL));
+
+    /* Copy the extents in v of its current version, if any; again for a previous      */
+    /* version in v that takes the place of a decayed one (FS-11)                      */
+    do
+    {
+        isAgain = false;
+        for (x = 0; (ent->flags & SSF_FS_ENTRY_HAS_CURRENT) &&
+                    (x < SSF_FS_VER_EXT_COUNT(&ent->current)); x++)
+        {
+            if (ent->current.ext[x].sector != v) continue;
+            result = _SSFFSCopyRecord(vol, v, ent->current.ext[x].slot, dest,
+                                      &ent->current.ext[x]);
+            /* Has its slot or data decayed since Mount? */
+            if (result == SSF_FS_OUTCOME_OLDER_VERSION)
+            {
+                /* Yes, is an intact copy of it in another sector? It takes its place */
+                if (_SSFFSUseOtherCopy(vol, ent, x, v)) continue;
+                /* No, the version is lost, as a read or a later Mount finds */
+                isAgain = _SSFFSDropDecayed(vol, ent, v, dest);
+                break;
+            }
+            /* Was the source unreadable? */
+            if (result == SSF_FS_OUTCOME_CORRUPT) vol->sector[v].state = SSF_FS_SECTOR_EXCLUDED;
+            if (result != SSF_FS_OUTCOME_OK) return false;
+        }
+    } while (isAgain);
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Moves ent's needed tombstone, if in v, to dest as a pair; false on a device failure (v is     */
+/* excluded if a source was unreadable).                                                         */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSReclaimTomb(SSFFSVol_t *vol, uint16_t v, SSFFSEntry_t *ent, uint16_t dest)
+{
+    SSFFSOutcome_t result;
+    SSFFSLoc_t tombLoc;
+    SSFFSLoc_t copyLoc;
+    uint16_t k;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE((v < vol->sectorCount) && (ent != NULL));
+
+    /* Is the entry's needed tombstone in v? */
+    if ((ent->flags & SSF_FS_ENTRY_TOMB_NEEDED) && (ent->tomb.sector == v))
+    {
+        /* Yes, it moves as a pair, restoring a decayed copy */
+        result = _SSFFSCopyRecord(vol, v, ent->tomb.slot, dest, &tombLoc);
+        /* Is the indexed copy unreadable or decayed, with a readable one beside it? */
+        if (((result == SSF_FS_OUTCOME_CORRUPT) ||
+             (result == SSF_FS_OUTCOME_OLDER_VERSION)) && _SSFFSTombCopySlot(vol, ent, &k))
+        {
+            /* Yes, copy that one instead */
+            ent->tomb.slot = k;
+            result = _SSFFSCopyRecord(vol, v, k, dest, &tombLoc);
+        }
+        /* Has every copy decayed? Rebuild the pair from the index (FS-8) */
+        if (result == SSF_FS_OUTCOME_OLDER_VERSION)
+        { result = _SSFFSRebuildTomb(vol, ent, v, dest); }
+        /* Was the first copy made? */
+        else if (result == SSF_FS_OUTCOME_OK)
+        {
+            /* Yes, it takes the pair's accounting even if the second copy fails */
+            copyLoc = ent->tomb;
+            ent->tomb = tombLoc;
+            result = _SSFFSCopyRecord(vol, v, copyLoc.slot, dest, &copyLoc);
+            /* Did the second copy fail? */
+            if (result != SSF_FS_OUTCOME_OK)
+            { _SSFFSMoveLive(vol, v, dest, SSF_FS_SLOT_REGION); }
+        }
+        /* Was a source unreadable? */
+        if (result == SSF_FS_OUTCOME_CORRUPT) vol->sector[v].state = SSF_FS_SECTOR_EXCLUDED;
+        return (result == SSF_FS_OUTCOME_OK);
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Drops ent's previous version if any of its extents is in sector v.                            */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSReclaimPrevious(SSFFSEntry_t *ent, uint16_t v)
+{
+    uint8_t x;
+
+    SSF_REQUIRE(ent != NULL);
+
+    /* Does the entry have a previous version? */
+    if (ent->flags & SSF_FS_ENTRY_HAS_PREVIOUS)
+    {
+        /* Yes, it is dropped if any of its extents is in v */
+        for (x = 0; x < SSF_FS_VER_EXT_COUNT(&ent->previous); x++)
+        {
+            if (ent->previous.ext[x].sector != v) continue;
+            ent->flags &= (uint8_t)((~SSF_FS_ENTRY_HAS_PREVIOUS) & 0xFFu);
+            memset(&ent->previous, 0, sizeof(SSFFSVersion_t));
+            break;
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Programs both obsolete units of sector v, so a torn erase cannot bring it back; false if a    */
+/* program failed. A unit that does not read, or is programmed already, is left.                 */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSReclaimObsolete(SSFFSVol_t *vol, uint16_t v)
+{
+    uint8_t unit[SSF_FS_PROGRAM_UNIT];
+    uint8_t c;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(v < vol->sectorCount);
+
+    for (c = 0; c < 2u; c++)
+    {
+        /* Is the unit unreadable? */
+        if (SSF_FS_PORT_READ(vol->ctx, SSF_FS_SECTOR_OFFSET(v) + SSF_FS_OBSOLETE_OFFSET(c),
+                             unit, sizeof(unit)) == false) continue;
+        /* Is it programmed already, by an interrupted reclaim? */
+        if (_SSFFSIsErased(unit, sizeof(unit)) == false) continue;
+        memset(unit, 0, sizeof(unit));
+        if (_SSFFSProgramVerify(vol->ctx, SSF_FS_SECTOR_OFFSET(v) + SSF_FS_OBSOLETE_OFFSET(c),
+                                unit, sizeof(unit)) == false) return false;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Reclaims sector v: moves its live records, then erases it; OK, FULL or DEVICE.                */
 /* --------------------------------------------------------------------------------------------- */
 static SSFFSOutcome_t _SSFFSReclaimSector(SSFFSVol_t *vol, uint16_t v)
 {
-    uint8_t unit[SSF_FS_PROGRAM_UNIT];
     SSFFSStep_t step;
     SSFFSEntry_t *ent;
     SSFFSSector_t *sec;
-    SSFFSOutcome_t result;
-    SSFFSLoc_t tombLoc;
-    SSFFSLoc_t copyLoc;
-    uint64_t after;
     uint16_t e;
-    uint16_t k;
-    uint8_t x;
-    uint8_t c;
-    bool isAgain;
 
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(v < vol->sectorCount);
@@ -3897,91 +4052,14 @@ static SSFFSOutcome_t _SSFFSReclaimSector(SSFFSVol_t *vol, uint16_t v)
     if (sec->state == SSF_FS_SECTOR_DATA)
     {
         /* Yes, can no step take its live records? */
-        if (_SSFFSStepPlan(vol->sector, vol->sectorCount, vol->activeSector, v, &step, &after) ==
-            false) return SSF_FS_OUTCOME_FULL;
-        /* Is v planned as holding nothing live, though records are in it? A slot read that      */
-        /* failed brought its live bytes to 0 (FS-16): count them again, which counts at least   */
-        /* the slot of each record, so the plan gets a destination                               */
-        if ((step.dest == SSF_FS_NO_SECTOR) && _SSFFSHasRecordsIn(vol, v))
-        {
-            _SSFFSCountLive(vol);
-            if (_SSFFSStepPlan(vol->sector, vol->sectorCount, vol->activeSector, v, &step,
-                               &after) == false) return SSF_FS_OUTCOME_FULL;
-            SSF_ASSERT(step.dest != SSF_FS_NO_SECTOR);
-        }
-
+        if (_SSFFSReclaimPlan(vol, v, &step) == false) return SSF_FS_OUTCOME_FULL;
         for (e = 0; e < SSF_FS_MAX_FILES; e++)
         {
             ent = &vol->entry[e];
-            /* Copy the extents in v of its current version, if any; again for a previous      */
-            /* version in v that takes the place of a decayed one (FS-11)                      */
-            do
-            {
-                isAgain = false;
-                for (x = 0; (ent->flags & SSF_FS_ENTRY_HAS_CURRENT) &&
-                            (x < SSF_FS_VER_EXT_COUNT(&ent->current)); x++)
-                {
-                    if (ent->current.ext[x].sector != v) continue;
-                    result = _SSFFSCopyRecord(vol, v, ent->current.ext[x].slot, step.dest,
-                                              &ent->current.ext[x]);
-                    /* Has its slot or data decayed since Mount? */
-                    if (result == SSF_FS_OUTCOME_OLDER_VERSION)
-                    {
-                        /* Yes, is an intact copy of it in another sector? It takes its place */
-                        if (_SSFFSUseOtherCopy(vol, ent, x, v)) continue;
-                        /* No, the version is lost, as a read or a later Mount finds */
-                        isAgain = _SSFFSDropDecayed(vol, ent, v, step.dest);
-                        break;
-                    }
-                    /* Was the source unreadable? */
-                    if (result == SSF_FS_OUTCOME_CORRUPT) sec->state = SSF_FS_SECTOR_EXCLUDED;
-                    if (result != SSF_FS_OUTCOME_OK) return SSF_FS_OUTCOME_DEVICE;
-                }
-            } while (isAgain);
-            /* Is the entry's needed tombstone in v? */
-            if ((ent->flags & SSF_FS_ENTRY_TOMB_NEEDED) && (ent->tomb.sector == v))
-            {
-                /* Yes, it moves as a pair, restoring a decayed copy */
-                result = _SSFFSCopyRecord(vol, v, ent->tomb.slot, step.dest, &tombLoc);
-                /* Is the indexed copy unreadable or decayed, with a readable one beside it? */
-                if (((result == SSF_FS_OUTCOME_CORRUPT) ||
-                     (result == SSF_FS_OUTCOME_OLDER_VERSION)) && _SSFFSTombCopySlot(vol, ent, &k))
-                {
-                    /* Yes, copy that one instead */
-                    ent->tomb.slot = k;
-                    result = _SSFFSCopyRecord(vol, v, k, step.dest, &tombLoc);
-                }
-                /* Has every copy decayed? Rebuild the pair from the index (FS-8) */
-                if (result == SSF_FS_OUTCOME_OLDER_VERSION)
-                { result = _SSFFSRebuildTomb(vol, ent, v, step.dest); }
-                /* Was the first copy made? */
-                else if (result == SSF_FS_OUTCOME_OK)
-                {
-                    /* Yes, it takes the pair's accounting even if the second copy fails */
-                    copyLoc = ent->tomb;
-                    ent->tomb = tombLoc;
-                    result = _SSFFSCopyRecord(vol, v, copyLoc.slot, step.dest, &copyLoc);
-                    /* Did the second copy fail? */
-                    if (result != SSF_FS_OUTCOME_OK)
-                    { _SSFFSMoveLive(vol, v, step.dest, SSF_FS_SLOT_REGION); }
-                }
-                /* Was a source unreadable? */
-                if (result == SSF_FS_OUTCOME_CORRUPT) sec->state = SSF_FS_SECTOR_EXCLUDED;
-                if (result != SSF_FS_OUTCOME_OK) return SSF_FS_OUTCOME_DEVICE;
-            }
-
-            /* Does the entry have a previous version? */
-            if (ent->flags & SSF_FS_ENTRY_HAS_PREVIOUS)
-            {
-                /* Yes, it is dropped if any of its extents is in v */
-                for (x = 0; x < SSF_FS_VER_EXT_COUNT(&ent->previous); x++)
-                {
-                    if (ent->previous.ext[x].sector != v) continue;
-                    ent->flags &= (uint8_t)((~SSF_FS_ENTRY_HAS_PREVIOUS) & 0xFFu);
-                    memset(&ent->previous, 0, sizeof(SSFFSVersion_t));
-                    break;
-                }
-            }
+            if ((_SSFFSReclaimCurrent(vol, v, ent, step.dest) == false) ||
+                (_SSFFSReclaimTomb(vol, v, ent, step.dest) == false))
+            { return SSF_FS_OUTCOME_DEVICE; }
+            _SSFFSReclaimPrevious(ent, v);
         }
         SSF_ASSERT(sec->liveBytes == 0);
         vol->activeSector = step.active;
@@ -3991,17 +4069,7 @@ static SSFFSOutcome_t _SSFFSReclaimSector(SSFFSVol_t *vol, uint16_t v)
 
         /* Program both obsolete units, so a torn erase cannot bring this sector back */
         sec->state = SSF_FS_SECTOR_NEEDS_ERASE;
-        for (c = 0; c < 2u; c++)
-        {
-            /* Is the unit unreadable? */
-            if (SSF_FS_PORT_READ(vol->ctx, SSF_FS_SECTOR_OFFSET(v) + SSF_FS_OBSOLETE_OFFSET(c),
-                                 unit, sizeof(unit)) == false) continue;
-            /* Is it programmed already, by an interrupted reclaim? */
-            if (_SSFFSIsErased(unit, sizeof(unit)) == false) continue;
-            memset(unit, 0, sizeof(unit));
-            if (_SSFFSProgramVerify(vol->ctx, SSF_FS_SECTOR_OFFSET(v) + SSF_FS_OBSOLETE_OFFSET(c),
-                                    unit, sizeof(unit)) == false) return SSF_FS_OUTCOME_DEVICE;
-        }
+        if (_SSFFSReclaimObsolete(vol, v) == false) return SSF_FS_OUTCOME_DEVICE;
     }
     SSF_REQUIRE(sec->state == SSF_FS_SECTOR_NEEDS_ERASE);
     /* Would the erase leave no header, and could no other sector be given one? */

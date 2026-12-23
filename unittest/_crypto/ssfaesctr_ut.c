@@ -620,6 +620,47 @@ void SSFAESCTRUnitTest(void)
         SSF_ASSERT(memcmp(ks, want, sizeof(want)) == 0);
     }
 
+    /* Counter ranges under one key (R2-02): why ssfaesctr.md says they must never overlap */
+    {
+        static const uint8_t key[16] = {
+            0x2Bu, 0x7Eu, 0x15u, 0x16u, 0x28u, 0xAEu, 0xD2u, 0xA6u,
+            0xABu, 0xF7u, 0x15u, 0x88u, 0x09u, 0xCFu, 0x4Fu, 0x3Cu
+        };
+        uint8_t zeros[64];
+        uint8_t ks1[64];
+        uint8_t ks2[64];
+        uint8_t iv[16];
+        size_t i;
+        size_t j;
+
+        memset(zeros, 0, sizeof(zeros));
+        memset(iv, 0, sizeof(iv));
+
+        /* IVs 1 and 2 are both fresh, yet share all the keystream but one block */
+        iv[15] = 1u;
+        SSFAESCTR(key, sizeof(key), iv, zeros, ks1, sizeof(ks1));
+        iv[15] = 2u;
+        SSFAESCTR(key, sizeof(key), iv, zeros, ks2, sizeof(ks2));
+        SSF_ASSERT(memcmp(&ks1[16], ks2, sizeof(ks1) - 16u) == 0);
+
+        /* Message numbers 1 and 2 above a 32-bit block counter from 1 (RFC 3686) share no block */
+        iv[15] = 1u;
+        iv[11] = 1u;
+        SSFAESCTR(key, sizeof(key), iv, zeros, ks1, sizeof(ks1));
+        iv[11] = 2u;
+        SSFAESCTR(key, sizeof(key), iv, zeros, ks2, sizeof(ks2));
+        for (i = 0; i < sizeof(ks1); i += 16u)
+        {
+            for (j = 0; j < sizeof(ks2); j += 16u) SSF_ASSERT(memcmp(&ks1[i], &ks2[j], 16) != 0);
+        }
+
+        /* Block 2^32 - 1 is message 1's last: the next carries into message 2's range */
+        iv[11] = 1u;
+        memset(&iv[12], 0xFF, 4u);
+        SSFAESCTR(key, sizeof(key), iv, zeros, ks1, sizeof(ks1));
+        SSF_ASSERT(memcmp(&ks1[32], ks2, sizeof(ks1) - 32u) == 0);
+    }
+
     /* Empty input is a no-op: 0-byte Crypt does not advance the counter or keystream buffer. */
     {
         static const uint8_t key[16] = {

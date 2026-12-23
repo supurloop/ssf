@@ -6,7 +6,7 @@ AES counter mode (CTR), NIST SP 800-38A §6.5. **Confidentiality only, no authen
 integrity must come from elsewhere, or use [`ssfaesgcm`](ssfaesgcm.md) /
 [`ssfaesccm`](ssfaesccm.md).
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Counter convention](#counter-convention) | [Streaming usage](#streaming-usage) | [Threat model](#threat-model) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Counter convention](#counter-convention) | [Choosing the IV](#choosing-the-iv) | [Streaming usage](#streaming-usage) | [Threat model](#threat-model) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <!-- doccheck: include ssfaesctr.h -->
 
@@ -22,8 +22,10 @@ integrity must come from elsewhere, or use [`ssfaesgcm`](ssfaesgcm.md) /
 
 ## [↑](#ssfaesctr--aes-ctr-stream-cipher) Notes
 
-- **Never reuse a `(key, IV)` pair.** The two ciphertexts XOR to `pt1 ⊕ pt2`. Use a fresh IV or
-  key per message.
+- **Counter ranges under one key must never overlap** (SP 800-38A §6.5). A message uses the
+  counter blocks `IV` to `IV + ⌈srcLen / 16⌉ - 1`; where two messages share a block, their
+  ciphertexts XOR to `pt1 ⊕ pt2`. A different IV is not enough: IVs 1 and 2 share all but one
+  block. Build IVs as in [Choosing the IV](#choosing-the-iv).
 - **Check integrity before trusting plaintext** ([threat model](#threat-model)): a flipped
   ciphertext bit flips the same plaintext bit, undetected.
 - The IV is the whole 16-byte counter, incremented as a 128-bit big-endian integer
@@ -50,6 +52,33 @@ The full 16-byte IV is a big-endian counter; the carry runs through byte 0 (SP 8
 | CCM (SP 800-38C) | flags + nonce + counter | No |
 
 A 32-bit-counter scheme wraps its last 4 bytes; this module carries into byte 11.
+
+<a id="choosing-the-iv"></a>
+
+## [↑](#ssfaesctr--aes-ctr-stream-cipher) Choosing the IV
+
+Give each message its own number and leave the low 32 bits to count its blocks (RFC 3686 §4):
+
+| Bytes | Field | Rule |
+|---|---|---|
+| 0–3 | Nonce | Fixed for the key; different for each sender that shares the key |
+| 4–11 | Message number | Never repeated under the key, also after a reset: keep it in non-volatile storage, or use a new key |
+| 12–15 | Block counter | Starts at 1 |
+
+```c
+void CTRMessageIV(const uint8_t nonce[4], uint64_t msgNum, uint8_t ivOut[SSF_AESCTR_BLOCK_SIZE])
+{
+    uint32_t i;
+
+    memcpy(ivOut, nonce, 4u);
+    for (i = 0; i < 8u; i++) ivOut[4u + i] = (uint8_t)(msgNum >> (56u - (8u * i)));
+    memset(&ivOut[12], 0, 3u);
+    ivOut[15] = 1u;
+}
+```
+
+A message may then be at most 2^32 - 1 blocks (16 bytes short of 64 GiB); a longer one runs into
+the next message's range, which is not detected. With one message per key, any IV will do.
 
 <a id="streaming-usage"></a>
 
@@ -81,10 +110,10 @@ every chunk but the last a multiple of 16.
 
 | Property | AES-CTR |
 |---|---|
-| Confidentiality (IV never reused) | Yes |
+| Confidentiality (counter ranges never overlap) | Yes |
 | Integrity, authenticity, non-malleability | No: `ct ⊕ Δ` decrypts to `pt ⊕ Δ` |
 | Replay protection | No: needs a sequence number or timestamp above |
-| IV-reuse safety | No: reveals `pt1 ⊕ pt2` |
+| Safety if counter ranges overlap | No: reveals `pt1 ⊕ pt2` |
 
 Use CTR only when something else covers the ciphertext: an envelope signature (ECDSA, Ed25519,
 RSA-PSS; e.g. a signed firmware manifest over the encrypted image), a MAC verified before
@@ -152,7 +181,7 @@ Expands the key and loads the initial counter.
 | `ctx` | in-out | `SSFAESCTRContext_t *` | Zeroed or `DeInit`ed context. Non-`NULL`. |
 | `key` | in | `const uint8_t *` | Key. Non-`NULL`. |
 | `keyLen` | in | `size_t` | `16`, `24` or `32` |
-| `iv` | in | `const uint8_t *` | 16-byte initial counter. Non-`NULL`. |
+| `iv` | in | `const uint8_t *` | 16-byte initial counter ([choosing it](#choosing-the-iv)). Non-`NULL`. |
 
 **Returns:** nothing; invalid arguments trap via `SSF_REQUIRE`.
 
@@ -208,7 +237,7 @@ Same as `Begin` + `Crypt` + `DeInit`. Not for chunked data ([Streaming usage](#s
 |-----------|-----------|------|-------------|
 | `key` | in | `const uint8_t *` | Key. Non-`NULL`. |
 | `keyLen` | in | `size_t` | `16`, `24` or `32` |
-| `iv` | in | `const uint8_t *` | 16-byte initial counter. Non-`NULL`. |
+| `iv` | in | `const uint8_t *` | 16-byte initial counter ([choosing it](#choosing-the-iv)). Non-`NULL`. |
 | `src` | in | `const uint8_t *` | Input. May be `NULL` if `srcLen` is `0`. |
 | `dstOut` | out | `uint8_t *` | Output, `srcLen` bytes; may equal `src`. May be `NULL` if `srcLen` is `0`. |
 | `srcLen` | in | `size_t` | Bytes to process |
@@ -221,7 +250,7 @@ Same as `Begin` + `Crypt` + `DeInit`. Not for chunked data ([Streaming usage](#s
 ```c
 /* AES-256-CTR firmware payload; an ECDSA signature over the ciphertext gives integrity. */
 uint8_t key[32];   /* derived earlier */
-uint8_t iv[16];    /* shipped with the payload */
+uint8_t iv[16];    /* shipped with the payload; its range is not shared with another payload */
 uint8_t pt[FW_SIZE];
 
 if (SSFECDSAVerify(..., ct, FW_SIZE, sig, sigLen)) {

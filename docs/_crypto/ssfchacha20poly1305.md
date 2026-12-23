@@ -5,7 +5,7 @@
 ChaCha20-Poly1305 AEAD (RFC 8439 §2.8): authenticated encryption with associated data, built on
 [`ssfchacha20`](ssfchacha20.md) and [`ssfpoly1305`](ssfpoly1305.md).
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Choosing the nonce](#nonce) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <!-- doccheck: include ssfchacha20poly1305.h -->
 
@@ -22,7 +22,8 @@ ChaCha20-Poly1305 AEAD (RFC 8439 §2.8): authenticated encryption with associate
 ## [↑](#ssfchacha20poly1305--chacha20-poly1305-aead) Notes
 
 - **Never reuse a `(key, nonce)` pair**; reuse leaks plaintext and lets an attacker forge tags.
-  Use a counter, or a random nonce from [`ssfprng`](ssfprng.md).
+  The nonce must not be random (RFC 8439 §2.6), as 96 bits are too few to rule out a repeat. Use
+  a [counter](#nonce).
 - **On a `false` decrypt, discard the message**; `pt[0..ctLen-1]` is zeroed on a tag mismatch,
   as in every SSF AEAD.
 - **Wire input does not trap.** Decrypt returns `false` for a `ctLen` of 512 MiB or more and
@@ -33,6 +34,27 @@ ChaCha20-Poly1305 AEAD (RFC 8439 §2.8): authenticated encryption with associate
   or append the tag to the ciphertext, at the protocol layer.
 - AAD (`auth`) is authenticated, not encrypted; both sides must pass the same bytes.
 - In-place operation (`ct == pt`) is supported.
+
+<a id="nonce"></a>
+
+## [↑](#ssfchacha20poly1305--chacha20-poly1305-aead) Choosing the nonce
+
+A 4-byte sender ID, then a 64-bit message number:
+
+```c
+void CCPMessageNonce(const uint8_t senderId[4], uint64_t msgNum,
+                     uint8_t nonceOut[SSF_CCP_NONCE_SIZE])
+{
+    uint32_t i;
+
+    memcpy(nonceOut, senderId, 4u);
+    for (i = 0; i < 8u; i++) nonceOut[4u + i] = (uint8_t)(msgNum >> (56u - (8u * i)));
+}
+```
+
+- The sender ID differs for each sender that shares the key; with one sender it may be 0.
+- The message number never repeats under the key, also after a reset: keep it in non-volatile
+  storage, or use a new key.
 
 <a id="configuration"></a>
 
@@ -96,7 +118,7 @@ Encrypts `pt` to `ctOut` (same length) and writes a tag over `auth` and the ciph
 |-----------|-----------|------|-------------|
 | `pt` | in | `const uint8_t *` | Plaintext. May be `NULL` if `ptLen` is `0`. |
 | `ptLen` | in | `size_t` | Plaintext length. `< 512 MiB`. |
-| `iv` | in | `const uint8_t *` | Nonce. Non-`NULL`. **Unique per key.** |
+| `iv` | in | `const uint8_t *` | Nonce, [unique per key](#nonce). Non-`NULL`. |
 | `ivLen` | in | `size_t` | [`SSF_CCP_NONCE_SIZE`](#ssf-ccp-nonce-size) |
 | `auth` | in | `const uint8_t *` | AAD. May be `NULL` if `authLen` is `0`. |
 | `authLen` | in | `size_t` | AAD length |

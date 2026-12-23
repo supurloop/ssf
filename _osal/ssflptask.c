@@ -268,7 +268,7 @@ void SSFLPTaskDeInit(void)
 /* --------------------------------------------------------------------------------------------- */
 bool SSFLPTaskIsInited(void)
 {
-    return (_magic == SSF_LPTASK_INIT_MAGIC && _running);
+    return (_magic == SSF_LPTASK_INIT_MAGIC) && _running;
 }
 
 /* --------------------------------------------------------------------------------------------- */

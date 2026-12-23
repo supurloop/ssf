@@ -232,7 +232,8 @@ static void _SSFSMProcessEvent(SSFSMId_t smid, SSFSMEventId_t eid, const SSFSMDa
 
         /* Determine current super state */
         currentSuper = NULL;
-        _ssfsmStates[_ssfsmActive].current(SSF_SM_EVENT_SUPER, NULL, 0, (SSFVoidFn_t *)&currentSuper);
+        _ssfsmStates[_ssfsmActive].current(SSF_SM_EVENT_SUPER, NULL, 0,
+                                           (SSFVoidFn_t *)&currentSuper);
         SSF_ASSERT(currentSuper != _ssfsmStates[_ssfsmActive].current);
 
         /* Determine next super state */
@@ -254,7 +255,8 @@ static void _SSFSMProcessEvent(SSFSMId_t smid, SSFSMEventId_t eid, const SSFSMDa
                 /* Yes, exit current super state; its timers go with it */
                 _ssfsmStates[_ssfsmActive].current = currentSuper;
                 _ssfsmHandler = currentSuper;
-                _ssfsmStates[_ssfsmActive].current(SSF_SM_EVENT_EXIT, NULL, 0, (SSFVoidFn_t *)&super);
+                _ssfsmStates[_ssfsmActive].current(SSF_SM_EVENT_EXIT, NULL, 0,
+                                                   (SSFVoidFn_t *)&super);
                 _SSFSMStopAllTimers();
             }
 
@@ -264,7 +266,8 @@ static void _SSFSMProcessEvent(SSFSMId_t smid, SSFSMEventId_t eid, const SSFSMDa
                 /* Yes, enter next super */
                 _ssfsmStates[_ssfsmActive].current = nextSuper;
                 _ssfsmHandler = nextSuper;
-                _ssfsmStates[_ssfsmActive].current(SSF_SM_EVENT_ENTRY, NULL, 0, (SSFVoidFn_t *)&super);
+                _ssfsmStates[_ssfsmActive].current(SSF_SM_EVENT_ENTRY, NULL, 0,
+                                                   (SSFVoidFn_t *)&super);
             }
         }
 

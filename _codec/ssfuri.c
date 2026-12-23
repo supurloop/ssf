@@ -581,6 +581,11 @@ static bool _SSFURIPut(SSFCStrOut_t dstStrOut, size_t dstStrSize, size_t *dstStr
 static bool _SSFURIPut2(SSFCStrOut_t dstStrOut, size_t dstStrSize, size_t *dstStrLenInOut,
                         const char *a, size_t aLen, const char *b, size_t bLen)
 {
+    SSF_REQUIRE(dstStrOut != NULL);
+    SSF_REQUIRE(dstStrLenInOut != NULL);
+    SSF_REQUIRE(a != NULL);
+    SSF_REQUIRE(b != NULL);
+
     return _SSFURIPut(dstStrOut, dstStrSize, dstStrLenInOut, a, aLen) &&
            _SSFURIPut(dstStrOut, dstStrSize, dstStrLenInOut, b, bLen);
 }
@@ -592,14 +597,18 @@ static bool _SSFURIPutMerged(SSFCStrIn_t baseStr, const SSFURIRef_t *base, SSFCS
                              const SSFURIRef_t *ref, SSFCStrOut_t uriStrOut, size_t uriStrSize,
                              size_t *uriStrLenInOut)
 {
-    const char *dir = &baseStr[base->pathOff];
-    size_t n = base->pathLen;
+    const char *dir;
+    size_t n;
 
     SSF_REQUIRE(baseStr != NULL);
     SSF_REQUIRE(base != NULL);
     SSF_REQUIRE(refStr != NULL);
     SSF_REQUIRE(ref != NULL);
+    SSF_REQUIRE(uriStrOut != NULL);
+    SSF_REQUIRE(uriStrLenInOut != NULL);
 
+    dir = &baseStr[base->pathOff];
+    n = base->pathLen;
     /* The base's directory is its path through the last '/' */
     while ((n > 0u) && (dir[n - 1u] != '/')) n--;
     /* Does the base have an authority and an empty path? */
@@ -624,6 +633,8 @@ static bool _SSFURIPutPath(SSFCStrIn_t baseStr, const SSFURIRef_t *base, SSFCStr
     SSF_REQUIRE(base != NULL);
     SSF_REQUIRE(refStr != NULL);
     SSF_REQUIRE(ref != NULL);
+    SSF_REQUIRE(uriStrOut != NULL);
+    SSF_REQUIRE(uriStrLenInOut != NULL);
     SSF_REQUIRE(isBasePathOut != NULL);
 
     *isBasePathOut = false;
@@ -668,6 +679,8 @@ static bool _SSFURIPutHead(SSFCStrIn_t baseStr, const SSFURIRef_t *base, SSFCStr
     SSF_REQUIRE(base != NULL);
     SSF_REQUIRE(refStr != NULL);
     SSF_REQUIRE(ref != NULL);
+    SSF_REQUIRE(uriStrOut != NULL);
+    SSF_REQUIRE(uriStrLenInOut != NULL);
     SSF_REQUIRE(hasAuthorityOut != NULL);
 
     /* The reference's scheme comes first, and its authority if it has either, else the base's */

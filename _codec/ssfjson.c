@@ -595,6 +595,7 @@ static bool _SSFJsonUnescape(const char *p, size_t left, uint8_t utf8Out[4], siz
     uint32_t cp;
 
     SSF_REQUIRE(p != NULL);
+    SSF_REQUIRE(utf8Out != NULL);
     SSF_REQUIRE(utf8LenOut != NULL);
     SSF_REQUIRE(usedOut != NULL);
 
@@ -715,6 +716,11 @@ bool SSFJsonGetDouble(SSFCStrIn_t jsStr, const SSFGPath_t *path, double *valueOu
 {
     size_t start;
 
+    SSF_REQUIRE(jsStr != NULL);
+    SSF_REQUIRE(path != NULL);
+    SSF_REQUIRE(path[SSF_JSON_CONFIG_MAX_IN_DEPTH].kind == SSF_GPATH_END);
+    SSF_REQUIRE(valueOut != NULL);
+
     return _SSFJsonGetDoubleAt(jsStr, path, valueOut, &start);
 }
 
@@ -725,6 +731,11 @@ bool SSFJsonGetInt(SSFCStrIn_t jsStr, const SSFGPath_t *path, int64_t *valueOut)
 {
     double dout;
     size_t start;
+
+    SSF_REQUIRE(jsStr != NULL);
+    SSF_REQUIRE(path != NULL);
+    SSF_REQUIRE(path[SSF_JSON_CONFIG_MAX_IN_DEPTH].kind == SSF_GPATH_END);
+    SSF_REQUIRE(valueOut != NULL);
 
     if (_SSFJsonGetDoubleAt(jsStr, path, &dout, &start) == false) return false;
 
@@ -749,6 +760,11 @@ bool SSFJsonGetUInt(SSFCStrIn_t jsStr, const SSFGPath_t *path, uint64_t *valueOu
 {
     double dout;
     size_t start;
+
+    SSF_REQUIRE(jsStr != NULL);
+    SSF_REQUIRE(path != NULL);
+    SSF_REQUIRE(path[SSF_JSON_CONFIG_MAX_IN_DEPTH].kind == SSF_GPATH_END);
+    SSF_REQUIRE(valueOut != NULL);
 
     if (_SSFJsonGetDoubleAt(jsStr, path, &dout, &start) == false) return false;
     if (dout < 0) return false;
@@ -794,6 +810,11 @@ static bool _SSFJsonGetXLong(SSFCStrIn_t jsStr, const SSFGPath_t *path, int64_t 
 /* --------------------------------------------------------------------------------------------- */
 bool SSFJsonGetInt(SSFCStrIn_t jsStr, const SSFGPath_t *path, int64_t *valueOut)
 {
+    SSF_REQUIRE(jsStr != NULL);
+    SSF_REQUIRE(path != NULL);
+    SSF_REQUIRE(path[SSF_JSON_CONFIG_MAX_IN_DEPTH].kind == SSF_GPATH_END);
+    SSF_REQUIRE(valueOut != NULL);
+
     return _SSFJsonGetXLong(jsStr, path, valueOut, NULL);
 }
 
@@ -802,6 +823,11 @@ bool SSFJsonGetInt(SSFCStrIn_t jsStr, const SSFGPath_t *path, int64_t *valueOut)
 /* --------------------------------------------------------------------------------------------- */
 bool SSFJsonGetUInt(SSFCStrIn_t jsStr, const SSFGPath_t *path, uint64_t *valueOut)
 {
+    SSF_REQUIRE(jsStr != NULL);
+    SSF_REQUIRE(path != NULL);
+    SSF_REQUIRE(path[SSF_JSON_CONFIG_MAX_IN_DEPTH].kind == SSF_GPATH_END);
+    SSF_REQUIRE(valueOut != NULL);
+
     return _SSFJsonGetXLong(jsStr, path, NULL, valueOut);
 }
 #endif /* SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE */
@@ -1542,6 +1568,7 @@ static bool _SSFJsonGObjPrintChildrenFn(char *jsStrOut, size_t jsStrSize, size_t
     char label[SSF_JSON_GOBJ_CONFIG_MAX_STR_SIZE + 1];
 
     SSF_ASSERT(gobj != NULL);
+    SSF_REQUIRE(jsStrOut != NULL);
     SSF_REQUIRE(endOut != NULL);
 
     isObject = (SSFGObjGetType(gobj) == SSF_OBJ_TYPE_OBJECT);
@@ -1589,6 +1616,8 @@ static bool _SSFJsonGObjPrintValue(SSFGObj_t *gobj, SSFCStrOut_t jsStrOut, size_
 #endif /* SSF_JSON_CONFIG_ENABLE_FLOAT_GEN */
 
     SSF_ASSERT(gobj != NULL);
+    SSF_REQUIRE(jsStrOut != NULL);
+    SSF_REQUIRE(endOut != NULL);
 
     if (SSFGObjGetDepth(gobj) >= SSF_GOBJ_CONFIG_MAX_IN_DEPTH) return false;
 

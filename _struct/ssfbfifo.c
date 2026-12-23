@@ -201,6 +201,8 @@ ssfbf_uint_t SSFBFifoLen(const SSFBFifo_t *fifo)
 /* --------------------------------------------------------------------------------------------- */
 ssfbf_uint_t SSFBFifoUnused(const SSFBFifo_t *fifo)
 {
+    SSF_REQUIRE(fifo != NULL);
+
     return SSFBFifoSize(fifo) - SSFBFifoLen(fifo);
 }
 

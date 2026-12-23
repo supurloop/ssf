@@ -434,17 +434,17 @@ bool SSFINIGetBoolValue(SSFCStrIn_t ini, SSFCStrIn_t section, SSFCStrIn_t name, 
 
     /* Assume value matches a true string */
     *valueOut = true;
-    if (strcmp(lcv, "1") == 0) return true;
-    if (strcmp(lcv, "yes") == 0) return true;
-    if (strcmp(lcv, "true") == 0) return true;
-    if (strcmp(lcv, "on") == 0) return true;
+    if (SSFStrCmp(lcv, sizeof(lcv), "1", sizeof("1"))) return true;
+    if (SSFStrCmp(lcv, sizeof(lcv), "yes", sizeof("yes"))) return true;
+    if (SSFStrCmp(lcv, sizeof(lcv), "true", sizeof("true"))) return true;
+    if (SSFStrCmp(lcv, sizeof(lcv), "on", sizeof("on"))) return true;
 
     /* Assume value matches a false string */
     *valueOut = false;
-    if (strcmp(lcv, "0") == 0) return true;
-    if (strcmp(lcv, "no") == 0) return true;
-    if (strcmp(lcv, "false") == 0) return true;
-    if (strcmp(lcv, "off") == 0) return true;
+    if (SSFStrCmp(lcv, sizeof(lcv), "0", sizeof("0"))) return true;
+    if (SSFStrCmp(lcv, sizeof(lcv), "no", sizeof("no"))) return true;
+    if (SSFStrCmp(lcv, sizeof(lcv), "false", sizeof("false"))) return true;
+    if (SSFStrCmp(lcv, sizeof(lcv), "off", sizeof("off"))) return true;
 
     /* Was not a valid boolean string */
     return false;
@@ -675,7 +675,13 @@ bool SSFINIPrintNameBoolValue(SSFCStrOut_t iniOut, size_t iniSize, size_t *iniLe
                               SSFINILineEnd_t lineEnding)
 {
     char *bstr = NULL;
+
+    SSF_REQUIRE(iniOut != NULL);
+    SSF_REQUIRE(iniSize > 0);
+    SSF_REQUIRE(iniLenInOut != NULL);
+    SSF_REQUIRE(name != NULL);
     SSF_REQUIRE((boolType > SSF_INI_BOOL_MIN) && (boolType < SSF_INI_BOOL_MAX));
+    SSF_REQUIRE((lineEnding > SSF_INI_LINE_ENDING_MIN) && (lineEnding < SSF_INI_LINE_ENDING_MAX));
 
     /* Convert boolean value to requested string type */
     switch (boolType)
@@ -710,6 +716,12 @@ bool SSFINIPrintNameIntValue(SSFCStrOut_t iniOut, size_t iniSize, size_t *iniLen
 {
     char nstr[32];
     size_t len;
+
+    SSF_REQUIRE(iniOut != NULL);
+    SSF_REQUIRE(iniSize > 0);
+    SSF_REQUIRE(iniLenInOut != NULL);
+    SSF_REQUIRE(name != NULL);
+    SSF_REQUIRE((lineEnding > SSF_INI_LINE_ENDING_MIN) && (lineEnding < SSF_INI_LINE_ENDING_MAX));
 
     len = SSFDecIntToStr(value, nstr, sizeof(nstr));
     if (len == 0) return false;
@@ -887,6 +899,11 @@ static bool _SSFINIGObjPrintChild(SSFGObj_t *child, SSFCStrOut_t iniOut, size_t 
     bool boolVal;
 
     SSF_REQUIRE(child != NULL);
+    SSF_REQUIRE(iniOut != NULL);
+    SSF_REQUIRE(iniSize > 0);
+    SSF_REQUIRE(iniLenInOut != NULL);
+    SSF_REQUIRE((boolType > SSF_INI_BOOL_MIN) && (boolType < SSF_INI_BOOL_MAX));
+    SSF_REQUIRE((lineEnding > SSF_INI_LINE_ENDING_MIN) && (lineEnding < SSF_INI_LINE_ENDING_MAX));
 
     /* Get the child's label as the name */
     if (SSFGObjGetLabel(child, label, sizeof(label)) == false) return false;

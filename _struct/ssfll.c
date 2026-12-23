@@ -95,7 +95,9 @@ void SSFLLPutItem(SSFLL_t *ll, SSFLLItem_t *inItem, SSF_LL_LOC_t loc, SSFLLItem_
         ll->tail = inItem;
         inItem->next = NULL;
         inItem->prev = NULL;
-    } else if ((loc == SSF_LL_LOC_HEAD) || ((loc == SSF_LL_LOC_ITEM) && (locItemOpt == NULL)))
+    }
+    /* Is it to go first: at the head, or after no item? */
+    else if ((loc == SSF_LL_LOC_HEAD) || ((loc == SSF_LL_LOC_ITEM) && (locItemOpt == NULL)))
     {
         inItem->next = ll->head;
         inItem->prev = NULL;
@@ -225,6 +227,8 @@ uint32_t SSFLLLen(const SSFLL_t *ll)
 /* --------------------------------------------------------------------------------------------- */
 uint32_t SSFLLUnused(const SSFLL_t *ll)
 {
+    SSF_REQUIRE(ll != NULL);
+
     return SSFLLSize(ll) - SSFLLLen(ll);
 }
 

@@ -755,12 +755,13 @@ bool SSFUBJsonGetBase64(uint8_t *js, size_t jsLen, const SSFGPath_t *path, uint8
     SSF_REQUIRE(path != NULL);
     SSF_REQUIRE(path[SSF_UBJSON_CONFIG_MAX_IN_DEPTH].kind == SSF_GPATH_END);
     SSF_REQUIRE(binOut != NULL);
+    SSF_REQUIRE(binLenOut != NULL);
 
     if (!_SSFUBJsonMessage(js, jsLen, &index, &start, &end, path, 0, &jt)) return false;
     if (jt != SSF_UBJSON_TYPE_STRING) return false;
     end--;
     index = 0;
-    if (binLenOut != NULL) *binLenOut = 0;
+    *binLenOut = 0;
 
     return SSFBase64Decode((SSFCStrIn_t)&js[start], ((end - start) + 1), binOut, binSize,
                            binLenOut);

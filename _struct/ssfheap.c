@@ -158,6 +158,7 @@ static uint8_t _SSFFCSum8Block(const uint8_t *in)
 void _SSFHeapCheckBlock(SSFHeapPrivateHandle_t *handle, SSFHeapBlock_t *hb)
 {
     SSF_REQUIRE(handle != NULL);
+    SSF_REQUIRE(hb != NULL);
     SSF_ASSERT(_SSFFCSum8Block(SSF_HEAP_U8_CAST(hb)) == hb->checksum);
     SSF_ASSERT((hb->isAlloced == SSF_HEAP_BLOCK_UNALLOCED) ||
                (hb->isAlloced == SSF_HEAP_BLOCK_ALLOCED));

@@ -314,6 +314,7 @@ static bool _SSFVTEdCsi(SSFVTEdContext_t *context, uint8_t inChar, SSFVTEdEscCod
     bool retVal = false;
 
     SSF_REQUIRE(context != NULL);
+    SSF_REQUIRE(escOut != NULL);
 
     if (_SSFVTEdFinal(context, inChar, escOut, &retVal)) return retVal;
     /* Parameter or intermediate byte, or '[' of a Linux console function key? */
@@ -349,6 +350,7 @@ static bool _SSFVTEdSs3(SSFVTEdContext_t *context, uint8_t inChar, SSFVTEdEscCod
     bool retVal = false;
 
     SSF_REQUIRE(context != NULL);
+    SSF_REQUIRE(escOut != NULL);
 
     /* Any other byte abandons the sequence */
     if (_SSFVTEdFinal(context, inChar, escOut, &retVal) == false)

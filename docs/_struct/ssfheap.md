@@ -29,6 +29,8 @@ on every operation, catches double frees, and tags each block with an owner mark
 - Allocations are aligned to 8 bytes (`sizeof(uint64_t)`); any word size from 8 to 64 bits works.
 - With `SSF_CONFIG_ENABLE_THREAD_SUPPORT` `1`, each heap's calls are serialized by its mutex,
   except Init and DeInit.
+- **No DBC in the per-block checksum helper** `_SSFFCSum8Block`: it runs on every block header
+  visited, for callers that already hold a non-`NULL` block.
 
 <a id="configuration"></a>
 

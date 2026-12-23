@@ -289,5 +289,7 @@ uint32_t SSFSLLLen(const SSFSLL_t *sll)
 /* --------------------------------------------------------------------------------------------- */
 uint32_t SSFSLLUnused(const SSFSLL_t *sll)
 {
+    SSF_REQUIRE(sll != NULL);
+
     return SSFSLLSize(sll) - SSFSLLLen(sll);
 }

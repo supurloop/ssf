@@ -116,7 +116,7 @@ Each function's new CC is filled in when its refactor is done.
    #  Module      Function                CC  New
    1  ssffsr      _SSFFSRReadRecordBody   51  22 (helpers <= 14)
    2  ssffs       _SSFFSMountResolve      46  2 (helpers <= 12)
-   3  ssfnand     SSFNANDMount            36
+   3  ssfnand     SSFNANDMount            36  11 (helpers <= 13)
    4  ssffs       _SSFFSReclaimSector     34
    5  ssffsr      SSFFSRFormat            30
    6  ssffs       _SSFFSMountSectors      30

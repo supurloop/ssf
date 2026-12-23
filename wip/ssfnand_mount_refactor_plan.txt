@@ -1,0 +1,55 @@
+SSFNAND MOUNT REFACTOR PLAN
+===========================
+Date   : 2026-12-22
+Scope  : _storage/ssfnand.c: SSFNANDMount, CC 36, 81 lines, depth 3. It sets up the layer, then
+         classifies every block (bad, free, garbage or a commit), records each commit in the
+         sector map (active, older, stale; DR05) and the grown-bad map (ND16), marks grown-bad
+         blocks failed, and scans each active block's log (ND04 b). Item 3 of the CC <= 25 pass
+         in wip/storage_complexity_audit.txt.
+Goal   : CC <= 25, the helpers included. The same port reads in the same order, the same result
+         and the same SSFNAND_t for every device image and fault; no format change; no larger
+         peak stack.
+Status : DONE (R1-R4). End-of-pass checks run once the pass is complete.
+
+Baseline (HEAD 7f7f8530)
+  M4 -Os: ssfnand.o text 7085 B; SSFNANDMount frame 312 B, peak 504 B.
+  SSFNANDUnitTest (scratch runner at PU 1 and 16), ssfnand-upper-p1 and ssfnand-upper-p16 pass.
+  ssfnand has no mutant suite in unittest/tools/mutants.
+
+R1. The per-block loop body is _SSFNANDMountBlock(nand, b, failed, mapSize), CC 10: false if a
+    port read failed. Each continue becomes a return: true after a bad or free block, isOK
+    after a garbage block or a failed FindData. A failed page 0 read returns false, where the
+    loop used to break; b is not used after the loop, so this is the same.
+R2. Recording a commit is _SSFNANDMountCommit(nand, b, hdr, cp, isDecayed, failed, mapSize),
+    CC 13, moved as it was (hdr. becomes hdr->, and the last continue a return).
+R3. The grown-bad pass is _SSFNANDMountFailed(nand, failed), CC 5, run only if every block read
+    (the loop's isOK test moved to the call). The helpers use nand->geo, a copy of *geo.
+R4. SSFNANDMount keeps setup, the two loops' calls, the log scan and the result. CC 36 -> 11.
+
+Checks
+  Unit tests: SSFNANDUnitTest at PU 1 and 16, ssfnand-upper-p1 and -p16 (ssffs and ssffsr over
+  the layer) pass; no compile warnings.
+  Warnings: gcc strict 0 before and after. clang -Weverything adds only 3
+  -Wreserved-identifier, one per helper. namecheck: 0.
+  M4: text 7085 -> 7081 B. SSFNANDMount frame 312 -> 272 B, peak 504 -> 464 B (the block's
+  headers moved into the inlined block helper's scope).
+
+Differential
+  A harness in the scratchpad (nand/nd: nd.c, build.sh; not kept). The old ssfnand.c is built
+  with its public symbols renamed O_ (objcopy). Each configuration draws a geometry (8 to 63
+  blocks, 4 to 64 pages of 512 to 2048 bytes, 1 to 4 codewords, 1 to 3 ECC bits, bad-mark
+  offset, scrub bits, bit counts reported or not) and one or two partitions, marks some
+  blocks factory bad and formats. Then 40 sessions: Mount, then up to 60 random erases,
+  appends, reads and Task steps through the new layer, with power cuts (every kind), device
+  failures (every kind), bit flips of 1 to 4 bits near one place, worn blocks and ageing; a
+  session ends at a cut. At each Mount the simulator is copied; the old code mounts the copy
+  and the new the original. In a quarter of the Mounts one read, the same in both, fails.
+  Compared: the result, the whole SSFNAND_t (port and partition pointers cleared), the
+  simulator's state and memory after, and a hash of every page read (block, page, result,
+  data, spare, ECC and bit count).
+  Sensitivity: five mutants of the new helpers, each found within 2,000 configurations: >=
+  for > on generations, garbage for bad on a marked block, grown-bad marking active blocks
+  failed, erase count not taken, a failed read ignored.
+  Result: 24 seeds of 20,000 configurations: 480,000 configurations, 18.9 million Mounts
+  (14.3 million succeeded, 4.6 million failed on the injected read), 295 million layer calls;
+  no difference.

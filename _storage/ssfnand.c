@@ -1280,6 +1280,103 @@ bool SSFNANDFormat(SSFNAND_t *nand, void *portCtx, const SSFNANDGeometry_t *geo,
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Records the commit hdr of block b, at page cp and left in readBuf, or only its log if         */
+/* isDecayed, in nand's sector map; ORs its grown-bad map into failed (mapSize bytes).           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDMountCommit(SSFNAND_t *nand, uint16_t b, const SSFNANDHdr_t *hdr,
+                                uint16_t cp, bool isDecayed, uint8_t *failed, uint32_t mapSize)
+{
+    SSFNANDSector_t *sec;
+    uint32_t j;
+
+    /* A commit: its grown-bad map counts (ND16); the highest generation per sector is   */
+    /* active, the rest stale (DR05), also if its commit decayed: never an older one      */
+    if (isDecayed == false)
+    {
+        for (j = 0; j < mapSize; j++) failed[j] |= _SSFNANDPayloadByte(nand, nand->readBuf, j);
+        nand->eraseCount[b] = hdr->offset;
+    }
+    nand->blockSector[b] = hdr->sector;
+    nand->blockState[b] = SSF_NAND_BLOCK_STALE;
+    sec = &nand->sector[hdr->sector];
+    if (hdr->generation >= sec->nextGeneration) sec->nextGeneration = hdr->generation + 1u;
+    if ((sec->block == SSF_NAND_NONE) || (hdr->generation > sec->generation))
+    {
+        if (sec->block != SSF_NAND_NONE)
+        {
+            nand->blockState[sec->block] = SSF_NAND_BLOCK_STALE;
+            sec->olderBlock = sec->block;
+            sec->olderGeneration = sec->generation;
+        }
+        nand->blockState[b] = SSF_NAND_BLOCK_ACTIVE;
+        sec->block = b;
+        sec->generation = hdr->generation;
+        sec->flags = isDecayed ? SSF_NAND_SECTOR_DECAYED : 0;
+        sec->commitPage = isDecayed ? 0 : cp;
+        sec->nextPage = (uint16_t)(sec->commitPage + 1u);
+        memset(sec->imageBad, 0, sizeof(sec->imageBad));
+        if (isDecayed) return;
+        for (j = 0; j < ((cp + 7u) / 8u); j++)
+        { sec->imageBad[j] = _SSFNANDPayloadByte(nand, nand->readBuf, mapSize + j); }
+    }
+    else if ((sec->olderBlock == SSF_NAND_NONE) || (hdr->generation > sec->olderGeneration))
+    {
+        sec->olderBlock = b;
+        sec->olderGeneration = hdr->generation;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Classifies block b at Mount: bad, free, garbage, or a commit, recorded by                     */
+/* _SSFNANDMountCommit(). Returns false if a port read failed.                                   */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFNANDMountBlock(SSFNAND_t *nand, uint16_t b, uint8_t *failed, uint32_t mapSize)
+{
+    SSFNANDHdr_t hdr0;
+    SSFNANDHdr_t hdr;
+    uint16_t cp;
+    uint8_t kind;
+    uint8_t mark;
+    bool isDecayed;
+    bool isOK;
+
+    nand->blockSector[b] = SSF_NAND_NONE;
+    if (_SSFNANDReadPage(nand, b, 0, &kind, &hdr0) == false) return false;
+
+    /* A marked block is bad (DR08), unless the mark looks like flipped bits and the block */
+    /* holds the layer's data: the layer writes to no bad block                              */
+    mark = nand->readBuf[nand->geo.pageSize + nand->geo.bbmOffset];
+    if ((mark != 0xffu) &&
+        ((kind < SSF_NAND_PAGE_HDR) || (_SSFNANDIsMarkFlipped(mark) == false)))
+    { nand->blockState[b] = SSF_NAND_BLOCK_BAD; return true; }
+    if (kind == SSF_NAND_PAGE_CLEAN) { nand->blockState[b] = SSF_NAND_BLOCK_FREE; return true; }
+    isOK = _SSFNANDFindData(nand, b, kind, &hdr0, &cp, &isDecayed, &hdr);
+    if ((isOK == false) || ((cp == SSF_NAND_NONE) && (isDecayed == false)))
+    {
+        nand->blockState[b] = (mark != 0xffu) ? SSF_NAND_BLOCK_BAD : SSF_NAND_BLOCK_GARBAGE;
+        return isOK;
+    }
+    _SSFNANDMountCommit(nand, b, &hdr, cp, isDecayed, failed, mapSize);
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Marks failed every block in grown-bad map failed that is neither active nor bad.              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDMountFailed(SSFNAND_t *nand, const uint8_t *failed)
+{
+    uint16_t b;
+
+    for (b = 0; b < nand->geo.blockCount; b++)
+    {
+        if (((failed[b / 8u] & (1u << (b % 8u))) != 0) &&
+            (nand->blockState[b] != SSF_NAND_BLOCK_ACTIVE) &&
+            (nand->blockState[b] != SSF_NAND_BLOCK_BAD))
+        { nand->blockState[b] = SSF_NAND_BLOCK_FAILED; }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Mounts the layer on the device behind portCtx: reads page 0 of every block (and the commit    */
 /* page of image blocks) and the log of each active block, writes nothing (DR03, plan 8.3, 9.1). */
 /* Returns false if a port read failed, leaving nand unmounted.                                  */
@@ -1288,19 +1385,11 @@ bool SSFNANDMount(SSFNAND_t *nand, void *portCtx, const SSFNANDGeometry_t *geo,
                   const SSFNANDPartConfig_t *parts, uint8_t partCount)
 {
     uint8_t failed[SSF_NAND_MAP_SIZE];
-    SSFNANDSector_t *sec;
-    SSFNANDHdr_t hdr0;
-    SSFNANDHdr_t hdr;
     uint32_t mapSize;
-    uint32_t j;
     uint16_t total;
     uint16_t b;
     uint16_t s;
-    uint16_t cp;
-    uint8_t kind;
-    uint8_t mark;
     uint8_t i;
-    bool isDecayed;
     bool isOK = true;
 
     SSF_REQUIRE(nand != NULL);
@@ -1320,70 +1409,10 @@ bool SSFNANDMount(SSFNAND_t *nand, void *portCtx, const SSFNANDGeometry_t *geo,
 
     /* Each block: bad, free, committed, or garbage */
     for (b = 0; isOK && (b < geo->blockCount); b++)
-    {
-        nand->blockSector[b] = SSF_NAND_NONE;
-        isOK = _SSFNANDReadPage(nand, b, 0, &kind, &hdr0);
-        if (isOK == false) break;
-
-        /* A marked block is bad (DR08), unless the mark looks like flipped bits and the block */
-        /* holds the layer's data: the layer writes to no bad block                              */
-        mark = nand->readBuf[geo->pageSize + geo->bbmOffset];
-        if ((mark != 0xffu) &&
-            ((kind < SSF_NAND_PAGE_HDR) || (_SSFNANDIsMarkFlipped(mark) == false)))
-        { nand->blockState[b] = SSF_NAND_BLOCK_BAD; continue; }
-        if (kind == SSF_NAND_PAGE_CLEAN) { nand->blockState[b] = SSF_NAND_BLOCK_FREE; continue; }
-        isOK = _SSFNANDFindData(nand, b, kind, &hdr0, &cp, &isDecayed, &hdr);
-        if ((isOK == false) || ((cp == SSF_NAND_NONE) && (isDecayed == false)))
-        {
-            nand->blockState[b] = (mark != 0xffu) ? SSF_NAND_BLOCK_BAD : SSF_NAND_BLOCK_GARBAGE;
-            continue;
-        }
-
-        /* A commit: its grown-bad map counts (ND16); the highest generation per sector is   */
-        /* active, the rest stale (DR05), also if its commit decayed: never an older one      */
-        if (isDecayed == false)
-        {
-            for (j = 0; j < mapSize; j++) failed[j] |= _SSFNANDPayloadByte(nand, nand->readBuf, j);
-            nand->eraseCount[b] = hdr.offset;
-        }
-        nand->blockSector[b] = hdr.sector;
-        nand->blockState[b] = SSF_NAND_BLOCK_STALE;
-        sec = &nand->sector[hdr.sector];
-        if (hdr.generation >= sec->nextGeneration) sec->nextGeneration = hdr.generation + 1u;
-        if ((sec->block == SSF_NAND_NONE) || (hdr.generation > sec->generation))
-        {
-            if (sec->block != SSF_NAND_NONE)
-            {
-                nand->blockState[sec->block] = SSF_NAND_BLOCK_STALE;
-                sec->olderBlock = sec->block;
-                sec->olderGeneration = sec->generation;
-            }
-            nand->blockState[b] = SSF_NAND_BLOCK_ACTIVE;
-            sec->block = b;
-            sec->generation = hdr.generation;
-            sec->flags = isDecayed ? SSF_NAND_SECTOR_DECAYED : 0;
-            sec->commitPage = isDecayed ? 0 : cp;
-            sec->nextPage = (uint16_t)(sec->commitPage + 1u);
-            memset(sec->imageBad, 0, sizeof(sec->imageBad));
-            if (isDecayed) continue;
-            for (j = 0; j < ((cp + 7u) / 8u); j++)
-            { sec->imageBad[j] = _SSFNANDPayloadByte(nand, nand->readBuf, mapSize + j); }
-        }
-        else if ((sec->olderBlock == SSF_NAND_NONE) || (hdr.generation > sec->olderGeneration))
-        {
-            sec->olderBlock = b;
-            sec->olderGeneration = hdr.generation;
-        }
-    }
+    { isOK = _SSFNANDMountBlock(nand, b, failed, mapSize); }
 
     /* Grown bad blocks are never allocated again; an active block keeps its data */
-    for (b = 0; isOK && (b < geo->blockCount); b++)
-    {
-        if (((failed[b / 8u] & (1u << (b % 8u))) != 0) &&
-            (nand->blockState[b] != SSF_NAND_BLOCK_ACTIVE) &&
-            (nand->blockState[b] != SSF_NAND_BLOCK_BAD))
-        { nand->blockState[b] = SSF_NAND_BLOCK_FAILED; }
-    }
+    if (isOK) _SSFNANDMountFailed(nand, failed);
 
     /* Each active block's log; its last used page is suspect (ND04 b, plan 10.1) */
     for (s = 0; isOK && (s < total); s++)

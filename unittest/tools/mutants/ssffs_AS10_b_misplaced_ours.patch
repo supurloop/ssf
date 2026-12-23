@@ -4,7 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1241,7 +1241,7 @@
+@@ -1232,7 +1232,7 @@ static bool _SSFFSIsHeaderFit(const 
      return ((hdr->flags & (uint8_t)((~SSF_FS_HEADER_FLAG_ENCRYPTED) & 0xFFu)) == 0) &&
             (hdr->programUnit == SSF_FS_PROGRAM_UNIT) && (hdr->sectorSize == SSF_FS_SECTOR_SIZE) &&
             (hdr->nameMaxLen == SSF_FS_NAME_MAX_LEN) && (hdr->sectorCount == vol->sectorCount) &&
@@ -12,4 +12,4 @@ Caught-by: unit
 +           (hdr->maxFileSize <= SSF_FS_MAX_FILE_SIZE);
  }
  
- /* --------------------------------------------------------------------------------------------- */
+ #if SSF_FS_ENABLE_ENCRYPTION == 1

@@ -119,7 +119,7 @@ Each function's new CC is filled in when its refactor is done.
    3  ssfnand     SSFNANDMount            36  11 (helpers <= 13)
    4  ssffs       _SSFFSReclaimSector     34  9 (helpers <= 11)
    5  ssffsr      SSFFSRFormat            30  19 (helper 13)
-   6  ssffs       _SSFFSMountSectors      30
+   6  ssffs       _SSFFSMountSectors      30  24 (helper 8)
    7  ssffs       _SSFFSWriteFileBody     29
    8  ssffs       _SSFFSMountLayout       29
    9  ssffsr      _SSFFSRMountScan        28

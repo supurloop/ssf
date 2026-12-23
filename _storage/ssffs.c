@@ -1222,15 +1222,6 @@ static bool _SSFFSIsHeaderCut(SSFFSVol_t *vol, uint16_t i)
                              SSF_FS_SECTOR_SIZE - SSF_FS_HEADER_REGION);
 }
 
-#if SSF_FS_ENABLE_ENCRYPTION == 1
-/* What a sector's header is under a key, the more telling of two copies last */
-#define SSF_FS_HDR_NONE (0u)           /* No copy decodes */
-#define SSF_FS_HDR_FORGED (1u)         /* This key's check value, but not its tag */
-#define SSF_FS_HDR_OTHER (2u)          /* Another key's, or an unencrypted volume's */
-#define SSF_FS_HDR_VERSION (3u)        /* Another format version */
-#define SSF_FS_HDR_MISMATCH (4u)       /* Authentic, but for another build, count or sector */
-#define SSF_FS_HDR_OURS (5u)           /* Authentic */
-
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if hdr, read from sector i, fits this build and vol.                             */
 /* --------------------------------------------------------------------------------------------- */
@@ -1243,6 +1234,15 @@ static bool _SSFFSIsHeaderFit(const SSFFSVol_t *vol, uint16_t i, const SSFFSHead
            (hdr->nameMaxLen == SSF_FS_NAME_MAX_LEN) && (hdr->sectorCount == vol->sectorCount) &&
            (hdr->sectorIndex == i) && (hdr->maxFileSize <= SSF_FS_MAX_FILE_SIZE);
 }
+
+#if SSF_FS_ENABLE_ENCRYPTION == 1
+/* What a sector's header is under a key, the more telling of two copies last */
+#define SSF_FS_HDR_NONE (0u)           /* No copy decodes */
+#define SSF_FS_HDR_FORGED (1u)         /* This key's check value, but not its tag */
+#define SSF_FS_HDR_OTHER (2u)          /* Another key's, or an unencrypted volume's */
+#define SSF_FS_HDR_VERSION (3u)        /* Another format version */
+#define SSF_FS_HDR_MISMATCH (4u)       /* Authentic, but for another build, count or sector */
+#define SSF_FS_HDR_OURS (5u)           /* Authentic */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns what the header at buf of sector i, decoded to hdr, is under key. Its salt's keys     */
@@ -1434,13 +1434,7 @@ static SSF_NOINLINE SSFFSOutcome_t _SSFFSMountSectors(SSFFSVol_t *vol, const uin
         if (hdr.generation != gen) continue;
 
         /* Does a header of the volume's generation differ from this build or Mount? */
-        if (((hdr.flags & (uint8_t)((~SSF_FS_HEADER_FLAG_ENCRYPTED) & 0xFFu)) != 0) ||
-            (hdr.programUnit != SSF_FS_PROGRAM_UNIT) || (hdr.sectorSize != SSF_FS_SECTOR_SIZE) ||
-            (hdr.nameMaxLen != SSF_FS_NAME_MAX_LEN) || (hdr.sectorCount != vol->sectorCount) ||
-            (hdr.sectorIndex != i)) return SSF_FS_OUTCOME_MISMATCH;
-
-        /* Was the volume formatted for larger files than this build takes? */
-        if (hdr.maxFileSize > SSF_FS_MAX_FILE_SIZE) return SSF_FS_OUTCOME_MISMATCH;
+        if (_SSFFSIsHeaderFit(vol, i, &hdr) == false) return SSF_FS_OUTCOME_MISMATCH;
         /* Is this the first header? */
         if (isMaxSet == false)
         {

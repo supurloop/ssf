@@ -4,11 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1407,7 +1407,6 @@ static SSF_NOINLINE SSFFSOutcome_t _SSFF
-             (hdr.sectorIndex != i)) return SSF_FS_OUTCOME_MISMATCH;
+@@ -1232,7 +1232,7 @@ static bool _SSFFSIsHeaderFit(const 
+     return ((hdr->flags & (uint8_t)((~SSF_FS_HEADER_FLAG_ENCRYPTED) & 0xFFu)) == 0) &&
+            (hdr->programUnit == SSF_FS_PROGRAM_UNIT) && (hdr->sectorSize == SSF_FS_SECTOR_SIZE) &&
+            (hdr->nameMaxLen == SSF_FS_NAME_MAX_LEN) && (hdr->sectorCount == vol->sectorCount) &&
+-           (hdr->sectorIndex == i) && (hdr->maxFileSize <= SSF_FS_MAX_FILE_SIZE);
++           (hdr->sectorIndex == i);
+ }
  
-         /* Was the volume formatted for larger files than this build takes? */
--        if (hdr.maxFileSize > SSF_FS_MAX_FILE_SIZE) return SSF_FS_OUTCOME_MISMATCH;
-         /* Is this the first header? */
-         if (isMaxSet == false)
-         {
+ #if SSF_FS_ENABLE_ENCRYPTION == 1

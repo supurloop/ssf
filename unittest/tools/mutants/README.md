@@ -14,7 +14,7 @@ C04).
 ## Running
 
 ```sh
-unittest/tools/mutants/run.sh                 # all 233, about 4 minutes on 24 CPUs
+unittest/tools/mutants/run.sh                 # all 240, about 4 minutes on 24 CPUs
 unittest/tools/mutants/run.sh 'ssffsr_LR14'   # those whose name matches a regex
 ```
 
@@ -68,7 +68,7 @@ survives is a missing test: write the test, show it failing on the mutant, then 
 
 ## By entry
 
-233 mutants cover 74 of the 76 entries. The unit tests catch 206; the tools catch 18 more. The
+240 mutants cover 74 of the 76 entries. The unit tests catch 213; the tools catch 18 more. The
 last column names the mutants that survive the unit tests; the sections after the table say
 why.
 
@@ -81,7 +81,7 @@ why.
 | C05 | Mount writes nothing | 2 | 2 |  |
 | C06 | Failed Mount is clean | 2 | 2 |  |
 | C07 | Unmount writes nothing and is optional | 2 | 2 |  |
-| C08 | Flash rules | 6 | 6 |  |
+| C08 | Flash rules | 7 | 7 |  |
 | C09 | Verified writes | 4 | 4 |  |
 | C10 | Damage does not stop the volume | 5 | 5 |  |
 | C11 | Build and volume compatibility | 6 | 6 |  |
@@ -119,8 +119,8 @@ why.
 | AS08 | No timing leak of secrets through branches | 2 | 0 | `ssffs_AS08_ct`, `ssffs_AS08_tag` |
 | AS09 | Standard constructions | 0 | 0 | No mutant: see below |
 | AS10 | Records and headers are authentic | 19 | 18 | `ssffs_AS10_k_live_unchecked` |
-| LR01 | Durability | 2 | 2 |  |
-| LR02 | Atomic append | 4 | 4 |  |
+| LR01 | Durability | 4 | 4 |  |
+| LR02 | Atomic append | 6 | 6 |  |
 | LR03 | Records read back exactly, in order | 1 | 1 |  |
 | LR04 | Failed append | 1 | 1 |  |
 | LR05 | Offsets only increase | 3 | 3 |  |
@@ -137,7 +137,7 @@ why.
 | LR16 | The spare is known blank before use | 2 | 2 |  |
 | LR17 | Even wear | 2 | 2 |  |
 | LR18 | Bounded work per call | 1 | 1 |  |
-| LR19 | Newest record | 2 | 2 |  |
+| LR19 | Newest record | 5 | 5 |  |
 | LR20 | Service records do not hide data | 1 | 1 |  |
 | LR21 | Counter exhaustion is safe | 2 | 2 |  |
 | LS01 | Record confidentiality | 1 | 1 |  |

@@ -1,0 +1,15 @@
+Control: A torn data record before a torn header is taken as the newest one (F9-03).
+Entry: LR19
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -877,7 +877,7 @@ static void _SSFFSRScanHead(SSFFSRVol_t
+                                              vol->headStart, lastPos, &rec, NULL);
+         }
+         /* Is it bad data: torn, or decayed? */
+-        vol->isLastTorn = (isLastGood == false) && (dataPos == lastPos);
++        vol->isLastTorn = (isTorn == false) && (isLastGood == false) && (dataPos == lastPos);
+         if (vol->isLastTorn)
+         {
+             /* Yes, it is not the newest data record */

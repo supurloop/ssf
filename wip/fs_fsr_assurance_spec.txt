@@ -476,6 +476,9 @@ LR02 [D] Atomic append
      Shall: a cut in Append leaves the record whole or not there. It costs at most that record; a
        torn one reads once as CORRUPT, and no earlier record is affected.
      Under: F02.
+     Limits: a cut in the record's first program, which holds its header, ends the sector: in a full
+       ring the next Append then drops the oldest one early. About sectorCount such cuts in a row,
+       with little appended between, can empty the log (decision 19).
      Refuted by: a partial record read as OK; an earlier record lost (except by LR06).
 
 LR03 [D] Records read back exactly, in order
@@ -595,7 +598,8 @@ LR19 [D] Newest record
        torn newest record is passed over; one damaged otherwise reads CORRUPT or AUTH_FAIL, never an
        older record as if it were the newest.
      Under: F02, F04.
-     Limits: records after a damaged record header in an older sector are unreachable.
+     Limits: records after a damaged record header in an older sector are unreachable. A bad record
+       at the head's end, or right before one there, cannot be told from a torn one: passed over.
      Refuted by: an older record given with no sign that a newer one existed.
 
 LR20 [D] Service records do not hide data
@@ -865,6 +869,10 @@ DECISIONS (the owner's)
     two blank reads. Not chosen: a new ssffsr sector after every Mount (two erases a boot, and 4
     records kept where 112 fit); a second look at the first write; leaving F06 out of C08. Changes
     C08. Measured in wip/fs41_options.txt.
+19  2026-12-23  ssffsr goes on in the same sector after a torn record whose header is known to be
+    whole, and documents the loss when it is not. Not chosen: a resume table in each sector for torn
+    headers too (a format change, for a supply that fails at every write); documenting only. Changes
+    LR02, LR19. Finding F9-03 of wip/fs_full_audit.txt.
 
 =====================================================================================================
 OUT OF SCOPE

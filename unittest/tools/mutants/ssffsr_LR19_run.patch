@@ -1,0 +1,15 @@
+Control: Only one torn record at the end of a sector is passed over (F9-03).
+Entry: LR19
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -799,7 +799,7 @@ static uint32_t _SSFFSRDataBeforeTorn(SS
+             p += SSF_FSR_RECORD_SIZE((uint32_t)rec.length, _SSFFSRCheckSize(vol));
+             if (rec.type == SSF_FSR_REC_TYPE_DATA) dataEnd = p;
+         }
+-        if ((dataPos == 0) || (dataEnd != pos) ||
++        if (true || (dataPos == 0) || (dataEnd != pos) ||
+             _SSFFSRIsRecordGood(vol, i, seq, nonce, start, dataPos, &dataRec, NULL))
+         { return dataPos; }
+         pos = dataPos;

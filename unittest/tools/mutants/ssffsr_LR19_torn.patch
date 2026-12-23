@@ -4,11 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -801,7 +801,6 @@ static void _SSFFSRScanHead(SSFFSRVol_t
-             /* Yes, it is torn: the head ends before it */
-             isTorn = true;
-             pos = lastPos;
--            if (dataPos == lastPos) dataPos = prevDataPos;
+@@ -878,7 +878,7 @@ static void _SSFFSRScanHead(SSFFSRVol_t
          }
-     }
- 
+         /* Is it bad data: torn, or decayed? */
+         vol->isLastTorn = (isLastGood == false) && (dataPos == lastPos);
+-        if (vol->isLastTorn)
++        if (0)
+         {
+             /* Yes, it is not the newest data record */
+             dataPos = _SSFFSRDataBeforeTorn(vol, vol->head, vol->headSequence, vol->headNonce,

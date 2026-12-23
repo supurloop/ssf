@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -796,7 +796,7 @@ static void _SSFFSRScanHead(SSFFSRVol_t
-                                              vol->headStart, lastPos, &rec, NULL);
-         }
-         /* Is its check bad? */
--        if (isLastGood == false)
-+        if (0)
-         {
-             /* Yes, it is torn: the head ends before it */
-             isTorn = true;
+@@ -867,7 +867,7 @@ static void _SSFFSRScanHead(SSFFSRVol_t
+     }
+ 
+     /* Is there a last record? A cut inside its program leaves its check bad */
+-    if (isLast)
++    if (0)
+     {
+         /* Yes, is it data? */
+         if (rec.type == SSF_FSR_REC_TYPE_DATA)

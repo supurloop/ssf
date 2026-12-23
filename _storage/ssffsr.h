@@ -177,8 +177,9 @@ typedef struct
     uint16_t oldest;                   /* Oldest sector in the window */
     uint16_t windowCount;              /* Sectors in the window, head included */
     bool encrypted;
-    bool isHeadClosed;                 /* Torn tail found: the next Append opens a new sector */
+    bool isHeadClosed;                 /* No more records here: the next Append opens a sector */
     bool isHeadTorn;                   /* Torn tail: next sector starts at head's full end */
+    bool isLastTorn;                   /* Head's last record is torn data; it stays open */
     bool isHeadSkip;                   /* The head's header has SSF_FSR_HEADER_FLAG_SKIP */
     bool isSkipNext;                   /* The next open skips a sequence */
     uint8_t spareState;                /* SSF_FSR_SPARE_*, of the sector after the head */

@@ -1,0 +1,15 @@
+Control: Mount goes on after a torn record though its header may be torn too (F9-03).
+Entry: LR01
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -886,7 +886,7 @@ static void _SSFFSRScanHead(SSFFSRVol_t
+         }
+         /* Is it bad, the walk ended cleanly after it, and may its header be torn too? */
+         if ((isTorn == false) && (isLastGood == false) &&
+-            (_SSFFSRIsHeaderWhole(vol, lastPos, &rec) == false))
++            (_SSFFSRIsHeaderWhole(vol, lastPos, &rec) == false) && false)
+         {
+             /* Yes, the head ends before it; else after it, and stays open (F9-03) */
+             isTorn = true;

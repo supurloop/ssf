@@ -1,0 +1,15 @@
+Control: Mount takes the header to be programmed alone whatever the unit and the encryption (F9-03).
+Entry: LR01
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -750,7 +750,7 @@ static bool _SSFFSRReadRecHdr(SSFFSRVol_
+ static bool _SSFFSRIsHeaderWhole(SSFFSRVol_t *vol, uint32_t pos, const SSFFSRRecHdr_t *rec)
+ {
+     uint32_t size;
+-    uint32_t first = SSF_FSR_WORK_BUF_SIZE;
++    uint32_t first = SSF_FSR_REC_HDR_SIZE;
+ 
+     SSF_REQUIRE(vol != NULL);
+     SSF_REQUIRE(rec != NULL);

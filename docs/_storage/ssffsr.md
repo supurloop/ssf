@@ -58,8 +58,14 @@ encryption. No heap.
   offset. Each cursor move writes a small record, so service per batch. The ring
   drops old sectors serviced or not; a consumer that falls behind reads `LOST`.
 - **Durability:** Append, Service and Reset are complete on flash when they return; power may be
-  removed at any time and Unmount writes nothing. A cut during an Append loses at most that record;
-  a record the cut left torn reads once as `CORRUPT`.
+  removed at any time and Unmount writes nothing. A cut during an Append loses that record only,
+  which reads once as `CORRUPT` if torn, and Append goes on after it in the same sector. The
+  exception is a cut in the record's first program, which holds its header: up to
+  `SSF_FSR_WORK_BUF_SIZE` bytes, or the 8-byte header alone (unencrypted, program unit 8 or less).
+  The rest of that sector is then given up and the next Append opens another, which in a full
+  ring drops the oldest. So power that fails at the start of a write boot after boot, with little
+  logged between, can empty the log: about `sectorCount` such cuts in a row. Log less at boot, or
+  wait for the supply to be stable first.
   The erase-ahead a call started may still be running: Unmount does not wait for it, and the
   next open erases a spare that a cut left unfinished.
 - **Mount only reads**, so a reboot loop cannot wear the flash. Damaged records never fail Mount.
@@ -507,7 +513,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 8.5–10.8 KB | — | 1.1–2.9 KB | — |
+| 8.8–11.2 KB | — | 1.1–2.9 KB | — |
 
 - **Levers:** low end without encryption and one consumer; high end with encryption and 4.
 - **Peak Stack** is ssffsr's own; add the port's program call. Without encryption the peak is
@@ -773,7 +779,8 @@ void SSFFSRReaderInit(SSFFSRVol_t *vol, SSFFSRReader_t *reader, SSFFSRFrom_t fro
 
 Starts or restarts `*reader`. Reads no flash. With `_LAST` the next read returns the newest data
 record (`END` if none is left): its offset is found at Mount and kept by every Append. A newest
-record a cut left torn is passed over for the one before it. One damaged otherwise reads `CORRUPT`
+record a cut left torn is passed over for the one before it, and so
+are ones torn or damaged right before that. One damaged otherwise reads `CORRUPT`
 (`AUTH_FAIL` encrypted) and the reader moves on to `END`; one after a damaged record header in an
 older sector is unreachable, so the newest before it counts.
 
@@ -840,7 +847,8 @@ bool SSFFSRService(SSFFSRVol_t *vol, uint8_t consumer, uint64_t throughOffset,
 ```
 
 Records that `consumer` has handled every record before `throughOffset`, with one service record
-(or a sector open when the sector is full). A cut or failure keeps the previous cursor.
+(or a sector open when the sector is full or its
+newest record is torn). A cut or failure keeps the previous cursor.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

@@ -1,0 +1,15 @@
+Control: A Service record goes right after a torn data record (F9-03).
+Entry: LR19
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2825,7 +2825,7 @@ static bool _SSFFSRServiceBody(SSFFSRVol
+     size = SSF_FSR_RECORD_SIZE(SSF_FSR_SERVICE_LEN, _SSFFSRCheckSize(vol));
+     /* Is the head closed or without room, or its last record torn data? A record after that    */
+     /* would make it read as damaged, not passed over by FROM_LAST, from the next Mount on       */
+-    if (vol->isHeadClosed || vol->isLastTorn || (size > (SSF_FSR_SECTOR_SIZE - vol->headPos)))
++    if (vol->isHeadClosed || (size > (SSF_FSR_SECTOR_SIZE - vol->headPos)))
+     {
+         /* Yes, the new sector's header carries the new cursor, no record */
+         memcpy(cursors, vol->serviceCursor, sizeof(cursors));

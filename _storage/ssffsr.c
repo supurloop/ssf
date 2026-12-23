@@ -743,6 +743,70 @@ static bool _SSFFSRReadRecHdr(SSFFSRVol_t *vol, uint32_t offset, SSFFSRRecHdr_t 
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if the head's bad last record, at pos, has bytes past its first program: each    */
+/* program is verified before the next, so its header landed whole and its size can be trusted.  */
+/* Else the header may have weak bits, which could hide records written after it (F9-03).        */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRIsHeaderWhole(SSFFSRVol_t *vol, uint32_t pos, const SSFFSRRecHdr_t *rec)
+{
+    uint32_t size;
+    uint32_t first = SSF_FSR_WORK_BUF_SIZE;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(rec != NULL);
+
+    size = SSF_FSR_RECORD_SIZE((uint32_t)rec->length, _SSFFSRCheckSize(vol));
+    /* Was the header programmed alone, the payload straight from the caller's buffer? */
+    if ((vol->encrypted == false) && ((SSF_FSR_REC_HDR_SIZE % SSF_FSR_PROGRAM_UNIT) == 0) &&
+        (rec->length >= SSF_FSR_PROGRAM_UNIT)) first = SSF_FSR_REC_HDR_SIZE;
+    return (size > first) &&
+           (_SSFFSRIsBlank(vol, vol->ctx, SSF_FSR_SECTOR_OFFSET(vol->head) + pos + first,
+                           size - first) == false);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the position of the newest data record before the torn one at pos in sector i, 0 if   */
+/* none. Bad ones right before it were torn too, by cuts of the Appends before (F9-03): passed   */
+/* over. start: the sector's logical start.                                                      */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFFSRDataBeforeTorn(SSFFSRVol_t *vol, uint16_t i, uint32_t seq, uint64_t nonce,
+                                      uint64_t start, uint32_t pos)
+{
+    SSFFSRRecHdr_t rec;
+    SSFFSRRecHdr_t dataRec;
+    uint32_t dataPos;
+    uint32_t dataEnd;
+    uint32_t p;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE((pos >= SSF_FSR_RECORD_AREA) && (pos < SSF_FSR_SECTOR_SIZE));
+
+    for (;;)
+    {
+        dataPos = 0;
+        dataEnd = 0;
+        memset(&dataRec, 0, sizeof(dataRec));
+        for (p = SSF_FSR_RECORD_AREA; p < pos;)
+        {
+            if (_SSFFSRReadRecHdr(vol, SSF_FSR_SECTOR_OFFSET(i) + p, &rec, NULL) == false) break;
+            /* Is it a data record? */
+            if (rec.type == SSF_FSR_REC_TYPE_DATA)
+            {
+                /* Yes, it is the newest so far */
+                dataPos = p;
+                memcpy(&dataRec, &rec, sizeof(dataRec));
+            }
+            p += SSF_FSR_RECORD_SIZE((uint32_t)rec.length, _SSFFSRCheckSize(vol));
+            if (rec.type == SSF_FSR_REC_TYPE_DATA) dataEnd = p;
+        }
+        if ((dataPos == 0) || (dataEnd != pos) ||
+            _SSFFSRIsRecordGood(vol, i, seq, nonce, start, dataPos, &dataRec, NULL))
+        { return dataPos; }
+        pos = dataPos;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Walks the head's records to set headPos, isHeadClosed, lastOffset and the service cursors.    */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRScanHead(SSFFSRVol_t *vol)
@@ -754,7 +818,6 @@ static void _SSFFSRScanHead(SSFFSRVol_t *vol)
     uint32_t pos = SSF_FSR_RECORD_AREA;
     uint32_t lastPos = 0;
     uint32_t dataPos = 0;              /* Newest data record, 0 if none */
-    uint32_t prevDataPos = 0;          /* The data record before it, 0 if none */
     uint32_t size;
     uint64_t through;
     bool isErased;
@@ -766,6 +829,7 @@ static void _SSFFSRScanHead(SSFFSRVol_t *vol)
 
     base = SSF_FSR_SECTOR_OFFSET(vol->head);
     memset(&rec, 0, sizeof(rec));
+    vol->isLastTorn = false;
     while ((SSF_FSR_SECTOR_SIZE - pos) >= SSF_FSR_REC_HDR_SIZE)
     {
         /* Erased header: the end; anything else must be a record that fits the sector */
@@ -781,7 +845,6 @@ static void _SSFFSRScanHead(SSFFSRVol_t *vol)
         if (rec.type == SSF_FSR_REC_TYPE_DATA)
         {
             /* Yes, it is the newest so far */
-            prevDataPos = dataPos;
             dataPos = pos;
         }
 
@@ -803,23 +866,31 @@ static void _SSFFSRScanHead(SSFFSRVol_t *vol)
         pos += size;
     }
 
-    /* Did the walk end cleanly after a record? */
-    if ((isTorn == false) && isLast)
+    /* Is there a last record? A cut inside its program leaves its check bad */
+    if (isLast)
     {
-        /* Yes, a cut inside the last record's program leaves its check bad; is it data? */
+        /* Yes, is it data? */
         if (rec.type == SSF_FSR_REC_TYPE_DATA)
         {
             /* Yes, check it; a service record was checked in the walk */
             isLastGood = _SSFFSRIsRecordGood(vol, vol->head, vol->headSequence, vol->headNonce,
                                              vol->headStart, lastPos, &rec, NULL);
         }
-        /* Is its check bad? */
-        if (isLastGood == false)
+        /* Is it bad data: torn, or decayed? */
+        vol->isLastTorn = (isLastGood == false) && (dataPos == lastPos);
+        if (vol->isLastTorn)
         {
-            /* Yes, it is torn: the head ends before it */
+            /* Yes, it is not the newest data record */
+            dataPos = _SSFFSRDataBeforeTorn(vol, vol->head, vol->headSequence, vol->headNonce,
+                                            vol->headStart, lastPos);
+        }
+        /* Is it bad, the walk ended cleanly after it, and may its header be torn too? */
+        if ((isTorn == false) && (isLastGood == false) &&
+            (_SSFFSRIsHeaderWhole(vol, lastPos, &rec) == false))
+        {
+            /* Yes, the head ends before it; else after it, and stays open (F9-03) */
             isTorn = true;
             pos = lastPos;
-            if (dataPos == lastPos) dataPos = prevDataPos;
         }
     }
 
@@ -946,8 +1017,6 @@ static void _SSFFSRFindLastData(SSFFSRVol_t *vol)
     SSFFSRRecHdr_t dataRec;
     uint64_t bound;
     uint64_t offset;
-    uint64_t dataOffset;
-    uint64_t prevOffset;
     uint32_t expect;
     uint32_t pos;
     uint32_t dataPos;
@@ -955,7 +1024,6 @@ static void _SSFFSRFindLastData(SSFFSRVol_t *vol)
     uint16_t k;
     uint16_t j;
     bool isFound = false;
-    bool isPrev;
     bool isLastData;
 
     SSF_REQUIRE(vol != NULL);
@@ -968,10 +1036,7 @@ static void _SSFFSRFindLastData(SSFFSRVol_t *vol)
         if (_SSFFSRReadWindowHeader(vol, j, expect, &hdr) == false) return;
         offset = hdr.sectorStart;
         pos = SSF_FSR_RECORD_AREA;
-        dataOffset = 0;
-        prevOffset = 0;
         dataPos = 0;
-        isPrev = false;
         isLastData = false;
         memset(&dataRec, 0, sizeof(dataRec));
         while ((offset < bound) && (pos <= (SSF_FSR_SECTOR_SIZE - SSF_FSR_REC_HDR_SIZE)))
@@ -985,12 +1050,8 @@ static void _SSFFSRFindLastData(SSFFSRVol_t *vol)
             if (isLastData)
             {
                 /* Yes, it is the newest so far */
-                isPrev = isFound;
-                prevOffset = dataOffset;
-                dataOffset = offset;
                 dataPos = pos;
                 memcpy(&dataRec, &rec, sizeof(dataRec));
-                isFound = true;
             }
             offset += size;
             pos += size;
@@ -1002,10 +1063,11 @@ static void _SSFFSRFindLastData(SSFFSRVol_t *vol)
                                  &dataRec, NULL) == false))
         {
             /* Yes, the data record before it counts */
-            isFound = isPrev;
-            dataOffset = prevOffset;
+            dataPos = _SSFFSRDataBeforeTorn(vol, j, hdr.sequence, hdr.nonce, hdr.sectorStart,
+                                            dataPos);
         }
-        if (isFound) vol->lastOffset = dataOffset;
+        isFound = (dataPos != 0);
+        if (isFound) vol->lastOffset = hdr.sectorStart + (dataPos - SSF_FSR_RECORD_AREA);
         bound = hdr.sectorStart;
         expect = _SSFFSRPrevSequence(hdr.sequence, (hdr.flags & SSF_FSR_HEADER_FLAG_SKIP) != 0);
     }
@@ -1566,6 +1628,7 @@ static SSFFSROutcome_t _SSFFSROpenSector(SSFFSRVol_t *vol, uint64_t streamStart,
     vol->headPos = SSF_FSR_RECORD_AREA;
     vol->isHeadClosed = false;
     vol->isHeadTorn = false;
+    vol->isLastTorn = false;
     vol->endOffset = start;
     vol->streamStart = streamStart;
     memcpy(vol->serviceCursor, cursors, sizeof(vol->serviceCursor));
@@ -2151,6 +2214,7 @@ static bool _SSFFSRAppendBody(SSFFSRVol_t *vol, const uint8_t *data, size_t data
         return false;
     }
     vol->lastOffset = start;
+    vol->isLastTorn = false;
 
     /* Was a sector opened? Erase ahead after the record, so the record is durable first */
     if (isOpened) _SSFFSREraseAhead(vol);
@@ -2759,8 +2823,9 @@ static bool _SSFFSRServiceBody(SSFFSRVol_t *vol, uint8_t consumer, uint64_t thro
     }
 
     size = SSF_FSR_RECORD_SIZE(SSF_FSR_SERVICE_LEN, _SSFFSRCheckSize(vol));
-    /* Is the head closed or without room? */
-    if (vol->isHeadClosed || (size > (SSF_FSR_SECTOR_SIZE - vol->headPos)))
+    /* Is the head closed or without room, or its last record torn data? A record after that    */
+    /* would make it read as damaged, not passed over by FROM_LAST, from the next Mount on       */
+    if (vol->isHeadClosed || vol->isLastTorn || (size > (SSF_FSR_SECTOR_SIZE - vol->headPos)))
     {
         /* Yes, the new sector's header carries the new cursor, no record */
         memcpy(cursors, vol->serviceCursor, sizeof(cursors));

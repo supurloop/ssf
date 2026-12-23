@@ -243,10 +243,11 @@ ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
   set, both ways, in the [interop set](../unittest/tools/tlsc-interop/README.md#ml-dsa-rows-and-handshake-sizes),
   which also gives the handshake sizes and the instruction counts of each ML-DSA step.
 - Client mode, full handshake only (no PSK resumption or 0-RTT). One connection per session.
-  A HelloRetryRequest must select a group; one that sends only a cookie (legal, from a server in
-  a stateless or DoS-defence mode) is refused with handshake_failure. The ServerHello's
-  legacy_version must be 0x0303 (a server MUST, RFC 8446 4.1.3), else protocol_version, even
-  with supported_versions present, where 4.2.1 has clients ignore it: deliberately strict.
+  A HelloRetryRequest may select a group, send a cookie (a server that keeps no state until the
+  client returns), or both. With only a cookie, ClientHello2 is ClientHello1 with the cookie
+  added, on the same keys. The ServerHello's legacy_version must be 0x0303 (a server MUST,
+  RFC 8446 4.1.3), else protocol_version, even with supported_versions present, where 4.2.1 has
+  clients ignore it: deliberately strict.
 - Not implemented: certificate revocation (no OCSP stapling or status_request, no CRLs),
   post-handshake client authentication, the rsa_pss_pss signature schemes, Ed448, X448, P-521,
   FFDHE groups, and record padding on send. Of the RFC 8446 9.1 mandatory-to-implement items,
@@ -347,9 +348,11 @@ ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
   most `SSF_TLSC_CONFIG_MAX_SEND_RECORD` - 774 with no hybrid or ML-DSA (7,418 with the default
   8192-byte records), less with them (5,739 with the default groups and ML-DSA schemes); a
   larger value stops the build with an error naming it. At 0
-  a cookie fits only in room left over, and a cookie that does not fit ends the handshake with
-  internal_error and the trace "HRR: ClientHello2 does not fit (cookie N bytes)". Servers seldom
-  send one (RFC 8446 4.2.2: stateless or DoS-defending servers); set it for those that do.
+  a cookie fits only in room left over (with a short host name and no ALPN, about 900 bytes with
+  the default groups or 460 with no hybrid, when only a cookie is sent), and a cookie that does
+  not fit ends the handshake with internal_error and the trace "HRR: ClientHello2 does not fit
+  (cookie N bytes)". Servers seldom send one (RFC 8446 4.2.2: stateless or DoS-defending
+  servers); set it for those that do.
 - `SSF_TLSC_CONFIG_KEY_UPDATE_RECORDS` (default 2^24, 1..2^24): AES-GCM must not exceed 2^24.5
   full-size records per key (RFC 8446 5.5), so the default stays below that for every suite;
   ChaCha20-Poly1305's limit is far higher, so updating early there costs one small record.
@@ -406,7 +409,7 @@ ssfx509 and the crypto modules it uses add their own.
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 9.6–11.0 KB | — | 5.9–17.6 KB | — |
+| 10.0–11.4 KB | — | 5.9–17.6 KB | — |
 
 - **Peak Stack:** `pollOpen()` running chain verification: two parsed certificates (sized by the
   ssfx509 limits) over a signature check, 10.1 KB at the defaults and 14 KB with RSA-4096

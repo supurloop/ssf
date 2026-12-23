@@ -57,7 +57,9 @@ def listening(port):
 
 
 def server(kind, port, cert, key, extra=(), stdin=False):
-    if kind == 'openssl':
+    if kind == 'stateless':                             # extra: groups, suites, cookie length
+        cmd = [os.path.join(BIN, 'stateless_server'), str(port), cert, key] + list(extra)
+    elif kind == 'openssl':
         cmd = ['openssl', 's_server', '-accept', '127.0.0.1:%d' % port, '-cert', cert, '-key', key, '-tls1_3',
                '-naccept', '1'] + list(extra)
         if not stdin: cmd.append('-rev')
@@ -118,6 +120,25 @@ for kind in ('openssl', 'gnutls'):
                     finally: s.kill()
                 ROWS.append(('matrix %s %s %s %s' % (kind, sid, go, k), run,
                              dict(tls=1, suite=sid, group=gid, hrr=hrr, echo=23)))
+
+# ---- Cookies: a server that keeps no state sends a HelloRetryRequest with a cookie, and a group
+# only if ClientHello1 had no share for it ----
+def cookie_row(name, group, suite, gid, binary='tlsc_interop', cookie=32):
+    def run():
+        p = free_port(); s = server('stateless', p, C('leaf.pem'), C('leaf.key'), [group, suite[1], str(cookie)])
+        try: return driver(LOCAL + ['--port', str(p), '--ca', C('ca.pem')], binary)
+        finally: s.kill()
+    ROWS.append(('cookie ' + name, run, dict(tls=1, suite=suite[0], group=gid, hrr=1, echo=23)))
+cookie_row('only, X25519', 'X25519', SUITES[0], '0x001d')
+cookie_row('only, P-384 and SHA-384', 'P-384', SUITES[1], '0x0018')
+cookie_row('only, X25519MLKEM768', 'X25519MLKEM768', SUITES[0], '0x11ec')
+cookie_row('only, no hybrid, X25519', 'X25519', SUITES[2], '0x001d', 'tlsc_interop_pq0')
+cookie_row('only, no hybrid, P-384', 'P-384', SUITES[1], '0x0018', 'tlsc_interop_pq0')
+cookie_row('only, X25519MLKEM768 share alone', 'X25519MLKEM768', SUITES[1], '0x11ec', 'tlsc_interop_pq2')
+cookie_row('only, SecP256r1MLKEM768', 'SecP256r1MLKEM768', SUITES[0], '0x11eb', 'tlsc_interop_h256')
+cookie_row('only, SecP384r1MLKEM1024', 'SecP384r1MLKEM1024', SUITES[1], '0x11ed', 'tlsc_interop_h384')
+cookie_row('only, 250 bytes and OpenSSL\'s', 'X25519', SUITES[0], '0x001d', cookie=250)
+cookie_row('and group, P-256', 'P-256', SUITES[0], '0x0017')
 
 # ---- ALPN ----
 def alpn_row(name, kind, sextra, protos, want):

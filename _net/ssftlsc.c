@@ -661,7 +661,7 @@ static bool _SSFTLSCKeyShareOffered(const SSFTLSCSession_t *s, uint16_t group)
 {
     SSF_REQUIRE(s != NULL);
 
-    if (s->hrrDone) return (group == s->hrrGroup);
+    if (s->hrrGroup != 0u) return (group == s->hrrGroup);
 #if _SSF_TLSC_PQ_SHARE
     if (group == _SSF_TLSC_PQ_SHARE_GROUP) return true;
 #endif
@@ -901,7 +901,7 @@ static bool _SSFTLSCTakeSuite(SSFTLSCSession_t *s, uint16_t cs, bool isHrr)
         _SSF_TLSC_SH_REJECT(s, "cipher suite", SSF_TLS_ALERT_ILLEGAL_PARAMETER);
     }
     /* Is it other than the suite an HRR chose? */
-    if (s->hrrDone && (cs != s->hrrSuite))
+    if ((s->hrrSuite != 0u) && (cs != s->hrrSuite))
     { _SSF_TLSC_SH_REJECT(s, "cipher suite changed after HRR", SSF_TLS_ALERT_ILLEGAL_PARAMETER); }
     s->rec.cipherSuite = cs;
     return true;
@@ -1052,19 +1052,14 @@ static bool _SSFTLSCTakeSHVersion(SSFTLSCSession_t *s, const uint8_t *ext, uint1
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: refuses a ServerHello / HRR without key_share, with the alert for its case.         */
+/* Internal: true for an HRR with only a cookie, else refuses the missing key_share.             */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFTLSCRejectNoKeyShare(SSFTLSCSession_t *s, bool isHrr, bool hasCookie)
+static bool _SSFTLSCTakeNoKeyShare(SSFTLSCSession_t *s, bool isHrr, bool hasCookie)
 {
     SSF_REQUIRE(s != NULL);
 
-    /* Is it an HRR with only a cookie, legal but not supported here (4.1.4, 4.2.2)? */
-    if (isHrr && hasCookie)
-    {
-        /* Yes */
-        _SSF_TLSC_SH_REJECT(s, "cookie-only HelloRetryRequest not supported",
-                            SSF_TLS_ALERT_HANDSHAKE_FAILURE);
-    }
+    /* Is it an HRR with only a cookie: ClientHello1's key shares stand (4.1.4, 4.2.2)? */
+    if (isHrr && hasCookie) return true;
     /* No, an HRR that changes nothing (4.1.4), or a ServerHello without one (4.2.8) */
     _SSF_TLSC_SH_REJECT(s, "missing key_share", isHrr ? SSF_TLS_ALERT_ILLEGAL_PARAMETER :
                         SSF_TLS_ALERT_MISSING_EXTENSION);
@@ -1154,7 +1149,7 @@ static bool _SSFTLSCParseServerHello(SSFTLSCSession_t *s, const uint8_t *body, s
     if (!hasKeyShare)
     {
         /* Yes */
-        return _SSFTLSCRejectNoKeyShare(s, isHrr, hasCookie);
+        return _SSFTLSCTakeNoKeyShare(s, isHrr, hasCookie);
     }
     return true;
 }
@@ -1225,7 +1220,6 @@ bool _SSFTLSCParseServerHelloExForTest(SSFTLSCSession_t *session, const uint8_t 
     ok = _SSFTLSCBuildClientHello(session, random, sid, (uint8_t)sizeof(sid), shares, 2u, NULL,
                                   0u);
     SSF_ASSERT(ok);
-    session->hrrDone = (hrrGroup != 0u);
     session->hrrGroup = hrrGroup;
     session->hrrSuite = hrrSuite;
     session->rec.pendingAlert = 0;
@@ -1292,10 +1286,11 @@ static bool _SSFTLSCDeriveHandshakeKeys(SSFTLSCSession_t *s,
         const bool mlkemFirst = (hy.ecSize == 0u);
         const uint8_t *serverEc = mlkemFirst ? &serverPubKey[serverPubKeyLen - 32u] : serverPubKey;
         /* Its keys, laid out as at SSF_TLSC_EPH_SIZE for ClientHello1 or ClientHello2 */
-        const uint8_t *ecPriv = (s->hrrDone || mlkemFirst) ? s->ephemeralPrivKey :
-                                                             &s->ephemeralPrivKey[80];
-        const uint8_t *seed = &s->ephemeralPrivKey[s->hrrDone ? SSF_TLSC_PQ_HRR_SEED_AT :
-                                                               SSF_TLSC_PQ_SEED_AT];
+        const bool isNewKey = (s->hrrGroup != 0u);
+        const uint8_t *ecPriv = (isNewKey || mlkemFirst) ? s->ephemeralPrivKey :
+                                                           &s->ephemeralPrivKey[80];
+        const uint8_t *seed = &s->ephemeralPrivKey[isNewKey ? SSF_TLSC_PQ_HRR_SEED_AT :
+                                                              SSF_TLSC_PQ_SEED_AT];
         size_t secretLen = 32u;
 
         if (!SSFMLKEMDecapsFromSeed(hy.kem, seed, mlkemFirst ? serverPubKey : &serverPubKey[ecLen],
@@ -1345,7 +1340,7 @@ static bool _SSFTLSCDeriveHandshakeKeys(SSFTLSCSession_t *s,
                               SSF_EC_CURVE_P256 : SSF_EC_CURVE_P384;
         const SSFECCurveParams_t *cp = SSFECGetCurveParams(curve);
         size_t secretLen;
-        uint8_t *ecPriv = ((serverGroup == SSF_TLS_GROUP_SECP384R1) && (!s->hrrDone)) ?
+        uint8_t *ecPriv = ((serverGroup == SSF_TLS_GROUP_SECP384R1) && (s->hrrGroup == 0u)) ?
                            &s->ephemeralPrivKey[32] : s->ephemeralPrivKey;
 
         if (!SSFECDHComputeSecret(curve, ecPriv, cp->bytes,
@@ -1941,6 +1936,51 @@ static bool _SSFTLSCBuildCH2(SSFTLSCSession_t *session, uint16_t hrrGroup,
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Internal: makes ClientHello2 of ClientHello1 and the cookie extension_data; false if too big. */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSCAddCookie(SSFTLSCSession_t *session, const uint8_t *cookieExt,
+                              uint16_t cookieExtLen)
+{
+    uint8_t *ch;
+    size_t len;
+    size_t at;
+
+    SSF_REQUIRE(session != NULL);
+    SSF_REQUIRE(cookieExt != NULL);
+
+    ch = session->hsScratch.clientHello;
+    len = session->hsScratchLen;
+    SSF_ASSERT(len <= sizeof(session->hsScratch.clientHello));
+
+    /* No room for the extension's header and data? */
+    if ((4u + (size_t)cookieExtLen) > (sizeof(session->hsScratch.clientHello) - len))
+    {
+        /* Yes; never send ClientHello2 without the cookie */
+        SSF_TLS_TRACE_HS_ERROR(&session->rec.trace,
+                               "HRR: ClientHello2 does not fit (cookie %u bytes)", cookieExtLen);
+        _SSF_TLSC_ALERT(session, SSF_TLS_ALERT_INTERNAL_ERROR);
+        return false;
+    }
+    /* The last extension: no pre_shared_key is offered, which would have to be (4.2.11) */
+    len += _SSFTLSCPut16(&ch[len], SSF_TLSC_EXT_COOKIE);
+    len += _SSFTLSCPut16(&ch[len], cookieExtLen);
+    memcpy(&ch[len], cookieExt, cookieExtLen);
+    len += cookieExtLen;
+    session->hsScratchLen = len;
+
+    /* The message's length, then the extensions': past session id, suites and compression */
+    (void)_SSFTLSCPut24(&ch[1], (uint32_t)(len - 4u));
+    at = 39u + ch[38];
+    at += 2u + (size_t)_SSFTLSCGet16(&ch[at]);
+    at += 1u + (size_t)ch[at];
+    (void)_SSFTLSCPut16(&ch[at], (uint16_t)((len - at) - 2u));
+
+    SSFTLSTranscriptUpdate(&session->rec.transcript, ch, len);
+    SSF_TLS_TRACE_HS_INFO(&session->rec.trace, "HRR: ClientHello2 is ClientHello1 and the cookie");
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Internal: takes a HelloRetryRequest in buf: the transcript rewrite, then ClientHello2.        */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFTLSCTakeHrr(SSFTLSCSession_t *session, const uint8_t *buf, size_t ptLen)
@@ -1963,7 +2003,6 @@ static bool _SSFTLSCTakeHrr(SSFTLSCSession_t *session, const uint8_t *buf, size_
 
     hrrSuite = session->rec.cipherSuite;
     hrrHash = session->rec.hash;
-    session->hrrDone = true;
     session->hrrGroup = hrrGroup;
     session->hrrSuite = hrrSuite;
     SSF_TLS_TRACE_HS_INFO(&session->rec.trace, "HRR: suite=0x%04x group=0x%04x",
@@ -1972,7 +2011,10 @@ static bool _SSFTLSCTakeHrr(SSFTLSCSession_t *session, const uint8_t *buf, size_
     /* Synthetic message_hash transcript reinit (RFC 8446 4.4.1) */
     _SSFTLSCHrrTranscript(session, hrrHash, buf, ptLen);
 
-    /* Is the selected group one to rebuild ClientHello2 for (4.1.2)? */
+    /* Is no group selected? Then there is a cookie, all that ClientHello2 adds (4.1.2) */
+    if (hrrGroup == 0u) return _SSFTLSCAddCookie(session, hrrCookie, hrrCookieLen);
+
+    /* No, is the selected group one to rebuild ClientHello2 for (4.1.2)? */
     if ((hrrGroup == SSF_TLS_GROUP_SECP256R1) ||
         (hrrGroup == SSF_TLS_GROUP_SECP384R1) ||
         (_SSF_TLSC_PQ_ONLY && (hrrGroup == SSF_TLS_GROUP_X25519)) ||

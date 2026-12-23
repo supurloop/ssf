@@ -1,6 +1,7 @@
 #!/bin/bash
-# TLS client (ssftlsc) interop regression set. Linux; needs openssl, gnutls-serv (gnutls-utils),
-# python3, gcc, ninja. Not part of the unit tests: it talks to real TLS servers.
+# TLS client (ssftlsc) interop regression set. Linux; needs openssl and its
+# headers, gnutls-serv (gnutls-utils), python3, gcc, ninja. Not part of the unit tests: it talks to
+# real TLS servers.
 #
 #   unittest/tools/tlsc-interop/run.sh               local rows (s_server, gnutls-serv over loopback)
 #   unittest/tools/tlsc-interop/run.sh --public      also test.mosquitto.org and two public X25519MLKEM768
@@ -67,6 +68,7 @@ builds(){ # ssftlsc.c-source: the default client (policy 1), KeyUpdate every 3, 
   mlbuild tlsc_interop_ml "$1" ""
   mlbuild tlsc_interop_mlbig "$1" "-DSSF_TLSC_CONFIG_MAX_HANDSHAKE_MSG=24000"; }
 builds ../_net/ssftlsc.c
+gcc -Wall -Wextra -O1 "$HERE/stateless_server.c" -o "$WORK/stateless_server" -lssl -lcrypto
 "$HERE/gen-certs.sh" "$WORK/certs"
 if [ -n "$PUBLIC" ]; then "$HERE/public-certs.sh"; fi
 if [ -n "$AWS" ] && [ ! -f "${SSF_AWS_DIR:-$HERE/.cache/aws}/endpoint.txt" ]; then

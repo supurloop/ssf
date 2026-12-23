@@ -239,9 +239,8 @@ typedef struct SSFTLSCSession
 
     /* HelloRetryRequest bookkeeping for validating the second ServerHello (RFC 8446 4.1.4) */
     SSFTLSRecLeafKey_t leafKeyType;  /* Key type of the server's end-entity certificate */
-    bool hrrDone;
-    uint16_t hrrGroup;               /* Group the HRR selected; the only share in ClientHello2 */
-    uint16_t hrrSuite;               /* Cipher suite the HRR selected; ServerHello must match */
+    uint16_t hrrGroup;               /* Group it selected, ClientHello2's only share; 0 = none */
+    uint16_t hrrSuite;               /* Suite it selected, ServerHello must match; 0 = no HRR */
 
     /* CertificateRequest received; clientScheme 0 = answer with an empty Certificate */
     bool certRequested;

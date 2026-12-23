@@ -811,7 +811,7 @@ static void _SSFTLSCUTParseClientHello(const uint8_t *rec, size_t recLen,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Builds a plaintext HRR record for ch1 with suite, group and a cookieLen-byte cookie.          */
+/* Builds a plaintext HRR record for ch1 with suite, group (0: none) and a cookieLen-byte cookie */
 /* --------------------------------------------------------------------------------------------- */
 static size_t _SSFTLSCUTBuildHrrGroup(uint8_t *out, size_t outSize,
                                       const SSFTLSCUTClientHello_t *ch1, uint16_t suite,
@@ -837,8 +837,11 @@ static size_t _SSFTLSCUTBuildHrrGroup(uint8_t *out, size_t outSize,
     extStart = p; p += 2;
     out[p++] = 0x00; out[p++] = 0x2b; out[p++] = 0x00; out[p++] = 0x02;   /* supported_versions */
     out[p++] = 0x03; out[p++] = 0x04;
-    out[p++] = 0x00; out[p++] = 0x33; out[p++] = 0x00; out[p++] = 0x02;   /* key_share: group */
-    out[p++] = (uint8_t)(group >> 8); out[p++] = (uint8_t)group;
+    if (group != 0u)
+    {
+        out[p++] = 0x00; out[p++] = 0x33; out[p++] = 0x00; out[p++] = 0x02;   /* key_share */
+        out[p++] = (uint8_t)(group >> 8); out[p++] = (uint8_t)group;
+    }
     if (cookieLen > 0u)
     {
         out[p++] = 0x00; out[p++] = 0x2c;                                  /* cookie */
@@ -3236,6 +3239,9 @@ static void _SSFTLSCUTAlpn(void)
             size_t at = _utFakeOutLen;
             uint16_t group;
 
+            /* The largest ClientHello1 with the promised cookie added fits too */
+            SSF_ASSERT((s->hsScratchLen + 6u + SSF_TLSC_CONFIG_MAX_HRR_COOKIE) <=
+                       SSF_TLSC_CH_SIZE);
             group = (SSF_TLSC_CONFIG_GROUP_SECP384R1MLKEM1024 == 1u) ?
                     SSF_TLS_GROUP_SECP384R1MLKEM1024 :
                     (SSF_TLSC_CONFIG_GROUP_SECP256R1MLKEM768 == 1u) ?
@@ -5586,7 +5592,7 @@ static void _SSFTLSCUTServerHelloChecks(void)
         }
     }
 
-    /* ---- An HRR changing nothing is illegal_parameter; cookie-only, handshake_failure ---- */
+    /* ---- An HRR changing nothing is illegal_parameter; with only a cookie, accepted ---- */
     {
         static const uint8_t v13[] = { 0x03, 0x04 };
 
@@ -5596,7 +5602,8 @@ static void _SSFTLSCUTServerHelloChecks(void)
         SSF_TLSC_UT_SHR(sh, n, true, false, SSF_TLS_ALERT_ILLEGAL_PARAMETER);
         _UTExt(ext, &e, 44u, cookie, sizeof(cookie));
         n = _UTShRaw(sh, 32u, 0x22, SSF_TLS_CS_AES_128_GCM_SHA256, 0u, true, ext, e);
-        SSF_TLSC_UT_SHR(sh, n, true, false, SSF_TLS_ALERT_HANDSHAKE_FAILURE);
+        SSF_ASSERT((_UTSh(sh, n, true, false, &o)) && (o.group == 0u) &&
+                   (o.cookieLen == sizeof(cookie)) && (o.cookieOff == (n - sizeof(cookie))));
     }
 
     /* ---- The ServerHello after a HelloRetryRequest (secp256r1, AES-128-GCM) ---- */
@@ -6685,7 +6692,6 @@ static void _SSFTLSCUTHybridServerHello(void)
     SSFTLSCDeInit(s);
 }
 
-#if _UT_TLSC_HYBRIDS
 /* --------------------------------------------------------------------------------------------- */
 /* Writes a plaintext ServerHello record for ch1 selecting group with share; returns its size.   */
 /* --------------------------------------------------------------------------------------------- */
@@ -6719,6 +6725,270 @@ static size_t _UTHyShRecord(uint8_t *rec, const SSFTLSCUTClientHello_t *ch1, uin
     return p;
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* Makes the server's share for the client's key kx in group; returns the shared secret's size.  */
+/* --------------------------------------------------------------------------------------------- */
+static size_t _UTServerShare(uint16_t group, const uint8_t *kx, size_t kxLen, uint8_t *share,
+                             size_t shareSize, size_t *shareLenOut, uint8_t secret[80])
+{
+    uint8_t priv[48];
+    size_t secretLen = 32u;
+#if _UT_TLSC_HYBRIDS
+    uint8_t i;
+#endif
+
+    SSF_REQUIRE(kx != NULL);
+    SSF_REQUIRE(share != NULL);
+    SSF_REQUIRE(shareSize >= 1665u);
+    SSF_REQUIRE(shareLenOut != NULL);
+    SSF_REQUIRE(secret != NULL);
+
+    if (group == SSF_TLS_GROUP_X25519)
+    {
+        SSF_ASSERT(kxLen == 32u);
+        SSF_ASSERT(SSFX25519KeyGen(priv, share));
+        SSF_ASSERT(SSFX25519ComputeSecret(priv, kx, secret));
+        *shareLenOut = 32u;
+        return secretLen;
+    }
+#if _UT_TLSC_HYBRIDS
+    for (i = 0; i < 3u; i++)
+    {
+        const SSFTLSCUTHybrid_t *h = &_utHybrids[i];
+        SSFECCurve_t curve = (h->ecSize == 32u) ? SSF_EC_CURVE_P256 : SSF_EC_CURVE_P384;
+        size_t pl = (2u * h->ecSize) + 1u;
+        size_t n;
+
+        if (h->group != group) continue;
+        SSF_ASSERT(kxLen == h->chLen);
+        *shareLenOut = h->shLen;
+        /* X25519MLKEM768: c || X25519, secret K || X25519 (RFC 10024 4.2, 4.3)? */
+        if (h->ecSize == 0u)
+        {
+            /* Yes */
+            SSF_ASSERT(SSFMLKEMEncaps(h->kem, kx, h->ekSize, share, h->shLen - 32u, secret));
+            SSF_ASSERT(SSFX25519KeyGen(priv, &share[h->shLen - 32u]));
+            SSF_ASSERT(SSFX25519ComputeSecret(priv, &kx[h->ekSize], &secret[32]));
+            return 64u;
+        }
+        /* No, the point and its secret first */
+        SSF_ASSERT(SSFECDSAKeyGen(curve, priv, sizeof(priv), share, pl, &n));
+        SSF_ASSERT(SSFECDHComputeSecret(curve, priv, h->ecSize, kx, pl, secret, 48u, &secretLen));
+        SSF_ASSERT(SSFMLKEMEncaps(h->kem, &kx[pl], h->ekSize, &share[pl], h->shLen - pl,
+                                  &secret[secretLen]));
+        return secretLen + 32u;
+    }
+#endif
+    SSF_ASSERT(group == SSF_TLS_GROUP_SECP384R1);
+    SSF_ASSERT(SSFECDSAKeyGen(SSF_EC_CURVE_P384, priv, sizeof(priv), share, 97u, shareLenOut));
+    SSF_ASSERT(SSFECDHComputeSecret(SSF_EC_CURVE_P384, priv, 48u, kx, kxLen, secret, 48u,
+                                    &secretLen));
+    return secretLen;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Opens s on the fake, copies ClientHello1 to ch1Rec, answers it with an HRR that has only a    */
+/* cookie, and polls. Returns the offset in _utFakeOut of what the client sent next.             */
+/* --------------------------------------------------------------------------------------------- */
+static size_t _UTCookieOnly(SSFTLSCSession_t *s, uint8_t *ch1Rec, size_t ch1RecSize,
+                            SSFTLSCUTClientHello_t *ch1, uint16_t suite, size_t cookieLen,
+                            uint8_t *hrrRec, size_t hrrRecSize, size_t *hrrRecLenOut)
+{
+    SSFNetTransport_t *t = &s->transport;
+    size_t off = 0;
+    size_t n;
+    uint8_t k;
+
+    SSF_REQUIRE(ch1Rec != NULL);
+    SSF_REQUIRE(hrrRecLenOut != NULL);
+
+    SSFTLSCInit(s, &_utFake, NULL);
+    SSFTLSCSetUnauthenticated(s, true);
+    _utFakeInLen = 0;
+    _utFakeInPos = 0;
+    _utFakeOutLen = 0;
+    SSF_ASSERT(t->open(t, "server", sizeof("server"), 443u));
+    for (k = 0; (k < 20u) && (_utFakeOutLen == 0u); k++) (void)t->pollOpen(t);
+    n = _UTOutRecordLen(0u);
+    SSF_ASSERT(n <= ch1RecSize);
+    memcpy(ch1Rec, _utFakeOut, n);
+    _SSFTLSCUTParseClientHello(ch1Rec, n, ch1);
+    /* cookieLen from SIZE_MAX / 2 up: that much over what fills the ClientHello buffer */
+    if (cookieLen >= (SIZE_MAX / 2u))
+    { cookieLen = (SSF_TLSC_CH_SIZE - (n - 5u) - 6u) + (cookieLen - (SIZE_MAX / 2u)); }
+    *hrrRecLenOut = _SSFTLSCUTBuildHrrGroup(hrrRec, hrrRecSize, ch1, suite, cookieLen, 0u);
+    _UTQueueRecord(hrrRec, *hrrRecLenOut);
+    for (k = 0; k < 20u; k++) (void)t->pollOpen(t);
+    (void)_UTR8NextOut(&off);                                     /* ClientHello1 */
+    n = _UTR8NextOut(&off);
+    SSF_ASSERT(off == _utFakeOutLen);
+    return n;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* An HRR with only a cookie: ClientHello2 is ClientHello1 with the cookie added, on the same    */
+/* keys (RFC 9846 4.2.2, 4.2.4).                                                                 */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFTLSCUTCookieOnlyHrr(void)
+{
+    static const uint16_t suites[] = { SSF_TLS_CS_AES_128_GCM_SHA256,
+                                       SSF_TLS_CS_AES_256_GCM_SHA384 };
+    SSFTLSCSession_t *s = &_utSession2;
+    SSFNetTransport_t *t = &s->transport;
+    static uint8_t ch1Rec[SSF_TLS_RECORD_HEADER_SIZE + SSF_TLSC_CH_SIZE];
+    static uint8_t ch2Rec[SSF_TLS_RECORD_HEADER_SIZE + SSF_TLSC_CH_SIZE];
+    static uint8_t hrrRec[SSF_TLSC_CH_SIZE + 256u];
+    static uint8_t shRec[1800];
+    static uint8_t share[1665];
+    SSFTLSCUTClientHello_t ch1;
+    SSFTLSCUTClientHello_t ch2;
+    SSFTLSCUTShares_t sh;
+    size_t hrrLen;
+    size_t at;
+    size_t n;
+    size_t n1;
+    size_t shareLen;
+    uint8_t secret[80];
+    uint8_t g;
+    uint8_t m;
+    uint8_t k;
+
+    /* ---- Each group with a share in ClientHello1, with a SHA-256 and a SHA-384 suite ---- */
+    for (g = 0; g < 4u; g++)
+    {
+        for (m = 0; m < 2u; m++)
+        {
+            const SSFHMACHash_t hash = (m == 0u) ? SSF_HMAC_HASH_SHA256 : SSF_HMAC_HASH_SHA384;
+            const uint16_t hLen = (m == 0u) ? 32u : 48u;
+            static const uint8_t zeros[48] = { 0 };
+            SSFTLSTranscript_t tr;
+            uint8_t synth[4u + 48u];
+            uint8_t emptyHash[48];
+            uint8_t early[48];
+            uint8_t derived[48];
+            uint8_t hs[48];
+            uint8_t th[48];
+            uint8_t traffic[48];
+            size_t secretLen;
+            int gi;
+
+            at = _UTCookieOnly(s, ch1Rec, sizeof(ch1Rec), &ch1, suites[m], 16u, hrrRec,
+                               sizeof(hrrRec), &hrrLen);
+            n1 = _UTOutRecordLen(0u);
+            n = _UTOutRecordLen(at);
+            SSF_ASSERT(n <= sizeof(ch2Rec));
+            memcpy(ch2Rec, &_utFakeOut[at], n);
+            _SSFTLSCUTParseClientHello(ch2Rec, n, &ch2);
+
+            /* The same up to the extensions, the same extensions, then the cookie, whole */
+            SSF_ASSERT(n == (n1 + 4u + 2u + 16u));
+            SSF_ASSERT(memcmp(&ch2Rec[9], &ch1Rec[9],
+                              (size_t)(ch1.extData[0] - ch1Rec) - (9u + 6u)) == 0);
+            SSF_ASSERT(ch2.extCount == (ch1.extCount + 1u));
+            SSF_ASSERT(memcmp(ch2.extData[0] - 4, ch1.extData[0] - 4,
+                              n1 - ((size_t)(ch1.extData[0] - ch1Rec) - 4u)) == 0);
+            SSF_ASSERT((ch2.extType[ch1.extCount] == 44u) &&
+                       (ch2.extLen[ch1.extCount] == (2u + 16u)));
+            SSF_ASSERT(memcmp(ch2.extData[ch1.extCount], &hrrRec[hrrLen - (2u + 16u)],
+                              2u + 16u) == 0);
+
+            _UTPqShares(&ch2, &sh);
+            /* No such share in this build? */
+            if (g >= sh.count) { t->close(t); SSFTLSCDeInit(s); continue; }
+
+            /* A ServerHello for it: the kept key gives the handshake secret (RFC 8446 7.1) */
+            secretLen = _UTServerShare(sh.group[g], sh.kx[g], sh.kxLen[g], share, sizeof(share),
+                                       &shareLen, secret);
+            n1 = _UTHyShRecord(shRec, &ch1, suites[m], sh.group[g], share, shareLen);
+            _UTQueueRecord(shRec, n1);
+            for (k = 0; (k < 20u) && (s->hsState != SSF_TLSC_HS_RECV_EE_CERT); k++)
+            { (void)t->pollOpen(t); }
+            SSF_ASSERT(s->hsState == SSF_TLSC_HS_RECV_EE_CERT);
+            SSF_ASSERT(_UTZero(s->ephemeralPrivKey, sizeof(s->ephemeralPrivKey)));
+            SSF_ASSERT(SSFHKDFExtract(hash, zeros, hLen, zeros, hLen, early, sizeof(early)));
+            memset(&tr, 0, sizeof(tr));
+            SSFTLSTranscriptInit(&tr, hash);
+            SSFTLSTranscriptHash(&tr, emptyHash, sizeof(emptyHash));
+            SSFTLSDeriveSecret(hash, early, hLen, "derived", emptyHash, hLen, derived, hLen);
+            SSF_ASSERT(SSFHKDFExtract(hash, derived, hLen, secret, secretLen, hs, sizeof(hs)));
+            SSF_ASSERT(memcmp(s->savedHandshakeSecret, hs, hLen) == 0);
+
+            /* message_hash(ClientHello1), HRR, ClientHello2, ServerHello (RFC 8446 4.4.1) */
+            SSFTLSTranscriptUpdate(&tr, &ch1Rec[5], _UTOutRecordLen(0u) - 5u);
+            synth[0] = 254u; synth[1] = 0; synth[2] = 0; synth[3] = (uint8_t)hLen;
+            SSFTLSTranscriptHash(&tr, &synth[4], 48u);
+            SSFTLSTranscriptDeInit(&tr);
+            SSFTLSTranscriptInit(&tr, hash);
+            SSFTLSTranscriptUpdate(&tr, synth, 4u + hLen);
+            SSFTLSTranscriptUpdate(&tr, &hrrRec[5], hrrLen - 5u);
+            SSFTLSTranscriptUpdate(&tr, &ch2Rec[5], n - 5u);
+            SSFTLSTranscriptUpdate(&tr, &shRec[5], n1 - 5u);
+            SSFTLSTranscriptHash(&tr, th, sizeof(th));
+            SSFTLSTranscriptDeInit(&tr);
+            SSFTLSDeriveSecret(hash, hs, hLen, "s hs traffic", th, hLen, traffic, hLen);
+            SSF_ASSERT(memcmp(s->serverHsTrafficSecret, traffic, hLen) == 0);
+            t->close(t);
+            SSFTLSCDeInit(s);
+        }
+    }
+
+    /* ---- A cookie filling the ClientHello buffer is sent; one byte more, internal_error ---- */
+    for (k = 0; k < 2u; k++)
+    {
+        at = _UTCookieOnly(s, ch1Rec, sizeof(ch1Rec), &ch1, suites[0], (SIZE_MAX / 2u) + k, hrrRec,
+                           sizeof(hrrRec), &hrrLen);
+        n = _UTOutRecordLen(at);
+        if (k == 0u)
+        {
+            SSF_ASSERT(n == (5u + SSF_TLSC_CH_SIZE));
+            _SSFTLSCUTParseClientHello(&_utFakeOut[at], n, &ch2);
+            SSF_ASSERT(ch2.extCount == (ch1.extCount + 1u));
+        }
+        else
+        {
+            SSF_ASSERT((n == 7u) && (_utFakeOut[at] == SSF_TLS_CT_ALERT) &&
+                       (_utFakeOut[at + 6u] == SSF_TLS_ALERT_INTERNAL_ERROR));
+            SSF_ASSERT(s->hsState == SSF_TLSC_HS_ERROR);
+        }
+        t->close(t);
+        SSFTLSCDeInit(s);
+    }
+
+    /* ---- After it: a second HRR, a changed suite, and a group with no share are refused ---- */
+    for (k = 0; k < 3u; k++)
+    {
+        static const uint8_t alerts[] = { SSF_TLS_ALERT_UNEXPECTED_MSG,
+                                          SSF_TLS_ALERT_ILLEGAL_PARAMETER,
+                                          SSF_TLS_ALERT_ILLEGAL_PARAMETER };
+        size_t off;
+        uint8_t i;
+
+        (void)_UTCookieOnly(s, ch1Rec, sizeof(ch1Rec), &ch1, suites[0], 16u, hrrRec,
+                            sizeof(hrrRec), &hrrLen);
+        off = _utFakeOutLen;
+        _UTPqShares(&ch1, &sh);
+        if (k == 0u) _UTQueueRecord(hrrRec, hrrLen);
+        else
+        {
+            (void)_UTServerShare(sh.group[0], sh.kx[0], sh.kxLen[0], share, sizeof(share),
+                                 &shareLen, secret);
+            /* secp256r1 is never in ClientHello1 alone; its share's size is right */
+            if (k == 2u) { share[0] = 0x04u; shareLen = 65u; }
+            n = _UTHyShRecord(shRec, &ch1, suites[(k == 1u) ? 1u : 0u],
+                              (k == 2u) ? (uint16_t)SSF_TLS_GROUP_SECP256R1 : sh.group[0], share,
+                              shareLen);
+            _UTQueueRecord(shRec, n);
+        }
+        for (i = 0; i < 20u; i++) (void)t->pollOpen(t);
+        SSF_ASSERT(s->hsState == SSF_TLSC_HS_ERROR);
+        SSF_ASSERT((_utFakeOutLen == (off + 7u)) && (_utFakeOut[off] == SSF_TLS_CT_ALERT) &&
+                   (_utFakeOut[off + 6u] == alerts[k]));
+        t->close(t);
+        SSFTLSCDeInit(s);
+    }
+}
+
+#if _UT_TLSC_HYBRIDS
 /* --------------------------------------------------------------------------------------------- */
 /* An HRR to each listed hybrid: ClientHello2 carries that one share from new keys, and the      */
 /* ServerHello after it gives the handshake secret of RFC 10024 4.3's order.                     */
@@ -7348,7 +7618,6 @@ static void _SSFTLSCUTHybridTrace(void)
         }
         else
         {
-            s->hrrDone = true;
             s->hrrGroup = tr->group;
             memcpy(s->ephemeralPrivKey, tr->ecPriv, tr->ecSize);
             memcpy(&s->ephemeralPrivKey[SSF_TLSC_PQ_HRR_SEED_AT], tr->seed, SSF_MLKEM_SEED_SIZE);
@@ -8441,6 +8710,7 @@ void SSFTLSCUnitTest(void)
 #endif
     _SSFTLSCUTHybridClientHello();
     _SSFTLSCUTHybridServerHello();
+    _SSFTLSCUTCookieOnlyHrr();
 #if _UT_TLSC_HYBRIDS
     _SSFTLSCUTHybridHrr();
 #endif

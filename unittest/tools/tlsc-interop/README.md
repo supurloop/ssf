@@ -10,7 +10,8 @@ flight, are in `unittest/_net/ssftlsc_ut.c`.
 
 ## Requirements
 
-Linux, `gcc`, `ninja`, `python3`, `openssl` and `gnutls-serv` (`gnutls-utils`). The hybrid
+Linux, `gcc`, `ninja`, `python3`, `openssl` with its headers (for `stateless_server.c`) and
+`gnutls-serv` (`gnutls-utils`). The hybrid
 rows need both servers built with the RFC 10024 groups: OpenSSL 3.5 or later, and a GnuTLS that
 lists `GROUP-X25519-MLKEM768`, `GROUP-SECP256R1-MLKEM768` and `GROUP-SECP384R1-MLKEM1024` in
 `gnutls-cli --list` (checked with OpenSSL 4.0.4 and GnuTLS 3.8.14).
@@ -20,7 +21,7 @@ versions do) and an `openssl` that makes ML-DSA keys and certificates (3.5 or la
 ## Running
 
 ```
-unittest/tools/tlsc-interop/run.sh               # local rows (318), about a minute
+unittest/tools/tlsc-interop/run.sh               # local rows (328), about a minute
 unittest/tools/tlsc-interop/run.sh --public      # also test.mosquitto.org
 unittest/tools/tlsc-interop/run.sh --aws         # also AWS IoT Core (see below; aws-setup.sh first)
 unittest/tools/tlsc-interop/run.sh --self-test   # broken clients must fail exactly their rows (below)
@@ -44,10 +45,10 @@ the default sets, ML-DSA-65 and -87). It then generates fresh certificates
 wrong length must fail exactly the CCM matrix rows (40), and clients with each hybrid's secret in
 the wrong order (RFC 10024 4.3: X25519 || K instead of K || X25519, K || ECDHE instead of ECDHE ||
 K; made by `break_order.py`) must fail exactly the rows where the client reports a hybrid group
-(141 of 318: OpenSSL 3.5+ and Python's `ssl` pick X25519MLKEM768 by default, so most rows on
+(145 of 328: OpenSSL 3.5+ and Python's `ssl` pick X25519MLKEM768 by default, so most rows on
 default server groups use it), and clients that sign and verify ML-DSA with a one-byte context
 string instead of the empty one must fail exactly the rows where the client reports an ML-DSA
-scheme for either CertificateVerify (48 of 318).
+scheme for either CertificateVerify (48 of 328).
 
 ## Rows
 
@@ -55,6 +56,7 @@ scheme for either CertificateVerify (48 of 318).
 |-----|------|------|
 | matrix | 160 | {s_server, gnutls-serv} x 4 suites x 4 groups (x25519, P-384, P-256 through a HelloRetryRequest, X25519MLKEM768) x 5 server keys (P-256, P-384, RSA-2048, RSA-4096, Ed25519): the forced suite and group negotiated, data echoed |
 | pq | 50 | X25519MLKEM768 at client policies 0, 1 and 2 against 10 server group configurations (hybrid only, hybrid and X25519 in either order, no hybrid, P-384 or P-256 only; s_server and gnutls-serv): the group and HelloRetryRequest each policy must give, and no common group at policy 0 against a hybrid-only server (`handshake_failure`); SecP256r1MLKEM768 and SecP384r1MLKEM1024 at policy 1, h256 and h384 against servers with one of them, both, or the default groups (each directly or through a HelloRetryRequest); an Ed25519 client certificate over the hybrid; ALPN after a policy-2 HelloRetryRequest. Handshake sizes are measured (below) |
+| cookie | 10 | `stateless_server.c`, which keeps no state between the two ClientHellos (OpenSSL's `SSL_stateless()`): a HelloRetryRequest with only a cookie for each group a client sends a share for, a 250-byte cookie plus OpenSSL's own part, and a cookie with a group (P-256). `s_server -stateless` is not used: with OpenSSL 4.0.4 it fails on OpenSSL's own client too |
 | alpn | 10 | server choices, no overlap (`no_application_protocol`), none offered, after an HRR |
 | mtls | 14 | client certificates of every key type, a chain with an intermediate, schemes the server refuses (empty Certificate, `certificate_required`), another CA (`unknown_ca`) |
 | trust | 5 | trust anchors loaded from the system CA bundle and the test CAs with `SSFTLSRecTrustFromPEM()` |

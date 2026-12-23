@@ -66,7 +66,7 @@ Options are in [`_opt/ssfecdsa_opt.h`](../../_opt/ssfecdsa_opt.h). Curves are en
 | `SSF_ECDSA_CONFIG_VERIFY_AFTER_SIGN` | `0` | `1`: `Sign` verifies each signature before releasing it, so a fault returns `false` instead of leaking the key ([Notes](#notes)). Makes signing about 5× slower. Ignored without `ENABLE_SIGN`. |
 | `SSF_ECDSA_CONFIG_ENABLE_SIGN` | `1` | `0` removes `SSFECDSASign()` and the module's only use of `ssfasn1`, for verify-only builds. [`SSF_CRYPT_PROFILE_MIN_MEMORY`](ssfcrypt.md#configuration) defaults it to `0`. |
 | `SSF_ECDSA_CONFIG_ENABLE_STACK_SCRUB` | `1` | `1`: `Sign`, `KeyGen`, `PubKeyFromPrivKey` and `SSFECDHComputeSecret` zero the freed stack below them before returning, where the ssfbn and ssfec calls left secret-dependent values. |
-| `SSF_ECDSA_CONFIG_SIGN_STACK_SCRUB_SIZE` | `4608` | Bytes `Sign`, `KeyGen` and `PubKeyFromPrivKey` zero below their frame; their peak stack is at least this plus that frame. Measured need on x86-64: about 4 KB. |
+| `SSF_ECDSA_CONFIG_SIGN_STACK_SCRUB_SIZE` | `4608`; `7168` with `VERIFY_AFTER_SIGN`; else `5120` if an enabled curve has no [fixed-base table](ssfec.md#configuration) | Bytes `Sign`, `KeyGen` and `PubKeyFromPrivKey` zero below their frame; their peak stack is at least this plus that frame. `Sign` needs, on Cortex-M / x86-64: 4 KB with the default options; 6.8 / 7.0 KB with `VERIFY_AFTER_SIGN`; 4.8 / 6.8 KB without the tables; up to 7.8 KB on x86-64 with both. On a 64-bit host without the tables, set `7168`, or `8192` with `VERIFY_AFTER_SIGN`. |
 | `SSF_ECDSA_CONFIG_ECDH_STACK_SCRUB_SIZE` | `6656` | Bytes `SSFECDHComputeSecret` zeroes. Measured need on x86-64: about 6.1 KB. |
 
 <a id="resources"></a>

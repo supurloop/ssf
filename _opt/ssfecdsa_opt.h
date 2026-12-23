@@ -35,14 +35,21 @@ extern "C" {
 
 /* 1 zeroes the freed stack below SSFECDSASign / KeyGen / PubKeyFromPrivKey and                 */
 /* SSFECDHComputeSecret before they return: the ssfbn and ssfec calls under them leave          */
-/* secret-dependent products there. The sizes cover the deepest call chain measured             */
-/* (x86-64 gcc -O0 / -O2 / -Os: sign 3975, ECDH 6121 bytes) with margin; 32-bit targets need    */
-/* less. Lowering a size only shortens the wipe.                                                */
+/* secret-dependent products there. The sizes cover the deepest call chain measured on 32-bit   */
+/* ARM and, with the default ssfec tables, on x86-64; ssfecdsa.md has the figures and the sizes */
+/* for 64-bit hosts without the tables. Lowering a size only shortens the wipe.                 */
 #ifndef SSF_ECDSA_CONFIG_ENABLE_STACK_SCRUB
 #define SSF_ECDSA_CONFIG_ENABLE_STACK_SCRUB  (1u)
 #endif
 #ifndef SSF_ECDSA_CONFIG_SIGN_STACK_SCRUB_SIZE
+#if SSF_ECDSA_CONFIG_VERIFY_AFTER_SIGN == 1
+#define SSF_ECDSA_CONFIG_SIGN_STACK_SCRUB_SIZE (7168u)
+#elif ((SSF_EC_CONFIG_ENABLE_P256 == 1) && (SSF_EC_CONFIG_FIXED_BASE_P256 == 0)) || \
+      ((SSF_EC_CONFIG_ENABLE_P384 == 1) && (SSF_EC_CONFIG_FIXED_BASE_P384 == 0))
+#define SSF_ECDSA_CONFIG_SIGN_STACK_SCRUB_SIZE (5120u)
+#else
 #define SSF_ECDSA_CONFIG_SIGN_STACK_SCRUB_SIZE (4608u)
+#endif
 #endif
 #ifndef SSF_ECDSA_CONFIG_ECDH_STACK_SCRUB_SIZE
 #define SSF_ECDSA_CONFIG_ECDH_STACK_SCRUB_SIZE (6656u)

@@ -99,9 +99,10 @@
 
 /* What a page read holds (readKind) */
 #define SSF_NAND_PAGE_CLEAN (0u)           /* Clean erased: all 0xFF, no ECC event */
-#define SSF_NAND_PAGE_NOHDR (1u)           /* Used, no header copy decodes */
-#define SSF_NAND_PAGE_HDR   (2u)           /* A header decodes; the payload does not read */
-#define SSF_NAND_PAGE_GOOD  (3u)           /* A header decodes; the payload reads and checks */
+#define SSF_NAND_PAGE_BLANK (1u)           /* All 0xFF, bits corrected: no data, not clean */
+#define SSF_NAND_PAGE_NOHDR (2u)           /* Used, no header copy decodes */
+#define SSF_NAND_PAGE_HDR   (3u)           /* A header decodes; the payload does not read */
+#define SSF_NAND_PAGE_GOOD  (4u)           /* A header decodes; the payload reads and checks */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Local typedefs                                                                                */
@@ -319,11 +320,12 @@ static uint8_t _SSFNANDClassify(const SSFNAND_t *nand, SSFNANDEcc_t ecc, SSFNAND
     uint32_t i;
     uint32_t size = (uint32_t)nand->geo.pageSize + nand->geo.spareSize;
 
-    /* Clean erased only with no ECC event (DR01) */
-    if (ecc == SSF_NAND_ECC_OK)
+    /* Clean erased only with no ECC event (DR01); erased, with nothing lost, if corrected */
+    if (ecc != SSF_NAND_ECC_UNCORRECTABLE)
     {
         for (i = 0; (i < size) && (buf[i] == 0xffu); i++) { }
-        if (i == size) return SSF_NAND_PAGE_CLEAN;
+        if (i == size)
+        { return (ecc == SSF_NAND_ECC_OK) ? SSF_NAND_PAGE_CLEAN : SSF_NAND_PAGE_BLANK; }
     }
     if ((_SSFNANDDecodeHdr(buf, hdrOut) == false) &&
         (_SSFNANDDecodeHdr(&buf[_SSFNANDCopyB(nand)], hdrOut) == false))
@@ -694,7 +696,9 @@ static bool _SSFNANDScanLog(SSFNAND_t *nand, uint16_t s)
     for (p = (uint16_t)(sec->commitPage + 1u); p < nand->geo.pagesPerBlock; p++)
     {
         if (_SSFNANDReadPage(nand, sec->block, p, &kind, &hdr) == false) return false;
-        if (kind == SSF_NAND_PAGE_CLEAN) continue;
+        /* A blank page held no record. It is not programmed either: the sector is suspect,  */
+        /* so its next program goes to a new block                                            */
+        if ((kind == SSF_NAND_PAGE_CLEAN) || (kind == SSF_NAND_PAGE_BLANK)) continue;
         if (held.isHeld)
         { _SSFNANDScanPage(nand, s, &rec, held.page, held.kind, &held.hdr, false, true); }
         held.hdr = hdr;

@@ -132,6 +132,8 @@ Status     : DECIDED 2026-12-12 (was DRAFT). Requirements, design rules, design 
        is erased. A page that reads anything but clean erased (any programmed bit, an ECC
        event, a read failure) counts as used and is never programmed, even if the layer did
        not write it (a cut, a SILENT failure that later landed).
+       Amended 2026-12-23 (F2-02 of wip/fs_full_audit.txt): a page that reads all 0xFF with
+       CORRECTED is still never programmed, but holds no record: a mount passes over it.
   DR02 Pages are programmed in ascending order within a block; the next free page of a block
        is the one after its highest used page (not the first erased page after a gap).
   DR03 The layer's own mount only reads (U7). Recovery work found at mount (a torn page, an

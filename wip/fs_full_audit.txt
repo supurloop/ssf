@@ -30,7 +30,7 @@ SUMMARY
 
   High, in the order suggested for repair
     F9-03  ssffsr   each cut Append costs a sector; a few in a row empty the log        FIXED, Medium
-    F2-02  ssfnand  corrected bits in erased pages lose a sector; the doc's port does it
+    F2-02  ssfnand  corrected bits in erased pages lose a sector; the doc's port does it FIXED
     F2-01  ssfnand  a log page going bad after Mount takes acknowledged data with it
     F4-01  ssffs    one misread slot at Mount; later acknowledged writes lost, 2 or 3 sectors
     F4-03  ssffs    a cut slot and one decayed bit hide the later files of the sector
@@ -162,6 +162,14 @@ F2-02  High  [experiment] [recheck: reproduced, code and doc read]  new
             Under ssffs, two such pages in each block: all 4 files NOT_FOUND. No cut is needed.
   Doubt:    High because a port copied from the doc does it. By the letter of :200 the port is at fault.
   Fix:      Take all 0xFF as clean when the result is CORRECTED too; state the rule in the example.
+  FIXED     2026-12-23. An all 0xFF page with CORRECTED is a kind of its own: Mount passes
+            over it as holding no record. It is still never programmed (DR01): a mounted sector is suspect,
+            so its next program goes to a new block. ssfnand.md now allows CORRECTED for an erased page,
+            so the example port is right as it is.
+            Random histories with cuts, failures and flipped bits, 480 seeds: 31 bad before, 0 after. With
+            aging too: 83 bad before, 46 after, none new; 4 with the F2-01 prototype added. Those 4 are
+            not traced: look at them with F2-01 (hist.c mode 3, seeds 1 to 120).
+            Test: _SSFNANDUTErasedBits; it fails on the old code and on 3 mutants of the new.
 
 F2-03  Medium  [experiment] [recheck: reproduced, code read]  new; NAND-8 closed this for port outages only
   Where:    ssfnand.c:1354-1359, _SSFNANDMountBlock
@@ -715,7 +723,7 @@ F9-01  High  [experiment, n/d1_1 2 0 and 3 2] [recheck: reproduced]  same as F2-
             the ssffs case; a record appended after the weak one can still be lost.
 
 F9-02  Medium by the reviewer, High as F2-02  [experiment, n/d1_1 6 1] [recheck: reproduced]  same as F2-02
-  Fix:      The fix named in F2-02 was tried in a copy and works.
+  Fix:      The fix named in F2-02 was tried in a copy and works. FIXED with F2-02.
 
 F9-03  Medium (first High)  [experiment, ex/ring1; t/h 4 14 1 500] [recheck: reproduced and traced]
        new. NEEDS A DECISION
@@ -729,7 +737,7 @@ F9-03  Medium (first High)  [experiment, ex/ring1; t/h 4 14 1 500] [recheck: rep
   Fix:      Go on in the same sector after a torn record (once-only programming holds if the torn units are
             skipped), or state it in LR02, LR06 and the doc. Raised to High for the newest records lost.
   Severity: Medium on second thought: it takes cut after cut inside a write, with little logged between.
-  FIXED     2026-12-23, not committed. The user chose to go on after a torn record and document the rest
+  FIXED     2026-12-23, 663fab39. The user chose to go on after a torn record and document the rest
             (decision 19). Mount goes on after it if bytes past its first program show that its header
             landed whole; else a weak header bit could hide later records, and the sector ends as before.
             FROM_LAST passes over all torn records at a sector's end; a Service right after one opens a

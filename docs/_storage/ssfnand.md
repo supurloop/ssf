@@ -198,7 +198,8 @@ example in `_opt/ssfnand_opt.h`):
 - **`READ`:** fills `pageSize` bytes of data and `spareSize` bytes of spare, and sets
   `*eccOut`. Set `*bitsOut` to the most bits corrected in one codeword, or
   `SSF_NAND_ECC_BITS_UNKNOWN` if the device does not say; it may be `NULL`. An erased page must
-  read all `0xFF`, data and spare, with `OK`.
+  read all `0xFF`, data and spare, with `OK`, or with `CORRECTED` if bits of it had flipped and
+  the ECC set them right.
 - **`PROGRAM`:** one whole-page program of `pageSize` data bytes; `spare` is `NULL`, meaning
   all `0xFF`. Never program a page in parts, and never write the spare separately.
 - **`ERASE`:** erases the block and returns when done; kick the watchdog while waiting.

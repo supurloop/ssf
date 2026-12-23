@@ -816,6 +816,80 @@ static void _SSFNANDUTEcc(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests erased pages that read with corrected bits (F2-02): they hold no record, so they   */
+/* never make a sector LOST, whether alone, below a torn page or between records.                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTErasedBits(void)
+{
+    uint16_t s;
+    uint16_t block;
+    uint16_t p;
+    uint16_t step;
+
+    for (step = 0; step < 4u; step++)
+    {
+        _SSFNANDUTFresh();
+        for (s = 0; s < SSF_NAND_UT_SECTORS; s++)
+        {
+            SSF_ASSERT(_SSFNANDUTProgram(s, 0, 100, (uint8_t)(s + 1u)));
+            SSF_ASSERT(_SSFNANDUTProgram(s, 100, 100, (uint8_t)(s + 9u)));
+            block = _ssfNANDUTNand.sector[s].block;
+
+            /* Step 0: the last two pages; 1: two bits in one page, one in its spare; 2: only  */
+            /* the last page; 3: the page after the log, then a record above it                */
+            p = (step == 1u) ? 4u : ((step == 3u) ? 3u : (SSF_NAND_UT_PPB - 1u));
+            SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, p, 9, 3));
+            if (step == 0)
+            { SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, (uint16_t)(p - 1u), 300, 7)); }
+            if (step == 1u)
+            { SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, p, SSF_NAND_UT_PAGE + 1u, 5)); }
+            if (step == 3u)
+            {
+                _ssfNANDUTNand.sector[s].nextPage++;
+                SSF_ASSERT(_SSFNANDUTProgram(s, 200, 100, (uint8_t)(s + 17u)));
+            }
+        }
+        _SSFNANDUTCheck();
+
+        /* A torn page below them is still the last one used: the old data stands */
+        if (step == 2u)
+        {
+            SSF_ASSERT(_ssfNANDUTNand.sector[1].nextPage == 3u);
+            _ssfNANDUTNand.sector[1].flags = 0;
+            SSFNANDSimCutAt(&_ssfNANDUTSim, 0, SSF_NAND_SIM_CUT_TORN);
+            SSF_ASSERT(_SSFNANDUTProgram(1, 300, 50, 30) == false);
+            SSFNANDSimPowerOn(&_ssfNANDUTSim);
+            SSF_ASSERT(_SSFNANDUTMount());
+            _SSFNANDUTCheck();
+        }
+
+        /* The next program compacts with no image page marked, and programs no blank page */
+        for (s = 0; s < SSF_NAND_UT_SECTORS; s++)
+        {
+            block = _ssfNANDUTNand.sector[s].block;
+            SSF_ASSERT(_SSFNANDUTProgram(s, 400, 10, (uint8_t)(s + 40u)));
+            SSF_ASSERT(_ssfNANDUTNand.sector[s].block != block);
+            for (p = 0; p < sizeof(_ssfNANDUTNand.sector[s].imageBad); p++)
+            { SSF_ASSERT(_ssfNANDUTNand.sector[s].imageBad[p] == 0); }
+        }
+        _SSFNANDUTCheck();
+    }
+
+    /* A commit alone with such a page above it is still one a cut may have left marginal: the */
+    /* block before it is kept (NAND-6)                                                          */
+    _SSFNANDUTFresh();
+    SSF_ASSERT(_SSFNANDUTProgram(0, 0, 100, 1));
+    SSF_ASSERT(_SSFNANDUTMount());
+    SSF_ASSERT(_SSFNANDUTProgram(0, 100, 100, 2));    /* Compacts */
+    block = _ssfNANDUTNand.sector[0].block;
+    SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, SSF_NAND_UT_PPB - 1u, 9, 3));
+    SSF_ASSERT(_SSFNANDUTMount());
+    SSF_ASSERT(_ssfNANDUTNand.sector[0].olderBlock != 0xffffu);
+    SSF_ASSERT(_ssfNANDUTNand.sector[0].nextPage == (_ssfNANDUTNand.sector[0].commitPage + 1u));
+    _SSFNANDUTCheck();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if bytes [within, within + len) of sector s read; asserts they equal the model.  */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDUTReads(uint16_t s, uint32_t within, uint32_t len)
@@ -2115,6 +2189,7 @@ void SSFNANDUnitTest(void)
     for (fail = SSF_NAND_SIM_FAIL_STATUS; fail < SSF_NAND_SIM_FAIL_MAX;
          fail = (SSFNANDSimFail_t)(fail + 1)) _SSFNANDUTFailures(fail);
     _SSFNANDUTEcc();
+    _SSFNANDUTErasedBits();
     _SSFNANDUTCompactBad();
     _SSFNANDUTGrownBad();
     _SSFNANDUTTask();

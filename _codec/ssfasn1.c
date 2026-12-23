@@ -1146,8 +1146,8 @@ bool SSFASN1EncUInt(uint8_t *derOutOpt, uint32_t derSize, const uint8_t *magBuf,
     }
 
     pad = ((magBuf[0] & 0x80u) != 0u); /* top bit set: a 0x00 sign octet keeps it positive */
-    /* Would the total length overflow? */
-    if (magLen > (0xFFFFFFFFu - 6u)) return false;
+    /* Would the total, with up to 6 header octets and a sign octet, overflow? */
+    if (magLen > (0xFFFFFFFFu - 7u)) return false;
     contentLen = magLen + (pad ? 1u : 0u);
     headerLen = 1u + _SSFASN1LenFieldSize(contentLen);
     total = headerLen + contentLen;

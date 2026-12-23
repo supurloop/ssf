@@ -1208,6 +1208,17 @@ void SSFASN1UnitTest(void)
         SSF_ASSERT(r == 0u);
     }
 
+    /* ---- SSFASN1EncUInt rejects a magnitude whose header and sign octet overflow ---- */
+    {
+        static const uint8_t stub[1] = { 0x80u };
+        uint32_t r;
+
+        SSF_ASSERT(SSFASN1EncUInt(NULL, 0u, stub, 0xFFFFFFF9u, &r) == false);
+        SSF_ASSERT(r == 0u);
+        SSF_ASSERT(SSFASN1EncUInt(NULL, 0u, stub, 0xFFFFFFF8u, &r) == true);
+        SSF_ASSERT(r == 0xFFFFFFFFu);
+    }
+
     /* ---- Fix #5c: SSFASN1EncInt rejects intLen that would overflow total ---- */
     {
         static const uint8_t stub[1] = { 0x00u };

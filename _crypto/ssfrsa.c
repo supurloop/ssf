@@ -1712,6 +1712,10 @@ bool SSFRSAKeyGen(uint16_t bits, uint8_t *privKeyDerOut, size_t privKeyDerSize,
     SSF_REQUIRE(privKeyDerSize >= SSF_RSA_MAX_PRIV_KEY_DER_SIZE);
     SSF_REQUIRE(pubKeyDerSize >= SSF_RSA_MAX_PUB_KEY_DER_SIZE);
 
+    /* The encoder counts in 32 bits, so give it no more than the largest key needs */
+    privKeyDerSize = SSF_RSA_MAX_PRIV_KEY_DER_SIZE;
+    pubKeyDerSize = SSF_RSA_MAX_PUB_KEY_DER_SIZE;
+
     /* Was no key pair generated? */
     if (!_SSFRSAKeyGenCore(bits, privKeyDerOut, privKeyDerSize, privKeyDerLenOut, pubKeyDerOut,
                            pubKeyDerSize, pubKeyDerLenOut))

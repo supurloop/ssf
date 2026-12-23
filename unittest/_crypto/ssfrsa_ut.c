@@ -1688,6 +1688,12 @@ void SSFRSAUnitTest(void)
         /* here would land on the real length and accept); the bytes past it are not read   */
         SSF_ASSERT(SSFRSAPrivKeyIsValid(privDer, privLen + ((size_t)1u << 32)) == false);
         SSF_ASSERT(SSFRSAPubKeyIsValid(pubDer, pubLen + ((size_t)1u << 32)) == false);
+
+        /* KeyGen takes an output size over 4 GiB, here with small low 32 bits, as large enough */
+        SSF_ASSERT(SSFRSAKeyGen(2048u, privDer, ((size_t)1u << 32) + 800u, &privLen, pubDer,
+                                ((size_t)1u << 32) + 10u, &pubLen) == true);
+        SSF_ASSERT(SSFRSAPrivKeyIsValid(privDer, privLen) == true);
+        SSF_ASSERT(SSFRSAPubKeyIsValid(pubDer, pubLen) == true);
 #endif /* SIZE_MAX */
     }
 #endif /* SSF_RSA_CONFIG_ENABLE_KEYGEN && SSF_RSA_CONFIG_ENABLE_2048 */

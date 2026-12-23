@@ -2358,14 +2358,14 @@ static bool _SSFHTTPDCheckFraming(SSFHTTPDConn_t *conn, SSFPortTick_t now)
     {
         /* Yes, is it HTTP/1.0, with Content-Length, or not ending in chunked (RFC 9112 6.3)? */
         if ((h->versionMinor == 0) || (cl != SSF_HTTP_HDR_CL_NONE) ||
-            (te != SSF_HTTP_HDR_TE_CHUNKED))
+            ((te != SSF_HTTP_HDR_TE_CHUNKED) && (te != SSF_HTTP_HDR_TE_CODED_CHUNKED)))
         {
             /* Yes, refused; with Content-Length it may be request smuggling */
             _SSFHTTPDRespondPlain(conn, 400u, NULL, true, now);
             return false;
         }
         /* No, is there a coding other than chunked? */
-        if (SSFHTTPHdrReqFieldIsOnly(conn->rx, h, "transfer-encoding", "chunked", true) == false)
+        if (te == SSF_HTTP_HDR_TE_CODED_CHUNKED)
         {
             /* Yes, not implemented (RFC 9112 6.1) */
             _SSFHTTPDRespondPlain(conn, 501u, NULL, true, now);

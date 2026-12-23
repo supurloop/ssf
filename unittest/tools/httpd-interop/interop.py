@@ -473,6 +473,13 @@ for _n, _req, _want in PROBES:
     row('smuggling probe: ' + _n)(lambda s, req=_req, want=_want: probe(s, req, want))
 
 
+@row('raw TE chunked with an empty list element: decoded, and the next request answered')
+def _(s):
+    b, closed = raw(s.port, b'POST /echo HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked,\r\n\r\n'
+                            b'5\r\nhello\r\n0\r\n\r\n' + GET(b'/hello'))
+    eq([(st, body) for st, _, body in responses(b)], [(200, b'hello'), (200, b'hello\n')], 'responses')
+
+
 @row('smuggling probe: Content-Length 0 GET with a body-like request after it: both answered')
 def _(s):
     b, closed = raw(s.port, b'GET /hello HTTP/1.1\r\nHost: h\r\nContent-Length: 0\r\n\r\n' + SMUGGLED)

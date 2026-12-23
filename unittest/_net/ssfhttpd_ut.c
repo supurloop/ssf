@@ -2211,6 +2211,8 @@ static void _SSFHTTPDUTBodies(void)
               501u },
             { SSF_HTTPD_UT_POST("/buf", "Transfer-Encoding: gzip\r\n" SSF_HTTPD_UT_TE)
               "0\r\n\r\n", 501u },
+            { SSF_HTTPD_UT_POST("/buf", "Transfer-Encoding: gzip, chunked\r\n"
+                                SSF_HTTPD_UT_CL(5)) "0\r\n\r\n", 400u },
             { SSF_HTTPD_UT_POST("/buf", "Content-Length: abc\r\n") "x", 400u },
             { SSF_HTTPD_UT_POST("/buf", "Content-Length: 5, 6\r\n") "hello", 400u },
             { SSF_HTTPD_UT_POST("/buf", SSF_HTTPD_UT_CL(5) SSF_HTTPD_UT_CL(6)) "hello", 400u },
@@ -2234,6 +2236,26 @@ static void _SSFHTTPDUTBodies(void)
         uc = _SSFHTTPDUTBodyRun(rep, sizeof(rep) - 1u, 0, false);
         SSF_ASSERT((_utBodyCalls == 1u) && (_utBodyLen == 5u));     /* Repeats of one value */
         SSFHTTPDDeInit();
+    }
+
+    /* chunked beside empty list elements is chunked alone (RFC 9110 5.6.1.2) */
+    {
+        static const char *alone[] =
+        {
+            SSF_HTTPD_UT_POST("/buf", "Transfer-Encoding: chunked,\r\n") "5\r\nhello\r\n0\r\n\r\n",
+            SSF_HTTPD_UT_POST("/buf", "Transfer-Encoding:\r\n" SSF_HTTPD_UT_TE)
+            "5\r\nhello\r\n0\r\n\r\n"
+        };
+
+        for (i = 0; i < (sizeof(alone) / sizeof(alone[0])); i++)
+        {
+            uc = _SSFHTTPDUTBodyRun(alone[i], strlen(alone[i]), 0, false);
+            off = 0;
+            (void)_SSFHTTPDUTBodyResp(uc, &off, 200u, false);
+            SSF_ASSERT((_utBodyCalls == 1u) && (_utBodyLen == 5u) &&
+                       (memcmp(_utBody, "hello", 5u) == 0));
+            SSFHTTPDDeInit();
+        }
     }
 
     /* Answers made without reading a body close the connection unless it is empty */

@@ -81,7 +81,7 @@ typedef enum
     SSF_HTTPC_RESULT_MALFORMED,          /* Bad head, bad chunking, or too many interim heads */
     SSF_HTTPC_RESULT_HEAD_TOO_LARGE,     /* Response head larger than the rx buffer */
     SSF_HTTPC_RESULT_BAD_FRAMING,        /* Transfer-Encoding with Content-Length, bad lengths */
-    SSF_HTTPC_RESULT_UNSUPPORTED_CODING, /* Transfer coding other than final chunked */
+    SSF_HTTPC_RESULT_UNSUPPORTED_CODING, /* Transfer coding other than chunked */
     SSF_HTTPC_RESULT_BODY_TOO_LARGE,     /* Body above the request's maxBodyLen */
     SSF_HTTPC_RESULT_ABORTED,            /* A callback aborted the request */
     SSF_HTTPC_RESULT_CANCELLED,          /* SSFHTTPCCancel(), SSFHTTPCClose() or DeInit */

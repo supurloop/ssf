@@ -1139,13 +1139,18 @@ static SSFHTTPCResult_t _SSFHTTPCFramingResult(SSFHTTPHdrTE_t te, SSFHTTPHdrCL_t
 {
     /* Transfer-Encoding in HTTP/1.0 [9112 6.1], or with Content-Length [9112 6.3 #3]? */
     if (((te != SSF_HTTP_HDR_TE_NONE) && (versionMinor == 0u)) ||
-        ((te == SSF_HTTP_HDR_TE_CHUNKED) && (cl != SSF_HTTP_HDR_CL_NONE)))
+        (((te == SSF_HTTP_HDR_TE_CHUNKED) || (te == SSF_HTTP_HDR_TE_CODED_CHUNKED)) &&
+         (cl != SSF_HTTP_HDR_CL_NONE)))
     {
         /* Yes */
         return SSF_HTTPC_RESULT_BAD_FRAMING;
     }
-    /* No, codings other than final chunked, which cannot be decoded [9112 6.3 #4]? */
-    if (te == SSF_HTTP_HDR_TE_OTHER) return SSF_HTTPC_RESULT_UNSUPPORTED_CODING;
+    /* No, a coding other than chunked, which cannot be decoded [9112 6.1]? */
+    if ((te == SSF_HTTP_HDR_TE_CODED_CHUNKED) || (te == SSF_HTTP_HDR_TE_OTHER))
+    {
+        /* Yes */
+        return SSF_HTTPC_RESULT_UNSUPPORTED_CODING;
+    }
     /* No, an invalid Transfer-Encoding or Content-Length [9112 6.3 #5]? */
     if ((te == SSF_HTTP_HDR_TE_INVALID) ||
         ((te == SSF_HTTP_HDR_TE_NONE) && (cl == SSF_HTTP_HDR_CL_INVALID)))

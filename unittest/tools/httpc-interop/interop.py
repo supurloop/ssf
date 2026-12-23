@@ -388,6 +388,8 @@ for name, resp, res in (
         ('two different Content-Lengths', response(fields=['Content-Length: 4'], data=b'abc'), 'BAD_FRAMING'),
         ('Transfer-Encoding gzip', response(fields=['Transfer-Encoding: gzip'], data=b'abc', length=False),
          'UNSUPPORTED_CODING'),
+        ('Transfer-Encoding gzip, chunked', response(fields=['Transfer-Encoding: gzip, chunked'],
+         data=chunked(b'abc'), length=False), 'UNSUPPORTED_CODING'),
         ('invalid chunk size', response(fields=['Transfer-Encoding: chunked'], data=b'zz\r\nabc\r\n0\r\n\r\n',
          length=False), 'MALFORMED')):
     row('plain bad framing: ' + name, serve(lambda r, n, o, resp=resp: resp),

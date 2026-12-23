@@ -120,7 +120,8 @@ typedef enum
 typedef enum
 {
     SSF_HTTP_HDR_TE_NONE,            /* No Transfer-Encoding field */
-    SSF_HTTP_HDR_TE_CHUNKED,         /* chunked is the final coding, applied once */
+    SSF_HTTP_HDR_TE_CHUNKED,         /* chunked is the only coding */
+    SSF_HTTP_HDR_TE_CODED_CHUNKED,   /* Other codings, then chunked as the final one */
     SSF_HTTP_HDR_TE_OTHER,           /* Codings present, chunked not final: close-delimited */
     SSF_HTTP_HDR_TE_INVALID          /* Not a valid Transfer-Encoding; framing unrecoverable */
 } SSFHTTPHdrTE_t;

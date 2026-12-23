@@ -181,7 +181,7 @@ static SSFHTTPHdrTE_t _FuzzHHTransferEncoding(const uint8_t *buf,
                                               const SSFHTTPHdrResponse_t *resp)
 {
     bool isField = false;
-    bool isCoding = false;
+    bool isOther = false;
     bool isLastChunked = false;
     uint32_t chunked = 0;
     uint16_t f;
@@ -222,7 +222,6 @@ static SSFHTTPHdrTE_t _FuzzHHTransferEncoding(const uint8_t *buf,
             t = s;
             while ((t < e) && _FuzzHHIn(v[t], FUZZ_HH_TCHAR)) t++;
             if (t == s) return SSF_HTTP_HDR_TE_INVALID;
-            isCoding = true;
             isLastChunked = _FuzzHHEqCI(&v[s], t - s, "chunked");
             {
                 size_t p = t;
@@ -233,11 +232,13 @@ static SSFHTTPHdrTE_t _FuzzHHTransferEncoding(const uint8_t *buf,
             }
             if (isLastChunked && (chunked > 0u)) return SSF_HTTP_HDR_TE_INVALID;
             if (isLastChunked) chunked++;
+            else isOther = true;
         }
     }
     if (isField == false) return SSF_HTTP_HDR_TE_NONE;
-    if (isCoding == false) return SSF_HTTP_HDR_TE_INVALID;
-    return isLastChunked ? SSF_HTTP_HDR_TE_CHUNKED : SSF_HTTP_HDR_TE_OTHER;
+    if ((isOther == false) && (chunked == 0u)) return SSF_HTTP_HDR_TE_INVALID;
+    if (isLastChunked == false) return SSF_HTTP_HDR_TE_OTHER;
+    return isOther ? SSF_HTTP_HDR_TE_CODED_CHUNKED : SSF_HTTP_HDR_TE_CHUNKED;
 }
 
 /* Reference decoder state: a whole-buffer recursive descent (RFC 9112 7.1, 7.1.1, 7.1.2) */

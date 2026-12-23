@@ -1230,7 +1230,7 @@ static bool _SSFHTTPHdrCoding(const uint8_t *e, size_t eLen, size_t *tokenLenOut
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns NONE, CHUNKED, OTHER or INVALID for the Transfer-Encoding fields.                     */
+/* Returns NONE, CHUNKED, CODED_CHUNKED, OTHER or INVALID for the Transfer-Encoding fields.      */
 /* --------------------------------------------------------------------------------------------- */
 static SSFHTTPHdrTE_t _SSFHTTPHdrTE(const uint8_t *buf, const SSFHTTPHdrFieldRef_t *fields,
                                     uint16_t fieldCount)
@@ -1239,8 +1239,8 @@ static SSFHTTPHdrTE_t _SSFHTTPHdrTE(const uint8_t *buf, const SSFHTTPHdrFieldRef
     const uint8_t *v;
     size_t vLen;
     uint32_t chunkedCount = 0;
+    uint32_t codingCount = 0;
     bool isField = false;
-    bool isCoding = false;
     bool isLastChunked = false;
 
     SSF_REQUIRE(buf != NULL);
@@ -1269,7 +1269,7 @@ static SSFHTTPHdrTE_t _SSFHTTPHdrTE(const uint8_t *buf, const SSFHTTPHdrFieldRef
                 /* No */
                 return SSF_HTTP_HDR_TE_INVALID;
             }
-            isCoding = true;
+            codingCount++;
             isLastChunked = _SSFHTTPHdrEquals(&v[start], tokenLen, "chunked", true);
 
             /* Is it chunked with a parameter, or chunked again (RFC 9112 6.1, 7.1)? */
@@ -1282,10 +1282,11 @@ static SSFHTTPHdrTE_t _SSFHTTPHdrTE(const uint8_t *buf, const SSFHTTPHdrFieldRef
         }
     }
 
-    /* Is there no field, a field naming no coding, or chunked as the final coding? */
+    /* Is there no field, a field naming no coding, or chunked alone or as the final coding? */
     if (isField == false) return SSF_HTTP_HDR_TE_NONE;
-    if (isCoding == false) return SSF_HTTP_HDR_TE_INVALID;
-    if (isLastChunked) return SSF_HTTP_HDR_TE_CHUNKED;
+    if (codingCount == 0u) return SSF_HTTP_HDR_TE_INVALID;
+    if (isLastChunked && (codingCount == 1u)) return SSF_HTTP_HDR_TE_CHUNKED;
+    if (isLastChunked) return SSF_HTTP_HDR_TE_CODED_CHUNKED;
 
     /* No, other codings last: a response is then delimited by close (RFC 9112 6.3) */
     return SSF_HTTP_HDR_TE_OTHER;
@@ -1349,7 +1350,7 @@ SSFHTTPHdrCL_t SSFHTTPHdrContentLength(const uint8_t *buf, const SSFHTTPHdrRespo
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns NONE, CHUNKED, OTHER or INVALID for a response head's Transfer-Encoding.              */
+/* Returns NONE, CHUNKED, CODED_CHUNKED, OTHER or INVALID for a response's Transfer-Encoding.    */
 /* --------------------------------------------------------------------------------------------- */
 SSFHTTPHdrTE_t SSFHTTPHdrTransferEncoding(const uint8_t *buf, const SSFHTTPHdrResponse_t *resp)
 {
@@ -1416,7 +1417,7 @@ SSFHTTPHdrCL_t SSFHTTPHdrReqContentLength(const uint8_t *buf, const SSFHTTPHdrRe
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns NONE, CHUNKED, OTHER or INVALID for a request head's Transfer-Encoding.               */
+/* Returns NONE, CHUNKED, CODED_CHUNKED, OTHER or INVALID for a request's Transfer-Encoding.     */
 /* --------------------------------------------------------------------------------------------- */
 SSFHTTPHdrTE_t SSFHTTPHdrReqTransferEncoding(const uint8_t *buf, const SSFHTTPHdrRequest_t *req)
 {

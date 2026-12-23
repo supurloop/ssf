@@ -2982,15 +2982,26 @@ static const SSFHTTPCUTFrame_t _utFrames[] =
                           "Content-Length: 5\r\n\r\n",
                    SSF_HTTPC_RESULT_BAD_FRAMING),
     /* 3 Chunked; with Content-Length too it is an error */
-    SSF_HTTPC_UT_W("GET", "HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip, chunked\r\n\r\n",
+    SSF_HTTPC_UT_W("GET", "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked,\r\n\r\n",
                    SSF_HTTPC_FRAMING_CHUNKED, 0),
+    SSF_HTTPC_UT_W("GET", "HTTP/1.1 200 OK\r\nTransfer-Encoding:\r\n"
+                          "Transfer-Encoding: chunked\r\n\r\n",
+                   SSF_HTTPC_FRAMING_CHUNKED, 0),
+    SSF_HTTPC_UT_F("GET", "HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip, chunked\r\n"
+                          "Content-Length: 5\r\n\r\n",
+                   SSF_HTTPC_RESULT_BAD_FRAMING),
     SSF_HTTPC_UT_F("GET", "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n"
                           "Content-Length: 5\r\n\r\n",
                    SSF_HTTPC_RESULT_BAD_FRAMING),
     SSF_HTTPC_UT_F("GET", "HTTP/1.1 200 OK\r\nContent-Length: x\r\n"
                           "Transfer-Encoding: chunked\r\n\r\n",
                    SSF_HTTPC_RESULT_BAD_FRAMING),
-    /* 4 Codings with chunked not final: not decodable; invalid codings */
+    /* 4 Codings other than chunked, final or not: not decodable; invalid codings */
+    SSF_HTTPC_UT_F("GET", "HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip, chunked\r\n\r\n",
+                   SSF_HTTPC_RESULT_UNSUPPORTED_CODING),
+    SSF_HTTPC_UT_F("GET", "HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip\r\n"
+                          "Transfer-Encoding: chunked\r\n\r\n",
+                   SSF_HTTPC_RESULT_UNSUPPORTED_CODING),
     SSF_HTTPC_UT_F("GET", "HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip\r\n\r\n",
                    SSF_HTTPC_RESULT_UNSUPPORTED_CODING),
     SSF_HTTPC_UT_F("GET", "HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip, chunked, gzip\r\n\r\n",

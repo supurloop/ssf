@@ -147,8 +147,8 @@ no blocking calls; every callback runs from a state machine handler.
   | To a `HEAD` request (exactly), or a 204 or 304 | No body |
   | HTTP/1.0 with any `Transfer-Encoding` | `SSF_HTTPC_RESULT_BAD_FRAMING` |
   | `Transfer-Encoding` with final `chunked` and a `Content-Length` | `SSF_HTTPC_RESULT_BAD_FRAMING` |
-  | `Transfer-Encoding` with final `chunked` | Chunked body (extensions ignored, trailers discarded) |
-  | `Transfer-Encoding` without final `chunked` (e.g. `gzip`) | `SSF_HTTPC_RESULT_UNSUPPORTED_CODING` |
+  | `Transfer-Encoding` of `chunked` alone | Chunked body (extensions ignored, trailers discarded) |
+  | `Transfer-Encoding` with any other coding (e.g. `gzip` or `gzip, chunked`) | `SSF_HTTPC_RESULT_UNSUPPORTED_CODING` |
   | Invalid `Transfer-Encoding`, or invalid or differing `Content-Length` values | `SSF_HTTPC_RESULT_BAD_FRAMING` |
   | `Content-Length` (`0`: no body) | That many bytes |
   | None of the above | Until the server closes |
@@ -255,7 +255,7 @@ connection, `eventFn` hears of it first.
 | `SSF_HTTPC_RESULT_MALFORMED` | Head's | `CLOSED`, `PROTOCOL` | Bad head (or more fields than `SSF_HTTP_CONFIG_MAX_FIELDS`), a 101, too many interims, or bad chunked coding |
 | `SSF_HTTPC_RESULT_HEAD_TOO_LARGE` | 0 | `CLOSED`, `PROTOCOL` | The head did not fit `rxBufSize` |
 | `SSF_HTTPC_RESULT_BAD_FRAMING` | Final | `CLOSED`, `PROTOCOL` | Conflicting or invalid `Content-Length` / `Transfer-Encoding` |
-| `SSF_HTTPC_RESULT_UNSUPPORTED_CODING` | Final | `CLOSED`, `PROTOCOL` | A transfer coding other than final `chunked` |
+| `SSF_HTTPC_RESULT_UNSUPPORTED_CODING` | Final | `CLOSED`, `PROTOCOL` | A transfer coding other than `chunked` |
 | `SSF_HTTPC_RESULT_BODY_TOO_LARGE` | Final | `CLOSED`, `CANCELLED` | The body would pass `maxBodyLen` |
 | `SSF_HTTPC_RESULT_ABORTED` | Head's | `CLOSED`, `CANCELLED` | A callback returned false, or a streamed body broke its length |
 | `SSF_HTTPC_RESULT_CANCELLED` | Head's (`Cancel()`), 0 (`Close()`, `DeInit()`) | After `doneFn`: `CLOSED` with `CANCELLED` (`Cancel()`) or `APP_CLOSE` (`Close()`, `DeInit()`) | The app ended it |

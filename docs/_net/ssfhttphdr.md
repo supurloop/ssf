@@ -499,7 +499,8 @@ other codings are not examined.
 | Result | Meaning |
 |--------|---------|
 | `SSF_HTTP_HDR_TE_NONE` | No `Transfer-Encoding` field |
-| `SSF_HTTP_HDR_TE_CHUNKED` | `chunked` is the final coding: the body is chunked |
+| `SSF_HTTP_HDR_TE_CHUNKED` | `chunked` is the only coding: the body is chunked |
+| `SSF_HTTP_HDR_TE_CODED_CHUNKED` | `chunked` is final, after others (`gzip, chunked`): the body is chunked, then in codings the caller must decode |
 | `SSF_HTTP_HDR_TE_OTHER` | `chunked` is not final: the body runs to close, in codings the caller must decode |
 | `SSF_HTTP_HDR_TE_INVALID` | Invalid; framing is unrecoverable |
 
@@ -520,7 +521,10 @@ if (SSFHTTPHdrParseResponse(b, sizeof(rx) - 1, &resp) == SSF_HTTP_HDR_COMPLETE)
     switch (SSFHTTPHdrTransferEncoding(b, &resp))
     {
     case SSF_HTTP_HDR_TE_CHUNKED:
-        /* Here: decode chunks, then gzip; with a Content-Length too, refuse the response */
+        /* Decode the chunks; with a Content-Length too, refuse the response */
+        break;
+    case SSF_HTTP_HDR_TE_CODED_CHUNKED:
+        /* Here: decode the chunks, then gzip, or refuse the response */
         break;
     case SSF_HTTP_HDR_TE_NONE:
         (void)SSFHTTPHdrContentLength(b, &resp, &bodyLen);
@@ -691,14 +695,15 @@ SSFHTTPHdrTE_t SSFHTTPHdrReqTransferEncoding(const uint8_t *buf, const SSFHTTPHd
 ```
 
 [`SSFHTTPHdrTransferEncoding()`](#ssfhttphdrtransferencoding) for a request head. A server
-answers `OTHER` and `INVALID` with 400 and closes (RFC 9112 6.3).
+answers `OTHER` and `INVALID` with 400 and closes (RFC 9112 6.3), and `CODED_CHUNKED` with 501
+unless it decodes the codings (6.1).
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `buf` | in | `const uint8_t *` | The parsed buffer. Non-`NULL`. |
 | `req` | in | `const SSFHTTPHdrRequest_t *` | `COMPLETE` [`ParseRequest`](#ssfhttphdrparserequest) result. Non-`NULL`. |
 
-**Returns:** `SSF_HTTP_HDR_TE_NONE`, `_CHUNKED`, `_OTHER` or `_INVALID`.
+**Returns:** `SSF_HTTP_HDR_TE_NONE`, `_CHUNKED`, `_CODED_CHUNKED`, `_OTHER` or `_INVALID`.
 
 ---
 

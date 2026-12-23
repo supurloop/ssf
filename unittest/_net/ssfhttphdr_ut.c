@@ -1041,7 +1041,7 @@ static void _SSFHTTPHdrUTTransferEncoding(void)
 
     /* RFC 9112 6.1: gzip applied, then chunked as the final coding */
     SSF_ASSERT(_SSFHTTPHdrUTTE("Transfer-Encoding: gzip, chunked\r\n") ==
-               SSF_HTTP_HDR_TE_CHUNKED);
+               SSF_HTTP_HDR_TE_CODED_CHUNKED);
 
     /* RFC 9112 6.3 #3: chunked final is chunked; chunked not final is close-delimited */
     SSF_ASSERT(_SSFHTTPHdrUTTE("Transfer-Encoding: chunked\r\n") == SSF_HTTP_HDR_TE_CHUNKED);
@@ -1068,14 +1068,19 @@ static void _SSFHTTPHdrUTTransferEncoding(void)
             "Transfer-Encoding: Chunked\r\n", "Transfer-Encoding: CHUNKED\r\n",
             "transfer-encoding: chunked\r\n", "Transfer-Encoding: chunked,\r\n",
             "Transfer-Encoding: , chunked\r\n", "Transfer-Encoding: ,,chunked,,\r\n",
+            "Transfer-Encoding:\r\nTransfer-Encoding: chunked\r\n",
+            "Transfer-Encoding: chunked\r\nTransfer-Encoding: ,\r\n",
+            "Transfer-Encoding:  \t chunked \t \r\n",
+        };
+        static const char *coded[] =
+        {
             "Transfer-Encoding: gzip,chunked\r\n", "Transfer-Encoding: gzip , chunked\r\n",
             "Transfer-Encoding: gzip\t,\tchunked\r\n",
             "Transfer-Encoding: gzip;level=1, chunked\r\n",
             "Transfer-Encoding: gzip ; level=1, chunked\r\n",
             "Transfer-Encoding: gzip\r\nTransfer-Encoding: chunked\r\n",
-            "Transfer-Encoding:\r\nTransfer-Encoding: chunked\r\n",
-            "Transfer-Encoding: chunked\r\nTransfer-Encoding: ,\r\n",
-            "Transfer-Encoding:  \t chunked \t \r\n",
+            "Transfer-Encoding: identity, chunked\r\n", "Transfer-Encoding: a, b, CHUNKED\r\n",
+            "Transfer-Encoding: ,gzip,,chunked,\r\n",
         };
         static const char *other[] =
         {
@@ -1108,6 +1113,8 @@ static void _SSFHTTPHdrUTTransferEncoding(void)
         { SSF_ASSERT(_SSFHTTPHdrUTTE(none[i]) == SSF_HTTP_HDR_TE_NONE); }
         for (i = 0; i < (sizeof(chunked) / sizeof(chunked[0])); i++)
         { SSF_ASSERT(_SSFHTTPHdrUTTE(chunked[i]) == SSF_HTTP_HDR_TE_CHUNKED); }
+        for (i = 0; i < (sizeof(coded) / sizeof(coded[0])); i++)
+        { SSF_ASSERT(_SSFHTTPHdrUTTE(coded[i]) == SSF_HTTP_HDR_TE_CODED_CHUNKED); }
         for (i = 0; i < (sizeof(other) / sizeof(other[0])); i++)
         { SSF_ASSERT(_SSFHTTPHdrUTTE(other[i]) == SSF_HTTP_HDR_TE_OTHER); }
         for (i = 0; i < (sizeof(invalid) / sizeof(invalid[0])); i++)
@@ -1200,7 +1207,9 @@ static void _SSFHTTPHdrUTTransferEncodingEdges(void)
         n += strlen(f);
     }
     fields[n] = '\0';
-    SSF_ASSERT(_SSFHTTPHdrUTTE(fields) == SSF_HTTP_HDR_TE_CHUNKED);
+    SSF_ASSERT(_SSFHTTPHdrUTTE(fields) == ((SSF_HTTP_CONFIG_MAX_FIELDS > 1u) ?
+                                           SSF_HTTP_HDR_TE_CODED_CHUNKED :
+                                           SSF_HTTP_HDR_TE_CHUNKED));
 
     /* chunked in every field */
     n = 0;
@@ -2290,7 +2299,7 @@ static void _SSFHTTPHdrUTRequestFields(void)
 
     SSF_ASSERT(_SSFHTTPHdrUTReq(te) == SSF_HTTP_HDR_COMPLETE);
     SSF_ASSERT(SSFHTTPHdrReqTransferEncoding((const uint8_t *)te, &_utReq) ==
-               SSF_HTTP_HDR_TE_CHUNKED);
+               SSF_HTTP_HDR_TE_CODED_CHUNKED);
     SSF_ASSERT(SSFHTTPHdrReqContentLength((const uint8_t *)te, &_utReq, &len) ==
                SSF_HTTP_HDR_CL_NONE);
     SSF_ASSERT(_SSFHTTPHdrUTReq(cl) == SSF_HTTP_HDR_COMPLETE);

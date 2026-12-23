@@ -138,7 +138,7 @@ _SSFFSCheckForTest:
   Module      MaxCC  >20  Functions over 20
   ssffs          25   10  _SSFFSStepPlan 25, _SSFFSWriteExtent 25, _SSFFSMountSectors 24,
                           _SSFFSMountIndex 24, _SSFFSMountFindHead 23, _SSFFSWriteFileBody 23,
-                          _SSFFSVoidName 23, _SSFFSFormatSectors 21, _SSFFSMountLayout 21,
+                          _SSFFSVoidName 23, _SSFFSFormatSectors 21, _SSFFSMountLayout 22 (21 before FS-48),
                           _SSFFSStatBody 21
   ssffsr         22    2  _SSFFSRMountScan 22, _SSFFSRReadRecordBody 22
   ssfnand        21    2  _SSFNANDLeastWorn 21, _SSFNANDReadSector 21

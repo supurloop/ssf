@@ -86,7 +86,9 @@ encryption; no heap.
   Unmount does not wait for it, and Mount recovers a cut one like any interrupted reclaim.
 - **Weak bits after a cut:** a record cut in its program may read as lost at one Mount and
   whole at a later one. Mount gives later records sequences above any it could hold, so an
-  acknowledged write never loses to it. A sector whose retirement mark was cut can likewise
+  acknowledged write never loses to it. A sector that ends in two or more lost records takes no
+  new ones until reclaim has erased it, or Mount might not find them once the lost ones read
+  erased. A sector whose retirement mark was cut can likewise
   come back, so a deletion record is kept, with the removed file's index entry, until every
   older record of that file is erased. Before a reclaim retires a sector, each record elsewhere
   that does not read is voided on flash, so it cannot bring a removed file back later. Known

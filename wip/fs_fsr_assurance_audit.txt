@@ -15,6 +15,24 @@ the tests that catch each are in wip/fs_t01_trace.txt (T01).
 =====================================================================================================
 FINDINGS
 =====================================================================================================
+FS-48   DONE 2026-12-23: a write after two cut slots in a row could be lost (ssffs)
+        Fixed: a sector whose slots end in two or more lost ones gets no more records until reclaim
+        erases it (_SSFFSMountLayout). No format change, no more reads at Mount. Unit test
+        _SSFFSUTCutSlotRun, mutant ssffs_AR05_lostrun. What follows is the finding as made.
+        Refutes AR05, and AR11 for a remove (F02 with F07). Two cuts in a row leave two torn slots,
+        and the next record goes after them. If the weak bits of both later read erased, Mount ends
+        the slot area at the first, since FS-6 looks one slot ahead only, and does not find the
+        record: the version before it comes back, or NOT_FOUND. New records may then be programmed
+        over it (C08). With 5 sectors and one bit per 64 bytes cut, 2 cuts lost 213 of 300 writes at
+        PU 1 and 221 at PU 16, 5 cuts all. A decayed bit and a wrong read, or two wrong reads, of
+        two blank slots in one Mount did the same; that is outside the claims, and fixed too.
+        Older than FS-42. Found by an old-against-new differential made for the CC pass. The
+        alternative, Mount looking at every later slot position, took up to 4130 reads for 60 on an
+        empty volume with 64 KB sectors.
+        ssffsr is not affected: a torn record closes the head, so nothing is written after it.
+        Left, outside the claims: a torn slot, then a program that fails partway, then a write, with
+        no Mount between the last two (F02, F03 and F07 at once).
+
 FS-47   DONE 2026-12-23: one bad read could make flash with a 0 bit left count as blank (ssffs)
         Fixed: Mount reads a slot that reads erased twice (_SSFFSMountReadSlot) and wants a sector
         with no header blank twice before it uses it without an erase; Format does too. No format
@@ -458,8 +476,8 @@ AR03   MET             PROVEN     Failed writes use up their sequence number. Th
                                   between (f72a2d59). OLDER_VERSION mutant caught.
 AR04   MET             PROVEN     Reclaim copies before erase. Mutant caught; model checks every
                                   file.
-AR05   MET             PROVEN     NOT MET until FS-32 and FS-37 were fixed. A slot whose void
-                                  program was cut too is a limit (decision 15). 13 of 14 mutants
+AR05   MET             PROVEN     NOT MET until FS-32, FS-37 and FS-48 were fixed. A slot whose void
+                                  program was cut too is a limit (decision 15). 14 of 15 mutants
                                   caught. The other
                                   voids nothing in sectors already marked obsolete, which needs two
                                   marginal cuts to matter (argued in
@@ -480,7 +498,7 @@ AR09   MET             PROVEN     KeepHeader before an erase; cut headers not us
 AR10   MET             PROVEN     NOT MET until FS-31 and FS-45 were fixed. Copies are checked
                                   before the erase. All 5 mutants caught, the one that reads a live
                                   slot once by a flipped slot read during relocation (f72a2d59).
-AR11   MET             PROVEN     NOT MET until FS-32 was fixed; limits as for AR05. 10 of 11
+AR11   MET             PROVEN     NOT MET until FS-32 and FS-48 were fixed; limits as for AR05. 10 of 11
                                   mutants caught; the other as for AR05.
 AR12   MET             PROVEN     NOT MET as now worded until FS-42 was fixed. Blank and file-free
                                   sectors are used first. 2 mutants caught.
@@ -661,18 +679,18 @@ T04 MET since 2026-12-22 (wip/fs_i18_plan.txt section 10). Every writing call is
      op with an erase already in flight and no remount before it, in all shapes: 6,192 ssffs and
      5,880 ssffsr cases, nothing lost. The simulator finishes an erase before a later write, so one
      cut never damages both.
-T05 MET. unittest/tools/mutants (8335b8ae): 232 mutants cover 74 of the 76 entries; run.sh runs each
+T05 MET. unittest/tools/mutants (8335b8ae): 233 mutants cover 74 of the 76 entries; run.sh runs each
      module's unit test against them in three builds and fails on any result other than the patch
-     states. The unit tests catch 205, 6 of them only since the tests added for this (f72a2d59) and
-     37 since item 17, C10, C02, C01, FS-37, LR17, FS-39, FS-40, FS-41 to FS-47. 27 survive them: 9
+     states. The unit tests catch 206, 6 of them only since the tests added for this (f72a2d59) and
+     38 since item 17, C10, C02, C01, FS-37, LR17, FS-39, FS-40, FS-41 to FS-48. 27 survive them: 9
      for a reason argued in its README (a second guard, a fault outside the spec, or only a refusal
      that writes nothing); 11 are caught by tools/deadstack or tools/ctcheck (T09); 2 by
      tools/fsrace (T10); 5 by tools/fsresources (C13). AS09 and LS10 have no mutant, with the reason
      in the README. The fuzzers have 9 controls of their own (unittest/tools/fuzz/controls).
 T06 MET. The fsfuzz model and the pinned ssffs image are independent; ssffsr keys, header tags
      and records are checked against vectors made outside SSF (fsr_oracle.h, item 17).
-T07 MET. tools/fsfuzz, with seeds; ssffs at PU 1, 4 and 16 only. It did not find FS-31, FS-32 or
-     FSR-9.
+T07 MET. tools/fsfuzz, with seeds; ssffs at PU 1, 4 and 16 only. It did not find FS-31, FS-32,
+     FS-48 or FSR-9.
 T08 MET. fuzz_ssffs and fuzz_ssffsr in unittest/tools/fuzz with seeds and controls; asserts and
      time-outs on crafted images are allowed and counted (decisions 1 and 13).
 T09 MET. Primitive vectors and the counter-block check exist. Image scans in both unit tests

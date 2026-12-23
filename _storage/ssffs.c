@@ -1570,7 +1570,8 @@ static bool _SSFFSMountIsRetired(SSFFSVol_t *vol, uint16_t i)
 
 /* --------------------------------------------------------------------------------------------- */
 /* Sets where data sector i's free gap ends, after its k slots were read. isPlaced: the          */
-/* data of every lost slot is known to lie above dataBottom; isLost: a slot was lost.            */
+/* data of every lost slot is known to lie above dataBottom, and fewer than two slots at the end */
+/* were lost; isLost: a slot was lost.                                                           */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSMountGap(SSFFSVol_t *vol, uint16_t i, uint16_t k, bool isPlaced, bool isLost)
 {
@@ -1651,6 +1652,7 @@ static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
     uint32_t pos;
     uint16_t i;
     uint16_t k;
+    uint16_t lostRun;
     bool isBodyRead;
     bool isLost;
     bool isPlaced;
@@ -1668,6 +1670,7 @@ static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
         if ((isData == false) && (_SSFFSMountIsRetired(vol, i) == false)) continue;
         isLost = false;
         isPlaced = true;
+        lostRun = 0;
         for (k = 0; ; k++)
         {
             pos = SSF_FS_HEADER_REGION + ((uint32_t)k * SSF_FS_SLOT_REGION);
@@ -1685,10 +1688,12 @@ static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
                 /* Yes, skip it; its position is never reused */
                 isLost = true;
                 lostSlots++;
+                lostRun++;
                 if ((isBodyRead == false) || (_SSFFSPlaceLost(body, k, &sec->dataBottom) == false))
                 { isPlaced = false; }
                 continue;
             }
+            lostRun = 0;
             /* Does its data lie below all data so far, lost slots' included? */
             if (((slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) == 0) &&
                 (slot.offset < sec->dataBottom))
@@ -1716,7 +1721,9 @@ static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
             continue;
         }
 
-        _SSFFSMountGap(vol, i, k, isPlaced, isLost);
+        /* Mount looks one slot past an erased one, so it would not find a slot written after two */
+        /* lost ones that later read erased: two or more at the end leave no room (FS-48)         */
+        _SSFFSMountGap(vol, i, k, isPlaced && (lostRun < 2u), isLost);
     }
     /* A lost slot may decode at a later Mount: each may hold a sequence above the newest (FS-9) */
     vol->nextSequence = (topSeq < (SSF_FS_SEQ_CEILING - 1u - (uint64_t)lostSlots)) ?

@@ -1,0 +1,15 @@
+Control: Mount leaves room after two or more lost slots at the end of a sector (FS-48).
+Entry: AR05
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1723,7 +1723,7 @@ static SSF_NOINLINE void _SSFFSMountLayo
+ 
+         /* Mount looks one slot past an erased one, so it would not find a slot written after two */
+         /* lost ones that later read erased: two or more at the end leave no room (FS-48)         */
+-        _SSFFSMountGap(vol, i, k, isPlaced && (lostRun < 2u), isLost);
++        _SSFFSMountGap(vol, i, k, isPlaced, isLost);
+     }
+     /* A lost slot may decode at a later Mount: each may hold a sequence above the newest (FS-9) */
+     vol->nextSequence = (topSeq < (SSF_FS_SEQ_CEILING - 1u - (uint64_t)lostSlots)) ?

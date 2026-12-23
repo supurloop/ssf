@@ -111,6 +111,7 @@ AR05  Marginal records never win
       ssffs_AR05_AR11_reprogram       _SSFFSUTVoid
       ssffs_AR05_AR11_silentok        _SSFFSUTVoid
       ssffs_AR05_lost                 _SSFFSUTSequenceAfterLost
+      ssffs_AR05_lostrun              _SSFFSUTCutSlotRun
       ssffs_AR05_obs                  _SSFFSUTSequenceObsolete
       ssffs_AR05_retire_empty         _SSFFSUTRetireCut
       ssffs_AR05_retire_off           _SSFFSUTRetireCut

@@ -5688,6 +5688,81 @@ static void _SSFFSUTExcludedCopy(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests that a write or remove made after 1 to 3 cuts in a row, each in its slot program,  */
+/* holds when the cut slots later read erased (FS-48), plain and encrypted.                      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTCutSlotRun(void)
+{
+    const uint8_t *keyOpt = _ssfFSUTKeyOpt;
+    uint8_t entropy[SSF_PRNG_ENTROPY_SIZE];
+    SSFFSVol_t vol;
+    SSFFSSlot_t slot;
+    SSFFSOutcome_t outcome;
+    uint8_t *ptr;
+    uint32_t at;
+    uint32_t runs = 0;
+    uint16_t i;
+    uint16_t k;
+    uint8_t c;
+    uint8_t cuts;
+    uint8_t n;
+    uint8_t erased;
+    bool isRemove;
+
+    memset(entropy, 0, sizeof(entropy));
+    for (c = 0; c < 192u; c++)
+    {
+        _ssfFSUTKeyOpt = keyOpt;
+#if SSF_FS_ENABLE_ENCRYPTION == 1
+        if (c & 1u) _ssfFSUTKeyOpt = _ssfFSUTKey;
+#endif
+        isRemove = ((c & 2u) != 0);
+        cuts = (uint8_t)(1u + ((c >> 2) % 3u));
+        _SSFFSUTFresh(&vol, SSF_FS_UT_SECTORS);
+        entropy[0] = c;
+        SSFFSSimSetSeed(&_ssfFSUTSim, entropy, sizeof(entropy));
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 40, 1, SSF_FS_OUTCOME_OK));
+        for (n = 0; n < cuts; n++)
+        {
+            /* A few bits of the slot are programmed, then the power fails */
+            SSFFSSimCutAt(&_ssfFSUTSim, 0, SSF_FS_SIM_CUT_SPARSE);
+            if (isRemove) SSF_ASSERT(SSFFSRemove(&vol, "a", &outcome) == false);
+            else SSF_ASSERT(SSFFSWriteFile(&vol, "a", _SSFFSUTPattern(40, 2), 40,
+                                           &outcome) == false);
+            SSFFSUnmount(&vol);
+            SSFFSSimPowerOn(&_ssfFSUTSim);
+            _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
+            _SSFFSUTCheckRead(&vol, "a", 40, 1, SSF_FS_OUTCOME_OK);
+        }
+        if (isRemove) SSF_ASSERT(SSFFSRemove(&vol, "a", &outcome));
+        else SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 40, 2, SSF_FS_OUTCOME_OK));
+        SSFFSUnmount(&vol);
+        /* The bits come back: every slot that was cut reads erased */
+        erased = 0;
+        for (i = 0; i < SSF_FS_UT_SECTORS; i++)
+        {
+            for (k = 0; k < 4u; k++)
+            {
+                ptr = _SSFFSUTSlotPtr(i, k);
+                for (at = 0; (at < SSF_FS_SLOT_PROG_SIZE) && (ptr[at] == 0xffu); at++) ;
+                if ((at == SSF_FS_SLOT_PROG_SIZE) ||
+                    _SSFFSSlotDecodeForTest(ptr, SSF_FS_SLOT_SIZE, &slot)) continue;
+                memset(ptr, 0xff, SSF_FS_SLOT_PROG_SIZE);
+                erased++;
+            }
+        }
+        SSF_ASSERT(erased <= cuts);
+        if (erased > 1u) runs++;
+        _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
+        if (isRemove) _SSFFSUTCheckAbsent(&vol, "a");
+        else _SSFFSUTCheckRead(&vol, "a", 40, 2, SSF_FS_OUTCOME_OK);
+        SSFFSUnmount(&vol);
+    }
+    SSF_ASSERT(runs > 20u);
+    _ssfFSUTKeyOpt = keyOpt;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests that flash blank but for one 0 bit is not taken as blank when any one read of the  */
 /* bit is wrong (FS-47): a torn slot at Mount (what 0), a sector with no header at Mount (1) and */
 /* in Format (2). Its units must not be programmed without an erase.                             */
@@ -12141,6 +12216,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTHeaderMisread();
     _SSFFSUTExcludedCopy();
     _SSFFSUTBlankMisread();
+    _SSFFSUTCutSlotRun();
     _SSFFSUTFailedWriteKept(false);
     _SSFFSUTFailedWriteKept(true);
     _SSFFSUTCopyGen();

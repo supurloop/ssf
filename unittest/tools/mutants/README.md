@@ -14,7 +14,7 @@ C04).
 ## Running
 
 ```sh
-unittest/tools/mutants/run.sh                 # all 232, about 4 minutes on 24 CPUs
+unittest/tools/mutants/run.sh                 # all 233, about 4 minutes on 24 CPUs
 unittest/tools/mutants/run.sh 'ssffsr_LR14'   # those whose name matches a regex
 ```
 
@@ -68,7 +68,7 @@ survives is a missing test: write the test, show it failing on the mutant, then 
 
 ## By entry
 
-232 mutants cover 74 of the 76 entries. The unit tests catch 205; the tools catch 18 more. The
+233 mutants cover 74 of the 76 entries. The unit tests catch 206; the tools catch 18 more. The
 last column names the mutants that survive the unit tests; the sections after the table say
 why.
 
@@ -93,7 +93,7 @@ why.
 | AR02 | Atomic replace | 2 | 2 |  |
 | AR03 | A failed change is not made | 2 | 2 |  |
 | AR04 | Isolation between files | 1 | 1 |  |
-| AR05 | Marginal records never win | 14 | 13 | `ssffs_AR05_AR11_noretired` |
+| AR05 | Marginal records never win | 15 | 14 | `ssffs_AR05_AR11_noretired` |
 | AR06 | Damaged content is detected | 2 | 1 | `ssffs_AR06` |
 | AR07 | Fallback to the previous version | 2 | 2 |  |
 | AR08 | One decay event damages at most one file | 3 | 3 |  |

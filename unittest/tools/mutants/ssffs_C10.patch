@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1559,7 +1559,7 @@ static SSF_NOINLINE void _SSFFSMountLayo
+@@ -1687,7 +1687,7 @@ static SSF_NOINLINE void _SSFFSMountLayo
              {
                  /* Yes, skip it; its position is never reused */
                  isLost = true;
 -                lostSlots++;
 +                lostSlots++; vol->generation = 0;
+                 lostRun++;
                  if ((isBodyRead == false) || (_SSFFSPlaceLost(body, k, &sec->dataBottom) == false))
                  { isPlaced = false; }
-                 continue;

@@ -368,7 +368,7 @@ def early_413(c, idx, obs):
 
 
 row('plain early 413 during a large upload', early_413, ['--method', 'PUT', '--upload', '50000000'],
-    dict(result='OK', status=413, len=7, events=re.compile('CONNECTED:NONE,CLOSED:NOT_PERSISTENT.*')),
+    dict(result='EARLY', status=413, len=7, events=re.compile('CONNECTED:NONE,CLOSED:NOT_PERSISTENT.*')),
     srv_want=dict(drained=lambda v: int(v) < 50000000))
 row('plain slow drip, Content-Length', serve(lambda r, n, o: b'', after=lambda c, o: c.drip(response(
         fields=['Server: drip'], data=body(200)))), [], dict(OK_FIELDS, len=200, sha256=sha(body(200))))

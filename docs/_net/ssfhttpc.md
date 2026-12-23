@@ -105,8 +105,14 @@ no blocking calls; every callback runs from a state machine handler.
   `SSF_HTTPC_LEN_UNKNOWN` each piece is a chunk (RFC 9112 7.1); use a known length for an
   HTTP/1.0 server. See the [upload example](#ex-upload).
 - **Early response:** a final response before the request is all sent (a 413 during an upload)
-  stops sending; it is received as usual (`SSF_HTTPC_RESULT_OK`), then the connection is closed
-  (`SSF_HTTPC_REASON_NOT_PERSISTENT`). A `100 Continue` is skipped like any 1xx.
+  stops sending, whatever its status. It is received as usual, but the result is
+  `SSF_HTTPC_RESULT_EARLY`, not `OK`: even with a 200 the server did not get the whole body. The
+  connection is then closed (`SSF_HTTPC_REASON_NOT_PERSISTENT`). RFC 9110 7.5 says a client should
+  go on sending unless told otherwise; this one does not, so a server that answers first and still
+  wants the rest never gets it. A `100 Continue` is skipped like any 1xx.
+- **A response before any request byte** answers nothing (RFC 9112 9.2): on a new connection it is
+  `SSF_HTTPC_RESULT_MALFORMED`, so a `503` sent at accept may be reported that way; for a kept one
+  see [stray bytes](#design-keeping).
 - **Send failures** close the transport; `eventFn` gets `SSF_HTTPC_EVENT_CLOSED`, then `doneFn`:
 
   | Result | Reason | When |
@@ -128,7 +134,7 @@ no blocking calls; every callback runs from a state machine handler.
 
   | Result | Reason | When |
   |---|---|---|
-  | `SSF_HTTPC_RESULT_MALFORMED` | `SSF_HTTPC_REASON_PROTOCOL` | Invalid head, not HTTP/1.x, a 101, or too many interims |
+  | `SSF_HTTPC_RESULT_MALFORMED` | `SSF_HTTPC_REASON_PROTOCOL` | Invalid head, not HTTP/1.x, a 101, too many interims, or bytes before any request byte |
   | `SSF_HTTPC_RESULT_HEAD_TOO_LARGE` | `SSF_HTTPC_REASON_PROTOCOL` | No complete head within `rxBufSize` bytes (or 65535) |
   | `SSF_HTTPC_RESULT_PEER_CLOSED` | `SSF_HTTPC_REASON_PEER_CLOSED` | `recv()` returned `CLOSED` first |
   | `SSF_HTTPC_RESULT_TRANSPORT_ERROR` | `SSF_HTTPC_REASON_TRANSPORT_ERROR` | `recv()` returned `ERROR` |
@@ -175,9 +181,9 @@ no blocking calls; every callback runs from a state machine handler.
   | `SSF_HTTPC_RESULT_ABORTED` | `SSF_HTTPC_REASON_CANCELLED` | `bodyInFn` returned false |
   | `SSF_HTTPC_RESULT_IDLE_TIMEOUT` | `SSF_HTTPC_REASON_TIMEOUT` | No progress for `idleTimeout` (also while sending; status 0 then) |
   | `SSF_HTTPC_RESULT_TOTAL_TIMEOUT` | `SSF_HTTPC_REASON_TIMEOUT` | `totalTimeoutOpt` passed (any phase) |
-- **Completion:** `doneFn` gets `SSF_HTTPC_RESULT_OK` and the status. A connection that may be
-  kept moves to `READY` first, with no event; otherwise `eventFn` first gets
-  `SSF_HTTPC_EVENT_CLOSED` with `SSF_HTTPC_REASON_NOT_PERSISTENT` (or `SSF_HTTPC_REASON_PROTOCOL`
+- **Completion:** `doneFn` gets `SSF_HTTPC_RESULT_OK` (`EARLY` for an early response) and the
+  status. A connection that may be kept moves to `READY` first, with no event; otherwise
+  `eventFn` first gets `SSF_HTTPC_EVENT_CLOSED` with `SSF_HTTPC_REASON_NOT_PERSISTENT` (or `SSF_HTTPC_REASON_PROTOCOL`
   if stray bytes followed the response). The next request may be made from `doneFn`.
 
 <a id="design-keeping"></a>
@@ -235,7 +241,8 @@ connection, `eventFn` hears of it first.
 
 | Result | Status | Event and reason before `doneFn` | When |
 |---|---|---|---|
-| `SSF_HTTPC_RESULT_OK` | Final | None (kept), or `CLOSED` with `NOT_PERSISTENT` or `PROTOCOL` | The response completed |
+| `SSF_HTTPC_RESULT_OK` | Final | None (kept), or `CLOSED` with `NOT_PERSISTENT` or `PROTOCOL` | The whole request was sent and the response completed |
+| `SSF_HTTPC_RESULT_EARLY` | Final | `CLOSED` with `NOT_PERSISTENT` or `PROTOCOL` | The response completed, but came before the request was all sent |
 | `SSF_HTTPC_RESULT_CONNECT_FAILED` | 0 | `CONNECT_FAILED`, `CONNECT_FAILED` | `open()` refused, or the TCP connect failed |
 | `SSF_HTTPC_RESULT_CONNECT_TIMEOUT` | 0 | `CONNECT_FAILED`, `CONNECT_TIMEOUT` | `connectTimeout` passed |
 | `SSF_HTTPC_RESULT_TLS_FAILED` | 0 | `CONNECT_FAILED`, `TLS_FAILED` | The handshake failed |
@@ -644,7 +651,7 @@ static SSFNetSock_t upSock;
 static const uint8_t *upData;   /* E.g. a log in flash */
 static size_t upLen;
 static size_t upPos;
-static uint16_t upStatus;
+static bool isUploaded;
 
 static bool OnUpBody(void *ctx, SSFHTTPCConn_t *conn, uint8_t *buf, size_t bufSize,
                      size_t *lenOut, bool *isEndOut)
@@ -662,8 +669,9 @@ static bool OnUpBody(void *ctx, SSFHTTPCConn_t *conn, uint8_t *buf, size_t bufSi
 
 static void OnUpDone(void *ctx, SSFHTTPCConn_t *conn, SSFHTTPCResult_t result, uint16_t status)
 {
-    (void)ctx; (void)conn; (void)result;
-    upStatus = status;                /* E.g. 413, refused early */
+    (void)ctx; (void)conn;
+    /* EARLY: the server answered (e.g. 413) before it had all of the body */
+    isUploaded = ((result == SSF_HTTPC_RESULT_OK) && (status >= 200u) && (status < 300u));
 }
 
 void ExampleUpload(const uint8_t *data, size_t len)
@@ -686,6 +694,7 @@ void ExampleUpload(const uint8_t *data, size_t len)
     upData = data;
     upLen = len;
     upPos = 0;
+    isUploaded = false;
     if (SSFHTTPCOpen(&opts, &conn))
     {
         req.method = "POST";

@@ -1102,8 +1102,13 @@ static void _SSFHTTPCStateSending(SSFSMEventId_t eid, const SSFSMData_t *data,
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFHTTPCComplete(SSFHTTPCConn_t *conn, uint16_t status, size_t messageLen)
 {
+    SSFHTTPCResult_t result;
+
     SSF_REQUIRE(conn != NULL);
     SSF_REQUIRE(messageLen <= conn->rxLen);
+
+    /* OK only if the whole request was sent */
+    result = conn->isEarly ? SSF_HTTPC_RESULT_EARLY : SSF_HTTPC_RESULT_OK;
 
     /* Kept: reusable, not early, not close-delimited, no extra bytes [9112 9.3]? */
     if (conn->isReusable && (conn->isEarly == false) &&
@@ -1120,10 +1125,10 @@ static void _SSFHTTPCComplete(SSFHTTPCConn_t *conn, uint16_t status, size_t mess
         _SSFHTTPCCloseTransport(conn);
         _SSFHTTPCEventDone(conn, SSF_HTTPC_EVENT_CLOSED, (conn->rxLen > messageLen) ?
                            SSF_HTTPC_REASON_PROTOCOL : SSF_HTTPC_REASON_NOT_PERSISTENT,
-                           SSF_HTTPC_RESULT_OK, status);
+                           result, status);
         return;
     }
-    _SSFHTTPCDone(conn, SSF_HTTPC_RESULT_OK, status);
+    _SSFHTTPCDone(conn, result, status);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -2396,7 +2401,7 @@ static void _SSFHTTPCPumpShutdown(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeo
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if stale bytes came on a reused conn before any request byte was sent.           */
+/* Returns true if bytes came before any request byte was sent; they answer nothing [9112 9.2].  */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFHTTPCPumpStale(SSFHTTPCConn_t *conn)
 {
@@ -2409,7 +2414,7 @@ static bool _SSFHTTPCPumpStale(SSFHTTPCConn_t *conn)
 
     top = _SSFHTTPCTop(conn);
     r = top->recv(top, conn->rxBuf, conn->opts.rxBufSize, &got);
-    /* Did stale bytes arrive? */
+    /* Did bytes arrive? */
     if ((r == SSF_NET_IO_SUCCESS) && (got > 0u))
     {
         /* Yes */
@@ -2439,8 +2444,8 @@ static bool _SSFHTTPCPumpSending(SSFHTTPCConn_t *conn, SSFPortTick_t *nextTimeou
 
     SSF_REQUIRE(conn != NULL);
 
-    /* Read while sending: an early answer or close, or stale bytes before any request byte */
-    if (conn->isReused && (conn->txSent == 0u)) isMore = _SSFHTTPCPumpStale(conn);
+    /* Read while sending: an early answer or close, or bytes before any request byte */
+    if (conn->txSent == 0u) isMore = _SSFHTTPCPumpStale(conn);
     else isMore = _SSFHTTPCPumpRecv(conn);
     /* Is it done, or closed or cancelled by a callback, so that nothing more may go out? */
     if (conn->isOutcomePosted || (conn->state != SSF_HTTPC_STATE_SENDING) || conn->isCancelling ||

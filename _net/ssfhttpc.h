@@ -67,7 +67,8 @@ typedef enum
 typedef enum
 {
     SSF_HTTPC_RESULT_MIN = -1,
-    SSF_HTTPC_RESULT_OK,                 /* Final response received (see ssfhttpc.md) */
+    SSF_HTTPC_RESULT_OK,                 /* Request sent, final response received */
+    SSF_HTTPC_RESULT_EARLY,              /* As OK, but the request was not all sent */
     SSF_HTTPC_RESULT_CONNECT_FAILED,     /* open() refused, or the connection attempt failed */
     SSF_HTTPC_RESULT_CONNECT_TIMEOUT,
     SSF_HTTPC_RESULT_TLS_FAILED,         /* TLS handshake failed */

@@ -3486,6 +3486,8 @@ static void _SSFHTTPCUTBody(void)
     for (attempt = 1u; ; attempt++)
     {
         static const char early[] = "HTTP/1.1 413 Content Too Large\r\nContent-Length: 0\r\n\r\n";
+        static const SSFHTTPCUTSendStep_t oneThenBlocked[] = { { SSF_NET_IO_SUCCESS, 1u },
+                                                               { SSF_NET_IO_WANT_WRITE, 0 } };
         SSFPortTick_t next;
         size_t bk;
 
@@ -3496,10 +3498,12 @@ static void _SSFHTTPCUTBody(void)
         conn = _SSFHTTPCUTOpenRec(&opts, &rec);
         _utMock[0].pollSeqOpt = connectOk;
         _utMock[0].pollSeqLen = 1u;
-        _utMock[0].sendSeqOpt = blocked;
-        _utMock[0].sendSeqLen = 1u;
+        _utMock[0].sendSeqOpt = oneThenBlocked;
+        _utMock[0].sendSeqLen = 2u;
         _SSFHTTPCUTGet(conn, &rec);
         _SSFHTTPCUTDrain();
+        /* One request byte goes out first: bytes before it would answer nothing (R12-02) */
+        while (_utMock[0].outLen == 0u) _SSFHTTPCUTPump();
         for (bk = 0; bk < (sizeof(early) - 1u); bk++)
         {
             next = _SSFHTTPCUTNow() + 10u;
@@ -3507,7 +3511,7 @@ static void _SSFHTTPCUTBody(void)
             while (_SSFHTTPCUTNow() < next) _SSFHTTPCUTPump();
         }
         _SSFHTTPCUTPumpUntil(&rec, 'D');
-        SSF_HTTPC_UT_CHECK((rec.result == SSF_HTTPC_RESULT_OK) && (rec.status == 413u));
+        SSF_HTTPC_UT_CHECK((rec.result == SSF_HTTPC_RESULT_EARLY) && (rec.status == 413u));
         _SSFHTTPCUTEnd(conn);
         if (_SSFHTTPCUTSoftEnd(attempt) == false) break;
     }
@@ -3815,11 +3819,21 @@ static void _SSFHTTPCUTTotal(void)
             _utMock[0].pollSeqLen = 1u;
             _utMock[0].sendSeqOpt = (i == 1u) ? sendFail : NULL;
             _utMock[0].sendSeqLen = 1u;
-            if (i == 3u) _SSFHTTPCUTMockIn(0, cl5, sizeof(cl5) - 1u);
-            _utMock[0].isInError = (i >= 2u);
+            _utMock[0].isInError = (i == 2u);
             _SSFHTTPCUTGet(conn, &rec);
             _utTotal = 0;
             _SSFHTTPCUTDrain();
+            /* In the body: the head comes once the request is sent, then the error */
+            if (i == 3u)
+            {
+                for (end = SSFPortGetTick64() + 20u;
+                     (SSFPortGetTick64() < end) && (conn->state != SSF_HTTPC_STATE_RECV_HEAD); )
+                {
+                    _SSFHTTPCUTPump();
+                }
+                _SSFHTTPCUTMockIn(0, cl5, sizeof(cl5) - 1u);
+                _utMock[0].isInError = true;
+            }
             for (end = SSFPortGetTick64() + 20u;
                  (SSFPortGetTick64() < end) && (_SSFHTTPCUTLast(&rec, 'D') == false); )
             {
@@ -4563,6 +4577,12 @@ static void _SSFHTTPCUTStream(void)
 {
     static uint8_t payload[300];
     static uint8_t decoded[400];
+    static const char *earlyOk[] = {
+        "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok",
+        "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n",
+        "HTTP/1.1 201 Created\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n",
+        "HTTP/1.1 204 No Content\r\n\r\n",
+    };
     static const size_t caps[] = { 1u, 7u, 0u };
     SSFHTTPHdrChunked_t dec;
     SSFHTTPCConnOpts_t opts;
@@ -4578,6 +4598,7 @@ static void _SSFHTTPCUTStream(void)
     size_t h0;
     static char target[600];
     uint32_t i;
+    uint32_t k;
 
     for (i = 0; i < sizeof(payload); i++) payload[i] = (uint8_t)('A' + (i % 26u));
     SSFHTTPCInit();
@@ -4714,7 +4735,7 @@ static void _SSFHTTPCUTStream(void)
         _SSFHTTPCUTEnd(conn);
     }
 
-    /* T5 An early 413 mid-upload: no more pieces, OK with 413 (U61), the connection not kept */
+    /* T5 An early 413 mid-upload: no more pieces, EARLY with 413 (U61), connection not kept */
     memset(&_utSrc, 0, sizeof(_utSrc));
     _utSrc.data = payload;
     _utSrc.len = sizeof(payload);
@@ -4725,9 +4746,42 @@ static void _SSFHTTPCUTStream(void)
     SSF_ASSERT((conn->state == SSF_HTTPC_STATE_SENDING) && (_utSrc.pos < sizeof(payload)));
     _SSFHTTPCUTMockIn(0, "HTTP/1.1 413 Payload Too Large\r\nContent-Length: 3\r\n\r\nbig", 56u);
     _SSFHTTPCUTPumpUntil(&rec, 'D');
-    SSF_ASSERT((strcmp(rec.log, "CHXD") == 0) && (rec.result == SSF_HTTPC_RESULT_OK));
+    SSF_ASSERT((strcmp(rec.log, "CHXD") == 0) && (rec.result == SSF_HTTPC_RESULT_EARLY));
     SSF_ASSERT((rec.status == 413u) && (rec.bodyLen == 3u) && (memcmp(rec.body, "big", 3u) == 0));
     SSF_ASSERT((rec.reason == SSF_HTTPC_REASON_NOT_PERSISTENT) && (_utSrc.pos < sizeof(payload)));
+    _SSFHTTPCUTEnd(conn);
+
+    /* T5 An early 2xx mid-upload is EARLY too, never OK for a body cut short (R12-01), whatever  */
+    /* the response's framing and with a kept connection asked for                              */
+    for (k = 0; k < (sizeof(earlyOk) / sizeof(earlyOk[0])); k++)
+    {
+        memset(&_utSrc, 0, sizeof(_utSrc));
+        _utSrc.data = payload;
+        _utSrc.len = sizeof(payload);
+        _utSrc.cap = 10u;
+        _utSrc.stallEvery = 3u;
+        conn = _SSFHTTPCUTUpload(&rec, (k == 0u) ? SSF_HTTPC_LEN_UNKNOWN : sizeof(payload));
+        for (i = 0; i < 10u; i++) _SSFHTTPCUTPump();
+        SSF_ASSERT((conn->state == SSF_HTTPC_STATE_SENDING) && (_utSrc.pos < sizeof(payload)));
+        _SSFHTTPCUTMockIn(0, earlyOk[k], strlen(earlyOk[k]));
+        _SSFHTTPCUTPumpUntil(&rec, 'D');
+        SSF_ASSERT((strcmp(rec.log, "CHXD") == 0) && (rec.result == SSF_HTTPC_RESULT_EARLY));
+        SSF_ASSERT((rec.status / 100u) == 2u);
+        SSF_ASSERT((rec.reason == SSF_HTTPC_REASON_NOT_PERSISTENT) &&
+                   (_utSrc.pos < sizeof(payload)) && (_utMock[0].closeCount == 1u));
+        _SSFHTTPCUTEnd(conn);
+    }
+
+    /* T5 A response before any request byte answers nothing (R12-02) [9112 9.2]: it fails, on a */
+    /* new connection as on a kept one, and nothing is sent                                       */
+    _SSFHTTPCUTReq(&req, "GET", "/");
+    req.headFnOpt = _SSFHTTPCUTRecHead;
+    conn = _SSFHTTPCUTConnected(0, &rec, &req);
+    _SSFHTTPCUTMockIn(0, earlyOk[1], strlen(earlyOk[1]));
+    _SSFHTTPCUTPumpUntil(&rec, 'D');
+    SSF_ASSERT((strcmp(rec.log, "CXD") == 0) && (rec.result == SSF_HTTPC_RESULT_MALFORMED));
+    SSF_ASSERT((rec.status == 0u) && (rec.reason == SSF_HTTPC_REASON_PROTOCOL));
+    SSF_ASSERT((_utMock[0].outLen == 0u) && (_utMock[0].openCount == 1u));
     _SSFHTTPCUTEnd(conn);
 
     /* T5 An early 401 mid-upload whose headFn cancels and asks again with credentials (HTTPC-3): */
@@ -4781,6 +4835,8 @@ static void _SSFHTTPCUTStream(void)
         _utSrc.len = sizeof(payload);
         _utSrc.cap = 10u;
         conn = _SSFHTTPCUTUpload(&rec, sizeof(payload));
+        for (i = 0; (i < 10u) && (_utMock[0].outLen == 0u); i++) _SSFHTTPCUTPump();
+        SSF_ASSERT((_utMock[0].outLen > 0u) && (conn->state == SSF_HTTPC_STATE_SENDING));
         _SSFHTTPCUTMockIn(0, "HTTP/1.1 100 Continue\r\n\r\n", 25u);
         _SSFHTTPCUTUploadAll(conn, &rec);
         SSF_ASSERT((conn->state == SSF_HTTPC_STATE_RECV_HEAD) &&
@@ -5252,7 +5308,9 @@ static void _SSFHTTPCUTCancel(void)
         SSF_ASSERT(conn->pending <= 2u);
     }
     _SSFHTTPCUTRecReset(&rec);
-    for (start = _SSFHTTPCUTNow(); conn->state != SSF_HTTPC_STATE_RECV_HEAD; )
+    /* Until the last request is sent: RECV_HEAD is still the first one's while CANCEL is queued */
+    for (start = _SSFHTTPCUTNow();
+         (conn->pending > 0u) || (conn->state != SSF_HTTPC_STATE_RECV_HEAD); )
     {
         _SSFHTTPCUTPump();
         SSF_ASSERT((_SSFHTTPCUTNow() - start) < 1000u);

@@ -84,6 +84,7 @@ static struct
     bool isGated;
     uint8_t sentTail[4];                /* Last 4 bytes sent on this connection */
     bool isReqSent;                     /* This connection's request is all sent */
+    bool isAnySent;                     /* A byte of the request was sent */
 } _fz;
 
 /* One request's observations */
@@ -119,6 +120,7 @@ static bool _FuzzHCOpen(SSFNetTransport_t *t, SSFCStrIn_t hostStr, size_t hostSi
     _fz.isOpen = true;
     _fz.isConnDone = false;
     _fz.isReqSent = false;
+    _fz.isAnySent = false;
     memset(_fz.sentTail, 0, sizeof(_fz.sentTail));
     _fz.conns++;
     return true;
@@ -142,6 +144,7 @@ static SSFNetIOResult_t _FuzzHCSend(SSFNetTransport_t *t, const uint8_t *buf, si
         return ((_fz.flags & FUZZ_HC_F_END_ERROR) != 0u) ? SSF_NET_IO_ERROR : SSF_NET_IO_CLOSED;
     }
     *sentOut = ((_fz.flags & FUZZ_HC_F_SLOW_SEND) != 0u) ? 1u : bufLen;
+    _fz.isAnySent = true;
     {
         size_t k;
 
@@ -166,7 +169,9 @@ static SSFNetIOResult_t _FuzzHCRecv(SSFNetTransport_t *t, uint8_t *buf, size_t b
     FUZZ_HC_CHECK(_fz.isOpen && (buf != NULL) && (bufSize > 0u) && (gotOut != NULL));
     *gotOut = 0;
     if ((_fz.conns == 1u) && (_fz.closeAt > 0u) && (_fz.closeAt < end)) end = _fz.closeAt;
-    if ((_fz.isReqSent == false) && ((_fz.flags & FUZZ_HC_F_SLOW_SEND) == 0u) &&
+    /* A slow sender is answered early, for half the seeds only after a byte (else MALFORMED) */
+    if ((_fz.isReqSent == false) && (((_fz.flags & FUZZ_HC_F_SLOW_SEND) == 0u) ||
+                                     ((_fz.isAnySent == false) && ((_fz.splitSeed & 1u) == 0u))) &&
         (_fz.isConnDone == false) && (_fz.pos < end))
     {
         return SSF_NET_IO_WANT_READ;    /* A server answers a request it has */
@@ -354,6 +359,7 @@ static bool _FuzzHCRequest(SSFHTTPCConn_t *conn, uint8_t takeSeed, uint64_t maxB
     req.doneFn = _FuzzHCDone;
     FUZZ_HC_CHECK(SSFHTTPCRequest(conn, &req));
     _fz.isReqSent = false;
+    _fz.isAnySent = false;
 
     /* Each round moves at least a byte (or a phase) along: a stall is a finding */
     maxRounds = 1000u + (8u * (uint64_t)_fz.streamLen) + (2u * 256u);
@@ -379,11 +385,13 @@ static bool _FuzzHCRequest(SSFHTTPCConn_t *conn, uint8_t takeSeed, uint64_t maxB
     if (state == SSF_HTTPC_STATE_READY) FUZZ_HC_CHECK(_rq.result == SSF_HTTPC_RESULT_OK);
     if (_rq.result != SSF_HTTPC_RESULT_OK) FUZZ_HC_CHECK(_rq.isLinkOpen == false);
 
-    /* An OK body is the whole body */
-    if (_rq.result == SSF_HTTPC_RESULT_OK)
+    /* An OK or EARLY body is the whole body */
+    if ((_rq.result == SSF_HTTPC_RESULT_OK) || (_rq.result == SSF_HTTPC_RESULT_EARLY))
     {
         FUZZ_HC_CHECK(_rq.isHeadSeen && (_rq.status >= 200u));
         FUZZ_HC_CHECK(_rq.leftLen == 0u);
+        /* OK only if the whole request was sent, else EARLY */
+        FUZZ_HC_CHECK((_rq.result == SSF_HTTPC_RESULT_OK) == _fz.isReqSent);
         if (_rq.isHead) FUZZ_HC_CHECK(_rq.delivered == 0u);
         if ((_rq.framing == SSF_HTTPC_FRAMING_LENGTH) && _rq.isCLValid)
         {

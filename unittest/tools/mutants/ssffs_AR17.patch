@@ -4,7 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -2548,7 +2548,7 @@ static bool _SSFFSFinishErase(SSFFSVol_t
+@@ -2845,7 +2845,7 @@ static bool _SSFFSFinishErase(SSFFSVol_t
      if (_SSFFSIsSectorBlank(vol->ctx, SSF_FS_SECTOR_OFFSET(i)) == false)
      {
          /* Yes, exclude it, keeping slotCount: its records may still be there */
@@ -12,4 +12,4 @@ Caught-by: unit
 +        sec->state = SSF_FS_SECTOR_NEEDS_ERASE;
          return false;
      }
-     if (sec->eraseCount < 0xfffffffful) sec->eraseCount++;
+     /* Its lost slots are gone, and their places can be used again */

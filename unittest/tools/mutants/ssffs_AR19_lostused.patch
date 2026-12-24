@@ -1,0 +1,15 @@
+Control: a slot lost at Mount is voided though a later pass of that Mount uses it (F5-02).
+Entry: AR19
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -3707,7 +3707,7 @@ static bool _SSFFSWasLost(const SSFFSVol
+                (slot->sequence != ent->tombSequence);
+     }
+     return (((ent->flags & SSF_FS_ENTRY_HAS_CURRENT) == 0) ||
+-            (slot->sequence != ent->current.sequence)) &&
++            (slot->sequence != 0u)) &&
+            (((ent->flags & SSF_FS_ENTRY_HAS_PREVIOUS) == 0) ||
+             (slot->sequence != ent->previous.sequence));
+ }

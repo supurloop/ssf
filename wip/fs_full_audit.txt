@@ -490,6 +490,15 @@ F5-02  Medium  [experiment, p1 2] [recheck: reproduced, code read]  new; akin to
             deletion record is erased and a later Mount brings the file back (7 of 7).
   Needs:    One cut, one weak bit reading whole, lost, whole. The declared limits need two cuts.
   Fix:      Void whole records too if the index does not know them and no deletion record covers them.
+  FIXED     2026-12-24. Wider than above: F4-02's voiding also skipped a cut record that read whole by
+            then. Mount now remembers the first two slots it finds lost (vol->lost), and they are voided
+            however they read, unless the index uses them (_SSFFSWasLost). The fix above cured p1 2 but not
+            the histories. p1 2 (512-byte sectors): 43 of 43 before, 0 after. Histories in which a weak bit
+            changes right after a Mount: 3,791 of 48,000 before, 3 after, traced to the limit below.
+            Limits, in the docs and AR05, AR19: a cut record that reads whole first and is lost later; a
+            good record that reads wrong through a whole Mount (four reads or more) is now lost for good.
+            Tests: _SSFFSUTLostStaysLost, _SSFFSUTLostInUse; mutants ssffs_AR05_AR11_lostwhole,
+            ssffs_AR19_lostused.
 
 F5-03  Medium  [experiment, p1 1] [recheck: reproduced, code read]  new
   Where:    ssffs.c:3782 _SSFFSFitsWithRest, with the slot count kept at :3635

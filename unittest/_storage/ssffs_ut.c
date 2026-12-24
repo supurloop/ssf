@@ -2921,6 +2921,109 @@ static void _SSFFSUTSettleLost(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests that a record lost at Mount is voided by the first change also if its weak bit     */
+/* reads right by then (F5-02), so it does not count when it reads whole at a later Mount.       */
+/* how: see _SSFFSUTLostRecord(); how 3: a removed file's record, whole when it was removed.     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTLostStaysLost(void)
+{
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    uint16_t k;
+    uint8_t how;
+
+    for (how = 0; how < 4u; how++)
+    {
+        if (how < 3u) k = _SSFFSUTLostRecord(&vol, how);
+        else
+        {
+            k = 0;
+            _SSFFSUTFresh(&vol, SSF_FS_UT_SECTORS);
+            SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 200, 2, SSF_FS_OUTCOME_OK));
+            SSF_ASSERT(SSFFSRemove(&vol, "a", NULL));
+            SSFFSUnmount(&vol);
+            _SSFFSUTWeakBit(0, 0, true);
+            _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
+        }
+        SSF_ASSERT((vol.lostCount == 1u) && (vol.lost[0].sector == 0u) && (vol.lost[0].slot == k));
+
+        /* The weak bit reads 0 from here on */
+        _SSFFSUTWeakBit(0, k, false);
+        if (how < 2u) SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 100, 1, SSF_FS_OUTCOME_UNCHANGED));
+        else SSF_ASSERT(SSFFSRemove(&vol, "a", &outcome) &&
+                        (outcome == SSF_FS_OUTCOME_NOT_FOUND));
+        _SSFFSUTCheckStatus(0, k, 0x00u);
+        SSFFSUnmount(&vol);
+        _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
+        if (how < 2u) _SSFFSUTCheckRead(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK);
+        else _SSFFSUTCheckAbsent(&vol, "a");
+        SSFFSUnmount(&vol);
+    }
+
+    /* A sector's lost slots are forgotten once it is erased */
+    (void)_SSFFSUTLostRecord(&vol, 0);
+    for (k = 0; (k < 200u) && (vol.lost[0].sector == 0u); k++)
+    { SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 900, (uint8_t)k, SSF_FS_OUTCOME_OK)); }
+    SSF_ASSERT(vol.lost[0].sector != 0u);
+    _SSFFSUTCheckRead(&vol, "a", 900, (uint8_t)(k - 1u), SSF_FS_OUTCOME_OK);
+    SSFFSUnmount(&vol);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a good record that reads wrong at first in one Mount: a slot found lost but read   */
+/* whole later in that Mount is in use, so it is not voided (F5-02). kind 0: a file; 1: the      */
+/* first copy of a deletion record, in use through the second copy too. The limit: a file's      */
+/* record bad for all of that Mount's reads is voided by the first change, though it reads whole */
+/* again.                                                                                        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTLostInUse(void)
+{
+    SSFFSVol_t vol;
+    uint32_t at;
+    uint16_t k;
+    uint8_t kind;
+    uint8_t bad;
+    uint8_t n;
+    bool isKept;
+    uint8_t kept = 0;
+
+    for (kind = 0; kind < 2u; kind++)
+    {
+        for (bad = 1; bad <= SSF_FS_SIM_MAX_READ_FAULTS; bad++)
+        {
+            _SSFFSUTFresh(&vol, SSF_FS_UT_SECTORS);
+            SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK));
+            k = 0;
+            if (kind == 1u) { SSF_ASSERT(SSFFSRemove(&vol, "a", NULL)); k = 1; }
+            SSFFSUnmount(&vol);
+            at = (uint32_t)(&_SSFFSUTSlotPtr(0, k)[SSF_FS_UT_WEAK_BYTE] - _ssfFSUTMem);
+            for (n = 0; n < bad; n++)
+            {
+                SSF_ASSERT(SSFFSSimReadFaultAdd(&_ssfFSUTSim, at, n, SSF_FS_SIM_READ_FAULT_FLIP,
+                                                1));
+            }
+            _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
+            _ssfFSUTSim.isReadFaultArmed = false;
+            /* Did a later pass of Mount read it whole? */
+            isKept = (kind == 1u) || (_SSFFSUTEntry(&vol, "a") != NULL);
+            /* A slot lost and in use is the case tested */
+            if (isKept && (vol.lostCount != 0u)) kept |= (uint8_t)(1u << kind);
+            if (bad == 1u) SSF_ASSERT(isKept);
+            if (bad == SSF_FS_SIM_MAX_READ_FAULTS) SSF_ASSERT(isKept == (kind == 1u));
+
+            SSF_ASSERT(_SSFFSUTWrite(&vol, "b", 10, 5, SSF_FS_OUTCOME_OK));
+            _SSFFSUTCheckStatus(0, k, isKept ? 0xffu : 0x00u);
+            SSFFSUnmount(&vol);
+            _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
+            if ((kind == 0u) && isKept) _SSFFSUTCheckRead(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK);
+            else _SSFFSUTCheckAbsent(&vol, "a");
+            SSFFSUnmount(&vol);
+        }
+    }
+    SSF_ASSERT(kept == 3u);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests a Remove of a name whose only version was cut in its data (F4-02): NOT_FOUND voids */
 /* its record, so the file is not there when the data reads whole later. Case 0: the name has no */
 /* other record; case 1: it has a deletion record, still needed; case 2: the status unit cannot  */
@@ -12715,6 +12818,8 @@ void SSFFSUnitTest(void)
     _SSFFSUTSequenceAfterLost();
     _SSFFSUTDeviceRetryCut();
     _SSFFSUTSettleLost();
+    _SSFFSUTLostStaysLost();
+    _SSFFSUTLostInUse();
     _SSFFSUTRemoveCutData();
     _SSFFSUTFormatCutFull();
     _SSFFSUTSequenceObsolete();

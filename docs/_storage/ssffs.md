@@ -96,7 +96,8 @@ encryption; no heap.
 - **Weak bits after a cut:** a record cut in its program may read as lost at one Mount and
   whole at a later one. The first `WriteFile` or `Remove` after a Mount therefore voids each such
   record on flash, one program unit each, once, before it is answered, `UNCHANGED` and
-  `NOT_FOUND` included; so an acknowledged result never loses to it. `Remove` of a file that is
+  `NOT_FOUND` included; so an acknowledged result never loses to it. A record Mount found lost is
+  voided even if it reads whole by then (the first two of a Mount; a cut leaves one). `Remove` of a file that is
   absent because its data failed the check voids that version too. A sector that ends in two or more lost records takes no
   new ones until reclaim has erased it, or Mount might not find them once the lost ones read
   erased. A sector whose retirement mark was cut can likewise
@@ -106,7 +107,12 @@ encryption; no heap.
   program in it, can leave it incomplete, and the record may then still come back (two cuts and
   marginal bits); and a cut record that reads wholly erased at Mount cannot be told from free
   space, so if all its bits read programmed later it can still win over later changes of that
-  name, or be programmed over (every bit of the record marginal at once).
+  name, or be programmed over (every bit of the record marginal at once). A cut record or its
+  data can also read whole at first, count, and be lost later: the file then reads an older
+  version (`OLDER_VERSION`) or is gone, even if a call answered `UNCHANGED` in between or reclaim
+  has erased an older copy. And a good record that reads wrong through a whole Mount, at least
+  four times in a row, but would read right again is voided by the first change after that Mount:
+  its version is gone for good. Do not mount before the flash supply is stable.
 - **Cut retirement:** Mount takes no new records into a sector whose retirement mark was cut
   halfway, and uses the copies made elsewhere, so nothing depends on how the mark reads at a
   later Mount. The sector's free space counts again once reclaim has erased it.
@@ -529,7 +535,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 18.3–20.7 KB | — | 1.1–2.9 KB | — |
+| 18.6–21.0 KB | — | 1.1–2.9 KB | — |
 
 - Low end: no encryption, 4 sectors, 8 files. High end: encryption, 32 sectors, 32 files.
   Encryption adds about 2.3 KB here plus its dependencies.
@@ -541,8 +547,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
   1792 did not. It does not raise the module's peak, which Mount sets, but every call that uses a
   key then needs at least about 2.4 KB. Cost: about 3,600 instructions a call on Cortex-M4 and 100
   bytes of flash. For another compiler or core, run `tools/deadstack/run.sh` with it.
-- `SSFFSVol_t` is caller-owned: about 44 + 96 x `SSF_FS_MAX_FILES` + 16 x `SSF_FS_MAX_SECTORS`
-  bytes with default sizes, plus 120 with encryption and a mutex with thread support (870 B to
+- `SSFFSVol_t` is caller-owned: about 52 + 96 x `SSF_FS_MAX_FILES` + 16 x `SSF_FS_MAX_SECTORS`
+  bytes with default sizes, plus 120 with encryption and a mutex with thread support (880 B to
   3.7 KB).
 
 <a id="api-summary"></a>

@@ -251,7 +251,9 @@ AR05 [D] Marginal records never win
      Limits: a cut record whose voiding (by the first WriteFile or Remove after a Mount, or by
        reclaim) is cut or fails as well, with marginal bits: it may win or bring a removed file
        back. A cut record that reads wholly erased at Mount and whole later, every bit marginal at
-       once: no read tells it from free space.
+       once: no read tells it from free space. A cut record, or its data, that reads whole at first
+       and is lost later. More than two records lost at one Mount: the rest are voided only if they
+       still read lost at the first change.
      Refuted by: an older content or removed file returned outside the limits.
 
 AR06 [D] Damaged content is detected
@@ -372,6 +374,8 @@ AR19 [D] A transient bad read does not become a loss in reclaim, Mount or ReadFi
        again if neither is good, in Format too: one bad read of each, or of one when the other has
        decayed, loses no sector.
      Under: F06, F04 with F06 for headers.
+     Limits: a good record that reads wrong for all the reads of one Mount (four or more in a row)
+       and then right is voided by the first change after that Mount, as AR05 needs.
      Refuted by: a file erased after one bad read of an intact record, or of each header copy.
 
 AR20 [D] Flash that does not answer is not a blank volume
@@ -885,6 +889,11 @@ DECISIONS (the owner's)
     erased, and a call that writes nothing has no sequence); voiding the next free slot of each
     sector too, against a record that reads wholly erased (it costs a slot per sector at each such
     boot). Changes AR05, AR15. Finding F4-02 of wip/fs_full_audit.txt.
+21  2026-12-24  A record Mount found lost is voided however it reads by then, since its weak bit may read
+    either way. The price, accepted: a good record that reads wrong through a whole Mount is lost for
+    good at the next change. Not chosen: voiding only what still reads lost (3,791 of 48,000 weak-bit
+    histories went wrong); voiding only records an existing deletion record covers (hardly better);
+    more reads with waits in Mount. Changes AR05, AR19. Finding F5-02 of wip/fs_full_audit.txt.
 
 =====================================================================================================
 OUT OF SCOPE

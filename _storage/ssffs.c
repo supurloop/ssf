@@ -1733,6 +1733,7 @@ static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
     SSF_REQUIRE(vol != NULL);
 
     vol->activeSector = SSF_FS_NO_SECTOR;
+    vol->lostCount = 0;
     for (i = 0; i < vol->sectorCount; i++)
     {
         sec = &vol->sector[i];
@@ -1761,6 +1762,12 @@ static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
                 isLost = true;
                 lostSlots++;
                 lostRun++;
+                if (vol->lostCount < SSF_FS_LOST_KEPT)
+                {
+                    vol->lost[vol->lostCount].sector = i;
+                    vol->lost[vol->lostCount].slot = k;
+                    vol->lostCount++;
+                }
                 if ((isBodyRead == false) || (_SSFFSPlaceLost(vol, i, k, body, &proven) == false))
                 { isPlaced = false; }
                 continue;
@@ -2827,6 +2834,7 @@ static bool _SSFFSWriteHeader(SSFFSVol_t *vol, uint16_t i)
 static bool _SSFFSFinishErase(SSFFSVol_t *vol, uint16_t i)
 {
     SSFFSSector_t *sec;
+    uint8_t n;
 
     SSF_REQUIRE(vol != NULL);
 
@@ -2840,6 +2848,9 @@ static bool _SSFFSFinishErase(SSFFSVol_t *vol, uint16_t i)
         sec->state = SSF_FS_SECTOR_EXCLUDED;
         return false;
     }
+    /* Its lost slots are gone, and their places can be used again */
+    for (n = 0; n < vol->lostCount; n++)
+    { if (vol->lost[n].sector == i) vol->lost[n].sector = SSF_FS_NO_SECTOR; }
     if (sec->eraseCount < 0xfffffffful) sec->eraseCount++;
     sec->state = SSF_FS_SECTOR_ERASED;
     sec->marks = 0;
@@ -3670,9 +3681,42 @@ static void _SSFFSVoidSlot(SSFFSVol_t *vol, uint16_t i, uint16_t k)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Voids every slot outside sector v that does not decode: such a slot may read whole later.     */
-/* Done before v is marked obsolete and its deletion records stop counting, or a removed file    */
-/* would be back (FS-32), and before the first change after a Mount (_SSFFSSettleLost).          */
+/* Returns true if slot k of sector i, which reads whole as slot, is one Mount found lost, so a  */
+/* weak bit changed since and it must not count later (F5-02); not one the index uses: a later   */
+/* pass of that Mount read it whole.                                                             */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSWasLost(const SSFFSVol_t *vol, uint16_t i, uint16_t k, const SSFFSSlot_t *slot)
+{
+    const SSFFSEntry_t *ent;
+    uint8_t n;
+    int16_t f;
+
+    SSF_REQUIRE((vol != NULL) && (slot != NULL));
+
+    for (n = 0; n < vol->lostCount; n++)
+    { if ((vol->lost[n].sector == i) && (vol->lost[n].slot == k)) break; }
+    if (n == vol->lostCount) return false;
+
+    f = _SSFFSFind(vol, slot->name);
+    /* Does the index not have the name? */
+    if (f < 0) return true;
+    ent = &vol->entry[f];
+    if (slot->flags & SSF_FS_SLOT_FLAG_TOMBSTONE)
+    {
+        return ((ent->flags & SSF_FS_ENTRY_HAS_TOMB) == 0) ||
+               (slot->sequence != ent->tombSequence);
+    }
+    return (((ent->flags & SSF_FS_ENTRY_HAS_CURRENT) == 0) ||
+            (slot->sequence != ent->current.sequence)) &&
+           (((ent->flags & SSF_FS_ENTRY_HAS_PREVIOUS) == 0) ||
+            (slot->sequence != ent->previous.sequence));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Voids every slot outside sector v that does not decode, or did not at Mount: it may read      */
+/* whole later. Done before v is marked obsolete and its deletion records stop counting, or a    */
+/* removed file would be back (FS-32), and before the first change after a Mount                 */
+/* (_SSFFSSettleLost).                                                                           */
 /* Returns false if the flash does not answer: a slot not read must not be voided.               */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSVoidLost(SSFFSVol_t *vol, uint16_t v)
@@ -3693,8 +3737,9 @@ static bool _SSFFSVoidLost(SSFFSVol_t *vol, uint16_t v)
             ((state != SSF_FS_SECTOR_DATA) && (state != SSF_FS_SECTOR_NEEDS_ERASE))) continue;
         for (k = 0; k < vol->sector[i].slotCount; k++)
         {
-            /* Is the slot valid? */
-            if (_SSFFSReadSlot(vol, i, k, &slot)) continue;
+            /* Is the slot valid, at Mount too? */
+            if (_SSFFSReadSlot(vol, i, k, &slot) &&
+                (_SSFFSWasLost(vol, i, k, &slot) == false)) continue;
             /* No, void it */
             _SSFFSVoidSlot(vol, i, k);
         }

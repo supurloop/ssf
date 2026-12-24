@@ -202,6 +202,10 @@ typedef struct
     uint8_t flags;
 } SSFFSEntry_t;
 
+/* Lost slots Mount remembers, one for each cut; more are voided only if they still do not read  */
+/* when a change comes (F5-02)                                                                   */
+#define SSF_FS_LOST_KEPT (2u)
+
 /* Per-sector state */
 typedef struct
 {
@@ -223,6 +227,8 @@ typedef struct
     uint16_t sectorCount;
     uint16_t activeSector;
     bool encrypted;
+    SSFFSLoc_t lost[SSF_FS_LOST_KEPT]; /* Slots the last Mount found lost, lostCount of them */
+    uint8_t lostCount;
     bool isLostOwed;                   /* Mount found lost slots; void them before a change */
     bool isTombOwed;                   /* A deletion record may lack a copy; reclaim looks */
     bool isReleaseOwed;                /* An erase finished mid-write; release its tombstones */

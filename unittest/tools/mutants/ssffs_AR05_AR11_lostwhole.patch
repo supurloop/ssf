@@ -1,0 +1,15 @@
+Control: a slot lost at Mount is not voided if it reads whole when the first change comes (F5-02).
+Entry: AR05 AR11
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -3695,7 +3695,7 @@ static bool _SSFFSWasLost(const SSFFSVol
+ 
+     for (n = 0; n < vol->lostCount; n++)
+     { if ((vol->lost[n].sector == i) && (vol->lost[n].slot == k)) break; }
+-    if (n == vol->lostCount) return false;
++    if (n <= vol->lostCount) return false;
+ 
+     f = _SSFFSFind(vol, slot->name);
+     /* Does the index not have the name? */

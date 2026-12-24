@@ -14,7 +14,7 @@ C04).
 ## Running
 
 ```sh
-unittest/tools/mutants/run.sh                 # all 255, about 4 minutes on 24 CPUs
+unittest/tools/mutants/run.sh                 # all 257, about 4 minutes on 24 CPUs
 unittest/tools/mutants/run.sh 'ssffsr_LR14'   # those whose name matches a regex
 ```
 
@@ -68,7 +68,7 @@ survives is a missing test: write the test, show it failing on the mutant, then 
 
 ## By entry
 
-255 mutants cover 74 of the 76 entries. The unit tests catch 228; the tools catch 18 more. The
+257 mutants cover 74 of the 76 entries. The unit tests catch 230; the tools catch 18 more. The
 last column names the mutants that survive the unit tests; the sections after the table say
 why.
 
@@ -93,13 +93,13 @@ why.
 | AR02 | Atomic replace | 2 | 2 |  |
 | AR03 | A failed change is not made | 2 | 2 |  |
 | AR04 | Isolation between files | 1 | 1 |  |
-| AR05 | Marginal records never win | 18 | 17 | `ssffs_AR05_AR11_noretired` |
+| AR05 | Marginal records never win | 19 | 18 | `ssffs_AR05_AR11_noretired` |
 | AR06 | Damaged content is detected | 2 | 1 | `ssffs_AR06` |
 | AR07 | Fallback to the previous version | 2 | 2 |  |
 | AR08 | One decay event damages at most one file | 11 | 11 |  |
 | AR09 | The volume stays mountable | 2 | 2 |  |
 | AR10 | Reclaim loses nothing | 5 | 5 |  |
-| AR11 | Deletion lasts | 14 | 13 | `ssffs_AR05_AR11_noretired` |
+| AR11 | Deletion lasts | 15 | 14 | `ssffs_AR05_AR11_noretired` |
 | AR12 | Format is all or nothing | 3 | 3 |  |
 | AR13 | Too large, too many, too full are refused whole | 2 | 2 |  |
 | AR14 | Space promises hold | 3 | 3 |  |
@@ -107,7 +107,7 @@ why.
 | AR16 | Listing is stable | 1 | 1 |  |
 | AR17 | Worn sectors are fenced off and reported | 2 | 2 |  |
 | AR18 | Counter exhaustion is safe | 2 | 2 |  |
-| AR19 | A transient bad read does not become a loss | 8 | 7 | `ssffs_AR19_twice` |
+| AR19 | A transient bad read does not become a loss | 9 | 8 | `ssffs_AR19_twice` |
 | AR20 | Flash that does not answer is not a blank volume | 10 | 10 |  |
 | AS01 | Content confidentiality | 1 | 1 |  |
 | AS02 | Content authenticity, bound to the name | 1 | 1 |  |

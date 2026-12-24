@@ -4,7 +4,8 @@
 
 TLS 1.3 (RFC 8446) primitives: the key schedule, the transcript hash, the AEAD record layer,
 the wire-format constants and a trace callback. No handshake, certificate or socket handling
-here; the TLS client [`ssftlsc`](../../_net/ssftlsc.h) builds those on this module.
+here; the TLS client [`ssftlsc`](../../_net/ssftlsc.h) builds those on this module. RFC 9846
+obsoletes RFC 8446 with the same protocol; section numbers here are RFC 8446's.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
@@ -32,7 +33,9 @@ signature ([`ssfecdsa`](ssfecdsa.md), [`ssfed25519`](ssfed25519.md), [`ssfrsa`](
 - **Use the suite's hash everywhere:** `SSF_HMAC_HASH_SHA384` for `AES_256_GCM_SHA384`,
   `SSF_HMAC_HASH_SHA256` for the rest, in every key-schedule and transcript call.
 - **Feed every handshake message to the transcript**, header included, once, in wire order. A
-  missed or reordered message shows up later as a Finished mismatch.
+  missed or reordered message shows up later as a Finished mismatch. After a HelloRetryRequest the
+  first ClientHello is replaced by a `message_hash` message holding its hash (RFC 8446 4.4.1). The
+  handshake's transcript ends with the client's Finished; later messages are not added.
 - **One record state per direction.** Zero it before the first `Init`; to re-key
   (`KeyUpdate`), `DeInit` then `Init` with the new key and IV.
 - **Re-key before the AEAD limit.** The record layer does not count records; for AES-GCM,
@@ -57,6 +60,9 @@ signature ([`ssfecdsa`](ssfecdsa.md), [`ssfed25519`](ssfed25519.md), [`ssfrsa`](
 | `0x1303` | `SSF_TLS_CS_CHACHA20_POLY1305_SHA256` | `ssfchacha20poly1305` | 32 | 16 | SHA-256 |
 | `0x1304` | `SSF_TLS_CS_AES_128_CCM_SHA256` | `ssfaesccm` | 16 | 16 | SHA-256 |
 | `0x1305` | `SSF_TLS_CS_AES_128_CCM_8_SHA256` | `ssfaesccm` | 16 | 8 | SHA-256 |
+
+`AES_128_CCM_8` has a short tag and is not "Recommended" (RFC 8447): use it only where a profile
+requires it. `ssftlsc` never offers it and `ssftlsd` refuses it.
 
 The IV is always `SSF_TLS_IV_SIZE` (12) bytes. A record is `5 + ptLen + 1 + tag` bytes.
 
@@ -294,7 +300,8 @@ SSFTLSComputeFinished(SSF_HMAC_HASH_SHA256,
 void SSFTLSTranscriptInit(SSFTLSTranscript_t *t, SSFHMACHash_t hash);
 ```
 Starts a transcript. To restart one (HelloRetryRequest, or a SHA-384 suite chosen), call
-[`SSFTLSTranscriptDeInit()`](#ssftlstranscriptdeinit) first.
+[`SSFTLSTranscriptDeInit()`](#ssftlstranscriptdeinit) first. After a HelloRetryRequest feed the
+[`message_hash`](#notes) message before it.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -407,7 +414,8 @@ bool SSFTLSRecordEncrypt(SSFTLSRecordState_t *state, uint8_t contentType,
                          uint8_t *recordOut, size_t recordSize, size_t *recordLenOut);
 ```
 Writes one record: header, encrypted `pt ‖ contentType` (no padding), tag. Data over 16384
-bytes must be split across records.
+bytes must be split across records. Not checked: handshake and alert records must not be empty, and
+the type must be one TLS defines (RFC 8446 5.1, 5.4).
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

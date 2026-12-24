@@ -156,7 +156,8 @@ All in integer SSF ticks.
 
 `unixSys` is UTC Unix time in ticks at `localTick`; the time now is
 `unixSys + (SSFPortGetTick64() − localTick)`. `uncertainty` bounds its error against the server's
-reference.
+reference, except for the server clock's own precision (up to 1 s for a very coarse one), which it
+leaves out (RFC 5905 9.2 adds it).
 
 **Setting a clock.** ssfsntpc never sets one. To set ssfrtc (after `SSFRTCInit()`), round to the
 nearest second; the clock is then within ±0.5 s plus `uncertainty`:

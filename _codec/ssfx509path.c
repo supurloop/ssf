@@ -43,7 +43,7 @@
 /* --------------------------------------------------------------------------------------------- */
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if hostnameStr matches a dNSName SAN value per RFC 6125 Sec. 6.4.3, else false.  */
+/* Returns true if hostnameStr matches a dNSName SAN value per RFC 9525 Sec. 6.3, else false.    */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFX509HostnameMatch(const char *hostnameStr, const uint8_t *sanVal,
                                   uint32_t sanValLen)
@@ -539,7 +539,7 @@ static bool _SSFX509PathCertCheck(const SSFX509Cert_t *cert, uint8_t idx,
     SSF_REQUIRE(cert != NULL);
     SSF_REQUIRE(errOut != NULL);
 
-    /* Is it not v3, as RFC 5280 Sec. 6.1.1 (c) requires of every chain certificate? */
+    /* Is it not v3, as RFC 5280 Sec. 6.1.4 (k) requires of every chain certificate? */
     if (cert->version != 2u)
     {
         /* Yes, v1 and v2 certificates cannot carry the extensions this path relies on */
@@ -1156,7 +1156,7 @@ static bool _SSFX509CheckLeafPurpose(_SSFX509Chain_t *ch, SSFX509Purpose_t purpo
         return false;
     }
 
-    /* TLS server or client: does leaf KU, when present, lack digitalSignature (8446 4.4.2.2)? */
+    /* TLS server or client: does leaf KU, when present, lack digitalSignature (9846 4.5.1.2)? */
     if (((purpose == SSF_X509_PURPOSE_SERVER_AUTH) ||
          (purpose == SSF_X509_PURPOSE_SERVER_AUTH_ANY_NAME) ||
          (purpose == SSF_X509_PURPOSE_CLIENT_AUTH)) && (leaf->hasKeyUsage) &&

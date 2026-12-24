@@ -876,7 +876,8 @@ ok = ok && SSFHTTPHdrChunkLast(body, sizeof(body), &bodyLen);
 
 ## [↑](#ssfhttphdr--http11-message-head-codec) Known Trade-offs
 
-- **obs-fold is rejected**, not unfolded (RFC 9112 5.2), since unfolding cannot be zero-copy.
+- **obs-fold is rejected**, not unfolded, since unfolding cannot be zero-copy. RFC 9112 5.2 lets a
+  server do so but says a client MUST unfold: a response with a folded field fails here.
 - **Bare LF is refused** everywhere, heads and chunked bodies (RFC 9112 2.2 allows it), as
   inconsistent line-end handling is a smuggling vector. Likewise whitespace after a chunk-size
   is allowed only before `;`, and extensions must match their grammar.

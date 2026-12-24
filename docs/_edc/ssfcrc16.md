@@ -2,8 +2,9 @@
 
 [SSF](../../README.md) | [EDC](../../_edc/README.md)
 
-16-bit CRC, polynomial `0x1021`, initial value `0x0000` (XMODEM / CCITT-16). Table-driven;
-chunks can be accumulated.
+16-bit CRC, polynomial `0x1021`, initial value `0x0000`, not reflected, no final XOR (XMODEM /
+CCITT-16; `"123456789"` gives `0x31C3`). Not the FCS-16 of RFC 1662. Table-driven; chunks can be
+accumulated.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 

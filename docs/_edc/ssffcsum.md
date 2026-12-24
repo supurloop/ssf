@@ -2,7 +2,8 @@
 
 [SSF](../../README.md) | [EDC](../../_edc/README.md)
 
-16-bit Fletcher checksum: CRC-16-class error detection with less code and no lookup table.
+16-bit Fletcher checksum: weaker than a 16-bit CRC, with less code and no lookup table. A `0x00`
+byte changed to `0xFF`, or back, is not detected: `00000000` and `FFFFFFFF` both give 0.
 Chunked calls give the same result as one call over the whole data.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)

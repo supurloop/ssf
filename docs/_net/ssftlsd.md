@@ -8,7 +8,8 @@ and hands out TLS children, so a server written against ssfnet, such as
 [ssfhttpd](ssfhttpd.md), serves HTTPS unchanged. It offers the same suites, groups (the hybrid
 post-quantum ones included) and key types as the client
 [ssftlsc](../../_net/README.md#ssftlsc-tls-13-client), ALPN, a server_name check, and optional
-client certificates (mutual TLS), from caller-owned buffers with no heap.
+client certificates (mutual TLS), from caller-owned buffers with no heap. RFC 9846 obsoletes
+RFC 8446 with the same protocol; section numbers here are RFC 8446's.
 
 [Dependencies](#dependencies) | [Design](#design) | [Client Certificates](#client-auth) |
 [After the Handshake](#after) | [Example](#example) | [Configuration](#configuration) |
@@ -89,7 +90,8 @@ one listener per name. A client's server_name is parsed and must be an RFC 1123 
 (labels of 1 to 63 letters, digits and inner hyphens; no underscore, no trailing dot, not an IP
 literal), else illegal_parameter; the optional
 [`SetSNICheck`](#ssftlsdlistenersetsnicheck) callback may refuse a name (unrecognized_name).
-Without one any name is answered.
+Without one any name is answered; RFC 9325 3.7 advises a server to refuse names it does not know,
+so set one unless every name is served alike.
 
 **Extensions.** A second copy of an extension the server reads (supported_versions,
 supported_groups, key_share, signature_algorithms, signature_algorithms_cert, server_name, ALPN,
@@ -108,7 +110,7 @@ ALPN. [`ConnGetALPN`](#ssftlsdconngetalpn) reads the choice.
 **Not supported.** TLS 1.2 and earlier (protocol_version), resumption and PSK (every handshake
 is full; no NewSessionTicket is sent), and 0-RTT. A client that sends early_data anyway has its
 0-RTT records skipped (RFC 8446 4.2.10), at most 64 KiB of them; past that the connection ends
-with bad_record_mac. They are read and dropped without being buffered, so their size does not
+with bad_record_mac, or unexpected_message after a HelloRetryRequest. They are read and dropped without being buffered, so their size does not
 depend on `SSF_TLSD_CONFIG_MAX_RECV_RECORD`; one over 2^14 + 256 bytes ends it with
 record_overflow.
 

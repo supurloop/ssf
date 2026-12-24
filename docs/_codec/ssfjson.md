@@ -239,7 +239,8 @@ bool SSFJsonGetInt(SSFCStrIn_t jsStr, const SSFGPath_t *path, int64_t *valueOut)
 bool SSFJsonGetUInt(SSFCStrIn_t jsStr, const SSFGPath_t *path, uint64_t *valueOut);
 ```
 
-Reads the number at `path` as a 64-bit integer.
+Reads the number at `path` as a 64-bit integer. A fraction is cut off (`2.7` gives 2), or rounded
+(3) with `SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE` `1`. `-0` is refused as unsigned.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -286,7 +287,8 @@ for (idx = 0;; idx++)
 bool SSFJsonGetDouble(SSFCStrIn_t jsStr, const SSFGPath_t *path, double *valueOut);
 ```
 
-Reads the number at `path` as a `double`. Needs `SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE` `1`.
+Reads the number at `path` as a `double`. Needs `SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE` `1`. A number
+too large for a `double`, such as `1e400`, returns `true` with infinity.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

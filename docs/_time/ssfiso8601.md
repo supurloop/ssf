@@ -29,6 +29,8 @@ YYYY-MM-DDTHH:MM:SS[.F…][Z|±HH|±HH:MM]
   width (3, 6 or 9 digits).
 - Out-of-range dates and fields return `false`; on failure `SSFISO8601UnixToISO()` leaves
   [`SSF_ISO8601_ERR_STR`](#opt-err-str) in the buffer. Invalid arguments trap via `SSF_REQUIRE`.
+- Not an RFC 3339 parser: lower case `t` and `z`, second 60 and years before 1970 are refused, and
+  `-00:00` is read as `+00:00`.
 - Daylight saving time is not handled; the application adjusts the offset.
 
 <a id="configuration"></a>

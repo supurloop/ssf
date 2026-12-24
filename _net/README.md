@@ -148,7 +148,8 @@ ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
 
 ### Design
 
-- TLS 1.3 client (RFC 8446) over any byte-stream `SSFNetTransport_t`, normally ssfnetsock. The
+- TLS 1.3 client (RFC 8446, obsoleted by RFC 9846 with the same protocol; section numbers here are
+  RFC 8446's unless stated) over any byte-stream `SSFNetTransport_t`, normally ssfnetsock. The
   session is itself an `SSFNetTransport_t`: pass `&session->transport` to a client such as
   ssfmqttc. `open()` opens the inner transport; `pollOpen()` drives the inner open and then the
   handshake; `send()`/`recv()` carry application data; `shutdown()` writes out a partly written

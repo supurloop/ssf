@@ -2,8 +2,9 @@
 
 [SSF](../../README.md) | [Codecs](../../_codec/README.md)
 
-Universal Binary JSON (UBJSON) parser, which finds values in place by a typed path, and
-generator, which writes a message through one printer callback per object or array level.
+Universal Binary JSON (UBJSON, specification draft 12) parser, which finds values in place
+by a typed path, and generator, which writes a message through one printer callback per object or
+array level.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 

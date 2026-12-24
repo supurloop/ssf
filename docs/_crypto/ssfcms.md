@@ -2,9 +2,9 @@
 
 [SSF](../../README.md) | [Crypto](../../_crypto/README.md)
 
-Verifies RFC 5652 CMS `SignedData` (detached signatures, firmware manifests, S/MIME, PKCS#7)
-against a caller-supplied trust store, including HSS / LMS (RFC 9708), ML-DSA (RFC 9882) and
-SLH-DSA (RFC 9814) signers. Zero-copy; verify only, no encoder.
+Verifies RFC 5652 CMS `SignedData` (detached signatures, firmware manifests, S/MIME; PKCS#7
+only with content of type data) against a caller-supplied trust store,
+including HSS / LMS (RFC 9708), ML-DSA (RFC 9882) and SLH-DSA (RFC 9814) signers. Zero-copy; verify only, no encoder.
 
 [Dependencies](#dependencies) | [Limitations](#limitations) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference) | [Test Data](#test-data)
 

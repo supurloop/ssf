@@ -2,8 +2,10 @@
 
 [SSF](../../README.md) | [EDC](../../_edc/README.md)
 
-32-bit CRC, polynomial `0x04C11DB7` (CCITT-32, ISO 3309), table-driven. Chunked calls give the
-same result as one call over the whole data.
+32-bit CRC, polynomial `0x04C11DB7`, reflected, with register preset and final XOR
+`0xFFFFFFFF` done inside each call (CCITT-32, ISO 3309, RFC 1952; `"123456789"` gives
+`0xCBF43926`), table-driven. Chunked calls give the same result as one call over the
+whole data.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 

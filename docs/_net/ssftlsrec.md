@@ -9,6 +9,7 @@ and the exporter, and the certificate handling both sides share (the Certificate
 alerts, CertificateVerify verification). Used by the TLS client
 [`ssftlsc`](../../_net/README.md#ssftlsc-tls-13-client) and the TLS server [`ssftlsd`](ssftlsd.md); an application
 calls only [`SSFTLSRecTrustFromPEM`](#ssftlsrectrustfrompem), to build a trust store for either.
+RFC 9846 obsoletes RFC 8446 with the same protocol; section numbers here are RFC 8446's.
 
 [Dependencies](#dependencies) | [Design](#design) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 

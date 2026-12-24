@@ -163,8 +163,9 @@ generation needs `ssfx509.c`. `ssfx509_int.h` is private to them.
     not supported. Certificates are 8 to 50 KB; size buffers for them.
 
   Any other algorithm fails. A digest algorithm given with an algorithm that implies its hash
-  must agree with it. Not checked: the key usage bits RFC 9802 / 9881 / 9909 allow for HSS,
-  ML-DSA and SLH-DSA keys.
+  must agree with it. Not checked, as they bind the CA: the key usage bits
+  RFC 9802 / 9881 / 9909 allow for HSS, ML-DSA and SLH-DSA keys, and RFC 9295 / 8813 for Ed25519
+  and EC keys (no `keyEncipherment`).
 - **Key parameters.** A SubjectPublicKeyInfo is refused when its AlgorithmIdentifier parameters
   do not fit the algorithm: `rsaEncryption` takes `NULL` or none (RFC 3279 2.3.1); Ed25519, HSS,
   ML-DSA and SLH-DSA take none, not even `NULL`. An `id-RSASSA-PSS` key may carry
@@ -173,7 +174,7 @@ generation needs `ssfx509.c`. `ssfx509_int.h` is private to them.
   support, or that are malformed, refuse every signature; a key without any has no limits.
 - **TLS chains.** [`ssftlsc`](../../_net/ssftlsc.h) verifies a server chain through this module,
   so a certificate in it signed with HSS or SLH-DSA verifies though the client does not offer
-  those schemes in `signature_algorithms_cert` (RFC 8446 4.4.2.2 allows this), if the chain
+  those schemes in `signature_algorithms_cert` (RFC 9846 4.5.1.2 allows this), if the chain
   fits the client's handshake buffer.
 - **RSA-PSS parameters** must be one SEQUENCE: `hashAlgorithm` SHA-256/384/512 (NULL or absent
   parameters), MGF1 over the same hash, optional `saltLength` (default 20; at most the hash
@@ -218,7 +219,7 @@ generation needs `ssfx509.c`. `ssfx509_int.h` is private to them.
   7. No path certificate has an unrecognized critical extension (recognized: Basic Constraints,
      Key Usage, SAN, SKID, AKID, EKU, Name Constraints).
   8. For server authentication, the hostname matches a leaf SAN.
-- **Hostname matching** (RFC 6125 §6.4.3) is case-insensitive and exact against each `dNSName`.
+- **Hostname matching** (RFC 9525 §6.3) is case-insensitive and exact against each `dNSName`.
   A leading `*.` wildcard matches one non-empty label, and only when the rest has an interior dot
   (`*.example.com` matches `www.example.com`; `*.com` matches nothing). A hostname with a `*` or a
   byte of 0x80 or more matches nothing: give an internationalized name as A-labels

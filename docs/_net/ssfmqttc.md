@@ -57,7 +57,9 @@ to a callback one at a time. Runs on [ssfsm](../../_fsm/README.md) over an
   `SUBSCRIPTION_CHANGED`. To change the set: Stop, edit, Start.
 - **Keep-alive.** PINGREQ goes four times per `keepAliveSec`; a PINGRESP missing for
   [`SSF_MQTTC_CONFIG_PINGRESP_TIMEOUT`](#opt-pingresp) ends the connection. So `keepAliveSec`
-  must be at least four times that timeout (120 with the default).
+  must be at least four times that timeout (120 with the default). The first PINGREQ is timed from
+  the CONNACK but the broker counts from the CONNECT, so keep `connectTimeout` under 3/4 of
+  `keepAliveSec`.
 - **Callbacks** fire from `SSFSMTask()` or `SSFMQTTCTask()`. `Stop()` and `TxPublish()` may be
   called from any callback; `SSFMQTTCTask()` from rxPublish asserts.
 - **Thread support 0.** ssfsm then handles events at once, so a `Stop()` from a callback made by
@@ -496,7 +498,8 @@ void SSFMQTTCStop(void);
 
 Stops the client; valid once per `Start()`, before STOPPED. With a session up it flushes the tx
 queue, sends DISCONNECT, calls `shutdown()` until delivered, then closes, all within
-`txPublishTimeout`; otherwise it aborts at once. STOPPED is reported later from `SSFSMTask()`.
+`txPublishTimeout`; otherwise it aborts at once, with no DISCONNECT, so if the broker had taken the
+CONNECT the will may fire. STOPPED is reported later from `SSFSMTask()`.
 Pending publishes complete `false` (a QoS 1 PUBACK that arrives in time still gives `true`);
 queued and newly arriving inbound publishes are discarded unacknowledged. From rxPublish, the
 stop starts after the callback returns, so its PUBACK goes first. Nothing `opts` points to is
@@ -723,8 +726,8 @@ static void OnEvent(void *ctx, SSFMQTTCEvent_t event, SSFMQTTCReason_t reason)
   reads, and with them PINGRESP, while the application is behind. The order matters when a broker
   resends after a reconnect, which a clean session rules out. Every QoS 1 packet gets exactly one
   PUBACK; Mosquitto, EMQX and HiveMQ match by packet id.
-- **A bad received topic ends the connection** (`PROTOCOL`), as MQTT requires; an oversized
-  PUBLISH's topic is not checked for wildcards.
+- **A bad received topic ends the connection** (`PROTOCOL`), as MQTT requires.
+- **A PUBACK for an unknown packet id, or a PINGRESP not asked for, is ignored** once connected.
 - **IPv4 only:** an IPv6 literal fails with `TRANSPORT_ERROR`.
 - **Name resolution** in [`ssfnetsock`](../../_net/ssfnetsock.h) uses the OS asynchronous
   resolver (Windows 8+, macOS, glibc Linux), else IPv4 literals only. Uncancelled lookups are

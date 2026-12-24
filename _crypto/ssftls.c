@@ -380,7 +380,7 @@ bool SSFTLSRecordEncrypt(SSFTLSRecordState_t *state, uint8_t contentType, const 
                 ((((uintptr_t)pt) + ptLen) <= ((uintptr_t)recordOut)) ||
                 (((uintptr_t)pt) >= (((uintptr_t)recordOut) + recordSize)));
 
-    /* Is the sequence number at the RFC 8446 Sec. 5.5 wrap boundary where nonces would repeat? */
+    /* Is the sequence number at the RFC 8446 Sec. 5.3 wrap boundary where nonces would repeat? */
     if (state->seqNum == UINT64_MAX) return false;
 
     tagLen = _SSFTLSAeadTagSize(state->cipherSuite);
@@ -491,7 +491,7 @@ bool SSFTLSRecordDecrypt(SSFTLSRecordState_t *state, const uint8_t *hdr, const u
     SSF_REQUIRE(((((uintptr_t)ptOut) + ptSize) <= ((uintptr_t)hdr)) ||
                 (((uintptr_t)ptOut) >= (((uintptr_t)hdr) + SSF_TLS_RECORD_HEADER_SIZE)));
 
-    /* Is the sequence number at the RFC 8446 Sec. 5.5 wrap boundary where replays could pass? */
+    /* Is the sequence number at the RFC 8446 Sec. 5.3 wrap boundary where replays could pass? */
     if (state->seqNum == UINT64_MAX) return false;
 
     tagLen = _SSFTLSAeadTagSize(state->cipherSuite);
@@ -573,7 +573,7 @@ bool SSFTLSRecordDecrypt(SSFTLSRecordState_t *state, const uint8_t *hdr, const u
         /* Is the plaintext all padding with no content type? */
         if (i == 0u)
         {
-            /* Yes, authentic but invalid (RFC 8446 5.1): report type 0 for unexpected_message */
+            /* Yes, authentic but invalid (RFC 8446 5.4): report type 0 for unexpected_message */
             *contentTypeOut = 0u;
             *ptLenOut = 0u;
             return true;

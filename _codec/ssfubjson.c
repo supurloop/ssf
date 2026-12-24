@@ -254,6 +254,9 @@ static bool _SSFUBJsonOpen(const uint8_t *js, size_t jsLen, size_t *indexInOut, 
 static bool _SSFUBJsonArrayHeader(const uint8_t *js, size_t jsLen, size_t *indexInOut,
                                   uint8_t *tOut, size_t *lenOut)
 {
+    SSFUBJsonType_t type;
+    size_t size;
+
     SSF_REQUIRE(js != NULL);
     SSF_REQUIRE(indexInOut != NULL);
     SSF_REQUIRE(*indexInOut < jsLen);
@@ -268,8 +271,9 @@ static bool _SSFUBJsonArrayHeader(const uint8_t *js, size_t jsLen, size_t *index
     {
         (*indexInOut)++; if (*indexInOut >= jsLen) return false;
         *tOut = js[*indexInOut];
-        /* Is the optimized type marker invalid (0 is reserved to mean "no type")? */
-        if (*tOut == 0)
+        /* Is it no type an element can have here? Containers as elements are not supported */
+        if ((*tOut != UBJ_TYPE_STRING) && ((*tOut != UBJ_TYPE_HPN) || (!_SSF_UBJSON_HPN)) &&
+            (*tOut != UBJ_TYPE_NOOP) && (!_SSFUBJsonFixedType(*tOut, &type, &size)))
         {
             /* Yes, invalid */
             return false;
@@ -1355,9 +1359,15 @@ bool SSFUBJsonPrintFloat(uint8_t *jsOut, size_t jsSize, size_t start, size_t *en
     SSF_REQUIRE(jsOut != NULL);
     SSF_REQUIRE(endOut != NULL);
 
+    memcpy(&u32, &value, sizeof(value));
+    /* Is it infinity or NaN, for which UBJSON has no number? */
+    if ((u32 & 0x7F800000ul) == 0x7F800000ul)
+    {
+        /* Yes */
+        return false;
+    }
     if (!SSFUBJsonPrintChar(jsOut, jsSize, start, &start, UBJ_TYPE_FLOAT32)) return false;
     if ((start + sizeof(value)) >= jsSize) return false;
-    memcpy(&u32, &value, sizeof(value));
     u32 = htonl(u32);
     memcpy(&jsOut[start], &u32, sizeof(value));
     *endOut = start + sizeof(value);
@@ -1375,9 +1385,15 @@ bool SSFUBJsonPrintDouble(uint8_t *jsOut, size_t jsSize, size_t start, size_t *e
     SSF_REQUIRE(jsOut != NULL);
     SSF_REQUIRE(endOut != NULL);
 
+    memcpy(&u64, &value, sizeof(value));
+    /* Is it infinity or NaN, for which UBJSON has no number? */
+    if ((u64 & 0x7FF0000000000000ull) == 0x7FF0000000000000ull)
+    {
+        /* Yes */
+        return false;
+    }
     if (!SSFUBJsonPrintChar(jsOut, jsSize, start, &start, UBJ_TYPE_FLOAT64)) return false;
     if ((start + sizeof(value)) >= jsSize) return false;
-    memcpy(&u64, &value, sizeof(value));
     u64 = htonll(u64);
     memcpy(&jsOut[start], &u64, sizeof(value));
     *endOut = start + sizeof(value);

@@ -333,6 +333,22 @@ static void _SSFUBJsonUTArrays(void)
         { "[$N#I\x02\x00", 7, true, false },
         { "[$N#U\x01N", 7, false, true },
         { "[$N", 3, false, true },
+        /* No other type without elements: unknown markers, containers and closes (R17-05) */
+        { "[$x#U\x00", 6, false, false },
+        { "[$##U\x00", 6, false, false },
+        { "[$$#U\x00", 6, false, false },
+        { "[$[#U\x00", 6, false, false },
+        { "[${#U\x00", 6, false, false },
+        { "[$]#U\x00", 6, false, false },
+        { "[$}#U\x00", 6, false, false },
+        { "[$S#U\x00", 6, true, false },
+        { "[$C#U\x00", 6, true, false },
+        { "[$H#U\x00", 6, (SSF_UBJSON_CONFIG_HANDLE_HPN_AS_STRING != 0), false },
+        /* Containers as elements, with a marker on each or, as they should be, without (R17-04) */
+        { "[$[#U\x01[i\x01]", 10, false, false },
+        { "[$[#U\x01i\x01]", 9, false, false },
+        { "[${#U\x01{}", 8, false, false },
+        { "[${#U\x01}", 7, false, false },
 
         /* Trailing data */
         { "[]zz", 4, false, true },
@@ -2518,6 +2534,35 @@ void SSFUBJsonUnitTest(void)
         SSF_ASSERT(SSFUBJsonPrintFloat(buf, sizeof(buf), 0, &end, 1.0f) == false);
         end = 0;
         SSF_ASSERT(SSFUBJsonPrintDouble(buf, sizeof(buf), 0, &end, 1.0) == false);
+    }
+
+    /* ---- Print-side: infinity and NaN have no number in UBJSON (R17-06) -------------- */
+    {
+        static const uint32_t f32[] = { 0x7F800000u, 0xFF800000u, 0x7FC00000u, 0xFF800001u };
+        static const uint32_t f32Good[] = { 0x7F7FFFFFu, 0xFF7FFFFFu, 0u, 1u };
+        uint8_t buf[16];
+        size_t end = 99u;
+        size_t k;
+
+        for (k = 0; k < (sizeof(f32) / sizeof(f32[0])); k++)
+        {
+            float f;
+            double d;
+            uint64_t u64 = ((uint64_t)(f32[k] & 0x80000000u) << 32) | 0x7FF0000000000000ull |
+                           (f32[k] & 0x007FFFFFu);
+
+            memcpy(&f, &f32[k], sizeof(f));
+            memcpy(&d, &u64, sizeof(d));
+            SSF_ASSERT(SSFUBJsonPrintFloat(buf, sizeof(buf), 0, &end, f) == false);
+            SSF_ASSERT(SSFUBJsonPrintDouble(buf, sizeof(buf), 0, &end, d) == false);
+            SSF_ASSERT(end == 99u);
+            memcpy(&f, &f32Good[k], sizeof(f));
+            u64 = (k < 2u) ? (((uint64_t)k << 63) | 0x7FEFFFFFFFFFFFFFull) : f32Good[k];
+            memcpy(&d, &u64, sizeof(d));
+            SSF_ASSERT(SSFUBJsonPrintFloat(buf, sizeof(buf), 0, &end, f) && (end == 5u));
+            SSF_ASSERT(SSFUBJsonPrintDouble(buf, sizeof(buf), 0, &end, d) && (end == 9u));
+            end = 99u;
+        }
     }
 
     _SSFUBJsonUTFullBuffer();

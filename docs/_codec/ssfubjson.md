@@ -33,7 +33,11 @@ generator, which writes a message through one printer callback per object or arr
   bytes or elements; the parser takes a length or count of any integer type, up to
   [`SSF_UBJSON_CONFIG_MAX_IN_LEN`](#opt-max-in-len) even for elements without data (`Z`, `T`,
   `F`); other arrays have no element limit; the generator's optimized arrays are only of integer
-  types; no optimized objects; no NUL in member names.
+  types; no optimized objects; no arrays or objects as elements of a typed array (`[$[#`,
+  `[${#`), valid UBJSON that the parser refuses; no NUL in member names.
+- **Not checked on input:** strings are not checked for UTF-8 (use
+  [`ssfutf8`](ssfutf8.md)), a character (`C`) may be above 127, the text of a high-precision
+  number may be any string, and a float may be infinity or NaN: test it before use.
 - **No-ops** (`N`) are skipped among the elements of an array and before the members of an
   object, and a typed array of them (`[$N#`) is empty. One before or after the message, or
   before a length, makes the message invalid.
@@ -58,7 +62,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 4.7 KB | — | 1.4 KB | — |
+| 4.4 KB | — | 1.4 KB | — |
 
 - **Peak Stack:** parsing recurses once per container level, ~264 B per level (default depth 4).
 
@@ -794,7 +798,7 @@ Write a float32 (`d`) or float64 (`D`) value.
 | `jsSize` | in | `size_t` | Size of `jsOut` |
 | `start` | in | `size_t` | Write offset |
 | `endOut` | out | `size_t *` | New write offset. Non-`NULL`. |
-| `value` | in | `float` or `double` | Value |
+| `value` | in | `float` or `double` | Value; not infinity or NaN, which UBJSON writes as null: use [`SSFUBJsonPrintNull`](#booleannull-print-macros) |
 
 **Returns:** `true` on success; `false` if `jsOut` is too small.
 

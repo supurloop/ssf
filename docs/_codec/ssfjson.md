@@ -26,6 +26,10 @@ building a DOM; the generator appends into a caller buffer through chained print
 - **Paths:** an array of `SSF_JSON_CONFIG_MAX_IN_DEPTH + 1` [`SSFGPath_t`](ssfgpath.md#ssfgpath-t)
   entries, **zeroed before use**, set with `SSF_GPATH_SET_KEY()` / `SSF_GPATH_SET_INDEX()`; a
   zeroed entry ends it. Start with an index entry for a top-level array.
+- **The top level must be an object or array.** A lone scalar such as `123` or `"a"`, valid since
+  RFC 8259, is refused.
+- **Locale:** reading and writing a `double` uses the C library, so keep `LC_NUMERIC` at its
+  default `"C"`. A locale with a decimal comma would write invalid JSON and refuse `1.5`.
 - A path that does not match the document's shape finds nothing. Keys are compared with member
   names as written; escapes in names are not decoded.
 - Every lookup re-parses from the start: O(n) per call. Input nested deeper than

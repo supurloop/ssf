@@ -20,6 +20,7 @@ or PEM in OpenSSL's layouts. Public key files are decoded by
 - [`ssfpem`](ssfpem.md) — PEM blocks (only `SSFPKeyDecodePEM()` and `SSFPKeyEncodePEM()`)
 - [`ssfecdsa`](../_crypto/ssfecdsa.md), [`ssfed25519`](../_crypto/ssfed25519.md),
   [`ssfrsa`](../_crypto/ssfrsa.md), [`ssfmldsa`](../_crypto/ssfmldsa.md) — key validation
+- [`ssfsha3`](../_crypto/ssfsha3.md) — hash of an ML-DSA public key
 - [`ssfstr`](ssfstr.md) — bounded string length
 - [`ssfcrypt`](../_crypto/ssfcrypt.md) — secure zeroing
 
@@ -38,9 +39,10 @@ or PEM in OpenSSL's layouts. Public key files are decoded by
 - In PEM the label decides the format and the body must match it; in DER the structure does.
   A PEM buffer must hold exactly one key block; other blocks are checked and skipped. A block
   that is indented or commented out is [text](ssfpem.md#notes), so it is not counted.
+- **PKCS#8 attributes** are skipped without a look at their contents, even malformed ones.
 - **Refused:** encrypted keys (`ENCRYPTED PRIVATE KEY`, `Proc-Type` headers); X25519/X448,
   other curves, explicit curve parameters, multi-prime RSA, unknown versions; `id-RSASSA-PSS`
-  keys (use an `rsaEncryption` key, which signs RSA-PSS too); compressed EC public keys; RSA
+  keys (use an `rsaEncryption` key, which signs RSA-PSS too); EC keys under `id-ecDH` or `id-ecMQV`; compressed EC public keys; RSA
   PKCS#8 without NULL AlgorithmIdentifier parameters; any trailing bytes.
 - **DER only:** a key in any other BER form (indefinite or non-minimal lengths, constructed
   strings) is refused, in PEM too. This is a deliberate limit: RFC 5958 section 3 has receivers
@@ -52,8 +54,8 @@ or PEM in OpenSSL's layouts. Public key files are decoded by
   public key; one stored in the file must equal it. RSA PKCS#8 v2 with a public key is refused.
 - **ML-DSA** (needs [`ssfmldsa`](../_crypto/ssfmldsa.md) signing and the set enabled): the
   PKCS#8 key may be any of three forms. `pub` holds `tr` (the 64-byte hash of the public key),
-  not the public key. The AlgorithmIdentifier must have no parameters; a v2 public key is
-  refused. Prefer the seed form: smallest, and `openssl genpkey -provparam
+  not the public key. The AlgorithmIdentifier must have no parameters; a v2 public key
+  must hash to `tr`. Prefer the seed form: smallest, and `openssl genpkey -provparam
   ml-dsa.output_formats=seed-only` writes it. ML-DSA keys are not encoded.
 
   | Form | DER size, ML-DSA-44 / 65 / 87 | Check | Result |
@@ -105,7 +107,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 3.5–4.3 KB | — | 4.6–8.5 KB | — |
+| 3.6–4.4 KB | — | 4.6–8.5 KB | — |
 
 - **Flash:** 3.6 KB without ML-DSA keys, 4.3 KB with them (measured 2026-12-06).
 - **Peak Stack:** loading a key: RSA at the largest enabled size (8.4 KB at RSA-4096, 4.6 KB

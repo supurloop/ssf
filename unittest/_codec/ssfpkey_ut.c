@@ -1082,6 +1082,26 @@ static void _UTEncode(void)
 #define _UT_MLDSA_BOTH_SEED_AT (30u)   /* The seed in a both-form PrivateKeyInfo */
 
 #if _UT_MLDSA_SIGN
+/* Writes v1 PrivateKeyInfo der, its hdrLen-byte header replaced, as v2 with public key pk [1]. */
+static size_t _UTMldsaV2(uint8_t *out, size_t outSize, const uint8_t *der, size_t derLen,
+                         size_t hdrLen, const uint8_t *pk, size_t pkLen)
+{
+    size_t n = derLen - hdrLen;
+    size_t len = n + 5u + pkLen;                    /* 81 82 xx xx 00, then pk */
+
+    SSF_ASSERT((len + 4u) <= outSize);
+    out[0] = 0x30u; out[1] = 0x82u; out[2] = (uint8_t)(len >> 8); out[3] = (uint8_t)len;
+    memcpy(&out[4], &der[hdrLen], n);
+    SSF_ASSERT((out[4] == 0x02u) && (out[5] == 0x01u) && (out[6] == 0u));
+    out[6] = 1u;                                    /* v2 */
+    n += 4u;
+    out[n] = 0x81u; out[n + 1u] = 0x82u;
+    out[n + 2u] = (uint8_t)((pkLen + 1u) >> 8); out[n + 3u] = (uint8_t)(pkLen + 1u);
+    out[n + 4u] = 0u;                               /* no unused bits */
+    memcpy(&out[n + 5u], pk, pkLen);
+    return n + 5u + pkLen;
+}
+
 /* Checks key is the RFC seed 00 01 .. 1f of a set whose public key hashes to tr */
 static void _UTMldsaIsSeed(const SSFPKey_t *key, SSFPKeyType_t type, const uint8_t *tr)
 {
@@ -1119,6 +1139,7 @@ static void _UTMldsaSet(SSFPKeyType_t type, SSFMLDSAParam_t p, size_t pkSize, si
 {
     static uint8_t buf[5200];
     static uint8_t bad[5200];
+    static uint8_t v2[7600];
     static char pem[7200];
     static uint8_t pk[SSF_MLDSA_MAX_PK_SIZE];
     static uint8_t sig[SSF_MLDSA_MAX_SIG_SIZE];
@@ -1228,13 +1249,38 @@ static void _UTMldsaSet(SSFPKeyType_t type, SSFMLDSAParam_t p, size_t pkSize, si
     bad[18] = 0x05u; bad[19] = 0x00u;
     memcpy(&bad[20], &seedDer[18], 36u);
     _UTRefuseDER(bad, 56u);
-    memcpy(bad, seedDer, 54u);                                          /* v2 with a public key */
+    memcpy(bad, seedDer, 54u);                                          /* v2 with another key's */
     bad[1] = 0x38u; bad[4] = 0x01u;
     bad[54] = 0x81u; bad[55] = 0x02u; bad[56] = 0x00u; bad[57] = 0x55u;
     _UTRefuseDER(bad, 58u);
     bad[1] = 0x34u;                                                     /* v2 without one: fine */
     SSF_ASSERT(SSFPKeyDecodeDER(bad, 54u, &key));
     _UTMldsaIsSeed(&key, type, tr);
+
+    /* v2 with the public key (RFC 9881 6): taken in every form if it is the key's own */
+    n = _UTMldsaV2(v2, sizeof(v2), seedDer, 54u, 2u, pk, pkSize);
+    SSF_ASSERT(SSFPKeyDecodeDER(v2, n, &key));
+    _UTMldsaIsSeed(&key, type, tr);
+    v2[6] = 0u;                                                         /* v1 has none */
+    _UTRefuseDER(v2, n);
+    v2[6] = 1u;
+    v2[n - 1u] ^= 0x01u;                                                /* another key's */
+    _UTRefuseDER(v2, n);
+    v2[n - 1u] ^= 0x01u;
+    v2[n - pkSize - 1u] = 1u;                                           /* unused bits */
+    _UTRefuseDER(v2, n);
+    n = _UTMldsaV2(v2, sizeof(v2), seedDer, 54u, 2u, pk, pkSize - 1u);  /* a byte short */
+    _UTRefuseDER(v2, n);
+    n = _UTMldsaV2(v2, sizeof(v2), seedDer, 54u, 2u, tr, SSF_PKEY_MLDSA_TR_SIZE);
+    _UTRefuseDER(v2, n);                                                /* tr is no public key */
+    n = _UTMldsaV2(v2, sizeof(v2), bothDer, bothLen, 4u, pk, pkSize);
+    SSF_ASSERT(SSFPKeyDecodeDER(v2, n, &key));
+    _UTMldsaIsSeed(&key, type, tr);
+    n = _UTMldsaV2(v2, sizeof(v2), expDer, expLen, 4u, pk, pkSize);
+    SSF_ASSERT(SSFPKeyDecodeDER(v2, n, &key));
+    _UTMldsaIsExpanded(&key, type, &v2[expLen - skSize], skSize, tr);
+    v2[n - pkSize] ^= 0x80u;
+    _UTRefuseDER(v2, n);
 
     /* Expanded form refusals: a damaged key, a key one byte short */
     memcpy(bad, expDer, expLen);

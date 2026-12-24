@@ -40,6 +40,7 @@
 #include "ssfed25519.h"
 #include "ssfrsa.h"
 #include "ssfmldsa.h"
+#include "ssfsha3.h"
 
 /* --------------------------------------------------------------------------------------------- */
 /* Local defines                                                                                 */
@@ -391,6 +392,23 @@ static bool _SSFPKeyDecodeMLDSA(const uint8_t *inner, uint32_t innerLen, SSFPKey
     }
     return _SSFPKeyMLDSASetKey(type, seed, sk, skLen, keyOut);
 }
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if pubOpt is NULL or the public key whose hash tr key holds, else false.         */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFPKeyMLDSAPubMatches(const uint8_t *pubOpt, uint32_t pubLen, const SSFPKey_t *key)
+{
+    uint8_t tr[SSF_PKEY_MLDSA_TR_SIZE];
+
+    SSF_REQUIRE((pubOpt != NULL) || (pubLen == 0u));
+    SSF_REQUIRE(key != NULL);
+
+    /* Is there no public key in the file? */
+    if (pubOpt == NULL) return true;
+    /* No, its hash must be tr (FIPS 204 Algorithm 6), which only the key's own public key has */
+    SSFSHAKE256(pubOpt, pubLen, tr, sizeof(tr));
+    return (memcmp(tr, key->pub, sizeof(tr)) == 0);
+}
 #endif /* _SSF_PKEY_MLDSA */
 
 #if _SSF_PKEY_MLDSA
@@ -558,8 +576,8 @@ static bool _SSFPKeyDecodePKCS8(const uint8_t *der, size_t derLen, SSFPKey_t *ke
     case SSF_PKEY_TYPE_MLDSA44:
     case SSF_PKEY_TYPE_MLDSA65:
     case SSF_PKEY_TYPE_MLDSA87:
-        /* Refuse a public key, which only a key generation could check */
-        return ((pub == NULL) && _SSFPKeyDecodeMLDSA(inner, innerLen, type, keyOut));
+        return (_SSFPKeyDecodeMLDSA(inner, innerLen, type, keyOut) &&
+                _SSFPKeyMLDSAPubMatches(pub, pubLen, keyOut));
 #endif /* _SSF_PKEY_MLDSA */
     case SSF_PKEY_TYPE_ED25519:
         if (!_SSFPKeyDecodeEd25519(inner, innerLen, keyOut)) return false;

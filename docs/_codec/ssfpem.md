@@ -42,6 +42,10 @@ Decodes and encodes RFC 7468 ("PEM") blocks (`-----BEGIN <label>-----`, Base64,
 - **The encoder** writes OpenSSL's layout: BEGIN line, Base64 in 64-character lines, END line,
   each ending in LF, then a NUL. Any label it accepts the decoder accepts, and vice versa.
 - **On encode failure** (`pemSize` too small) all `pemSize` bytes are zeroed.
+- **Labels are not policed:** the encoder writes any well-formed label. RFC 7468 forbids writing
+  some old ones: use `CERTIFICATE`, not `X509 CERTIFICATE` or `X.509 CERTIFICATE` (§5.1), and
+  `X509 CRL`, not `CRL` (§6), and `CERTIFICATE REQUEST`, not `NEW CERTIFICATE REQUEST` (§7);
+  never write `CERTIFICATE CHAIN` (§8).
 - **Measure first:** pass `derOutOpt == NULL` / `pemOutOpt == NULL` to get the length only, or size
   the encode buffer with [`SSF_PEM_ENCODE_SIZE()`](#ssf-pem-encode-size).
 - Encoding and Base64 decoding are constant-time in the data; the decoder's timing depends only

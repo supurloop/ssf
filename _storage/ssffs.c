@@ -1503,15 +1503,17 @@ static SSF_NOINLINE SSFFSOutcome_t _SSFFSMountSectors(SSFFSVol_t *vol, const uin
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Lowers *bottomInOut, the data bottom before slot k, to the data of slot k, whose body does    */
-/* not decode; returns false if where that data lies cannot be told.                             */
+/* Lowers sector i's data bottom to the data of its slot k, whose body does not decode; returns  */
+/* false if where that data lies cannot be told. *provenInOut, the bottom of the data known to   */
+/* be there, is lowered only if the data matches its CRC: a slot cut before its CRC has no data, */
+/* and later files use the space it seems to claim once a bit of that CRC decays (F4-03).        */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSPlaceLost(const uint8_t *body, uint16_t k, uint32_t *bottomInOut)
+static bool _SSFFSPlaceLost(SSFFSVol_t *vol, uint16_t i, uint16_t k, const uint8_t *body,
+                            uint32_t *provenInOut)
 {
-    uint32_t offset;
-    uint32_t length;
+    SSFFSSlot_t slot;
 
-    SSF_REQUIRE((body != NULL) && (bottomInOut != NULL));
+    SSF_REQUIRE((vol != NULL) && (body != NULL) && (provenInOut != NULL));
 
     /* Are the slot's placement or CRC erased, so its program, done before its data's, was cut? */
     if (_SSFFSIsErased(&body[12], 4u) || _SSFFSIsErased(&body[SSF_FS_SLOT_SIZE - 4u], 4u))
@@ -1519,16 +1521,18 @@ static bool _SSFFSPlaceLost(const uint8_t *body, uint16_t k, uint32_t *bottomInO
         /* Yes, it has no data */
         return true;
     }
-    offset = _SSFFSGetU16(&body[12]);
-    length = _SSFFSGetU16(&body[14]);
+    slot.offset = _SSFFSGetU16(&body[12]);
+    slot.length = _SSFFSGetU16(&body[14]);
+    slot.extCRC = SSF_GETU32LE(&body[16]);
     /* Is it a tombstone or an empty file? */
-    if ((offset == 0u) && (length == 0u)) return true;
+    if ((slot.offset == 0u) && (slot.length == 0u)) return true;
 
     /* Does the data not end where the data before it starts, so a field is wrong? */
-    if (((offset + SSF_FS_ROUND_UP_PU(length)) != *bottomInOut) ||
-        (offset < (SSF_FS_HEADER_REGION + (((uint32_t)k + 1u) * SSF_FS_SLOT_REGION))))
+    if (((slot.offset + SSF_FS_ROUND_UP_PU((uint32_t)slot.length)) != vol->sector[i].dataBottom) ||
+        (slot.offset < (SSF_FS_HEADER_REGION + (((uint32_t)k + 1u) * SSF_FS_SLOT_REGION))))
     { return false; }
-    *bottomInOut = offset;
+    vol->sector[i].dataBottom = slot.offset;
+    if (_SSFFSIsExtentGood(vol, i, &slot)) *provenInOut = slot.offset;
     return true;
 }
 
@@ -1676,6 +1680,7 @@ static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
     uint64_t topSeq = 0;
     uint32_t lostSlots = 0;
     uint32_t pos;
+    uint32_t proven;
     uint16_t i;
     uint16_t k;
     uint16_t lostRun;
@@ -1694,17 +1699,18 @@ static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
         isData = (sec->state == SSF_FS_SECTOR_DATA);
         /* Is it a data sector, or one marked obsolete whose sequences stay used (FS-15)? */
         if ((isData == false) && (_SSFFSMountIsRetired(vol, i) == false)) continue;
+        proven = SSF_FS_SECTOR_SIZE;
         isLost = false;
         isPlaced = true;
         lostRun = 0;
         for (k = 0; ; k++)
         {
             pos = SSF_FS_HEADER_REGION + ((uint32_t)k * SSF_FS_SLOT_REGION);
-            /* Would slot k reach the data? */
-            if ((pos + SSF_FS_SLOT_REGION) > sec->dataBottom) break;
+            /* Would slot k reach data? What only a lost slot claims may hold slots (F4-03) */
+            if ((pos + SSF_FS_SLOT_REGION) > proven) break;
             /* Is the slot fully erased, ending the slot area unless a written slot follows? */
             if (_SSFFSMountReadSlot(vol, i, pos, body, &isBodyRead) &&
-                _SSFFSMountIsSlotAreaEnd(vol, i, pos + SSF_FS_SLOT_REGION, sec->dataBottom))
+                _SSFFSMountIsSlotAreaEnd(vol, i, pos + SSF_FS_SLOT_REGION, proven))
             { break; }
 
             /* Is the slot torn, decayed, forged, or is its data in the slot table? */
@@ -1714,17 +1720,17 @@ static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
                 isLost = true;
                 lostSlots++;
                 lostRun++;
-                if ((isBodyRead == false) || (_SSFFSPlaceLost(body, k, &sec->dataBottom) == false))
+                if ((isBodyRead == false) || (_SSFFSPlaceLost(vol, i, k, body, &proven) == false))
                 { isPlaced = false; }
                 continue;
             }
             lostRun = 0;
-            /* Does its data lie below all data so far, lost slots' included? */
-            if (((slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) == 0) &&
-                (slot.offset < sec->dataBottom))
+            /* Does its data lie below all data known to be there? */
+            if (((slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) == 0) && (slot.offset < proven))
             {
-                /* Yes, it bounds the gap */
-                sec->dataBottom = slot.offset;
+                /* Yes, it bounds the gap; a lost slot that claims its space has no data */
+                proven = slot.offset;
+                sec->dataBottom = proven;
                 isPlaced = true;
             }
             /* The newest sequence on flash, an obsolete sector's included */
@@ -1738,6 +1744,9 @@ static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
             }
         }
         sec->slotCount = k;
+        /* Do slots lie in space a lost slot claims? Its data is then not where it says */
+        if ((SSF_FS_HEADER_REGION + ((uint32_t)k * SSF_FS_SLOT_REGION)) > sec->dataBottom)
+        { isPlaced = false; }
         if (isLost == false) sec->marks |= SSF_FS_MARK_PROVEN;
         /* Was the sector marked obsolete? Its slots stay till its erase, for tombstones (FS-21) */
         if (isData == false)

@@ -34,7 +34,7 @@ SUMMARY
     F2-01  ssfnand  a log page going bad after Mount takes acknowledged data with it    FIXED
     F2-11  ssfnand  a weak page the upper volume trusts dies after a reclaim: both copies lost    FIXED
     F4-01  ssffs    one misread slot at Mount; later acknowledged writes lost, 2 or 3 sectors    FIXED
-    F4-03  ssffs    a cut slot and one decayed bit hide the later files of the sector
+    F4-03  ssffs    a cut slot and one decayed bit hide the later files of the sector           FIXED
     F4-02  ssffs    a cut record beats a later acknowledged write                       (no fix settled)
 
   Medium, by theme
@@ -367,6 +367,14 @@ F4-03  High  [experiment, p1 10] [recheck: reproduced at PU 1 and 16, code read]
             there, and every later slot of the sector is unseen: 13 of 30 files left at PU 1, 9 at PU 16.
   Needs:    One cut (the simulator's PREFIX kind), then one decayed bit or one wrong read.
   Fix:      Never let the data claimed by a lost slot end the walk; take such a slot as unplaced.
+  FIXED     2026-12-23. The space a lost slot claims ends the slot walk only if the data there matches the
+            slot's extent CRC. Else later slots are read as usual; the claim still bounds new writes until a
+            later file's data shows it to be empty. p1 10: 30 of 30 files at PU 1 and 16. The wrong read
+            of the CRC, once, was already cured by F4-01.
+            Limit: if the decayed bit is in the extent CRC itself and the sector is full, file data is read
+            as slots, as before for a slot that cannot be read; without encryption, data that holds a valid
+            slot image in the right place would count.
+            Tests: _SSFFSUTCutSlotClaim, _SSFFSUTLostSlotData; mutants ssffs_AR08_claim, _proven, _overlap.
 
 F4-04  Medium (reviewer: High)  [experiment, p1 2] [recheck: reproduced, rule read]  new
   Where:    ssffs.c:933 _SSFFSFormatSectors, pass 3

@@ -1,0 +1,15 @@
+Control: The space a lost slot claims ends the slot walk at Mount without a check of its data (F4-03).
+Entry: AR08
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1532,7 +1532,7 @@ static bool _SSFFSPlaceLost(SSFFSVol_t *
+         (slot.offset < (SSF_FS_HEADER_REGION + (((uint32_t)k + 1u) * SSF_FS_SLOT_REGION))))
+     { return false; }
+     vol->sector[i].dataBottom = slot.offset;
+-    if (_SSFFSIsExtentGood(vol, i, &slot)) *provenInOut = slot.offset;
++    *provenInOut = slot.offset;
+     return true;
+ }
+ 

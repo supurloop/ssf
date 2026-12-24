@@ -5940,6 +5940,123 @@ static void _SSFFSUTNewestMisread(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests that a slot cut before its CRC, which has no data, hides no other file once any    */
+/* bit of it changes (F4-03): the space it then claims holds the slots and data of later files,  */
+/* or only later slots (isEmpty: empty files); mid is the claiming file's size, 0 for all room.  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTCutSlotClaim(size_t mid, bool isEmpty)
+{
+    SSFFSVol_t vol;
+    SSFFSSlot_t slot;
+    SSFFSOutcome_t outcome;
+    SSFFSLoc_t loc;
+    char name[SSF_FS_NAME_MAX_LEN + 1];
+    uint32_t end;
+    uint32_t bit;
+    size_t len = isEmpty ? 0u : 20u;
+    uint8_t n;
+    uint8_t f;
+    bool moreWork;
+
+    _SSFFSUTFresh(&vol, SSF_FS_UT_SECTORS);
+    _SSFFSUTWrite(&vol, "a", 40, 1, SSF_FS_OUTCOME_OK);
+    loc = _SSFFSUTEntry(&vol, "a")->current.ext[0];
+    /* Its data then starts where the slot after it would */
+    end = SSF_FS_HEADER_REGION + (2u * SSF_FS_SLOT_REGION);
+    if (mid == 0) mid = vol.sector[loc.sector].dataBottom - end;
+    _SSFFSUTWrite(&vol, "mid", mid, 2, SSF_FS_OUTCOME_OK);
+    SSF_ASSERT((_SSFFSUTEntry(&vol, "mid")->current.ext[0].sector == loc.sector) &&
+               (_SSFFSUTEntry(&vol, "mid")->current.ext[0].slot == 1u));
+    SSFFSUnmount(&vol);
+    /* Cut its slot's program before the CRC, so no data was written */
+    SSF_ASSERT(_SSFFSSlotDecodeForTest(_SSFFSUTSlotPtr(loc.sector, 1u), SSF_FS_SLOT_SIZE, &slot));
+    memset(&_ssfFSUTMem[((size_t)loc.sector * SSF_FS_SECTOR_SIZE) + slot.offset], 0xff,
+           SSF_FS_ROUND_UP_PU((uint32_t)slot.length));
+    memset(&_SSFFSUTSlotPtr(loc.sector, 1u)[SSF_FS_SLOT_SIZE - 4u], 0xff,
+           SSF_FS_SLOT_REGION - (SSF_FS_SLOT_SIZE - 4u));
+    _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
+    for (n = 0; n < 6u; n++)
+    {
+        snprintf(name, sizeof(name), "f%u", (unsigned int)n);
+        _SSFFSUTWrite(&vol, name, len, (uint8_t)(10u + n), SSF_FS_OUTCOME_OK);
+        SSF_ASSERT(_SSFFSUTEntry(&vol, name)->current.ext[0].sector == loc.sector);
+    }
+    SSFFSUnmount(&vol);
+    memcpy(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTSnap));
+
+    for (bit = 0; bit < (SSF_FS_SLOT_SIZE * 8u); bit++)
+    {
+        /* Every bit of the CRC, some of the rest */
+        if ((bit < ((SSF_FS_SLOT_SIZE - 4u) * 8u)) && ((bit % 11u) != 0u)) continue;
+        _SSFFSUTSimInit();
+        memcpy(_ssfFSUTMem, _ssfFSUTSnap, sizeof(_ssfFSUTMem));
+        _SSFFSUTSlotPtr(loc.sector, 1u)[bit / 8u] ^= (uint8_t)(1u << (bit % 8u));
+        /* Read at Mount, after a write there and at the Mount after it, then reclaimed */
+        for (n = 0; n < 4u; n++)
+        {
+            if (n != 1u) _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
+            if (n == 3u)
+            {
+                do { SSF_ASSERT(SSFFSReclaim(&vol, &moreWork, &outcome)); } while (moreWork);
+            }
+            /* Its slots end below its data */
+            SSF_ASSERT((SSF_FS_HEADER_REGION +
+                        ((uint32_t)vol.sector[loc.sector].slotCount * SSF_FS_SLOT_REGION)) <=
+                       vol.sector[loc.sector].dataBottom);
+            _SSFFSUTCheckRead(&vol, "a", 40, 1, SSF_FS_OUTCOME_OK);
+            _SSFFSUTCheckAbsent(&vol, "mid");
+            for (f = 0; f < 6u; f++)
+            {
+                snprintf(name, sizeof(name), "f%u", (unsigned int)f);
+                _SSFFSUTCheckRead(&vol, name, len, (uint8_t)(10u + f), SSF_FS_OUTCOME_OK);
+            }
+            if (n == 0u) _SSFFSUTWrite(&vol, "new", 60, 7, SSF_FS_OUTCOME_OK);
+            _SSFFSUTCheckRead(&vol, "new", 60, 7, SSF_FS_OUTCOME_OK);
+            if (n != 0u) SSFFSUnmount(&vol);
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that the data of a lost slot that matches its CRC still ends the slot area         */
+/* (F4-03): file data that looks like a deletion record, where the next slot would be, does not  */
+/* remove a file.                                                                                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTLostSlotData(void)
+{
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    SSFFSSlot_t slot;
+    SSFFSLoc_t loc;
+    static uint8_t data[SSF_FS_SECTOR_SIZE];
+    size_t len;
+
+    _SSFFSUTFresh(&vol, SSF_FS_UT_SECTORS);
+    _SSFFSUTWrite(&vol, "a", 40, 1, SSF_FS_OUTCOME_OK);
+    loc = _SSFFSUTEntry(&vol, "a")->current.ext[0];
+    len = vol.sector[loc.sector].dataBottom -
+          (SSF_FS_HEADER_REGION + (2u * SSF_FS_SLOT_REGION));
+    memset(&slot, 0, sizeof(slot));
+    slot.flags = SSF_FS_SLOT_FLAG_TOMBSTONE;
+    slot.extCount = 1u;
+    slot.sequence = 1000u;
+    memcpy(slot.name, "a", 1);
+    memset(data, 0xff, sizeof(data));
+    _SSFFSSlotEncodeForTest(&slot, data, sizeof(data));
+    SSF_ASSERT(SSFFSWriteFile(&vol, "mid", data, len, &outcome));
+    SSF_ASSERT((_SSFFSUTEntry(&vol, "mid")->current.ext[0].sector == loc.sector) &&
+               (vol.sector[loc.sector].dataBottom ==
+                (SSF_FS_HEADER_REGION + (2u * SSF_FS_SLOT_REGION))));
+    SSFFSUnmount(&vol);
+    _SSFFSUTSlotPtr(loc.sector, 1u)[SSF_FS_SLOT_SIZE - 1u] ^= 1u;
+    _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
+    _SSFFSUTCheckAbsent(&vol, "mid");
+    _SSFFSUTCheckRead(&vol, "a", 40, 1, SSF_FS_OUTCOME_OK);
+    SSF_ASSERT(vol.sector[loc.sector].slotCount == 2u);
+    SSFFSUnmount(&vol);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests a write whose record is whole on flash but read back wrong twice, so it gives      */
 /* DEVICE (FS-46), for a new name (isRemoved false) or a removed one whose deletion record is    */
 /* still needed. Its name keeps an entry: a new name does not take it, so that a later Mount     */
@@ -12292,6 +12409,15 @@ void SSFFSUnitTest(void)
     _SSFFSUTExcludedCopy();
     _SSFFSUTBlankMisread();
     _SSFFSUTNewestMisread();
+    _SSFFSUTCutSlotClaim(3000u, false);
+    _SSFFSUTCutSlotClaim(0, false);
+    _SSFFSUTCutSlotClaim(0, true);
+#if SSF_FS_ENABLE_ENCRYPTION == 1
+    _ssfFSUTKeyOpt = _ssfFSUTKey;
+    _SSFFSUTCutSlotClaim(3000u, false);
+    _ssfFSUTKeyOpt = NULL;
+#endif
+    _SSFFSUTLostSlotData();
     _SSFFSUTCutSlotRun();
     _SSFFSUTFailedWriteKept(false);
     _SSFFSUTFailedWriteKept(true);

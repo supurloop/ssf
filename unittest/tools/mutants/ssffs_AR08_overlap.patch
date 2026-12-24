@@ -1,0 +1,15 @@
+Control: A sector whose slots lie in space a lost slot claims keeps its data bottom below them (F4-03).
+Entry: AR08
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1745,7 +1745,7 @@ static SSF_NOINLINE void _SSFFSMountLayo
+         }
+         sec->slotCount = k;
+         /* Do slots lie in space a lost slot claims? Its data is then not where it says */
+-        if ((SSF_FS_HEADER_REGION + ((uint32_t)k * SSF_FS_SLOT_REGION)) > sec->dataBottom)
++        if ((SSF_FS_HEADER_REGION + ((uint32_t)k * SSF_FS_SLOT_REGION)) > SSF_FS_SECTOR_SIZE)
+         { isPlaced = false; }
+         if (isLost == false) sec->marks |= SSF_FS_MARK_PROVEN;
+         /* Was the sector marked obsolete? Its slots stay till its erase, for tombstones (FS-21) */

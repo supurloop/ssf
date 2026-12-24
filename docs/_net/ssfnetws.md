@@ -44,7 +44,8 @@ ssfmqttc ──► ssfnetws ──► ssfnetsock                  ws://host:8080
   ```
 - **The response must be exactly a 101 accepting that:** one `Upgrade: websocket`, `Connection`
   listing `upgrade`, one correct `Sec-WebSocket-Accept`, no extensions, and no subprotocol or
-  exactly `mqtt`. Anything else, redirects and auth challenges included, fails with `ERROR`.
+  exactly `mqtt`. Up to 8 other 1xx responses before it are skipped. Anything else, redirects and
+  auth challenges included, fails with `ERROR`.
 - **send()** sends at most `SSF_NETWS_CONFIG_TX_FRAME_SIZE` bytes per call as one masked binary
   frame (fresh mask key per frame). Accepted bytes may wait until a later `send()`, `recv()` or
   `shutdown()`, as with `ssftlsc`.
@@ -58,7 +59,9 @@ ssfmqttc ──► ssfnetws ──► ssfnetsock                  ws://host:8080
   reason) is sent; inner-transport and handshake failures send nothing.
 - **Ending.** `shutdown()` flushes, sends Close 1000 and shuts down the inner transport; `recv()`
   still works until the server's Close. `close()` tries the same Close once, closes the inner
-  transport and wipes the buffers.
+  transport and wipes the buffers. For a clean end (RFC 6455 5.5.1) call `shutdown()`, then
+  `recv()` until it returns `CLOSED` or a time limit passes, then `close()`. `ssfmqttc` calls
+  `close()` right after its DISCONNECT, as MQTT asks and RFC 6455 allows.
 - **Secrets** in extra fields (`Authorization`) are wiped once the request is sent, and the whole
   state on `close()`.
 - IPv4 only, like every ssfnet transport.
@@ -86,7 +89,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 3.6–3.7 KB | — | 770 B–2.2 KB | — |
+| 3.7 KB | — | 770 B–2.2 KB | — |
 
 - **Peak Stack:** the handshake's response parse, 8 B per `SSF_HTTP_CONFIG_MAX_FIELDS` (2.2 KB at 255), plus the inner transport's stack.
 - Buffers are in the caller's session object.
@@ -124,7 +127,7 @@ Initializes a session over `inner`. Pass `&ws->transport` to the client.
 |-----------|-----------|------|-------------|
 | `ws` | out | `SSFNetWSSession_t *` | Session, not initialized. Non-`NULL`. |
 | `inner` | in | `SSFNetTransport_t *` | Inner transport, all six operations set. Must outlive `ws`. |
-| `pathStr` | in | `SSFCStrIn_t` | Request target, such as `"/mqtt"`, optionally with a query. Non-`NULL`. |
+| `pathStr` | in | `SSFCStrIn_t` | Request target, such as `"/mqtt"`, optionally with a query. `open()` returns `false` unless it starts with `/`. Non-`NULL`. |
 | `fieldsOpt` | in | `const SSFHTTPHdrField_t *` | Extra request fields, such as `Authorization`; may be `NULL` if `fieldsLen` is `0`. Not `Host`, `Upgrade`, `Connection`, `Content-Length`, `Transfer-Encoding` or `Sec-WebSocket-*` (any case). |
 | `fieldsLen` | in | `uint32_t` | Number of extra fields |
 
@@ -199,4 +202,8 @@ SSFNetWSState_t SSFNetWSGetState(const SSFNetWSSession_t *ws);
 - **A pending Pong or Close echo** goes out on the next `send()`, `recv()`, `shutdown()` or
   `close()`; `recv()` does not report `WANT_WRITE` for it.
 - **`Host` omits the port for 80 and 443 whatever the scheme,** so `ws://h:443` or `wss://h:80`
-  loses the port.
+  loses the port. The transport does not know the scheme, and `Host: h:443` would not match what
+  a presigned AWS SigV4 request signs.
+- **A length in more bytes than needed is accepted** from the server (RFC 6455 5.2 binds the
+  sender); it is unambiguous.
+- **A Ping that arrives after our own Close gets no Pong:** the sending side is shut down.

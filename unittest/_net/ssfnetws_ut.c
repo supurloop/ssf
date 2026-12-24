@@ -620,6 +620,21 @@ static void _SSFNetWSUTScenarioOpenRefused(void)
     SSF_ASSERT(_utMock.openCount == 0);
     SSF_ASSERT(SSFNetWSGetState(&_utWS) == SSF_NETWS_STATE_CLOSED);
 
+    /* A path that is no origin-form target (RFC 6455 4.1) */
+    {
+        static const char *const badPaths[] = { "", "mqtt", "*", "?a=1", "http://h/", "/a[1]" };
+
+        for (i = 0; i < (sizeof(badPaths) / sizeof(badPaths[0])); i++)
+        {
+            SSFNetWSDeInit(&_utWS);
+            SSFNetWSInit(&_utWS, &_utMock.transport, badPaths[i], NULL, 0);
+            SSF_ASSERT(_utWS.transport.open(&_utWS.transport, "h", 2, 80) == false);
+            SSF_ASSERT(_utMock.openCount == 0);
+        }
+        SSFNetWSDeInit(&_utWS);
+        SSFNetWSInit(&_utWS, &_utMock.transport, "/mqtt", okField, 1);
+    }
+
     /* The inner refusing the open */
     _utMock.openResult = false;
     SSF_ASSERT(_utWS.transport.open(&_utWS.transport, "h", 2, 80) == false);
@@ -870,6 +885,32 @@ static void _SSFNetWSUTScenarioHandshake(void)
             _SSFNetWSUTToResponse();
             _SSFNetWSUTRespondRaw(ok[i]);
             SSF_ASSERT(_SSFNetWSUTPollOpen() == SSF_NET_IO_SUCCESS);
+            _SSFNetWSUTEnd();
+        }
+        /* After interim heads (RFC 9110 15.2), whole or in pieces, with a frame behind the 101 */
+        for (i = 0; i < 4u; i++)
+        {
+            static const char early[] = "HTTP/1.1 103 Early Hints\r\nLink: </a>\r\n\r\n";
+            static const char cont[] = "HTTP/1.1 100 Continue\r\n\r\n";
+            uint32_t k;
+
+            _SSFNetWSUTToResponse();
+            _utMock.rxChunk = i;
+            for (k = 0; k < 7u; k++) _SSFNetWSUTInject(cont, sizeof(cont) - 1u);
+            _SSFNetWSUTInject(early, sizeof(early) - 1u);
+            _SSFNetWSUTRespondRaw(ok[0]);
+            _SSFNetWSUTInject(frame, sizeof(frame));
+            SSF_ASSERT(_SSFNetWSUTPollOpen() == SSF_NET_IO_SUCCESS);
+            SSF_ASSERT(_SSFNetWSUTRead(3, 3, &r) == 3u);
+            SSF_ASSERT(memcmp(_utOut, "abc", 3) == 0);
+            _SSFNetWSUTEnd();
+            /* One more interim head is too many */
+            _SSFNetWSUTToResponse();
+            _utMock.rxChunk = i;
+            for (k = 0; k < 9u; k++) _SSFNetWSUTInject(cont, sizeof(cont) - 1u);
+            _SSFNetWSUTRespondRaw(ok[0]);
+            SSF_ASSERT(_SSFNetWSUTPollOpen() == SSF_NET_IO_ERROR);
+            _SSFNetWSUTExpectFailed();
             _SSFNetWSUTEnd();
         }
     }
@@ -1656,6 +1697,27 @@ static void _SSFNetWSUTScenarioClose(void)
     SSF_ASSERT(_SSFNetWSUTClientFrame(&pos, _utOut, sizeof(_utOut), &len, mask) ==
                SSF_NETWS_UT_OP_CLOSE);
     SSF_ASSERT((len == 0) && (pos == _utMock.txLen));
+
+    /* So do the next recv() and send(), once the inner takes it; each still returns CLOSED */
+    for (i = 0; i < 2u; i++)
+    {
+        _SSFNetWSUTGoOpen();
+        _utMock.isTxBlocked = true;
+        _SSFNetWSUTFrame(true, SSF_NETWS_UT_OP_CLOSE, "\x03\xE9", 2);
+        SSF_ASSERT(_SSFNetWSUTRead(1, 1, &r) == 0);
+        SSF_ASSERT(r == SSF_NET_IO_CLOSED);
+        _utMock.isTxBlocked = false;
+        n = 99;
+        r = (i == 0) ? _utWS.transport.recv(&_utWS.transport, _utOut, 1, &n) :
+            _utWS.transport.send(&_utWS.transport, b, 1, &n);
+        SSF_ASSERT((r == SSF_NET_IO_CLOSED) && (n == 0));
+        pos = 0;
+        SSF_ASSERT(_SSFNetWSUTClientFrame(&pos, _utOut, sizeof(_utOut), &len, mask) ==
+                   SSF_NETWS_UT_OP_CLOSE);
+        SSF_ASSERT((len == 2u) && (_utOut[1] == 0xE9u) && (pos == _utMock.txLen));
+        _SSFNetWSUTEnd();
+        SSF_ASSERT(pos == _utMock.txLen);                       /* Once only */
+    }
 
     /* Close codes: those an endpoint may send are echoed exactly; the rest fail with 1002 */
     {

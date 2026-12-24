@@ -57,6 +57,7 @@
 #define SSF_NETWS_CLOSE_PROTOCOL     (1002u)
 #define SSF_NETWS_CLOSE_INVALID_DATA (1007u)
 #define SSF_NETWS_RECV_MAX_READS     (8u)   /* Inner reads per recv() that yield no payload */
+#define SSF_NETWS_MAX_INTERIM        (8u)   /* 1xx heads skipped before the 101 */
 
 /* Frame header (RFC 6455 5.2) */
 #define SSF_NETWS_FIN                (0x80u)
@@ -208,7 +209,8 @@ static bool _SSFNetWSBuildRequest(SSFNetWSSession_t *ws, SSFCStrIn_t keyStr)
     SSF_REQUIRE((ws->fieldsOpt != NULL) || (ws->fieldCount == 0));
 
     hostPort = ((ws->port == 80u) || (ws->port == 443u)) ? 0 : ws->port;
-    ok = SSFHTTPHdrReqBegin(ws->hsBuf, sizeof(ws->hsBuf), &len, "GET", ws->path, ws->host,
+    ok = (ws->path[0] == '/') &&                                /* Origin-form (RFC 6455 4.1) */
+         SSFHTTPHdrReqBegin(ws->hsBuf, sizeof(ws->hsBuf), &len, "GET", ws->path, ws->host,
                             hostPort);
     ok = ok && SSFHTTPHdrReqAddField(ws->hsBuf, sizeof(ws->hsBuf), &len, "Upgrade", "websocket");
     ok = ok && SSFHTTPHdrReqAddField(ws->hsBuf, sizeof(ws->hsBuf), &len, "Connection", "Upgrade");
@@ -280,7 +282,7 @@ static SSFNetIOResult_t _SSFNetWSUpgradeSend(SSFNetWSSession_t *ws)
     }
     SSFCryptSecureZero(ws->hsBuf, sizeof(ws->hsBuf));
     ws->hsLen = 0;
-    ws->hsPos = 0;
+    ws->hsPos = 0;                                              /* Next counts interim heads */
     return SSF_NET_IO_SUCCESS;
 }
 
@@ -306,21 +308,33 @@ static SSFNetIOResult_t _SSFNetWSUpgradeRecv(SSFNetWSSession_t *ws)
         SSF_ASSERT((n >= 1u) && (n <= (sizeof(ws->hsBuf) - ws->hsLen)));
         ws->hsLen += n;
 
-        p = SSFHTTPHdrParseResponse(ws->hsBuf, ws->hsLen, &resp);
-        if (p == SSF_HTTP_HDR_MALFORMED) return _SSFNetWSFail(ws, SSF_NET_IO_ERROR);
-        /* Is the response head complete? */
-        if (p == SSF_HTTP_HDR_COMPLETE)
+        /* Is a response head complete? */
+        while ((p = SSFHTTPHdrParseResponse(ws->hsBuf, ws->hsLen, &resp)) == SSF_HTTP_HDR_COMPLETE)
         {
-            /* Yes, check it and keep any frame bytes that followed it */
-            if (_SSFNetWSCheckResponse(ws, &resp) == false)
-            { return _SSFNetWSFail(ws, SSF_NET_IO_ERROR); }
-            /* Keep what followed the head; it is frame data */
+            /* Yes, is it interim (RFC 9110 15.2)? hsPos, unused until frames, counts those */
+            bool isInterim = (resp.status < 200u) && (resp.status != 101u);
+
+            /* Is it one interim head too many, or a final one that does not accept the upgrade? */
+            if (isInterim ? (ws->hsPos >= SSF_NETWS_MAX_INTERIM) :
+                (_SSFNetWSCheckResponse(ws, &resp) == false))
+            {
+                /* Yes */
+                return _SSFNetWSFail(ws, SSF_NET_IO_ERROR);
+            }
+            /* No, keep what followed the head: the next head, or frame data */
             memmove(ws->hsBuf, &ws->hsBuf[resp.headLen], ws->hsLen - resp.headLen);
             ws->hsLen -= resp.headLen;
             memset(&ws->hsBuf[ws->hsLen], 0, sizeof(ws->hsBuf) - ws->hsLen);
-            ws->hsPos = 0;
-            return SSF_NET_IO_SUCCESS;
+            /* Was it the final head? */
+            if (isInterim == false)
+            {
+                /* Yes */
+                ws->hsPos = 0;
+                return SSF_NET_IO_SUCCESS;
+            }
+            ws->hsPos++;
         }
+        if (p == SSF_HTTP_HDR_MALFORMED) return _SSFNetWSFail(ws, SSF_NET_IO_ERROR);
     }
 }
 
@@ -690,6 +704,18 @@ static SSFNetIOResult_t _SSFNetWSPollOpen(SSFNetTransport_t *t)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns CLOSED, first moving along a Close reply the inner transport would not take yet.      */
+/* --------------------------------------------------------------------------------------------- */
+static SSFNetIOResult_t _SSFNetWSPeerClosed(SSFNetWSSession_t *ws)
+{
+    SSF_REQUIRE(ws != NULL);
+    SSF_REQUIRE(ws->isPeerClosed);
+
+    (void)_SSFNetWSFlushControl(ws);
+    return SSF_NET_IO_CLOSED;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Frames up to SSF_NETWS_CONFIG_TX_FRAME_SIZE bytes of buf as one binary frame.                 */
 /* --------------------------------------------------------------------------------------------- */
 static SSFNetIOResult_t _SSFNetWSSend(SSFNetTransport_t *t, const uint8_t *buf, size_t bufLen,
@@ -706,7 +732,7 @@ static SSFNetIOResult_t _SSFNetWSSend(SSFNetTransport_t *t, const uint8_t *buf, 
 
     *sentOut = 0;
     if (ws->state != SSF_NETWS_STATE_OPEN) return SSF_NET_IO_ERROR;
-    if (ws->isPeerClosed) return SSF_NET_IO_CLOSED;
+    if (ws->isPeerClosed) return _SSFNetWSPeerClosed(ws);
     if ((ws->isCloseSent) || (ws->isCloseOwed)) return SSF_NET_IO_ERROR;   /* After shutdown() */
 
     r = _SSFNetWSFlushControl(ws);
@@ -800,7 +826,7 @@ static SSFNetIOResult_t _SSFNetWSRecv(SSFNetTransport_t *t, uint8_t *bufOut, siz
 
     *gotOut = 0;
     if (ws->state != SSF_NETWS_STATE_OPEN) return SSF_NET_IO_ERROR;
-    if (ws->isPeerClosed) return SSF_NET_IO_CLOSED;
+    if (ws->isPeerClosed) return _SSFNetWSPeerClosed(ws);
 
     /* Keep buffered frames moving even when the caller only reads */
     r = _SSFNetWSFlushControl(ws);

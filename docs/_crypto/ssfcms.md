@@ -181,7 +181,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 6.8–7.0 KB | — | 6.1–10.3 KB | — |
+| 6.6–6.8 KB | — | 6.1–10.3 KB | — |
 
 - **Peak Stack:** signer chain verification, which follows the [ssfx509](../_codec/ssfx509.md#resources) limits and the largest signature algorithm enabled. One signer and certificate with P-256, RSA-2048 and ML-DSA-44 only is the low end, where ssfx509's ML-DSA check is the deepest (3.9 KB with every ML-DSA set off).
 - **Streaming context:** the caller's [`SSFCMSStreamContext_t`](#type-stream) is 400 bytes on Cortex-M with every LMS family, ML-DSA, SLH-DSA and SHA-3 enabled (408 on x86-64); it holds one hash, `ssflms`, `ssfmldsa` or `ssfslhdsa` context and the 32-byte digest of what Begin checked.

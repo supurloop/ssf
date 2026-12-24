@@ -13,12 +13,13 @@
 /* Checked (any failure aborts):                                                                 */
 /*   - the verdict is the reference's: exactly for the length, header, origin, KoD, synchronized */
 /*     and timestamp checks; for the delay and distance checks too, except within 2 ticks of     */
-/*     either limit, where the parser's rounding to ticks may pick either side (U28);            */
+/*     either limit, where the parser's rounding to ticks may pick either side (U28); so too for */
+/*     a time half an era past the pivot;                                                        */
 /*   - a refused reply leaves *timeOut as it was;                                                */
 /*   - an OK reply: localTick is t4; stratum, leap and refId are the packet's; delay is within   */
 /*     1 tick of the exact max(0, (T4 - T1) - (T3 - T2)); uncertainty is within -1..+3 ticks of  */
 /*     the exact root distance and within the limit; unixSys is within 2 ticks of the exact T3  */
-/*     + delay / 2 mapped into the era window, and inside the window.                            */
+/*     + delay / 2 mapped into the era window, and inside the window's first half.               */
 /*                                                                                               */
 /* Mode C (bit 0 set): the client, started on three servers over a mock datagram transport.     */
 /* Byte 0 bits 1..2 pick rateFloorSec: 0 (the default), 60, 3600 or 7200.                        */
@@ -146,6 +147,7 @@ static void _RefVerdict(const uint8_t *buf, size_t len, uint64_t nonce, SSFPortT
     s128_t delay;
     s128_t tol;
     s128_t limit;
+    s128_t end;
 
     if (len < 48u) { ref->reply = SSF_SNTPC_REPLY_BAD_LENGTH; return; }
     li = buf[0] >> 6;
@@ -189,8 +191,15 @@ static void _RefVerdict(const uint8_t *buf, size_t len, uint64_t nonce, SSFPortT
     limit = (s128_t)SSF_SNTPC_CONFIG_MAX_ROOT_DIST_MS * SSF_TICKS_PER_SEC * FUZZ_SNTPC_TICK / 1000;
     if (ref->uncertainty > (limit + slack)) { ref->reply = SSF_SNTPC_REPLY_BAD_DISTANCE; return; }
     if (ref->uncertainty >= (limit - slack)) ref->allowed |= REF_BIT(SSF_SNTPC_REPLY_BAD_DISTANCE);
+
+    /* Half an era or more past the pivot is refused, as a clock before the pivot reads so */
+    ref->unixSys = _RefUnix(t3);
+    end = ((s128_t)SSF_SNTPC_CONFIG_ERA_PIVOT_UNIX + ((s128_t)1 << 31)) * SSF_TICKS_PER_SEC *
+          FUZZ_SNTPC_TICK;
+    if (ref->unixSys >= (end + slack)) { ref->reply = SSF_SNTPC_REPLY_BAD_TIMESTAMP; return; }
+    if (ref->unixSys >= (end - slack)) ref->allowed |= REF_BIT(SSF_SNTPC_REPLY_BAD_TIMESTAMP);
     ref->reply = SSF_SNTPC_REPLY_OK;
-    ref->unixSys = _RefUnix(t3) + (delay / 2);
+    ref->unixSys += (delay / 2);
 }
 
 /* Fills *ref with the verdicts accepted for buf / len and, as far as it gets, the exact values */
@@ -244,9 +253,10 @@ static SSFSNTPCReply_t _CheckParse(const uint8_t *buf, size_t len, uint64_t nonc
     limit = (s128_t)SSF_SNTPC_CONFIG_MAX_ROOT_DIST_MS * SSF_TICKS_PER_SEC / 1000;
     FUZZ_SNTPC_CHECK((s128_t)out->uncertainty <= limit);
     FUZZ_SNTPC_CHECK(_Near((s128_t)out->unixSys * FUZZ_SNTPC_TICK, ref.unixSys, 2, 2));
-    /* Inside the era window, plus at most half the largest delay the distance limit allows */
+    /* Inside the first half of the era window, plus at most half the largest delay the limit */
+    /* on distance allows                                                                     */
     lo = (s128_t)SSF_SNTPC_CONFIG_ERA_PIVOT_UNIX * SSF_TICKS_PER_SEC;
-    hi = ((s128_t)SSF_SNTPC_CONFIG_ERA_PIVOT_UNIX + ((s128_t)1 << 32)) * SSF_TICKS_PER_SEC + limit;
+    hi = ((s128_t)SSF_SNTPC_CONFIG_ERA_PIVOT_UNIX + ((s128_t)1 << 31)) * SSF_TICKS_PER_SEC + limit;
     FUZZ_SNTPC_CHECK(((s128_t)out->unixSys >= lo) && ((s128_t)out->unixSys <= hi));
     return r;
 }

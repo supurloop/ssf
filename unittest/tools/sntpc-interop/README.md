@@ -74,7 +74,7 @@ not run the public set in a loop or from CI; products should use their own
 [NTP Pool vendor zone](https://www.ntppool.org/en/vendors.html) (see ssfsntpc.md
 "Configuration").
 
-The client's poll interval (at least an hour) and retry backoff (at least 64 s) are not waited
+The client's poll interval (at least an hour) and retry backoff (at least 63 s) are not waited
 for here; the unit tests and `fuzz_sntpc` cover them.
 
 ## Results

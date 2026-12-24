@@ -50,8 +50,8 @@ It does not use [ssfrtc](../_time/ssfrtc.md); the time callback may set it ([Acc
   failed in this pass. When all have failed, `SSF_SNTPC_EVENT_ALL_SERVERS_FAILED` is reported and
   the client backs off, then restarts at the first server. Both skip a server held off after a
   RATE.
-- **Waits** (each ±10%): after a time, the server's `pollSec` (at least 1 h); after a failed
-  pass, 64 s doubling up to `pollSec`, reset by a time, or longer if every enabled server is held
+- **Waits** (each less a random 0 to 10%): after a time, the server's `pollSec`; after a failed
+  pass, 70 s doubling up to `pollSec`, reset by a time, or longer if every enabled server is held
   off after a RATE. The first query waits a random 0 to `startJitterMax`.
 - **Kiss-o'-Death**, believed only after the length, header and nonce checks:
   - DENY or RSTR disables the server until the next Start and fails over. When all are disabled,
@@ -98,7 +98,9 @@ in progress is abandoned and closed, and from that call on no callback but
 `SSF_SNTPC_EVENT_STOPPED` runs. STOPPED is reached when ssfsm handles the stop: at the next
 `SSFSMTask()` with thread support, else inside `SSFSNTPCStop()` (or at the next `SSFSMTask()`
 when called from a callback). Start and DeInit must wait for STOPPED. A new Start resets every
-server, interval and backoff.
+server, interval and backoff, a DENY or RSTR included, so the pace is then yours: leave at least
+an hour between Stop and Start (never under 15 s, RFC 4330 §10), and do not list a server again
+that sent DENY or RSTR (RFC 5905 §7.4).
 
 **Running.** Once started the client needs only the loop:
 
@@ -200,8 +202,9 @@ Each time is a step, forward or back; there is no slewing.
   else is done. Some servers (e.g. `time.google.com`) smear leaps instead; per RFC 8633 list
   only smearing or only non-smearing servers in one Start.
 - **Eras.** Timestamps map into the 136-year window from `SSF_SNTPC_CONFIG_ERA_PIVOT_UNIX`
-  (2026-01-01), so the 2036 wrap needs no change. The pivot is not a floor: a server time before
-  it lands in the next era. A product built much later may raise it to its build date.
+  (2026-01-01), so the 2036 wrap needs no change. Only the first 68 years are taken: a server
+  clock before the pivot reads as the far end of the window and is refused as a bad reply (RFC
+  8633 §5.2). A product built much later may raise the pivot to its build date.
 
 <a id="security"></a>
 
@@ -288,10 +291,10 @@ callback calls `SSFSNTPCStop()`, nothing more is reported.
 | `servers`, `serverCount` | — | 1 to `SSF_SNTPC_CONFIG_MAX_SERVERS` | Servers in order of preference |
 | `servers[i].host` | — | 1 to `SSF_SNTPC_CONFIG_MAX_HOST_SIZE` − 1 chars, no `:` | IPv4 literal or DNS name |
 | `servers[i].port` | 123 | any | UDP port |
-| `pollSec` | 86400 (24 h) | 3600 to 604800 (7 days) | Interval after a time |
+| `pollSec` | 86400 (24 h) | 3600 to 604800 (7 days) | Longest interval after a time. RFC 8633 §3.7 advises at most 24 h; use more only if the drift is acceptable |
 | `resolveTimeout` | 10 s | up to 60 s, in ticks | Name lookup limit |
 | `replyTimeout` | 10 s | up to 60 s, in ticks | Reply limit |
-| `startJitterMax` | 10 s | any, in ticks | First query at a random 0 to this |
+| `startJitterMax` | 10 s | any, in ticks | First query at a random 0 to this. The default favors an early time; if a fleet can power up together, use 5 minutes (RFC 4330 §10) |
 | `rateFloorSec` | 7200 (2 h) | 60 to 7200 | Shortest time from a failed query to its retry, for a server that has sent RATE |
 
 **Choosing servers.** With the [NTP Pool](https://www.ntppool.org), get a vendor zone and list its
@@ -300,7 +303,7 @@ numbered names (`0.<vendor>.pool.ntp.org`, `1.<vendor>...`), not bare `pool.ntp.
 **Choosing `rateFloorSec`.** Keep the default for public servers: RFC 5905 §7.4 requires a client
 to slow down after a RATE, and RFC 8633 §5.4 gives 2 h as the longest interval to back off to. Set
 it lower only when the device's operator also runs the NTP servers. At 60 s a RATE hardly slows the
-first retry, as the backoff already starts at about 64 s.
+first retry, as the backoff already starts at 63 to 70 s.
 
 [`_opt/ssfsntpc_opt.h`](../../_opt/ssfsntpc_opt.h):
 
@@ -309,7 +312,7 @@ first retry, as the backoff already starts at about 64 s.
 | `SSF_SNTPC_CONFIG_MAX_SERVERS` | `3` | 1 to 3 | Servers per Start |
 | `SSF_SNTPC_CONFIG_MAX_HOST_SIZE` | `64` | 2 to 256 | Host size including the NUL |
 | `SSF_SNTPC_CONFIG_MAX_ROOT_DIST_MS` | `1000` | 1 to 16000 | Largest root distance accepted; includes half the round trip |
-| `SSF_SNTPC_CONFIG_ERA_PIVOT_UNIX` | `1767225600` | 0 to 2085978496 | Start of the 2^32 s era window (2026-01-01) |
+| `SSF_SNTPC_CONFIG_ERA_PIVOT_UNIX` | `1767225600` | 0 to 2085978496 | Start of the 2^32 s era window (2026-01-01); times are taken up to 2^31 s after it |
 | `SSF_SNTPC_CONFIG_IO_POLL_TICKS` | `SSF_TICKS_PER_SEC / 100` | at least 1 | Task interval requested during a query |
 
 **ssfsm pools.** The client holds at most `SSF_SNTPC_SM_TIMERS` (1) timer and
@@ -505,7 +508,7 @@ Stops from any started state; may be called from a callback. Valid once per succ
 static void _OnEventStop(void *ctx, SSFSNTPCEvent_t event, uint8_t serverIndex)
 {
     (void)ctx; (void)serverIndex;
-    /* every server refused: stop, and Start again later */
+    /* every server refused: stop, and Start later with other servers */
     if (event == SSF_SNTPC_EVENT_ALL_SERVERS_DISABLED) SSFSNTPCStop();
 }
 ```

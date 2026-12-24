@@ -699,12 +699,12 @@ static void _SSFSNTPCUTStates(void)
 /* Reply fields; _SSFSNTPCUTReplyEncode() writes them in wire order.                             */
 /* --------------------------------------------------------------------------------------------- */
 #define SSF_SNTPC_UT_NONCE     (0x0123456789abcdefull)
-#define SSF_SNTPC_UT_T2        (0xedc74a0000000000ull)   /* 2026-06-01 00:00:00 UTC */
 #if SSF_SNTPC_CONFIG_ERA_PIVOT_UNIX <= 1780272000ull
+#define SSF_SNTPC_UT_T2        (0xedc74a0000000000ull)   /* 2026-06-01 00:00:00 UTC */
 #define SSF_SNTPC_UT_T2_SYS    (1780272000000ull)
 #else
-/* The era window starts after 2026-06-01: T2 is 2^32 s later, in era 1 */
-#define SSF_SNTPC_UT_T2_SYS    ((1780272000ull + 4294967296ull) * 1000ull)
+#define SSF_SNTPC_UT_T2        (0x0100000000000000ull)   /* 2036-08-19 04:48:32 UTC, in era 1 */
+#define SSF_SNTPC_UT_T2_SYS    (2102755712000ull)
 #endif
 #define SSF_SNTPC_UT_20MS      (85899346ull)             /* 0.020 s in 32.32, rounds to 20 ms */
 
@@ -1063,6 +1063,27 @@ static void _SSFSNTPCUTEra(void)
     SSF_ASSERT(_SSFSNTPCNTPToUnixSysForTest(SSF_SNTPC_UT_T2) == SSF_SNTPC_UT_T2_SYS);
     SSF_ASSERT(_SSFSNTPCNTPToUnixSysForTest(SSF_SNTPC_UT_T2 + 1u) == SSF_SNTPC_UT_T2_SYS);
 
+    /* A clock before the pivot, or half an era past it, is refused (RFC 8633 5.2) */
+    {
+        const uint64_t pivot = SSF_SNTPC_CONFIG_ERA_PIVOT_UNIX + 2208988800ull;
+        const struct { uint64_t sec; bool isOK; } c[] =
+        {
+            { pivot, true }, { pivot + 0x7fffffffull, true }, { pivot + 0x80000000ull, false },
+            { pivot + 0xffffffffull, false }, { pivot - 1u, false },
+            { pivot - (6u * 366u * 86400u), false }
+        };
+        uint32_t i;
+
+        for (i = 0; i < (sizeof(c) / sizeof(c[0])); i++)
+        {
+            _SSFSNTPCUTReplyInit(&r);
+            r.rx = (c[i].sec << 32) | 1u;                        /* Never 0, which is unset */
+            r.tx = r.rx;
+            SSF_ASSERT(_SSFSNTPCUTParse(&r, 0, 0, &t) ==
+                       (c[i].isOK ? SSF_SNTPC_REPLY_OK : SSF_SNTPC_REPLY_BAD_TIMESTAMP));
+        }
+    }
+
     /* T2 and T3 straddle the 2036 wrap: delay 75, time T3 + 37, uncertainty 38 */
     _SSFSNTPCUTReplyInit(&r);
     r.rx = 0xfffffffff0000000ull;
@@ -1167,12 +1188,12 @@ static void _SSFSNTPCUTStopAll(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Asserts the interval of the last wait started is base ticks +/-10%.                           */
+/* Asserts the interval of the last wait started is base ticks less up to 10%.                   */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFSNTPCUTWaitNear(SSFPortTick_t base)
 {
     SSF_ASSERT(_ssfsntpcUTLastWait >= (base - (base / 10u)));
-    SSF_ASSERT(_ssfsntpcUTLastWait <= (base + (base / 10u)));
+    SSF_ASSERT(_ssfsntpcUTLastWait <= base);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1349,7 +1370,7 @@ static void _SSFSNTPCUTFailsWith(const SSFSNTPCOpts_t *opts, SSFSNTPCEvent_t eve
     SSF_ASSERT(_utLastEventServer == 0);
     SSF_ASSERT(_utTimeCount == 0);
     SSF_ASSERT((_utFake.closeCount == closes) && (_utFake.isOpen == false));
-    _SSFSNTPCUTWaitNear(SSF_TICKS_PER_SEC * 64u);
+    _SSFSNTPCUTWaitNear(SSF_TICKS_PER_SEC * 70u);
     _SSFSNTPCUTStopAll();
     _SSFSNTPCUTFakeReset();
 }
@@ -1459,7 +1480,6 @@ static void _SSFSNTPCUTWaits(void)
     SSFPortTick_t p;
     bool isLow;
     bool isHigh;
-    bool isFloor;
     uint32_t i;
     uint32_t j;
 
@@ -1474,7 +1494,6 @@ static void _SSFSNTPCUTWaits(void)
     SSF_ASSERT(SSFSNTPCStart(&opts));
     _SSFSNTPCUTRunUntil(SSF_SNTPC_STATE_WAIT_POLL);
     _SSFSNTPCUTWaitNear(SSF_SNTPC_POLL_SEC_MIN * SSF_TICKS_PER_SEC);
-    SSF_ASSERT(_ssfsntpcUTLastWait >= (SSF_SNTPC_POLL_SEC_MIN * SSF_TICKS_PER_SEC));
     nonce = SSF_GETU64BE(&_utFake.sent[40]);
     SSFSMPutEvent(SSF_SM_SNTPC, SSF_SM_EVENT_SNTPC_TO_WAIT);
     _SSFSNTPCUTDrain();
@@ -1488,7 +1507,7 @@ static void _SSFSNTPCUTWaits(void)
     _SSFSNTPCUTRunUntil(SSF_SNTPC_STATE_WAIT_RETRY);
     SSF_ASSERT(_utFake.openCount == 3u);
     /* Retry waits double up to pollSec (M04) and are jittered: not all the same at the cap */
-    p = SSF_TICKS_PER_SEC * 64u;
+    p = SSF_TICKS_PER_SEC * 70u;
     w = 0;
     isLow = false;
     for (i = 0; i < 20u; i++)
@@ -1522,26 +1541,21 @@ static void _SSFSNTPCUTWaits(void)
     _SSFSNTPCUTStopAll();
     SSFSNTPCDeInit();
 
-    /* T27: +/-10%, never under the 1 hour minimum, both sides drawn */
+    /* T27: up to 10% less, never more: a day stays a day (RFC 8633 3.7) */
     _SSFSNTPCUTInit();
     for (j = 0; j < (sizeof(polls) / sizeof(polls[0])); j++)
     {
         p = (SSFPortTick_t)polls[j] * SSF_TICKS_PER_SEC;
         isLow = false;
         isHigh = false;
-        isFloor = false;
         for (i = 0; i < 1000u; i++)
         {
             w = _SSFSNTPCPollWaitForTest(polls[j]);
-            SSF_ASSERT(w >= (SSF_SNTPC_POLL_SEC_MIN * SSF_TICKS_PER_SEC));
-            SSF_ASSERT((w >= (p - (p / 10u))) && (w <= (p + (p / 10u))));
-            if (w < p) isLow = true;
-            if (w > p) isHigh = true;
-            if (w == (SSF_SNTPC_POLL_SEC_MIN * SSF_TICKS_PER_SEC)) isFloor = true;
+            SSF_ASSERT((w >= (p - (p / 10u))) && (w <= p));
+            if (w < (p - (p / 20u))) isLow = true;
+            else isHigh = true;
         }
-        SSF_ASSERT(isHigh);
-        if (polls[j] == SSF_SNTPC_POLL_SEC_MIN) SSF_ASSERT(isFloor && (isLow == false));
-        else SSF_ASSERT(isLow);
+        SSF_ASSERT(isLow && isHigh);
     }
     SSFSNTPCDeInit();
 }
@@ -1772,7 +1786,7 @@ static void _SSFSNTPCUTWaitFloor(uint32_t floorSec)
 static void _SSFSNTPCUTRateFloor(void)
 {
     static const uint32_t floors[] = { 0, 60u, 600u, 7200u };
-    static const uint32_t backoffs[] = { 64u, 128u, 256u, 512u, 1024u, 2048u, 3600u, 3600u };
+    static const uint32_t backoffs[] = { 70u, 140u, 280u, 560u, 1120u, 2240u, 3600u, 3600u };
     SSFSNTPCOpts_t opts;
     SSFSNTPCServer_t servers[SSF_SNTPC_CONFIG_MAX_SERVERS];
     uint32_t f;
@@ -1802,7 +1816,7 @@ static void _SSFSNTPCUTRateFloor(void)
             SSF_ASSERT(_ssfsntpcUTLastWait >=
                        ((SSFPortTick_t)(floorSec - 1u) * SSF_TICKS_PER_SEC));
             /* Is the floor past any jitter of the backoff? */
-            if (((SSFPortTick_t)(floorSec - 1u) * SSF_TICKS_PER_SEC) > (b + (b / 10u)))
+            if (((SSFPortTick_t)(floorSec - 1u) * SSF_TICKS_PER_SEC) > b)
             {
                 /* Yes, it sets the wait */
                 _SSFSNTPCUTWaitFloor(floorSec);
@@ -1815,7 +1829,7 @@ static void _SSFSNTPCUTRateFloor(void)
         SSF_ASSERT(SSFSNTPCStart(&opts));
         _SSFSNTPCUTRunOpens(10u, SSF_SNTPC_STATE_WAIT_RETRY);
         SSF_ASSERT(_SSFSNTPCUTView->servers[0].notBefore == 0);
-        _SSFSNTPCUTWaitNear((SSFPortTick_t)64u * SSF_TICKS_PER_SEC);
+        _SSFSNTPCUTWaitNear((SSFPortTick_t)70u * SSF_TICKS_PER_SEC);
         _SSFSNTPCUTStopAll();
     }
 
@@ -1904,7 +1918,7 @@ static void _SSFSNTPCUTFailover(void)
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFSNTPCUTBackoff(void)
 {
-    static const uint32_t waits[] = { 64u, 128u, 256u, 512u, 1024u, 2048u, 3600u, 3600u };
+    static const uint32_t waits[] = { 70u, 140u, 280u, 560u, 1120u, 2240u, 3600u, 3600u };
     SSFSNTPCOpts_t opts;
     SSFSNTPCServer_t servers[3];
     uint32_t n;
@@ -1944,13 +1958,13 @@ static void _SSFSNTPCUTBackoff(void)
     n += 3u;
     _SSFSNTPCUTNext(n, SSF_SNTPC_STATE_WAIT_RETRY);
     _SSFSNTPCUTOpened(n - 3u, "120");
-    _SSFSNTPCUTWaitNear(SSF_TICKS_PER_SEC * 64u);
+    _SSFSNTPCUTWaitNear(SSF_TICKS_PER_SEC * 70u);
 
     /* T36 (U19): the next pass starts at server 0, not after the last one tried */
     n += 3u;
     _SSFSNTPCUTNext(n, SSF_SNTPC_STATE_WAIT_RETRY);
     _SSFSNTPCUTOpened(n - 3u, "012");
-    _SSFSNTPCUTWaitNear(SSF_TICKS_PER_SEC * 128u);
+    _SSFSNTPCUTWaitNear(SSF_TICKS_PER_SEC * 140u);
 
     /* T37: Stop in WAIT_RETRY; Start begins again at 64 s */
     _SSFSNTPCUTStopAll();
@@ -1958,7 +1972,7 @@ static void _SSFSNTPCUTBackoff(void)
     SSF_ASSERT(SSFSNTPCStart(&opts));
     n += 3u;
     _SSFSNTPCUTRunOpens(n, SSF_SNTPC_STATE_WAIT_RETRY);
-    _SSFSNTPCUTWaitNear(SSF_TICKS_PER_SEC * 64u);
+    _SSFSNTPCUTWaitNear(SSF_TICKS_PER_SEC * 70u);
     SSF_ASSERT(_utEventCount[SSF_SNTPC_EVENT_ALL_SERVERS_FAILED] == 1u);
     _SSFSNTPCUTStopAll();
     SSFSNTPCDeInit();
@@ -2113,10 +2127,10 @@ static void _SSFSNTPCUTRateSkip(void)
     _SSFSNTPCUTOpened(2u, "012");
 
     /* The next passes are servers 1 and 2 alone, on the normal backoff */
-    _SSFSNTPCUTWaitNear((SSFPortTick_t)64u * SSF_TICKS_PER_SEC);
+    _SSFSNTPCUTWaitNear((SSFPortTick_t)70u * SSF_TICKS_PER_SEC);
     _SSFSNTPCUTNext(7u, SSF_SNTPC_STATE_WAIT_RETRY);
     _SSFSNTPCUTOpened(5u, "12");
-    _SSFSNTPCUTWaitNear((SSFPortTick_t)128u * SSF_TICKS_PER_SEC);
+    _SSFSNTPCUTWaitNear((SSFPortTick_t)140u * SSF_TICKS_PER_SEC);
     SSF_ASSERT(_utEventCount[SSF_SNTPC_EVENT_ALL_SERVERS_FAILED] == 2u);
 
     /* Its floor passes during a pass: failover reaches it, and it is held again */
@@ -2130,7 +2144,7 @@ static void _SSFSNTPCUTRateSkip(void)
     cl->servers[0].notBefore = SSFPortGetTick64() + (SSF_TICKS_PER_SEC * 200u);
     _SSFSNTPCUTNext(14u, SSF_SNTPC_STATE_WAIT_RETRY);
     _SSFSNTPCUTOpened(12u, "12");
-    _SSFSNTPCUTWaitNear((SSFPortTick_t)1024u * SSF_TICKS_PER_SEC);
+    _SSFSNTPCUTWaitNear((SSFPortTick_t)1120u * SSF_TICKS_PER_SEC);
     cl->servers[0].notBefore = SSFPortGetTick64();    /* As if the backoff had passed */
     _SSFSNTPCUTNext(17u, SSF_SNTPC_STATE_WAIT_RETRY);
     _SSFSNTPCUTOpened(14u, "012");
@@ -2191,10 +2205,10 @@ static void _SSFSNTPCUTAllServers(void)
     SSF_ASSERT(_utEventCount[SSF_SNTPC_EVENT_SERVER_NO_REPLY] == n);
     SSF_ASSERT(_utEventCount[SSF_SNTPC_EVENT_ALL_SERVERS_FAILED] == 1u);
     SSF_ASSERT(_utLastEventServer == (uint8_t)(n - 1u));
-    _SSFSNTPCUTWaitNear(SSF_TICKS_PER_SEC * 64u);
+    _SSFSNTPCUTWaitNear(SSF_TICKS_PER_SEC * 70u);
     _SSFSNTPCUTNext(2u * n, SSF_SNTPC_STATE_WAIT_RETRY);
     _SSFSNTPCUTOpened(n, exp);
-    _SSFSNTPCUTWaitNear(SSF_TICKS_PER_SEC * 128u);
+    _SSFSNTPCUTWaitNear(SSF_TICKS_PER_SEC * 140u);
 
     /* The last server answers: a time from it, and it is kept */
     _SSFSNTPCUTSrv((uint8_t)(n - 1u), SSF_SNTPC_UT_SRV_REPLY, NULL);

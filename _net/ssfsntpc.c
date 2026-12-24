@@ -59,6 +59,9 @@
 /* Eras (RFC 5905 6): NTP seconds of the Unix epoch in era 0, and the era length */
 #define SSF_SNTPC_NTP_UNIX_OFFSET       (2208988800ll)
 #define SSF_SNTPC_NTP_ERA_SEC           (4294967296ll)
+/* First time refused, in ticks: a server clock before the pivot reads as after this */
+#define SSF_SNTPC_UNIX_SYS_END          (((SSFPortTick_t)SSF_SNTPC_CONFIG_ERA_PIVOT_UNIX + \
+                                          0x80000000ull) * SSF_TICKS_PER_SEC)
 
 /* Root distance limit in ticks; the largest local round trip the parser accepts */
 #define SSF_SNTPC_MAX_ROOT_DIST_TICKS   (((SSFPortTick_t)SSF_SNTPC_CONFIG_MAX_ROOT_DIST_MS * \
@@ -66,7 +69,7 @@
 #define SSF_SNTPC_MAX_RTT_TICKS         ((SSFPortTick_t)INT64_MAX / 2u)
 
 /* The first retry wait after a failed pass; datagrams read per pump call */
-#define SSF_SNTPC_RETRY_TICKS           ((SSFPortTick_t)SSF_TICKS_PER_SEC * 64u)
+#define SSF_SNTPC_RETRY_TICKS           ((SSFPortTick_t)SSF_TICKS_PER_SEC * 70u)
 #define SSF_SNTPC_MAX_READS_PER_TASK    (4u)
 
 /* SSF_SM_SNTPC must fit SSFSMId_t (int8_t) */
@@ -324,6 +327,12 @@ static SSFSNTPCReply_t _SSFSNTPCParseReply(const uint8_t *buf, size_t bufLen, ui
 
     /* The server's clock at local tick T4 is T3 + delay / 2 */
     t3Sys = _SSFSNTPCNTPToUnixSys(t3);
+    /* Is it over half an era past the pivot, so more likely a clock from before it? */
+    if (t3Sys >= SSF_SNTPC_UNIX_SYS_END)
+    {
+        /* Yes */
+        return SSF_SNTPC_REPLY_BAD_TIMESTAMP;
+    }
     memset(timeOut, 0, sizeof(*timeOut));
     timeOut->unixSys = t3Sys + ((SSFPortTick_t)delay / 2u);
     timeOut->localTick = t4;
@@ -359,26 +368,21 @@ static uint64_t _SSFSNTPCRandomUpTo(uint64_t max)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns base ticks with +/-10% random jitter.                                                 */
+/* Returns base ticks less a random 0 to 10%, so base stays the longest wait.                    */
 /* --------------------------------------------------------------------------------------------- */
 static SSFPortTick_t _SSFSNTPCJitter(SSFPortTick_t base)
 {
-    SSFPortTick_t tenth = base / 10u;
-
-    return (base - tenth) + _SSFSNTPCRandomUpTo(2u * tenth);
+    return base - _SSFSNTPCRandomUpTo(base / 10u);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns the wait before the next poll of pollSec: +/-10%, never under the minimum.            */
+/* Returns the wait before the next poll of pollSec, jittered.                                   */
 /* --------------------------------------------------------------------------------------------- */
 static SSFPortTick_t _SSFSNTPCPollWait(uint32_t pollSec)
 {
-    SSFPortTick_t w = _SSFSNTPCJitter((SSFPortTick_t)pollSec * SSF_TICKS_PER_SEC);
-    SSFPortTick_t floor = (SSFPortTick_t)SSF_SNTPC_POLL_SEC_MIN * SSF_TICKS_PER_SEC;
-
     SSF_REQUIRE((pollSec >= SSF_SNTPC_POLL_SEC_MIN) && (pollSec <= SSF_SNTPC_POLL_SEC_MAX));
 
-    return (w < floor) ? floor : w;
+    return _SSFSNTPCJitter((SSFPortTick_t)pollSec * SSF_TICKS_PER_SEC);
 }
 
 /* --------------------------------------------------------------------------------------------- */

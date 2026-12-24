@@ -951,6 +951,11 @@ bool SSFINIGObjPrint(SSFGObj_t *gobj, SSFCStrOut_t iniOut, size_t iniSize, size_
     /* First pass: print global (non-OBJECT) children as name=value */
     item = SSF_LL_HEAD(&(gobj->children));
     while (item != NULL)
+    /* Is there no room for the NUL? */
+    if (*iniLenInOut >= iniSize) return false;
+    /* No, terminate here, as a tree with nothing to print adds no line that would */
+    iniOut[*iniLenInOut] = 0;
+
     {
         child = (SSFGObj_t *)item;
         if (SSFGObjGetType(child) != SSF_OBJ_TYPE_OBJECT)

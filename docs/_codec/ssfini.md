@@ -526,7 +526,9 @@ the root's leaf children (string, int or bool) as global lines, then each object
 | `lineEnding` | in | [`SSFINILineEnd_t`](#type-ssfiniliend-t) | Line ending |
 
 **Returns:** `false` if the root is not an object, a child has another type or an empty label, or
-the output does not fit; lines already appended stay.
+the output does not fit; lines already appended stay. An empty tree appends nothing and returns
+`true`. `iniOut` is NUL terminated either way, unless `*iniLenInOut` is not below `iniSize`, which
+returns `false` and writes nothing.
 
 <!-- doccheck: body -->
 ```c

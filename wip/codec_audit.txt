@@ -141,6 +141,8 @@ C3-01  Low  [experiment] [recheck: code read, output seen]  same class as JSN-7
 
 C3-02  Low  [experiment] [recheck: code read]
   Where:    ssfini.c:435-450, SSFINIGetBoolValue
+  Done:     2026-12-23. SSFINIGObjPrint terminates on entry (user's choice), so also when it fails;
+            with no room for the NUL it returns false.
   What:     A bad value of up to 5 characters ("maybe") clears *valueOut; a longer one or an absent
             name leaves it. A caller that presets a default keeps it only sometimes.
   Expected: Not stated in the page; SSFINIGetIntValue leaves its output alone.

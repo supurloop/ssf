@@ -466,6 +466,57 @@ static void _SSFINIUTSectionClash(void)
         SSF_ASSERT(SSFGObjIsMemoryBalanced());
     }
 }
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that GObjPrint NUL terminates its output even when it adds no line.                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFINIUTPrintNul(void)
+{
+    static const struct { const char *ini; size_t size; size_t start; bool ret; size_t len;
+                          const char *out; } cases[] =
+    {
+        /* Nothing to print */
+        { "", 15u, 0, true, 0, "" }, { "; x\n# y\n", 15u, 0, true, 0, "" },
+        { "\n\r\n \n", 15u, 0, true, 0, "" }, { "", 15u, 3u, true, 3u, "###" },
+        { "", 1u, 0, true, 0, "" }, { "", 4u, 3u, true, 3u, "###" },
+        /* No room for the NUL: nothing is written */
+        { "", 4u, 4u, false, 4u, "###############" }, { "", 4u, 9u, false, 9u, "###############" },
+        { "a=1\n", 4u, 4u, false, 4u, "###############" },
+        /* The first line does not fit, then a later one */
+        { "a=1\n", 4u, 0, false, 0, "" }, { "[a]\n", 6u, 2u, false, 2u, "##" },
+        { "a=1\nb=2\n", 8u, 0, false, 4u, "a=1\n" },
+        { "a=1\n", 5u, 0, true, 4u, "a=1\n" }, { "a=1\n", 7u, 2u, true, 6u, "##a=1\n" }
+    };
+    SSFGObj_t *g;
+    char out[16];
+    size_t outLen;
+    size_t i;
+
+    for (i = 0; i < (sizeof(cases) / sizeof(cases[0])); i++)
+    {
+        g = NULL;
+        SSF_ASSERT(SSFINIGObjCreate(cases[i].ini, &g, 8));
+        memset(out, '#', sizeof(out));
+        out[sizeof(out) - 1u] = 0;
+        outLen = cases[i].start;
+        SSF_ASSERT(SSFINIGObjPrint(g, out, cases[i].size, &outLen, SSF_INI_BOOL_1_0,
+                                   SSF_INI_LF) == cases[i].ret);
+        SSF_ASSERT(outLen == cases[i].len);
+        SSF_ASSERT(strcmp(out, cases[i].out) == 0);
+        SSFGObjDeInit(&g);
+        SSF_ASSERT(SSFGObjIsMemoryBalanced());
+    }
+
+    /* A root that is not an object */
+    SSF_ASSERT(SSFGObjInit(&g, 0));
+    memset(out, '#', sizeof(out));
+    outLen = 0;
+    SSF_ASSERT(SSFINIGObjPrint(g, out, sizeof(out), &outLen, SSF_INI_BOOL_1_0,
+                               SSF_INI_LF) == false);
+    SSF_ASSERT((outLen == 0) && (out[0] == 0));
+    SSFGObjDeInit(&g);
+    SSF_ASSERT(SSFGObjIsMemoryBalanced());
+}
 #endif /* SSF_INI_GOBJ_ENABLE */
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1032,6 +1083,7 @@ void SSFINIUnitTest(void)
         SSF_GPATH_SET_KEY(path[0], "name");
         SSF_ASSERT(SSFGObjFindPath(g, path, &parent, &child));
         SSF_ASSERT(SSFGObjGetType(child) == SSF_OBJ_TYPE_STR);
+    _SSFINIUTPrintNul();
         SSF_ASSERT(SSFGObjGetString(child, outStr, sizeof(outStr)));
         SSF_ASSERT(strcmp(outStr, "value") == 0);
         SSFGObjDeInit(&g);

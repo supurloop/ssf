@@ -42,6 +42,9 @@ or PEM in OpenSSL's layouts. Public key files are decoded by
   other curves, explicit curve parameters, multi-prime RSA, unknown versions; `id-RSASSA-PSS`
   keys (use an `rsaEncryption` key, which signs RSA-PSS too); compressed EC public keys; RSA
   PKCS#8 without NULL AlgorithmIdentifier parameters; any trailing bytes.
+- **DER only:** a key in any other BER form (indefinite or non-minimal lengths, constructed
+  strings) is refused, in PEM too. This is a deliberate limit: RFC 5958 section 3 has receivers
+  support BER, and RFC 5915 section 4 recommends it. Convert such a key with `openssl pkey`.
 - **Validation:** EC scalar in [1, n − 1] and exactly the curve's size (32 / 48 bytes, RFC 5915
   section 3; a shorter one is refused, since it could be a smaller curve's key); RSA by
   [`SSFRSAPrivKeyIsValid()`](../_crypto/ssfrsa.md); a SEC 1 key must name its curve, and the

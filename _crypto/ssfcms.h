@@ -119,6 +119,7 @@ typedef struct SSFCMSSignedData
     uint8_t certsLen;
     SSFCMSSignerInfo_t signers[SSF_CMS_CONFIG_MAX_SIGNERS];
     uint8_t signersLen;
+    uint32_t signersSkipped;           /* SignerInfos of an unknown version, not in signers[] */
 } SSFCMSSignedData_t;
 
 /* Which signer verified and what it asserted */

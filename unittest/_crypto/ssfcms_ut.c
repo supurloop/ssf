@@ -367,6 +367,11 @@ typedef struct
     bool extraFirst;                    /* embed the further certificates before the signer's */
     const uint8_t *extraDigestOid;      /* dummy digestAlgorithms entries, zero means SHA-384 */
     uint32_t extraDigestOidLen;
+    const uint8_t *rawDigestAlg;        /* a whole AlgorithmIdentifier added to digestAlgorithms */
+    uint32_t rawDigestAlgLen;
+    const uint8_t *rawSi;               /* a whole SignerInfo added to signerInfos */
+    uint32_t rawSiLen;
+    bool rawSiFirst;                    /* rawSi before the signers, not after them */
 } _utCmsSpec_t;
 
 /* --------------------------------------------------------------------------------------------- */
@@ -943,6 +948,12 @@ static bool _utBuildCms(const _utCmsSpec_t *s, uint8_t *out, uint32_t outSize, u
                              NULL, 0u, &w)) return false;
             a += w;
         }
+        if (s->rawDigestAlg != NULL)
+        {
+            if ((a + s->rawDigestAlgLen) > sizeof(algs)) return false;
+            memcpy(&algs[a], s->rawDigestAlg, s->rawDigestAlgLen);
+            a += s->rawDigestAlgLen;
+        }
         if (!SSFASN1EncWrap(&sd[pos], sizeof(sd) - pos, SSF_ASN1_TAG_SET, algs, a, &w))
         {
             return false;
@@ -1031,6 +1042,15 @@ static bool _utBuildCms(const _utCmsSpec_t *s, uint8_t *out, uint32_t outSize, u
 
             if (!SSFASN1DecGetTLV(&c, &t, &v, &vl, &nx)) return false;
             sisLen += (uint32_t)(nx.buf - c.buf);
+        }
+        if (s->rawSi != NULL)
+        {
+            uint32_t at = s->rawSiFirst ? 0u : sisLen;
+
+            if ((sisLen + s->rawSiLen) > sizeof(sis)) return false;
+            memmove(&sis[at + s->rawSiLen], &sis[at], sisLen - at);
+            memcpy(&sis[at], s->rawSi, s->rawSiLen);
+            sisLen += s->rawSiLen;
         }
         if (!SSFASN1EncWrap(&sd[pos], sizeof(sd) - pos, SSF_ASN1_TAG_SET, sis, sisLen, &w))
         {
@@ -2959,7 +2979,7 @@ static void _utMldsaSet(const _utMldsaMsgs_t *m)
     SSF_ASSERT(SSFCMSVerifyAttached(&sdc, trust, trustLen, 1u, _UT_CS, _UT_MLDSA_NOW,
                                     &res) == false);
 
-    /* With attributes the digest algorithm counts: not listed fails, bad parameters do not parse */
+    /* With attributes the digest algorithm counts: one not listed or not known fails */
     memcpy(_utMldsaBuf, m->ac, m->acLen);
     at = (uint32_t)(sd.digestAlgOidRaw[0] - m->ac) + 8u;
     _utMldsaBuf[at] ^= 0x7Fu;
@@ -2968,7 +2988,9 @@ static void _utMldsaSet(const _utMldsaMsgs_t *m)
                                     &res) == false);
     _utMldsaBuf[at] ^= 0x7Fu;
     _utDigestAlgIntParams(&_utMldsaBuf[(uint32_t)(sd.signers[0].digestAlgOidRaw - m->ac) - 4u]);
-    SSF_ASSERT(SSFCMSParse(_utMldsaBuf, m->acLen, &sdc) == false);
+    SSF_ASSERT(SSFCMSParse(_utMldsaBuf, m->acLen, &sdc) == true);
+    SSF_ASSERT(SSFCMSVerifyAttached(&sdc, trust, trustLen, 1u, _UT_CS, _UT_MLDSA_NOW,
+                                    &res) == false);
 
     /* ---- K: signed attributes, SHAKE256, detached, no certificate (the leaf is given) ---- */
     SSF_ASSERT(SSFCMSParse(m->k, m->kLen, &sd) == true);
@@ -3487,7 +3509,7 @@ static void _utSlhdsaSet(const _utSlhdsaMsgs_t *m)
     SSF_ASSERT(SSFCMSVerifyAttached(&sdc, trust, trustLen, 1u, _UT_CS, _UT_SLHDSA_NOW,
                                     &res) == true);
 
-    /* With attributes the digest algorithm counts: not listed fails, bad parameters do not parse */
+    /* With attributes the digest algorithm counts: one not listed or not known fails */
     memcpy(_utSlhdsaBuf, m->ac, m->acLen);
     at = (uint32_t)(sd.digestAlgOidRaw[0] - m->ac) + 8u;
     _utSlhdsaBuf[at] ^= 0x7Fu;
@@ -3496,7 +3518,9 @@ static void _utSlhdsaSet(const _utSlhdsaMsgs_t *m)
                                     &res) == false);
     _utSlhdsaBuf[at] ^= 0x7Fu;
     _utDigestAlgIntParams(&_utSlhdsaBuf[(uint32_t)(sd.signers[0].digestAlgOidRaw - m->ac) - 4u]);
-    SSF_ASSERT(SSFCMSParse(_utSlhdsaBuf, m->acLen, &sdc) == false);
+    SSF_ASSERT(SSFCMSParse(_utSlhdsaBuf, m->acLen, &sdc) == true);
+    SSF_ASSERT(SSFCMSVerifyAttached(&sdc, trust, trustLen, 1u, _UT_CS, _UT_SLHDSA_NOW,
+                                    &res) == false);
 
     /* ---- D0..D2: signed attributes, detached, no certificate (the leaf is given) ---- */
     /* Z3: SHA-256 and SHAKE128 only when 2n = 32, SHA-384 when 2n <= 48 (RFC 9814 4)      */
@@ -5206,7 +5230,125 @@ void SSFCMSUnitTest(void)
         _SPEC_RESET();
         s.siVersionOverride = 2u;
         _BUILD();
-        SSF_ASSERT(SSFCMSParse(msg, len, &sd) == false);
+        SSF_ASSERT(SSFCMSParse(msg, len, &sd) == true);
+        SSF_ASSERT((sd.signersLen == 0u) && (sd.signersSkipped == 1u));
+        SSF_ASSERT(_VERIFY256() == false);
+        SSF_ASSERT(_utStreamBegins(&sd, 0u, trust, trustLen, 1u, now) == false);
+
+        /* A co-signer this parser cannot read or verify leaves the others usable (Sec. 5.1) */
+        {
+            /* Version 7, then something that is no SignerIdentifier */
+            static const uint8_t siV7[] = {
+                0x30u, 0x06u, 0x02u, 0x01u, 0x07u, 0x0Cu, 0x01u, 0x78u };
+            /* No version at all */
+            static const uint8_t siNoVer[] = { 0x30u, 0x02u, 0x05u, 0x00u };
+            uint8_t first;
+
+            for (first = 0; first < 2u; first++)
+            {
+                _SPEC_RESET();
+                s.rawSi = siV7;
+                s.rawSiLen = sizeof(siV7);
+                s.rawSiFirst = (first == 1u);
+                s.signerCopies = SSF_CMS_CONFIG_MAX_SIGNERS;    /* A skipped one takes no slot */
+                _BUILD();
+                SSF_ASSERT(SSFCMSParse(msg, len, &sd) == true);
+                SSF_ASSERT((sd.signersLen == SSF_CMS_CONFIG_MAX_SIGNERS) &&
+                           (sd.signersSkipped == 1u));
+                SSF_ASSERT(_VERIFY256() == true);
+                SSF_ASSERT(res.signerIndex == 0u);
+                SSF_ASSERT(_utStreamBegins(&sd, 0u, trust, trustLen, 1u, now) == true);
+                /* The SignedData version that signer asks for is unknown: 1 and 3 are taken */
+                s.sdVersion = 3u;
+                _BUILD();
+                SSF_ASSERT(SSFCMSParse(msg, len, &sd) == true);
+                SSF_ASSERT(_VERIFY256() == true);
+                s.sdVersion = 0u;
+                s.attached = true;
+                _BUILD();
+                SSF_ASSERT(SSFCMSParse(msg, len, &sd) == true);
+                SSF_ASSERT(SSFCMSVerifyAttached(&sd, trust, trustLen, 1u, _UT_CS, now,
+                                                &res) == true);
+                /* It does not make a wrong signer good */
+                _SPEC_RESET();
+                s.rawSi = siV7;
+                s.rawSiLen = sizeof(siV7);
+                s.rawSiFirst = (first == 1u);
+                s.wrongMessageDigest = true;
+                _BUILD();
+                SSF_ASSERT(SSFCMSParse(msg, len, &sd) == true);
+                SSF_ASSERT(_VERIFY256() == false);
+                /* A SignerInfo without a version is malformed */
+                _SPEC_RESET();
+                s.rawSi = siNoVer;
+                s.rawSiLen = sizeof(siNoVer);
+                s.rawSiFirst = (first == 1u);
+                _BUILD();
+                SSF_ASSERT(SSFCMSParse(msg, len, &sd) == false);
+            }
+            /* Without a skipped signer version 3 needs a reason; an eContentType that asks for */
+            /* version 3 still gets it                                                          */
+            _SPEC_RESET();
+            s.sdVersion = 3u;
+            _BUILD();
+            SSF_ASSERT(SSFCMSParse(msg, len, &sd) == false);
+            _SPEC_RESET();
+            s.rawSi = siV7;
+            s.rawSiLen = sizeof(siV7);
+            s.eContentType = _utOidOtherContent;
+            s.eContentTypeLen = sizeof(_utOidOtherContent);
+            s.sdVersion = 1u;
+            _BUILD();
+            SSF_ASSERT(SSFCMSParse(msg, len, &sd) == false);
+        }
+#if (SSF_CMS_CONFIG_MAX_SIGNERS >= 2) && (SSF_CMS_CONFIG_MAX_DIGEST_ALGS >= 2)
+        {
+            /* Ed448 (RFC 8419): id-shake256-len with 512 as its parameter, unknown here */
+            static const uint8_t ed448Alg[] = {
+                0x30u, 0x0Fu, 0x06u, 0x09u, 0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u, 0x02u,
+                0x12u, 0x02u, 0x02u, 0x02u, 0x00u };
+            static const uint8_t ed448Si[] = {
+                0x30u, 0x28u, 0x02u, 0x01u, 0x01u,
+                0x30u, 0x05u, 0x30u, 0x00u, 0x02u, 0x01u, 0x05u,
+                0x30u, 0x0Fu, 0x06u, 0x09u, 0x60u, 0x86u, 0x48u, 0x01u, 0x65u, 0x03u, 0x04u, 0x02u,
+                0x12u, 0x02u, 0x02u, 0x02u, 0x00u,
+                0x30u, 0x05u, 0x06u, 0x03u, 0x2Bu, 0x65u, 0x71u,
+                0x04u, 0x04u, 0x01u, 0x02u, 0x03u, 0x04u };
+            SSFCMSDigestAlg_t edAlg;
+            uint8_t first;
+
+            for (first = 0; first < 2u; first++)
+            {
+                _SPEC_RESET();
+                s.rawSi = ed448Si;
+                s.rawSiLen = sizeof(ed448Si);
+                s.rawSiFirst = (first == 1u);
+                s.rawDigestAlg = ed448Alg;
+                s.rawDigestAlgLen = sizeof(ed448Alg);
+                _BUILD();
+                SSF_ASSERT(SSFCMSParse(msg, len, &sd) == true);
+                SSF_ASSERT((sd.signersLen == 2u) && (sd.signersSkipped == 0u));
+                SSF_ASSERT(_VERIFY256() == true);
+                SSF_ASSERT(res.signerIndex == first);
+                SSF_ASSERT(_utStreamBegins(&sd, first, trust, trustLen, 1u, now) == true);
+                /* The Ed448 signer itself never verifies */
+                SSF_ASSERT(SSFCMSGetDigestAlg(&sd, (uint8_t)(1u - first), &edAlg) == false);
+                SSF_ASSERT(_utStreamBegins(&sd, (uint8_t)(1u - first), trust, trustLen, 1u,
+                                           now) == false);
+                s.attached = true;
+                _BUILD();
+                SSF_ASSERT(SSFCMSParse(msg, len, &sd) == true);
+                SSF_ASSERT(SSFCMSVerifyAttached(&sd, trust, trustLen, 1u, _UT_CS, now,
+                                                &res) == true);
+                SSF_ASSERT(res.signerIndex == first);
+                s.attached = false;
+                s.wrongMessageDigest = true;
+                _BUILD();
+                SSF_ASSERT(SSFCMSParse(msg, len, &sd) == true);
+                SSF_ASSERT(_VERIFY256() == false);
+            }
+        }
+#endif /* SSF_CMS_CONFIG_MAX_SIGNERS >= 2 && SSF_CMS_CONFIG_MAX_DIGEST_ALGS >= 2 */
 
         /* The signer's digest algorithm must be listed in digestAlgorithms (Sec. 5.1) */
         _SPEC_RESET();
@@ -5219,6 +5361,14 @@ void SSFCMSUnitTest(void)
         /* Digest algorithm parameters other than absent or NULL fail the parse (RFC 5754) */
         _SPEC_RESET();
         s.digestParamsBad = true;
+        _BUILD();
+        SSF_ASSERT(SSFCMSParse(msg, len, &sd) == false);
+        s.digestOid = _utOidSha384;
+        s.digestOidLen = sizeof(_utOidSha384);
+        _BUILD();
+        SSF_ASSERT(SSFCMSParse(msg, len, &sd) == false);
+        s.digestOid = _utOidSha512;
+        s.digestOidLen = sizeof(_utOidSha512);
         _BUILD();
         SSF_ASSERT(SSFCMSParse(msg, len, &sd) == false);
         /* NULL parameters parse on SHA-256 (RFC 5754), not on id-shake128 (RFC 8702 2), which */

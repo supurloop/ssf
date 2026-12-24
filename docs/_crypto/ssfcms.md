@@ -61,9 +61,9 @@ SLH-DSA (RFC 9814) signers. Zero-copy; verify only, no encoder.
 - **The DER passed to [`SSFCMSParse()`](#ssfcmsparse) must outlive** the
   [`SSFCMSSignedData_t`](#type-signeddata) and [`SSFCMSVerifyResult_t`](#type-result); their
   pointers point into it.
-- **Parse is strict:** any DER error, trailing bytes, unexpected `contentType` or version, digest
-  parameters other than absent or `NULL` (absent only for `id-shake256` and `id-shake128`;
-  not checked in a SignerInfo whose digest is ignored, [below](#ml-dsa)),
+- **Parse is strict:** any DER error, trailing bytes, unexpected `contentType` or version, SHA-2
+  digest parameters other than absent or `NULL`, any for `id-shake256` and `id-shake128` (not
+  checked in a SignerInfo whose digest is ignored, [below](#ml-dsa)),
   `signedAttrs` missing `content-type` or `message-digest`, a repeated or multi-valued
   `content-type`, `message-digest`, `signing-time` or `CMSAlgorithmProtection`, or a
   `CMSAlgorithmProtection` without `signatureAlgorithm` or with `macAlgorithm` as well (RFC 6211
@@ -79,6 +79,10 @@ SLH-DSA (RFC 9814) signers. Zero-copy; verify only, no encoder.
   `SSFCMSVerifyDigest()` refuses a message with attached content: with signed attributes it
   would check only the given digest, so the attached copy could be replaced under a valid
   signature.
+- **Signers it cannot use (RFC 5652 5.1):** a SignerInfo with a version other than 1 or 3 is
+  skipped and counted in `signersSkipped`; one with an unknown digest or signature algorithm,
+  such as Ed448, is kept in `signers[]` but never verifies. Neither stops another signer from
+  verifying. If your policy needs every signer checked, require `signersSkipped` to be `0`.
 - **Verification order, per signer:** digest algorithm supported and listed in
   `digestAlgorithms` (ignored for [ML-DSA](#ml-dsa) and [SLH-DSA](#slh-dsa) without signed
   attributes); digest matches; `CMSAlgorithmProtection`, if present, equals the
@@ -177,7 +181,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 6.2–6.4 KB | — | 6.1–10.3 KB | — |
+| 6.8–7.0 KB | — | 6.1–10.3 KB | — |
 
 - **Peak Stack:** signer chain verification, which follows the [ssfx509](../_codec/ssfx509.md#resources) limits and the largest signature algorithm enabled. One signer and certificate with P-256, RSA-2048 and ML-DSA-44 only is the low end, where ssfx509's ML-DSA check is the deepest (3.9 KB with every ML-DSA set off).
 - **Streaming context:** the caller's [`SSFCMSStreamContext_t`](#type-stream) is 400 bytes on Cortex-M with every LMS family, ML-DSA, SLH-DSA and SHA-3 enabled (408 on x86-64); it holds one hash, `ssflms`, `ssfmldsa` or `ssfslhdsa` context and the 32-byte digest of what Begin checked.
@@ -213,7 +217,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | <a id="type-digest"></a>`SSFCMSDigestAlg_t` | Enum | `SSF_CMS_DIGEST_SHA256`, `_SHA384`, `_SHA512`, `_SHAKE256` (64 bytes), `_SHAKE128` (32 bytes; the SHAKEs only with `ssfsha3`); `_MIN` / `_MAX` are bounds. |
 | <a id="type-cert"></a>`SSFCMSCert_t` | Struct | Embedded certificate DER span: `der` / `derLen`. |
 | <a id="type-signer"></a>`SSFCMSSignerInfo_t` | Struct | One `SignerInfo`: `version`; `sidIssuerRaw` / `sidSerial` (v1) or `sidSkid` (v3); `digestAlgOidRaw`; `signedAttrs` TLV (`NULL` if absent) with `contentTypeOidRaw`, `messageDigest`, `hasSigningTime` / `signingTime`, `hasAlgProtection` / `apDigestAlgOidRaw` / `apSigAlgOidRaw` / `apSigAlgParams`; `sigAlgOidRaw` / `sigAlgParams`; `signature`. Each pointer has a `Len`. |
-| <a id="type-signeddata"></a>`SSFCMSSignedData_t` | Struct | Parsed `SignedData`: `version`; `digestAlgOidRaw[]` / `digestAlgsLen`; `eContentTypeOidRaw`; `hasEContent` / `eContent`; `certs[]` / `certsLen`; `signers[]` / `signersLen`. |
+| <a id="type-signeddata"></a>`SSFCMSSignedData_t` | Struct | Parsed `SignedData`: `version`; `digestAlgOidRaw[]` / `digestAlgsLen`; `eContentTypeOidRaw`; `hasEContent` / `eContent`; `certs[]` / `certsLen`; `signers[]` / `signersLen`; `signersSkipped`, SignerInfos of an unknown version, not in `signers[]`. |
 | <a id="type-result"></a>`SSFCMSVerifyResult_t` | Struct | `signerIndex`; `signerSubject` ([`SSFX509Name_t`](../_codec/ssfx509.md#type-name)); `hasSigningTime` / `signingTime`; `hasSignedAttrs` (`true` if the signature covered signed attributes, `false` if the content; [see Notes](#notes)). |
 | <a id="type-stream"></a>`SSFCMSStreamContext_t` | Struct | Streaming context; zero before the first Begin. Opaque. |
 
@@ -261,7 +265,8 @@ Reports a signer's digest algorithm, to hash the content for
 | `algOut` | out | `SSFCMSDigestAlg_t *` | Algorithm. Non-`NULL`. |
 
 **Returns:** `true` if the algorithm is supported; `false` if not, and that signer cannot verify,
-or if `sd` has no signers (a certs-only blob parses with `signersLen` 0).
+or if `sd` has no signers (a certs-only blob parses with `signersLen` 0, as does one whose signers
+were all skipped).
 
 ---
 

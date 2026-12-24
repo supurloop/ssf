@@ -357,7 +357,7 @@ static bool _SSFCMSParamsAbsentOrNull(const uint8_t *paramsOpt, uint32_t paramsL
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if digest params suit the OID: SHAKE absent (RFC 8702), else absent/NULL (5754). */
+/* Returns true if digest params suit the OID: SHAKE absent (8702), SHA-2 absent/NULL (5754).  */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFCMSDigestParamsOk(const uint8_t *oid, uint32_t oidLen, const uint8_t *paramsOpt,
                                   uint32_t paramsLen)
@@ -372,8 +372,16 @@ static bool _SSFCMSDigestParamsOk(const uint8_t *oid, uint32_t oidLen, const uin
         /* Yes, parameters must be absent (RFC 8702 Sec. 2) */
         return (paramsLen == 0u);
     }
-    /* No, absent or DER NULL (RFC 5754 Sec. 2) */
-    return _SSFCMSParamsAbsentOrNull(paramsOpt, paramsLen);
+    /* No, is it SHA-256, SHA-384 or SHA-512? */
+    if (_SSFCMSSpanEquals(oid, oidLen, _SSFCMSOidSHA256, sizeof(_SSFCMSOidSHA256)) ||
+        _SSFCMSSpanEquals(oid, oidLen, _SSFCMSOidSHA384, sizeof(_SSFCMSOidSHA384)) ||
+        _SSFCMSSpanEquals(oid, oidLen, _SSFCMSOidSHA512, sizeof(_SSFCMSOidSHA512)))
+    {
+        /* Yes, absent or DER NULL (RFC 5754 Sec. 2) */
+        return _SSFCMSParamsAbsentOrNull(paramsOpt, paramsLen);
+    }
+    /* No, unknown: its parameters are its own, and a signer that uses it cannot verify */
+    return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -602,13 +610,8 @@ static bool _SSFCMSParseSid(SSFASN1Cursor_t *innerInOut, SSFCMSSignerInfo_t *siO
     SSF_REQUIRE(siOut != NULL);
 
     if (!SSFASN1DecGetIntU64(innerInOut, &version, innerInOut)) return false;
-
-    /* Is the version other than 1 (issuerAndSerialNumber) or 3 (subjectKeyIdentifier, Sec. 5.3)? */
-    if ((version != 1u) && (version != 3u))
-    {
-        /* Yes */
-        return false;
-    }
+    /* 1 (issuerAndSerialNumber) or 3 (subjectKeyIdentifier, Sec. 5.3), checked by the caller */
+    SSF_REQUIRE((version == 1u) || (version == 3u));
     siOut->version = (uint8_t)version;
 
     if (!SSFASN1DecPeekTag(innerInOut, &tag)) return false;
@@ -910,6 +913,21 @@ static bool _SSFCMSParseSigners(SSFASN1Cursor_t *sdInOut, SSFCMSSignedData_t *sd
     if (!SSFASN1DecOpenConstructed(sdInOut, SSF_ASN1_TAG_SET, &set, sdInOut)) return false;
     while (!SSFASN1DecIsEmpty(&set))
     {
+        SSFASN1Cursor_t peek;
+        SSFASN1Cursor_t next;
+        uint64_t version;
+
+        /* Every SignerInfo is a SEQUENCE that starts with its version */
+        if ((!SSFASN1DecOpenConstructed(&set, SSF_ASN1_TAG_SEQUENCE, &peek, &next)) ||
+            (!SSFASN1DecGetIntU64(&peek, &version, &peek))) return false;
+        /* Is it a version this parser does not know (Sec. 5.1)? */
+        if ((version != 1u) && (version != 3u))
+        {
+            /* Yes, its syntax is unknown too, so it is counted and skipped */
+            sdOut->signersSkipped++;
+            set = next;
+            continue;
+        }
         if (sdOut->signersLen >= SSF_CMS_CONFIG_MAX_SIGNERS) return false;
         if (!_SSFCMSParseSignerInfo(&set, &sdOut->signers[sdOut->signersLen])) return false;
         if (sdOut->signers[sdOut->signersLen].version == 3u) *needV3Out = true;
@@ -969,8 +987,10 @@ bool SSFCMSParse(const uint8_t *der, uint32_t derLen, SSFCMSSignedData_t *sdOut)
     /* An eContentType other than id-data needs version 3, as a v3 SignerInfo or v1AttrCert does */
     if (!_SSFCMSSpanEquals(sdOut->eContentTypeOidRaw, sdOut->eContentTypeOidRawLen,
                            _SSFCMSOidData, sizeof(_SSFCMSOidData))) needV3 = true;
-    /* Is the version other than the one RFC 5652 5.1 gives this content? */
-    if (sdOut->version != (needV3 ? 3u : 1u))
+    /* Is the version other than the one RFC 5652 5.1 gives this content (3 if a skipped signer */
+    /* may ask for it)?                                                                         */
+    if ((sdOut->version != (needV3 ? 3u : 1u)) &&
+        ((sdOut->signersSkipped == 0u) || (sdOut->version != 3u)))
     {
         /* Yes */
         return false;

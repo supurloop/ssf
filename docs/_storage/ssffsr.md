@@ -70,6 +70,11 @@ encryption. No heap.
   wait for the supply to be stable first.
   The erase-ahead a call started may still be running: Unmount does not wait for it, and the
   next open erases a spare that a cut left unfinished.
+- **Weak bits after a cut:** a cut at the very end of a header's program can leave a bit that reads
+  programmed at the next Mount and erased later. The header then reads good, so records are appended
+  after it, and they are lost when the bit changes: the rest of that sector for a record header, all
+  of its records for a sector header, though `Append` returned `true`. Mount cannot tell such a header
+  from a good one. Older sectors are lost too only if the sector header is no longer the newest.
 - **Mount only reads**, so a reboot loop cannot wear the flash. Damaged records never fail Mount.
   It walks the record headers of the newest sector, and of older ones only when the newest holds
   no data record (only service records): back to the sector with the newest data record.

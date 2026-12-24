@@ -44,7 +44,7 @@ SUMMARY
     ssfcfg          F3-01                                     example       F9-04
     tools           F1-01 F1-02 F1-03
 
-  The owner's decision is needed on: F2-12, F1-03, F6-03, F7-03.
+  The owner's decision is still needed on: F2-12, F1-03 (F6-03 and F7-03 decided 2026-12-24).
 
   Entries that wip/fs_fsr_assurance_audit.txt calls MET and these findings refute: C03 C08 AR05 AR08 AR11
   AR12 AR14 AR19 AS06 AS10 LR02 LR05 LR10 LR12 LR14 LR15 LR19 LS04 LS08. That file is not changed.
@@ -652,6 +652,8 @@ F6-03  Medium  [experiment, p1 7] [recheck: reproduced, rule read]  new. NEEDS A
             Mount. Records are appended after it and acknowledged. When the bit reads erased later, all of
             them in that sector are lost (960 of 960 bits).
   Fix:      Declare it. A new sector after each Mount would close it, but decision 18 turned that down.
+  DOCUMENTED 2026-12-24, the user's choice (decision 22): ssffsr.md "Weak bits after a cut", LR01. Seen again
+            on that day's code at PU 1 and 16, encrypted and not: every bit tried loses the later records.
 
 F6-04  Low  [experiment, p1 2] [recheck: reproduced]  new
   Where:    ssffsr.md:71 "fails Mount with NOT_FORMATTED"

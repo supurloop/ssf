@@ -674,6 +674,9 @@ uint64_t SSFUTGetTick64(void)
     LARGE_INTEGER li;
     uint64_t count;
 
+    /* Does a unit test run its own clock? */
+    if (ssfUnitTestTickOpt != NULL) return *ssfUnitTestTickOpt;
+
     /* Is the counter frequency not yet known? */
     if (freq == 0)
     {

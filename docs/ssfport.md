@@ -180,6 +180,9 @@ SSFPortTick_t SSFPortGetTick64(void);
 Ticks since boot at [`SSF_TICKS_PER_SEC`](#configuration), monotonic. The default port maps it
 to `GetTickCount64()` on Windows and `clock_gettime(CLOCK_MONOTONIC)` on POSIX.
 
+A port of your own that runs the unit tests must return `*ssfUnitTestTickOpt` while that pointer
+is not `NULL`, as `ssfport.c` does: `SSFMQTTCUnitTest()` runs its own clock and asserts otherwise.
+
 **Returns:** the tick count.
 
 **Example:**

@@ -133,6 +133,7 @@ extern uint64_t ssfUnusedInt;
 #if SSF_CONFIG_UNIT_TEST == 1
     #include <setjmp.h>
 extern jmp_buf ssfUnitTestMark;
+extern const SSFPortTick_t *ssfUnitTestTickOpt; /* Read by SSFPortGetTick64() unless NULL */
 extern int ssfUnitTestJmpRet;
 
     #define SSF_ASSERT_TEST(t) do { \

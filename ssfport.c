@@ -45,6 +45,7 @@ uint64_t ssfUnusedInt;
 #if SSF_CONFIG_UNIT_TEST == 1
 jmp_buf ssfUnitTestMark;
 jmp_buf ssfUnitTestZeroMark;
+const SSFPortTick_t *ssfUnitTestTickOpt;
 int ssfUnitTestJmpRet;
 #endif /* SSF_CONFIG_UNIT_TEST */
 
@@ -73,6 +74,11 @@ void SSFPortAssert(const char *fileStr, unsigned int line)
 SSFPortTick_t SSFPortGetTick64(void)
 {
     struct timespec ticks;
+
+#if SSF_CONFIG_UNIT_TEST == 1
+    /* Does a unit test run its own clock? */
+    if (ssfUnitTestTickOpt != NULL) return *ssfUnitTestTickOpt;
+#endif /* SSF_CONFIG_UNIT_TEST */
     clock_gettime(CLOCK_MONOTONIC, &ticks);
     return (SSFPortTick_t) ((((SSFPortTick_t)ticks.tv_sec) * 1000) + (ticks.tv_nsec / 1000000));
 }

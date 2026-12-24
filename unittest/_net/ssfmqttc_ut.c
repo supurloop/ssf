@@ -136,6 +136,7 @@ typedef struct
 } SSFMQTTCUTMock_t;
 
 static SSFMQTTCUTMock_t _utMock;
+static SSFPortTick_t _utTick;                 /* The test clock: no scenario waits in real time */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if the scripted open succeeds and records host and port, else false.             */
@@ -584,6 +585,26 @@ static void _SSFMQTTCUTExpectEvents(const SSFMQTTCUTEventRec_t *expected, uint32
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Starts the test clock, which SSFPortGetTick64() then reads; only the test moves it on.        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFMQTTCUTClockStart(void)
+{
+    _utTick = SSFPortGetTick64();
+    ssfUnitTestTickOpt = &_utTick;
+    SSF_ASSERT(SSFPortGetTick64() == _utTick);
+    _utTick++;
+    SSF_ASSERT(SSFPortGetTick64() == _utTick);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns to the real clock.                                                                    */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFMQTTCUTClockStop(void)
+{
+    ssfUnitTestTickOpt = NULL;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Runs both tasks until event chains settle.                                                    */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMQTTCUTPump(void)
@@ -598,13 +619,13 @@ static void _SSFMQTTCUTPump(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Runs both tasks for at least ticks of wall clock time.                                        */
+/* Runs both tasks for at least ticks of the test clock.                                         */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMQTTCUTPumpFor(SSFPortTick_t ticks)
 {
     SSFPortTick_t end = SSFPortGetTick64() + ticks;
 
-    while (SSFPortGetTick64() < end) _SSFMQTTCUTPump();
+    for (; SSFPortGetTick64() < end; _utTick++) _SSFMQTTCUTPump();
     _SSFMQTTCUTPump();
 }
 
@@ -625,6 +646,7 @@ static void _SSFMQTTCUTPumpUntilState(SSFMQTTCState_t state, SSFPortTick_t ticks
         (void)SSFMQTTCTask(NULL);
         if (SSFMQTTCGetState() == state) break;
         SSF_ASSERT(isLate == false);
+        _utTick++;
     }
 }
 
@@ -1343,7 +1365,8 @@ static void _SSFMQTTCUTScenarioRxDefer(void)
         SSFPortTick_t end = SSFPortGetTick64() + SSF_MQTTC_CONFIG_RX_PUBLISH_RETRY_TICKS +
                             (4u * SSF_MQTTC_UT_LOAD_TICKS);
 
-        while ((_utRxTakenCount < 2) && (SSFPortGetTick64() < end)) _SSFMQTTCUTPump();
+        while ((_utRxTakenCount < 2) && (SSFPortGetTick64() < end))
+        { _SSFMQTTCUTPump(); _utTick++; }
         _SSFMQTTCUTPump();
     }
     SSF_ASSERT(strcmp(_utRxTaken, "ab") == 0);      /* A re-offered and taken, then B */
@@ -3081,6 +3104,7 @@ static SSFPortTick_t _SSFMQTTCUTPumpUntilTx(size_t len, SSFPortTick_t ticks)
         (void)SSFMQTTCTask(NULL);
         if (_utMock.txLen >= len) break;
         SSF_ASSERT(isLate == false);
+        _utTick++;
     }
     return SSFPortGetTick64();
 }
@@ -3228,6 +3252,7 @@ static void _SSFMQTTCUTPumpUntilEvents(uint32_t count, SSFPortTick_t ticks)
         (void)SSFMQTTCTask(NULL);
         if (_utEventCount >= count) break;
         SSF_ASSERT(isLate == false);
+        _utTick++;
     }
 }
 
@@ -3248,6 +3273,7 @@ static void _SSFMQTTCUTPumpUntilTaken(uint32_t count, SSFPortTick_t ticks)
         (void)SSFMQTTCTask(NULL);
         if (_utRxTakenCount >= count) break;
         SSF_ASSERT(isLate == false);
+        _utTick++;
     }
 }
 
@@ -3378,6 +3404,7 @@ static void _SSFMQTTCUTScenarioRxHoldTimeout(void)
     start = SSFPortGetTick64();
     _SSFMQTTCUTPumpUntilEvents(1, SSF_MQTTC_CONFIG_RX_HOLD_MAX_TICKS + SSF_MQTTC_UT_LOAD_TICKS);
     SSF_ASSERT((SSFPortGetTick64() - start) >= SSF_MQTTC_CONFIG_RX_HOLD_MAX_TICKS);
+    SSF_ASSERT((SSFPortGetTick64() - start) <= (SSF_MQTTC_CONFIG_RX_HOLD_MAX_TICKS + 1u));
     _SSFMQTTCUTPump();
     _SSFMQTTCUTExpectEvents(expected, 2);
     _SSFMQTTCUTExpectTx(ack, ackLen);
@@ -3868,7 +3895,7 @@ static void _SSFMQTTCUTScenarioRxHoldEdges(void)
     _utEventCount = 0;
     while ((SSFPortGetTick64() - t0) <
            (SSF_MQTTC_CONFIG_RX_PUBLISH_MAX_TICKS - (SSF_MQTTC_CONFIG_RX_HOLD_MAX_TICKS / 2u)))
-    { _SSFMQTTCUTPump(); }
+    { _SSFMQTTCUTPump(); _utTick++; }
     _SSFMQTTCUTPub1(pkt, 'z', 99);                  /* Held shortly before e times out */
     _SSFMQTTCUTInject(pkt, sizeof(pkt));
     _SSFMQTTCUTPumpUntilEvents(1, SSF_MQTTC_CONFIG_RX_HOLD_MAX_TICKS + SSF_MQTTC_UT_LOAD_TICKS);
@@ -4968,7 +4995,10 @@ static void _SSFMQTTCUTScenarioStopCompletionBound(void)
     SSFMQTTCStop();
     while ((_utTxDoneCount == 0) &&
            (SSFPortGetTick64() < (stopAt + SSF_MQTTC_UT_SHORT_TICKS + SSF_MQTTC_UT_LOAD_TICKS)))
-    { _SSFMQTTCUTPump(); }
+    {
+        _SSFMQTTCUTPump();
+        if (_utTxDoneCount == 0) _utTick++;
+    }
     doneAt = SSFPortGetTick64();
     SSF_ASSERT((_utTxDoneCount == 1) && (_utTxDoneTrueCount == 0));
     SSF_ASSERT(doneAt >= (stopAt + SSF_MQTTC_UT_SHORT_TICKS));
@@ -5186,7 +5216,7 @@ static void _SSFMQTTCUTScenarioStopFromCallback(void)
     end = SSFPortGetTick64() + SSF_MQTTC_CONFIG_RX_PUBLISH_MAX_TICKS +
           (4u * SSF_MQTTC_UT_LOAD_TICKS);
     while ((SSFMQTTCGetState() != SSF_MQTTC_STATE_STOPPED) && (SSFPortGetTick64() < end))
-    { _SSFMQTTCUTPump(); }
+    { _SSFMQTTCUTPump(); _utTick++; }
     SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_STOPPED);
     _SSFMQTTCUTExpectEvents(dropStopped, 2);
     SSF_ASSERT(_utRxTakenCount == 0);
@@ -5464,7 +5494,7 @@ static void _SSFMQTTCUTScenarioPumpWake(void)
         /* With the head RX_HOLD_MAX_TICKS / 2 from timing out, one more QoS 1 PUBLISH is held */
         end = offeredBy + SSF_MQTTC_CONFIG_RX_PUBLISH_MAX_TICKS -
               (SSF_MQTTC_CONFIG_RX_HOLD_MAX_TICKS / 2u);
-        while (SSFPortGetTick64() < end) _SSFMQTTCUTPump();
+        for (; SSFPortGetTick64() < end; _utTick++) _SSFMQTTCUTPump();
         _SSFMQTTCUTPub1(pkt, 'x', 99u);
         _SSFMQTTCUTInject(pkt, sizeof(pkt));
         (void)SSFSMTask(NULL);
@@ -5488,6 +5518,7 @@ static void _SSFMQTTCUTScenarioPumpWake(void)
             if (_utMock.recvCount != recvs) break;
             wasMore = more;
             wasTo = to;
+            _utTick++;
         }
         SSF_ASSERT(wasMore && (wasTo == 0));
         _utRxAccept = true;
@@ -5605,12 +5636,7 @@ static void _SSFMQTTCUTScenarioGracefulClose(void)
     _SSFMQTTCUTPump();
     SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_STOPPING);
     _SSFMQTTCUTExpectTx(NULL, 0);
-    {
-        SSFPortTick_t until = SSFPortGetTick64() + SSF_MQTTC_UT_SHORT_TICKS +
-                              SSF_MQTTC_UT_SLACK_TICKS;
-
-        while (SSFPortGetTick64() < until) { }
-    }
+    _utTick += SSF_MQTTC_UT_SHORT_TICKS + SSF_MQTTC_UT_SLACK_TICKS;
     _utMock.sendResult = SSF_NET_IO_SUCCESS;
     (void)SSFSMTask(NULL);                          /* Handles the limit; the pump has not run */
     SSF_ASSERT(SSFMQTTCGetState() == SSF_MQTTC_STATE_STOPPED);
@@ -6168,6 +6194,7 @@ static void _SSFMQTTCUTBrokerEcho(void)
 /* --------------------------------------------------------------------------------------------- */
 void SSFMQTTCUnitTest(void)
 {
+    _SSFMQTTCUTClockStart();
     _SSFMQTTCUTConstruction();
     _SSFMQTTCUTScenarioHappyPath();
     _SSFMQTTCUTScenarioSlowTransport();
@@ -6237,6 +6264,7 @@ void SSFMQTTCUnitTest(void)
 #if (SSF_MQTTC_CONFIG_MAX_CLIENT_ID_SIZE >= 129u) && (SSF_MQTTC_CONFIG_MAX_TOPIC_SIZE >= 257u)
     _SSFMQTTCUTScenarioAwsSizes();
 #endif
+    _SSFMQTTCUTClockStop();                         /* The broker answers in real time */
 #if SSF_CONFIG_MQTTC_UNIT_TEST_BROKER == 1
     _SSFMQTTCUTBrokerEcho();
 #endif

@@ -62,7 +62,8 @@ SLH-DSA (RFC 9814) signers. Zero-copy; verify only, no encoder.
   [`SSFCMSSignedData_t`](#type-signeddata) and [`SSFCMSVerifyResult_t`](#type-result); their
   pointers point into it.
 - **Parse is strict:** any DER error, trailing bytes, unexpected `contentType` or version, digest
-  parameters other than absent or `NULL` (absent only for `id-shake256` and `id-shake128`),
+  parameters other than absent or `NULL` (absent only for `id-shake256` and `id-shake128`;
+  not checked in a SignerInfo whose digest is ignored, [below](#ml-dsa)),
   `signedAttrs` missing `content-type` or `message-digest`, a repeated or multi-valued
   `content-type`, `message-digest`, `signing-time` or `CMSAlgorithmProtection`, or a
   `CMSAlgorithmProtection` without `signatureAlgorithm` or with `macAlgorithm` as well (RFC 6211
@@ -79,7 +80,8 @@ SLH-DSA (RFC 9814) signers. Zero-copy; verify only, no encoder.
   would check only the given digest, so the attached copy could be replaced under a valid
   signature.
 - **Verification order, per signer:** digest algorithm supported and listed in
-  `digestAlgorithms`; digest matches; `CMSAlgorithmProtection`, if present, equals the
+  `digestAlgorithms` (ignored for [ML-DSA](#ml-dsa) and [SLH-DSA](#slh-dsa) without signed
+  attributes); digest matches; `CMSAlgorithmProtection`, if present, equals the
   SignerInfo's algorithms (RFC 6211); with signed attributes, `content-type` equals
   `eContentType` and `message-digest` equals the digest (constant time), and the signature
   covers the attributes; without them it covers the content, which must be attached `id-data`;
@@ -123,8 +125,8 @@ SLH-DSA (RFC 9814) signers. Zero-copy; verify only, no encoder.
   | ML-DSA-87 | SHA-512, SHAKE256 |
 
   Without signed attributes verify through [`SSFCMSVerifyAttached()`](#ssfcmsverifyattached) or
-  streaming; `digestAlgorithm` is not compared with the set but must still be supported and
-  listed. Sets not built in [`ssfmldsa`](ssfmldsa.md#configuration) are unsupported.
+  streaming; the SignerInfo's `digestAlgorithm` is ignored, whatever it holds (RFC 9882 3.3).
+  Sets not built in [`ssfmldsa`](ssfmldsa.md#configuration) are unsupported.
 - <a id="slh-dsa"></a>**SLH-DSA signers (RFC 9814):** `id-slh-dsa-sha2-128s` ..
   `id-slh-dsa-shake-256f`, parameters absent, key with the same OID (RFC 9909 certificate);
   pure SLH-DSA, empty context. With signed attributes the digest must give at least twice the
@@ -139,8 +141,8 @@ SLH-DSA (RFC 9814) signers. Zero-copy; verify only, no encoder.
   | SHA2-256s / f, SHAKE-256s / f | SHA-512, SHAKE256 (SHA-512* for SHA2, SHAKE256* for SHAKE) |
 
   Without signed attributes verify through [`SSFCMSVerifyAttached()`](#ssfcmsverifyattached) or
-  streaming (the signature, parsed first, gives R before the content); `digestAlgorithm` is not
-  compared with the set but must still be supported and listed. Signatures are 7.9 to 49.9 KB
+  streaming (the signature, parsed first, gives R before the content); the SignerInfo's
+  `digestAlgorithm` is ignored, whatever it holds (RFC 9814 4). Signatures are 7.9 to 49.9 KB
   and certificates 8.1 to 50.2 KB; see [`SSF_CMS_CONFIG_MAX_DER_LEN`](#cfg-max-der-len).
   Families not built in [`ssfslhdsa`](ssfslhdsa.md#configuration) are unsupported.
 - **Trust anchors** are usually a root or intermediate not embedded in the message. A self-signed

@@ -647,6 +647,49 @@ static bool _SSFCMSParseSid(SSFASN1Cursor_t *innerInOut, SSFCMSSignerInfo_t *siO
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Sets the digest OID si is checked against: its own, or none for ML/SLH-DSA without attrs.     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFCMSSigDigestOid(const SSFCMSSignerInfo_t *si, const uint8_t **oidOut,
+                                uint32_t *oidLenOut)
+{
+#if SSF_MLDSA_ENABLE
+    SSFMLDSAParam_t mldsaSet;
+    uint32_t mldsaSigSize;
+#endif /* SSF_MLDSA_ENABLE */
+#if SSF_SLHDSA_ENABLE
+    SSFSLHDSAParam_t slhdsaSet;
+#endif /* SSF_SLHDSA_ENABLE */
+
+    SSF_REQUIRE(si != NULL);
+    SSF_REQUIRE(oidOut != NULL);
+    SSF_REQUIRE(oidLenOut != NULL);
+
+    *oidOut = si->digestAlgOidRaw;
+    *oidLenOut = si->digestAlgOidRawLen;
+
+    /* Are signed attributes present (the digest is of the content, the signature over them)? */
+    if (si->signedAttrs != NULL) return;
+#if SSF_MLDSA_ENABLE
+    /* No, is it an ML-DSA signature, which has no digest of its own to agree with? */
+    if (_SSFCMSMLDSASet(si->sigAlgOidRaw, si->sigAlgOidRawLen, &mldsaSet, &mldsaSigSize))
+    {
+        /* Yes, the digest algorithm means nothing here and is ignored (RFC 9882 3.3) */
+        *oidOut = NULL;
+        *oidLenOut = 0u;
+    }
+#endif /* SSF_MLDSA_ENABLE */
+#if SSF_SLHDSA_ENABLE
+    /* Is it an SLH-DSA signature, whose digest algorithm has no significance here? */
+    if (_SSFCMSSLHDSASet(si->sigAlgOidRaw, si->sigAlgOidRawLen, &slhdsaSet))
+    {
+        /* Yes, it is not compared with the set (RFC 9814 4) */
+        *oidOut = NULL;
+        *oidLenOut = 0u;
+    }
+#endif /* SSF_SLHDSA_ENABLE */
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if one SignerInfo is read from *posInOut into siOut, else false.                 */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFCMSParseSignerInfo(SSFASN1Cursor_t *posInOut, SSFCMSSignerInfo_t *siOut)
@@ -656,6 +699,8 @@ static bool _SSFCMSParseSignerInfo(SSFASN1Cursor_t *posInOut, SSFCMSSignerInfo_t
     const uint8_t *start;
     const uint8_t *digestParams;
     uint32_t digestParamsLen;
+    const uint8_t *digestOid;
+    uint32_t digestOidLen;
     uint16_t tag;
 
     SSF_REQUIRE(posInOut != NULL);
@@ -665,11 +710,9 @@ static bool _SSFCMSParseSignerInfo(SSFASN1Cursor_t *posInOut, SSFCMSSignerInfo_t
     if (!SSFASN1DecOpenConstructed(posInOut, SSF_ASN1_TAG_SEQUENCE, &inner, posInOut)) return false;
     if (!_SSFCMSParseSid(&inner, siOut)) return false;
 
-    /* digestAlgorithm with parameters absent or NULL (RFC 5754 Sec. 2; absent for SHAKE256) */
+    /* digestAlgorithm, its parameters checked once the signature algorithm is known */
     if (!_SSFCMSParseAlgId(&inner, &siOut->digestAlgOidRaw, &siOut->digestAlgOidRawLen,
                            &digestParams, &digestParamsLen)) return false;
-    if (!_SSFCMSDigestParamsOk(siOut->digestAlgOidRaw, siOut->digestAlgOidRawLen, digestParams,
-                               digestParamsLen)) return false;
 
     /* Is signedAttrs [0] IMPLICIT SET OF Attribute present? */
     if ((SSFASN1DecPeekTag(&inner, &tag)) && (tag == _TAG_CTX0_CONSTRUCTED))
@@ -685,6 +728,13 @@ static bool _SSFCMSParseSignerInfo(SSFASN1Cursor_t *posInOut, SSFCMSSignerInfo_t
     /* signatureAlgorithm and signature */
     if (!_SSFCMSParseAlgId(&inner, &siOut->sigAlgOidRaw, &siOut->sigAlgOidRawLen,
                            &siOut->sigAlgParams, &siOut->sigAlgParamsLen)) return false;
+    /* Unless the digest is ignored: parameters absent or NULL (RFC 5754 2; absent for SHAKE) */
+    _SSFCMSSigDigestOid(siOut, &digestOid, &digestOidLen);
+    if ((digestOid != NULL) &&
+        (!_SSFCMSDigestParamsOk(digestOid, digestOidLen, digestParams, digestParamsLen)))
+    {
+        return false;
+    }
     if (!SSFASN1DecGetOctetString(&inner, &siOut->signature, &siOut->signatureLen, &inner))
     {
         return false;
@@ -1044,49 +1094,6 @@ static bool _SSFCMSFindSignerDer(const SSFCMSSignedData_t *sd, const SSFCMSSigne
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Sets the digest OID si is checked against: its own, or none for ML/SLH-DSA without attrs.     */
-/* --------------------------------------------------------------------------------------------- */
-static void _SSFCMSSigDigestOid(const SSFCMSSignerInfo_t *si, const uint8_t **oidOut,
-                                uint32_t *oidLenOut)
-{
-#if SSF_MLDSA_ENABLE
-    SSFMLDSAParam_t mldsaSet;
-    uint32_t mldsaSigSize;
-#endif /* SSF_MLDSA_ENABLE */
-#if SSF_SLHDSA_ENABLE
-    SSFSLHDSAParam_t slhdsaSet;
-#endif /* SSF_SLHDSA_ENABLE */
-
-    SSF_REQUIRE(si != NULL);
-    SSF_REQUIRE(oidOut != NULL);
-    SSF_REQUIRE(oidLenOut != NULL);
-
-    *oidOut = si->digestAlgOidRaw;
-    *oidLenOut = si->digestAlgOidRawLen;
-
-    /* Are signed attributes present (the digest is of the content, the signature over them)? */
-    if (si->signedAttrs != NULL) return;
-#if SSF_MLDSA_ENABLE
-    /* No, is it an ML-DSA signature, which has no digest of its own to agree with? */
-    if (_SSFCMSMLDSASet(si->sigAlgOidRaw, si->sigAlgOidRawLen, &mldsaSet, &mldsaSigSize))
-    {
-        /* Yes, the digest algorithm means nothing here and is ignored (RFC 9882 3.3) */
-        *oidOut = NULL;
-        *oidLenOut = 0u;
-    }
-#endif /* SSF_MLDSA_ENABLE */
-#if SSF_SLHDSA_ENABLE
-    /* Is it an SLH-DSA signature, whose digest algorithm has no significance here? */
-    if (_SSFCMSSLHDSASet(si->sigAlgOidRaw, si->sigAlgOidRawLen, &slhdsaSet))
-    {
-        /* Yes, it is not compared with the set (RFC 9814 4) */
-        *oidOut = NULL;
-        *oidLenOut = 0u;
-    }
-#endif /* SSF_SLHDSA_ENABLE */
-}
-
-/* --------------------------------------------------------------------------------------------- */
 /* Returns true if signer idx's algorithms and signature length pass signerDer's key checks.     */
 /* --------------------------------------------------------------------------------------------- */
 SSF_NOINLINE
@@ -1189,12 +1196,14 @@ static bool _SSFCMSVerifySignerSig(const SSFCMSSignedData_t *sd, uint8_t idx,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if signer idx's digest algorithm is supported and listed in digestAlgorithms.    */
+/* Returns true if signer idx's digest algorithm is supported and listed, or is ignored.         */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFCMSSignerDigestAlg(const SSFCMSSignedData_t *sd, uint8_t idx,
                                    SSFCMSDigestAlg_t *algOut)
 {
     const SSFCMSSignerInfo_t *si;
+    const uint8_t *digestOid;
+    uint32_t digestOidLen;
     uint8_t i;
     bool listed = false;
 
@@ -1203,6 +1212,15 @@ static bool _SSFCMSSignerDigestAlg(const SSFCMSSignedData_t *sd, uint8_t idx,
     SSF_REQUIRE(algOut != NULL);
 
     si = &sd->signers[idx];
+
+    /* Does the digest algorithm mean nothing here (ML-DSA or SLH-DSA without attributes)? */
+    _SSFCMSSigDigestOid(si, &digestOid, &digestOidLen);
+    if (digestOid == NULL)
+    {
+        /* Yes, it is ignored; *algOut names a digest that nothing is checked against */
+        *algOut = SSF_CMS_DIGEST_SHA256;
+        return true;
+    }
 
     /* Is the signer's digest algorithm unsupported? */
     if (!_SSFCMSDigestAlgFromOID(si->digestAlgOidRaw, si->digestAlgOidRawLen, algOut))

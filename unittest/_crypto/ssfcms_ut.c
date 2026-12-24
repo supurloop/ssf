@@ -2772,6 +2772,25 @@ static void _utHssTest(void)
 /* --------------------------------------------------------------------------------------------- */
 #include "ssfcms_ut_mldsa.h"
 
+#if ((SSF_MLDSA_ENABLE) || (SSF_SLHDSA_ENABLE)) && (SSF_CMS_CONFIG_MAX_CERTS >= 2)
+/* --------------------------------------------------------------------------------------------- */
+/* Gives the 13-byte digest AlgorithmIdentifier at alg an INTEGER as parameters, length kept.    */
+/* --------------------------------------------------------------------------------------------- */
+static void _utDigestAlgIntParams(uint8_t *alg)
+{
+    static const uint8_t header[] = { 0x30u, 0x0Bu, 0x06u, 0x09u };
+
+    SSF_REQUIRE(alg != NULL);
+    SSF_REQUIRE(memcmp(alg, header, sizeof(header)) == 0);
+
+    /* An OID 3 bytes shorter makes room for INTEGER 5 */
+    alg[3] = 0x06u;
+    alg[10] = 0x02u;
+    alg[11] = 0x01u;
+    alg[12] = 0x05u;
+}
+#endif /* (SSF_MLDSA_ENABLE || SSF_SLHDSA_ENABLE) && SSF_CMS_CONFIG_MAX_CERTS >= 2 */
+
 static uint8_t _utMldsaBuf[SSF_CMS_CONFIG_MAX_DER_LEN];      /* A message edited by the tests */
 #define _UT_MLDSA_NOW (1800000000ull)           /* 2027-01-15, within every certificate */
 #define _UT_MLDSA_LATE (4102444800ull)          /* 2100-01-01, after every certificate */
@@ -2876,6 +2895,7 @@ static void _utMldsaSet(const _utMldsaMsgs_t *m)
     uint32_t at;
     uint32_t c;
     uint8_t otherSet;
+    uint8_t digestByte;
 
     SSF_REQUIRE(m != NULL);
     SSF_REQUIRE(m->acLen <= sizeof(_utMldsaBuf));
@@ -2938,6 +2958,17 @@ static void _utMldsaSet(const _utMldsaMsgs_t *m)
     SSF_ASSERT(SSFCMSParse(_utMldsaBuf, m->acLen, &sdc) == true);
     SSF_ASSERT(SSFCMSVerifyAttached(&sdc, trust, trustLen, 1u, _UT_CS, _UT_MLDSA_NOW,
                                     &res) == false);
+
+    /* With attributes the digest algorithm counts: not listed fails, bad parameters do not parse */
+    memcpy(_utMldsaBuf, m->ac, m->acLen);
+    at = (uint32_t)(sd.digestAlgOidRaw[0] - m->ac) + 8u;
+    _utMldsaBuf[at] ^= 0x7Fu;
+    SSF_ASSERT(SSFCMSParse(_utMldsaBuf, m->acLen, &sdc) == true);
+    SSF_ASSERT(SSFCMSVerifyAttached(&sdc, trust, trustLen, 1u, _UT_CS, _UT_MLDSA_NOW,
+                                    &res) == false);
+    _utMldsaBuf[at] ^= 0x7Fu;
+    _utDigestAlgIntParams(&_utMldsaBuf[(uint32_t)(sd.signers[0].digestAlgOidRaw - m->ac) - 4u]);
+    SSF_ASSERT(SSFCMSParse(_utMldsaBuf, m->acLen, &sdc) == false);
 
     /* ---- K: signed attributes, SHAKE256, detached, no certificate (the leaf is given) ---- */
     SSF_ASSERT(SSFCMSParse(m->k, m->kLen, &sd) == true);
@@ -3017,11 +3048,12 @@ static void _utMldsaSet(const _utMldsaMsgs_t *m)
     _utMldsaBuf[at] ^= 0x01u;
     SSF_ASSERT(SSFCMSVerifyAttached(&sd, trust, trustLen, 2u, _UT_CS, _UT_MLDSA_NOW,
                                     &res) == true);
-    /* C4 (W02): the digest algorithm is not compared: SHA-256 in both places verifies with */
-    /* every set; one ssfcms does not know still fails                                       */
+    /* C4 (W02): the digest algorithm is ignored (RFC 9882 3.3): SHA-256 in both places, one */
+    /* ssfcms does not know, one not listed and one with bad parameters all verify           */
     at = (uint32_t)(sd.signers[0].digestAlgOidRaw - _utMldsaBuf) + 8u;
     c = (uint32_t)(sd.digestAlgOidRaw[0] - _utMldsaBuf) + 8u;
     SSF_ASSERT((_utMldsaBuf[at] == 0x03u) && (_utMldsaBuf[c] == 0x03u));
+    digestByte = _utMldsaBuf[at];
     _utMldsaBuf[at] = 0x01u;
     _utMldsaBuf[c] = 0x01u;
     SSF_ASSERT((SSFCMSGetDigestAlg(&sd, 0u, &alg) == true) && (alg == SSF_CMS_DIGEST_SHA256));
@@ -3029,8 +3061,30 @@ static void _utMldsaSet(const _utMldsaMsgs_t *m)
                                     &res) == true);
     _utMldsaBuf[at] = 0x7Fu;
     _utMldsaBuf[c] = 0x7Fu;
+    SSF_ASSERT(SSFCMSGetDigestAlg(&sd, 0u, &alg) == false);
+    SSF_ASSERT(SSFCMSVerifyAttached(&sd, trust, trustLen, 2u, _UT_CS, _UT_MLDSA_NOW,
+                                    &res) == true);
+    /* A changed content byte still fails */
+    _utMldsaBuf[(uint32_t)(sd.eContent - _utMldsaBuf)] ^= 0x01u;
     SSF_ASSERT(SSFCMSVerifyAttached(&sd, trust, trustLen, 2u, _UT_CS, _UT_MLDSA_NOW,
                                     &res) == false);
+    _utMldsaBuf[(uint32_t)(sd.eContent - _utMldsaBuf)] ^= 0x01u;
+    /* Unknown and not listed, then known and not listed */
+    _utMldsaBuf[c] = digestByte;
+    SSF_ASSERT(SSFCMSVerifyAttached(&sd, trust, trustLen, 2u, _UT_CS, _UT_MLDSA_NOW,
+                                    &res) == true);
+    _utMldsaBuf[at] = digestByte;
+    _utMldsaBuf[c] = 0x7Fu;
+    SSF_ASSERT(SSFCMSVerifyAttached(&sd, trust, trustLen, 2u, _UT_CS, _UT_MLDSA_NOW,
+                                    &res) == true);
+    _utMldsaBuf[c] = digestByte;
+    /* Parameters that no digest has */
+    _utDigestAlgIntParams(&_utMldsaBuf[at - 12u]);
+    SSF_ASSERT(SSFCMSParse(_utMldsaBuf, m->naLen, &sd) == true);
+    SSF_ASSERT(SSFCMSVerifyAttached(&sd, trust, trustLen, 2u, _UT_CS, _UT_MLDSA_NOW,
+                                    &res) == true);
+    memcpy(_utMldsaBuf, m->na, m->naLen);
+    SSF_ASSERT(SSFCMSParse(_utMldsaBuf, m->naLen, &sd) == true);
     _utMldsaBuf[at] = 0x03u;
     _utMldsaBuf[c] = 0x03u;
     /* C5: the signature labelled as another set's (one that is on by default, so the key */
@@ -3096,7 +3150,7 @@ static void _utMldsaSet(const _utMldsaMsgs_t *m)
     SSF_ASSERT(_utMldsaStreamOk(_utMldsaBuf, m->ndLen, trust, trustLen, 2u) == false);
     _utMldsaBuf[at] ^= 0x01u;
     SSF_ASSERT(_utMldsaStreamOk(_utMldsaBuf, m->ndLen, trust, trustLen, 2u) == true);
-    /* C4 (W02): SHA-256 as the digest algorithm streams with every set; an unknown one fails */
+    /* C4 (W02): the same digest algorithms stream */
     at = (uint32_t)(sd.signers[0].digestAlgOidRaw - _utMldsaBuf) + 8u;
     c = (uint32_t)(sd.digestAlgOidRaw[0] - _utMldsaBuf) + 8u;
     _utMldsaBuf[at] = 0x01u;
@@ -3104,7 +3158,16 @@ static void _utMldsaSet(const _utMldsaMsgs_t *m)
     SSF_ASSERT(_utMldsaStreamOk(_utMldsaBuf, m->ndLen, trust, trustLen, 2u) == true);
     _utMldsaBuf[at] = 0x7Fu;
     _utMldsaBuf[c] = 0x7Fu;
-    SSF_ASSERT(_utMldsaStreamOk(_utMldsaBuf, m->ndLen, trust, trustLen, 2u) == false);
+    SSF_ASSERT(_utMldsaStreamOk(_utMldsaBuf, m->ndLen, trust, trustLen, 2u) == true);
+    _utMldsaBuf[c] = digestByte;
+    SSF_ASSERT(_utMldsaStreamOk(_utMldsaBuf, m->ndLen, trust, trustLen, 2u) == true);
+    _utMldsaBuf[at] = digestByte;
+    _utMldsaBuf[c] = 0x7Fu;
+    SSF_ASSERT(_utMldsaStreamOk(_utMldsaBuf, m->ndLen, trust, trustLen, 2u) == true);
+    _utMldsaBuf[c] = digestByte;
+    _utDigestAlgIntParams(&_utMldsaBuf[at - 12u]);
+    SSF_ASSERT(_utMldsaStreamOk(_utMldsaBuf, m->ndLen, trust, trustLen, 2u) == true);
+    memcpy(_utMldsaBuf, m->nd, m->ndLen);
     _utMldsaBuf[at] = 0x03u;
     _utMldsaBuf[c] = 0x03u;
     /* C5: the signature labelled as another set's; content that is not id-data */
@@ -3424,6 +3487,17 @@ static void _utSlhdsaSet(const _utSlhdsaMsgs_t *m)
     SSF_ASSERT(SSFCMSVerifyAttached(&sdc, trust, trustLen, 1u, _UT_CS, _UT_SLHDSA_NOW,
                                     &res) == true);
 
+    /* With attributes the digest algorithm counts: not listed fails, bad parameters do not parse */
+    memcpy(_utSlhdsaBuf, m->ac, m->acLen);
+    at = (uint32_t)(sd.digestAlgOidRaw[0] - m->ac) + 8u;
+    _utSlhdsaBuf[at] ^= 0x7Fu;
+    SSF_ASSERT(SSFCMSParse(_utSlhdsaBuf, m->acLen, &sdc) == true);
+    SSF_ASSERT(SSFCMSVerifyAttached(&sdc, trust, trustLen, 1u, _UT_CS, _UT_SLHDSA_NOW,
+                                    &res) == false);
+    _utSlhdsaBuf[at] ^= 0x7Fu;
+    _utDigestAlgIntParams(&_utSlhdsaBuf[(uint32_t)(sd.signers[0].digestAlgOidRaw - m->ac) - 4u]);
+    SSF_ASSERT(SSFCMSParse(_utSlhdsaBuf, m->acLen, &sdc) == false);
+
     /* ---- D0..D2: signed attributes, detached, no certificate (the leaf is given) ---- */
     /* Z3: SHA-256 and SHAKE128 only when 2n = 32, SHA-384 when 2n <= 48 (RFC 9814 4)      */
     for (j = 0; j < 3u; j++)
@@ -3519,8 +3593,9 @@ static void _utSlhdsaSet(const _utSlhdsaMsgs_t *m)
     _utSlhdsaBuf[at] ^= 0x01u;
     SSF_ASSERT(SSFCMSVerifyAttached(&sd, trust, trustLen, 2u, _UT_CS, _UT_SLHDSA_NOW,
                                     &res) == true);
-    /* Z3 (X02): the digest algorithm is not compared: SHA-256 (below 2n for the 192 and 256 */
-    /* sets) and SHA-384 in both places verify with every set; one ssfcms does not know fails */
+    /* Z3 (X02): the digest algorithm is ignored (RFC 9814 4): SHA-256 (below 2n for the 192  */
+    /* and 256 sets) and SHA-384 in both places, one ssfcms does not know, one not listed and */
+    /* one with bad parameters all verify                                                     */
     at = (uint32_t)(sd.signers[0].digestAlgOidRaw - _utSlhdsaBuf) + 8u;
     c = (uint32_t)(sd.digestAlgOidRaw[0] - _utSlhdsaBuf) + 8u;
     digestByte = _utSlhdsaBuf[at];
@@ -3536,8 +3611,30 @@ static void _utSlhdsaSet(const _utSlhdsaMsgs_t *m)
                                     &res) == true);
     _utSlhdsaBuf[at] = 0x7Fu;
     _utSlhdsaBuf[c] = 0x7Fu;
+    SSF_ASSERT(SSFCMSGetDigestAlg(&sd, 0u, &alg) == false);
+    SSF_ASSERT(SSFCMSVerifyAttached(&sd, trust, trustLen, 2u, _UT_CS, _UT_SLHDSA_NOW,
+                                    &res) == true);
+    /* A changed content byte still fails */
+    _utSlhdsaBuf[(uint32_t)(sd.eContent - _utSlhdsaBuf)] ^= 0x01u;
     SSF_ASSERT(SSFCMSVerifyAttached(&sd, trust, trustLen, 2u, _UT_CS, _UT_SLHDSA_NOW,
                                     &res) == false);
+    _utSlhdsaBuf[(uint32_t)(sd.eContent - _utSlhdsaBuf)] ^= 0x01u;
+    /* Unknown and not listed, then known and not listed */
+    _utSlhdsaBuf[c] = digestByte;
+    SSF_ASSERT(SSFCMSVerifyAttached(&sd, trust, trustLen, 2u, _UT_CS, _UT_SLHDSA_NOW,
+                                    &res) == true);
+    _utSlhdsaBuf[at] = digestByte;
+    _utSlhdsaBuf[c] = 0x7Fu;
+    SSF_ASSERT(SSFCMSVerifyAttached(&sd, trust, trustLen, 2u, _UT_CS, _UT_SLHDSA_NOW,
+                                    &res) == true);
+    _utSlhdsaBuf[c] = digestByte;
+    /* Parameters that no digest has */
+    _utDigestAlgIntParams(&_utSlhdsaBuf[at - 12u]);
+    SSF_ASSERT(SSFCMSParse(_utSlhdsaBuf, m->naLen, &sd) == true);
+    SSF_ASSERT(SSFCMSVerifyAttached(&sd, trust, trustLen, 2u, _UT_CS, _UT_SLHDSA_NOW,
+                                    &res) == true);
+    memcpy(_utSlhdsaBuf, m->na, m->naLen);
+    SSF_ASSERT(SSFCMSParse(_utSlhdsaBuf, m->naLen, &sd) == true);
     _utSlhdsaBuf[at] = digestByte;
     _utSlhdsaBuf[c] = digestByte;
     /* Z4: the signature labelled as another set's: the same family (the other of s / f, n the */
@@ -3619,7 +3716,7 @@ static void _utSlhdsaSet(const _utSlhdsaMsgs_t *m)
         _utSlhdsaBuf[at] ^= 0x01u;
     }
     SSF_ASSERT(_utSlhdsaStreamOk(_utSlhdsaBuf, m->ndLen, trust, trustLen, 2u) == true);
-    /* Z3 (X02): SHA-256 as the digest algorithm streams with every set; an unknown one fails */
+    /* Z3 (X02): the same digest algorithms stream */
     at = (uint32_t)(sd.signers[0].digestAlgOidRaw - _utSlhdsaBuf) + 8u;
     c = (uint32_t)(sd.digestAlgOidRaw[0] - _utSlhdsaBuf) + 8u;
     _utSlhdsaBuf[at] = 0x01u;
@@ -3627,7 +3724,16 @@ static void _utSlhdsaSet(const _utSlhdsaMsgs_t *m)
     SSF_ASSERT(_utSlhdsaStreamOk(_utSlhdsaBuf, m->ndLen, trust, trustLen, 2u) == true);
     _utSlhdsaBuf[at] = 0x7Fu;
     _utSlhdsaBuf[c] = 0x7Fu;
-    SSF_ASSERT(_utSlhdsaStreamOk(_utSlhdsaBuf, m->ndLen, trust, trustLen, 2u) == false);
+    SSF_ASSERT(_utSlhdsaStreamOk(_utSlhdsaBuf, m->ndLen, trust, trustLen, 2u) == true);
+    _utSlhdsaBuf[c] = digestByte;
+    SSF_ASSERT(_utSlhdsaStreamOk(_utSlhdsaBuf, m->ndLen, trust, trustLen, 2u) == true);
+    _utSlhdsaBuf[at] = digestByte;
+    _utSlhdsaBuf[c] = 0x7Fu;
+    SSF_ASSERT(_utSlhdsaStreamOk(_utSlhdsaBuf, m->ndLen, trust, trustLen, 2u) == true);
+    _utSlhdsaBuf[c] = digestByte;
+    _utDigestAlgIntParams(&_utSlhdsaBuf[at - 12u]);
+    SSF_ASSERT(_utSlhdsaStreamOk(_utSlhdsaBuf, m->ndLen, trust, trustLen, 2u) == true);
+    memcpy(_utSlhdsaBuf, m->nd, m->ndLen);
     _utSlhdsaBuf[at] = digestByte;
     _utSlhdsaBuf[c] = digestByte;
     SSF_ASSERT(_utSlhdsaStreamOk(_utSlhdsaBuf, m->ndLen, trust, trustLen, 2u) == true);

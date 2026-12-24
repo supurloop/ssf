@@ -368,7 +368,10 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     /* Where the child ended: no client Finished can be forged, so never connected */
     if (r == SSF_NET_IO_WANT_READ)
     {
-        FUZZ_TD_CHECK(SSFTLSDConnGetState(&_conn) == SSF_TLSD_CONN_HANDSHAKE);
+        /* Without a whole ClientHello the child has no permit yet, and has sent nothing */
+        FUZZ_TD_CHECK((SSFTLSDConnGetState(&_conn) == SSF_TLSD_CONN_HANDSHAKE) ||
+                      ((SSFTLSDConnGetState(&_conn) == SSF_TLSD_CONN_WAIT_PERMIT) &&
+                       (_sock.txLen == 0)));
         FUZZ_TD_CHECK(_sock.isOpen);
     }
     else

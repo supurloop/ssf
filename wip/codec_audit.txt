@@ -3,8 +3,8 @@ Started 2026-12-23. Source: dc666f0b, frozen. Read-only: no library, test or doc
 One reviewer at a time; every finding is rechecked before it is listed. IDs are fixed once given.
 
 RESULT    Finished 2026-12-23. 0 High, 0 Medium, 20 Low, 19 Info.
-          Done: C7-01, C6-01, C1-01, C2-01, C2-02, C2-04, C2-05, C3-01, C3-02, C4-02, C5-10. The
-          rest is open.
+          Done: C7-01, C6-01, C6-02, C1-01, C2-01, C2-02, C2-03, C2-04, C2-05, C3-01, C3-02, C4-01,
+          C4-02, C5-01, C5-02, C5-03, C5-04, C5-10, C7-02. The rest is open.
           No input data caused a memory error or a trap with default options (C5-10 needs an
           option value of 256 or more). No wrong decode was accepted from ordinary input.
 
@@ -380,6 +380,8 @@ C7-02  Low  [experiment] [recheck: output seen]  more cases of R7-02
             SSFX509Parse then refuses them: sigAlgParams that are not DER; a curve OID with an
             Ed25519 key; a critical raw SAN holding garbage. Caller input only.
   Fix:      Together with R7-02: add the checks, or list exactly what traps.
+  Done:     2026-12-24. ssfx509.md lists what traps and what is not checked (user's choice); each
+            case was run. The list also covers the cases of R7-02 that are still encoded.
 
 C7-03  Info  [reading, experiment]
   Where:    ssfx509.md

@@ -541,14 +541,32 @@ bool SSFX509EncodeTBS(uint8_t *derOutOpt, uint32_t derSize, const SSFX509GenPara
 Encodes the TBSCertificate: version (omitted for v1), serial, signature algorithm, issuer,
 validity, subject, key, and for v3 the extensions `params` enables.
 
-`params` must describe a certificate RFC 5280 allows, else `SSF_REQUIRE` traps; sanitize external
-values first. `version` is `0` or `2`, and `0` asks for no extension; `issuerRaw` /
+`SSF_REQUIRE` traps unless `params` meets these rules; sanitize external values first.
+`version` is `0` or `2`, and `0` asks for no extension; `issuerRaw` /
 `issuerRawLen`, `skid` / `skidLen` and `akid` / `akidLen` are each both set
 or both absent; `addKeyUsage` needs at least one of the nine RFC 5280 bits and no other;
 `addExtKeyUsage` needs a purpose; `rawExtOid` is not that of another extension asked for;
 non-`NULL` SAN arrays hold at least one entry
 between them and no empty `dNSName`; `addNameConstraints` needs a non-empty subtree list; a
 `pathLenConstraint` `≥ 0` needs `addBasicConstraints` and `isCA`.
+
+**Not checked:** the encoder does not make sure the result is a certificate RFC 5280 allows. These
+are encoded as asked, so the caller must avoid them:
+
+- a serial number of 0
+- an empty issuer; an empty subject on a CA, or on any certificate without a SAN; an empty Name
+  value, such as `cn` set to `""`
+- a `dNSName` of printable characters that is not a valid host name, such as `a..b`
+- `notBefore` after `notAfter`
+- Key Usage `keyCertSign` without `isCA`; a `pathLenConstraint` with a Key Usage that lacks
+  `keyCertSign`; Name Constraints on a certificate that is not a CA
+- `isCA` without `addBasicConstraints`, which has no effect
+- an EC key without `ecCurveOidRaw`, or a `pubKey` of the wrong size for its algorithm
+- `ecCurveOidRaw` with a key that is not EC; `sigAlgParams` that is not one DER element; a
+  malformed `rawExtValue`
+
+[`SSFX509Parse()`](#ssfx509parse) on the result refuses only the last item, and a malformed
+`rawExtValue` only if its extension is critical.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

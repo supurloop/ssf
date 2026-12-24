@@ -253,6 +253,8 @@ C5-04  Low  [experiment] [recheck: output seen]
             iterated, and back if the node becomes a container again. No leak.
   Expected: ssfgobj.md: Set replaces the node's value and type.
   Fix:      Free the children, or document it.
+  Done:     2026-12-24. Setting a plain value frees the children; object to array, and back, keeps
+            them (user's choice).
 
 C5-05  Low (compliance)  [experiment] [recheck: code read, reproduced]
   Where:    ssfubjson.c:186-207, _SSFUBJsonLenField

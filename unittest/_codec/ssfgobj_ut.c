@@ -103,6 +103,8 @@ void iterateCallback(SSFGObj_t *gobj, SSFLL_t *path)
 }
 
 #if SSF_CONFIG_GOBJ_UNIT_TEST == 1
+static size_t _ssfgobjUTNumVisited;
+
 /* --------------------------------------------------------------------------------------------- */
 /* Returns a new child of parent labelled label; asserts on failure.                             */
 /* --------------------------------------------------------------------------------------------- */
@@ -172,6 +174,87 @@ static void _SSFGObjUTRemoveDepth(void)
     SSFGObjDeInit(&deep);
     SSFGObjDeInit(&leaf);
     SSFGObjDeInit(&chain[0]);
+    SSF_ASSERT(SSFGObjIsMemoryBalanced());
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Counts the nodes visited.                                                                     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFGObjUTCountCallback(SSFGObj_t *gobj, SSFLL_t *path)
+{
+    SSF_REQUIRE(gobj != NULL);
+    SSF_REQUIRE(path != NULL);
+
+    _ssfgobjUTNumVisited++;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the number of nodes that iterating from gobj visits.                                  */
+/* --------------------------------------------------------------------------------------------- */
+static size_t _SSFGObjUTCount(SSFGObj_t *gobj)
+{
+    SSF_REQUIRE(gobj != NULL);
+
+    _ssfgobjUTNumVisited = 0;
+    SSF_ASSERT(SSFGObjIterate(gobj, _SSFGObjUTCountCallback));
+    return _ssfgobjUTNumVisited;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Tests that a container set to a plain value frees its children, and only then.                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFGObjUTSetFreesChildren(void)
+{
+    SSFGObj_t *root = NULL;
+    SSFGObj_t *node;
+    SSFGObj_t *child;
+    uint8_t bin[2] = { 1u, 2u };
+    char str[8];
+    size_t i;
+
+    SSF_ASSERT(SSFGObjInit(&root, 2u));
+    SSF_ASSERT(SSFGObjSetObject(root));
+    node = _SSFGObjUTChild(root, "n", 2u);
+
+    /* Each plain type, from an object and from an array, with children at two levels */
+    for (i = 0; i < 18u; i++)
+    {
+        SSF_ASSERT(((i & 1u) != 0) ? SSFGObjSetArray(node) : SSFGObjSetObject(node));
+        child = _SSFGObjUTChild(node, "a", 1u);
+        SSF_ASSERT(SSFGObjSetObject(child));
+        SSF_ASSERT(SSFGObjSetInt(_SSFGObjUTChild(child, "b", 0), 1));
+        SSF_ASSERT(SSFGObjSetString(_SSFGObjUTChild(node, "c", 0), "text"));
+        SSF_ASSERT(_SSFGObjUTCount(root) == 5u);
+
+        /* A change of container type, or of the label, keeps them */
+        SSF_ASSERT(((i & 1u) != 0) ? SSFGObjSetObject(node) : SSFGObjSetArray(node));
+        SSF_ASSERT(SSFGObjSetLabel(node, "m"));
+        SSF_ASSERT(_SSFGObjUTCount(root) == 5u);
+
+        switch (i / 2u)
+        {
+        case 0: SSF_ASSERT(SSFGObjSetNone(node)); break;
+        case 1u: SSF_ASSERT(SSFGObjSetString(node, "s")); break;
+        case 2u: SSF_ASSERT(SSFGObjSetUInt(node, 5u)); break;
+        case 3u: SSF_ASSERT(SSFGObjSetInt(node, 5)); break;
+        case 4u: SSF_ASSERT(SSFGObjSetFloat(node, 5.0)); break;
+        case 5u: SSF_ASSERT(SSFGObjSetBool(node, true)); break;
+        case 6u: SSF_ASSERT(SSFGObjSetBin(node, bin, sizeof(bin))); break;
+        case 7u: SSF_ASSERT(SSFGObjSetNull(node)); break;
+        default:
+            /* The value may be a child's own string */
+            SSF_ASSERT(SSFGObjSetString(node, child->labelStr));
+            SSF_ASSERT(SSFGObjGetString(node, str, sizeof(str)));
+            SSF_ASSERT(strcmp(str, "a") == 0);
+            break;
+        }
+        SSF_ASSERT(_SSFGObjUTCount(root) == 2u);
+
+        /* They stay gone once it is a container again */
+        SSF_ASSERT(SSFGObjSetObject(node));
+        SSF_ASSERT(_SSFGObjUTCount(root) == 2u);
+    }
+    SSFGObjDeInit(&root);
     SSF_ASSERT(SSFGObjIsMemoryBalanced());
 }
 
@@ -571,6 +654,7 @@ void SSFGObjUnitTest(void)
     }
 
     _SSFGObjUTRemoveDepth();
+    _SSFGObjUTSetFreesChildren();
 
     /* ---- AUDIT GOBJ-1: a path only matches a tree of its shape ---- */
     /* Keys never match array nodes, indexes never match object nodes, scalars match nothing */

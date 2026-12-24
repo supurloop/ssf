@@ -35,6 +35,9 @@ Heap-allocated tree of typed, labeled nodes: an in-memory form of structured dat
   at most 3 nested containers.
 - Each `Set*` replaces the node's value and type; each `Get*` returns `false` if the type
   differs, so check [`SSFGObjGetType()`](#ssfgobjgettype) first.
+- Setting a container to anything but OBJECT or ARRAY, even if the call returns `false`, frees its
+  children; pointers to them are then invalid. To keep one, detach it first with
+  [`SSFGObjRemoveChild()`](#ssfgobjremovechild).
 - A path matches only a tree of the same shape: a key at an array, an index at an object, or a
   path continuing past a scalar finds nothing. Untrusted input cannot make a key read as an
   index.

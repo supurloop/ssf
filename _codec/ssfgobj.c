@@ -75,13 +75,30 @@ bool SSFGObjInit(SSFGObj_t **gobj, uint16_t maxChildren)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Deinitializes an object including its children.                                               */
+/* Frees all children of an object, and everything below them.                                   */
 /* --------------------------------------------------------------------------------------------- */
-void SSFGObjDeInit(SSFGObj_t **gobj)
+static void _SSFGObjFreeChildren(SSFGObj_t *gobj)
 {
     SSFLLItem_t *item;
     SSFLLItem_t *next;
 
+    SSF_REQUIRE(gobj != NULL);
+
+    item = SSF_LL_HEAD(&(gobj->children));
+    while (item != NULL)
+    {
+        next = SSF_LL_NEXT_ITEM(item);
+        SSFLLGetItem(&(gobj->children), &item, SSF_LL_LOC_ITEM, item);
+        SSFGObjDeInit((SSFGObj_t **)&item);
+        item = next;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Deinitializes an object including its children.                                               */
+/* --------------------------------------------------------------------------------------------- */
+void SSFGObjDeInit(SSFGObj_t **gobj)
+{
     SSF_REQUIRE(gobj != NULL);
     SSF_REQUIRE(*gobj != NULL);
     SSF_ASSERT((*gobj)->depth < SSF_GOBJ_CONFIG_MAX_IN_DEPTH);
@@ -109,14 +126,7 @@ void SSFGObjDeInit(SSFGObj_t **gobj)
     }
 
     /* Deinit all children */
-    item = SSF_LL_HEAD(&((*gobj)->children));
-    while (item != NULL)
-    {
-        next = SSF_LL_NEXT_ITEM(item);
-        SSFLLGetItem(&((*gobj)->children), &item, SSF_LL_LOC_ITEM, item);
-        SSFGObjDeInit((SSFGObj_t **)&item);
-        item = next;
-    }
+    _SSFGObjFreeChildren(*gobj);
 
     /* Deinit the child linked list */
     if ((*gobj)->children.size != 0) SSFLLDeInit(&((*gobj)->children));
@@ -157,6 +167,25 @@ size_t SSFGObjGetSize(SSFGObj_t *gobj)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Sets the type and size of an object's data; only an object or array keeps its children.       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFGObjSetType(SSFGObj_t *gobj, SSFObjType_t dataType, size_t dataSize)
+{
+    SSF_REQUIRE(gobj != NULL);
+    SSF_REQUIRE((dataType > SSF_OBJ_TYPE_MIN) && (dataType < SSF_OBJ_TYPE_MAX));
+
+    gobj->dataType = dataType;
+    gobj->dataSize = dataSize;
+
+    /* Is it now a plain value? */
+    if ((dataType != SSF_OBJ_TYPE_OBJECT) && (dataType != SSF_OBJ_TYPE_ARRAY))
+    {
+        /* Yes, it can have no children */
+        _SSFGObjFreeChildren(gobj);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if field is set, else false.                                                     */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFGObjSetField(SSFGObj_t *gobj, void **dstInOut, const void *srcOpt, size_t srcSize,
@@ -188,11 +217,7 @@ static bool _SSFGObjSetField(SSFGObj_t *gobj, void **dstInOut, const void *srcOp
         if (*dstInOut == NULL)
         {
             /* No, return failure */
-            if (isLabel == false)
-            {
-                gobj->dataType = SSF_OBJ_TYPE_NONE;
-                gobj->dataSize = 0;
-            }
+            if (isLabel == false) _SSFGObjSetType(gobj, SSF_OBJ_TYPE_NONE, 0);
             return false;
         }
 #if SSF_CONFIG_GOBJ_UNIT_TEST == 1
@@ -202,12 +227,8 @@ static bool _SSFGObjSetField(SSFGObj_t *gobj, void **dstInOut, const void *srcOp
         memcpy(*dstInOut, srcOpt, srcSize);
     }
 
-    /* Conditionally save the user supplied data type */
-    if (isLabel == false)
-    {
-        gobj->dataType = srcType;
-        gobj->dataSize = srcSize;
-    }
+    /* Conditionally save the user supplied data type; after the copy, as src may be in a child */
+    if (isLabel == false) _SSFGObjSetType(gobj, srcType, srcSize);
     return true;
 }
 

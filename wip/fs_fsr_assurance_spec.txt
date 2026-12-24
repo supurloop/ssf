@@ -252,8 +252,9 @@ AR05 [D] Marginal records never win
        reclaim) is cut or fails as well, with marginal bits: it may win or bring a removed file
        back. A cut record that reads wholly erased at Mount and whole later, every bit marginal at
        once: no read tells it from free space. A cut record, or its data, that reads whole at first
-       and is lost later. More than two records lost at one Mount: the rest are voided only if they
-       still read lost at the first change.
+       and is lost later, also once reclaim has erased the older version (decision 23). More than
+       two records lost at one Mount: the rest are voided only if they still read lost at the first
+       change.
      Refuted by: an older content or removed file returned outside the limits.
 
 AR06 [D] Damaged content is detected
@@ -912,6 +913,11 @@ DECISIONS (the owner's)
     the records appended after it: accepted as a limit and documented. Not chosen: a new sector after
     each Mount (decision 18's cost: two erases a boot, little history kept); the same as a build
     option. Changes LR01. Finding F6-03 of wip/fs_full_audit.txt.
+23  2026-12-24  ssffs on NOR: a replace cut as it ends may read whole at Mount and be lost later, after
+    reclaim has erased the version before it: accepted as a limit, already documented. Not chosen:
+    storing the newest record again before the first erase after each Mount, as ssfnand does (up to a
+    file rewritten at each such boot, and room for it); the same as a build option. Changes AR05.
+    Finding F2-12 of wip/fs_full_audit.txt.
 
 =====================================================================================================
 OUT OF SCOPE

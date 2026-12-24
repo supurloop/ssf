@@ -44,7 +44,7 @@ SUMMARY
     ssfcfg          F3-01                                     example       F9-04
     tools           F1-01 F1-02 F1-03
 
-  The owner's decision is still needed on: F2-12, F1-03 (F6-03 and F7-03 decided 2026-12-24).
+  The owner's decision is still needed on: F1-03, F4-06 (F2-12, F6-03 and F7-03 decided 2026-12-24).
 
   Entries that wip/fs_fsr_assurance_audit.txt calls MET and these findings refute: C03 C08 AR05 AR08 AR11
   AR12 AR14 AR19 AS06 AS10 LR02 LR05 LR10 LR12 LR14 LR15 LR19 LS04 LS08. That file is not changed.
@@ -271,6 +271,8 @@ F2-12  Medium  [experiment, by hand] [found with F2-11]  new. NEEDS A DECISION
             0xFF again: NOT_FOUND. Shown by changing the byte by hand (/var/tmp/ssf-f202/nor).
   Doubt:    That a real NOR cell reads right at Mount and wrong much later was not shown.
   Fix:      Perhaps as for F2-11: write the newest record again before the first erase after a Mount.
+  DOCUMENTED 2026-12-24, the user's choice (decision 23): ssffs.md "Weak bits after a cut" already states it;
+            AR05 names the case. No code change.
 
 F2-13  Low  [experiment] [found with F2-03, not in the counts above]  new
   Where:    ssfnand.c _SSFNANDLeastWorn; ssfnand.md "used earlier only if no other block is left"

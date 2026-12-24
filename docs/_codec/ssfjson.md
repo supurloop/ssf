@@ -931,6 +931,10 @@ Writes a gobj tree as NUL-terminated JSON. Needs `SSF_JSON_GOBJ_ENABLE` `1`.
 
 `SSF_OBJ_TYPE_BIN` and `SSF_OBJ_TYPE_NONE` fail the call.
 
+**Floats lose precision:** `%f` writes six digits after the point, so `0.123456789` prints as
+`0.123457` and `0.0000001` as `0.000000`, and never an exponent, so `1e300` takes 308 characters. To
+choose the format, print with [`SSFJsonPrintDouble()`](#ssfjsonprintdouble).
+
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `gobj` | in | `SSFGObj_t *` | Tree root. Non-`NULL`. |

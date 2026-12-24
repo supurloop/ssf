@@ -214,6 +214,8 @@ C4-05  Info  [experiment]
             FLOAT_PARSE 0. Print: no label on a member; text that is not UTF-8; an infinity; the
             depth limit.
             Documented, but easy to miss: GObjPrint uses %f, so 1e-7 prints as 0.000000.
+  Done:     In part, 2026-12-24: the page now states the %f loss; the format stays (user's choice).
+            The causes of false are still open.
 
 Right: 2.96 million short texts agree with Python's strict json, valid and invalid alike.
 JSONTestSuite: 188 of 188 must-reject files refused; 87 of 95 must-accept accepted, the other 8

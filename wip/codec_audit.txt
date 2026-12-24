@@ -101,6 +101,7 @@ C2-03  Low (contract)  [experiment] [recheck: reproduced]
   What:     sep '\0' makes it read past the end of the string (ASan heap overflow). sep comes from
             the caller, not from data. No library caller.
   Fix:      SSF_REQUIRE that sep is neither NUL nor a digit; one line in the doc.
+  Done:     2026-12-24. As above (user's choice).
 
 C2-04  Info  [experiment] [recheck: page read]
   Where:    ssfdec.md:24

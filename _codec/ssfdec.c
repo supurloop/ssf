@@ -496,6 +496,7 @@ bool SSFDecStrToOctets(SSFCStrIn_t str, char sep, uint8_t *octetsOut, uint8_t oc
     uint8_t digits;
 
     SSF_REQUIRE(str != NULL);
+    SSF_REQUIRE((sep != '\0') && (SSFIsDigit(sep) == false));
     SSF_REQUIRE(octetsOut != NULL);
     SSF_REQUIRE(octetsSize > 0);
     SSF_REQUIRE(numOctetsOut != NULL);

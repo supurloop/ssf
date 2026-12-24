@@ -339,7 +339,7 @@ the whole string must parse.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `str` | in | `SSFCStrIn_t` | String. Non-`NULL`. |
-| `sep` | in | `char` | Separator |
+| `sep` | in | `char` | Separator. Not NUL or a digit. |
 | `octetsOut` | out | `uint8_t *` | Octets. Non-`NULL`. |
 | `octetsSize` | in | `uint8_t` | Capacity of `octetsOut`. `> 0`. |
 | `numOctetsOut` | out | `uint8_t *` | Number of octets parsed. Non-`NULL`. |

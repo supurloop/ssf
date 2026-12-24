@@ -1367,6 +1367,27 @@ void SSFDecUnitTest(void)
         SSF_ASSERT_TEST(SSFDecStrToOctets("1.2", '.', octets, 0, &numOctets));
         SSF_ASSERT_TEST(SSFDecStrToOctets("1.2", '.', octets, sizeof(octets), NULL));
 
+        /* A NUL separator would hide the end of the string; a digit one would never be seen */
+        SSF_ASSERT_TEST(SSFDecStrToOctets("1", '\0', octets, sizeof(octets), &numOctets));
+        SSF_ASSERT_TEST(SSFDecStrToOctets("102", '0', octets, sizeof(octets), &numOctets));
+        SSF_ASSERT_TEST(SSFDecStrToOctets("152", '5', octets, sizeof(octets), &numOctets));
+        SSF_ASSERT_TEST(SSFDecStrToOctets("192", '9', octets, sizeof(octets), &numOctets));
+
+        /* Any other separator splits the string, those next to the digits in ASCII included */
+        {
+            static const char seps[] = { ' ', '/', ':', '-', '\x01', '\x7f' };
+            char sepStr[] = "1?23";
+            size_t sepIndex;
+
+            for (sepIndex = 0; sepIndex < sizeof(seps); sepIndex++)
+            {
+                sepStr[1] = seps[sepIndex];
+                SSF_ASSERT(SSFDecStrToOctets(sepStr, seps[sepIndex], octets, sizeof(octets),
+                                             &numOctets));
+                SSF_ASSERT((numOctets == 2u) && (octets[0] == 1u) && (octets[1] == 23u));
+            }
+        }
+
         /* SSFDecStrToOctets: starts with non-digit, hits the very first guard */
         SSF_ASSERT(SSFDecStrToOctets("x.1.2.3", '.', octets, sizeof(octets), &numOctets)
                    == false);

@@ -879,6 +879,22 @@ static bool _SSFFSFormatScan(void *ctxOpt, uint16_t sectorCount, SSFFSHeader_t *
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns the pass, 0 to 4, in which Format may erase sector i: file-free sectors first, and in */
+/* each group those with no header first, so a cut never erases the last header (FS-27). A       */
+/* file-free sector of the newest generation comes after those of older ones: it may be all that */
+/* a cut Format wrote, and without it the volume before that is back (F4-04).                    */
+/* --------------------------------------------------------------------------------------------- */
+static uint8_t _SSFFSFormatRank(void *ctxOpt, uint16_t i, uint32_t maxGen)
+{
+    SSFFSHeader_t hdr;
+    bool hasHeader = _SSFFSReadAnyHeader(ctxOpt, NULL, i, &hdr, NULL);
+
+    if (_SSFFSSectorHasFiles(ctxOpt, i, maxGen)) return hasHeader ? 4u : 3u;
+    if (hasHeader == false) return 0;
+    return (hdr.generation == maxGen) ? 2u : 1u;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Writes new headers to the volume's sectors (Format); returns OK or why it stopped.            */
 /* --------------------------------------------------------------------------------------------- */
 static SSFFSOutcome_t _SSFFSFormatSectors(void *ctxOpt, uint16_t sectorCount,
@@ -892,7 +908,6 @@ static SSFFSOutcome_t _SSFFSFormatSectors(void *ctxOpt, uint16_t sectorCount,
     uint16_t empties = 0;
     uint16_t i;
     uint8_t pass;
-    bool hasFiles;
     bool isBlank[SSF_FS_MAX_SECTORS];
 
     SSF_REQUIRE((sectorCount >= SSF_FS_MIN_SECTORS) && (sectorCount <= SSF_FS_MAX_SECTORS));
@@ -927,21 +942,17 @@ static SSFFSOutcome_t _SSFFSFormatSectors(void *ctxOpt, uint16_t sectorCount,
         empties++;
     }
 
-    /* Pass 3: erase until two sectors are empty, file-free ones first, and in each of those two */
-    /* groups sectors with no header first, so a cut never erases the last header (FS-27);      */
-    /* reclaim erases the rest                                                                  */
-    for (pass = 0; (pass < 4u) && (empties < 2u); pass++)
+    /* Pass 3: erase until two sectors are empty, in the order of their ranks; reclaim erases */
+    /* the rest                                                                               */
+    for (pass = 0; (pass < 5u) && (empties < 2u); pass++)
     {
         for (i = 0; (i < sectorCount) && (empties < 2u); i++)
         {
             /* Does the sector already have a new header? */
             if (isBlank[i] || (_SSFFSReadHeader(ctxOpt, i, &hdr) && (hdr.generation == newGen)))
             { continue; }
-            /* Does it have a header while sectors with none are taken first? */
-            if (((pass & 1u) == 0u) && _SSFFSReadAnyHeader(ctxOpt, NULL, i, &hdr, NULL)) continue;
-            hasFiles = _SSFFSSectorHasFiles(ctxOpt, i, maxGen);
-            /* Does it hold files while file-free sectors are taken first? */
-            if ((pass < 2u) && hasFiles) continue;
+            /* Are other sectors taken first? */
+            if (_SSFFSFormatRank(ctxOpt, i, maxGen) > pass) continue;
             if (_SSFFSFormatSector(ctxOpt, i, sectorCount, newGen, maxEraseCount, recKeyOpt,
                                    kcvOpt, saltOpt, true) == false)
             {

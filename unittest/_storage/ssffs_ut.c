@@ -924,6 +924,60 @@ static void _SSFFSUTFormatCutNoHeader(void)
     SSFFSSimDeInit(&_ssfFSUTSim);
     _ssfFSUTSimUp = false;
 }
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests two cut Formats (F4-04): the first is cut once sector 0 alone has a new header, so */
+/* the volume mounts empty; the second is cut at each op. The files are never back.              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTFormatCutTwice(void)
+{
+    SSFFSOutcome_t outcome;
+    SSFFSVol_t vol;
+    SSFFSStat_t stat;
+    SSFFSHeader_t hdr;
+    uint32_t k;
+    uint16_t count;
+    uint16_t i;
+    SSFFSSimCut_t kind;
+    bool isDone;
+
+    for (count = SSF_FS_MIN_SECTORS; count <= SSF_FS_UT_SECTORS; count++)
+    {
+        /* Generation 1 with a file in each sector but 0; then a Format cut in its second erase */
+        _SSFFSUTSimInit();
+        SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, count, NULL, 0, NULL, &outcome));
+        for (i = 1; i < count; i++) _SSFFSUTPutFile(i, (i == 1u) ? "a.cfg" : "b.cfg", i);
+        SSFFSSimCutAt(&_ssfFSUTSim, 2, SSF_FS_SIM_CUT_CLEAN);
+        SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, count, NULL, 0, NULL, &outcome) == false);
+        SSFFSSimPowerOn(&_ssfFSUTSim);
+        SSF_ASSERT(_SSFFSUTGetHeader(0, &hdr) && (hdr.generation == 2u));
+        SSF_ASSERT(_SSFFSUTGetHeader(1, &hdr) && (hdr.generation == 1u));
+        SSF_ASSERT(_SSFFSUTMount(&vol, count, &outcome));
+        SSFFSStat(&vol, &stat);
+        SSF_ASSERT(stat.fileCount == 0);
+        SSFFSUnmount(&vol);
+        memcpy(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTSnap));
+
+        for (kind = SSF_FS_SIM_CUT_CLEAN; kind < SSF_FS_SIM_CUT_MAX; kind++)
+        {
+            for (k = 0, isDone = false; isDone == false; k++)
+            {
+                SSF_ASSERT(k < 20u);
+                _SSFFSUTSimInit();
+                memcpy(_ssfFSUTMem, _ssfFSUTSnap, sizeof(_ssfFSUTMem));
+                SSFFSSimCutAt(&_ssfFSUTSim, k, kind);
+                isDone = SSFFSFormat(&_ssfFSUTSim, count, NULL, 0, NULL, &outcome);
+                SSFFSSimPowerOn(&_ssfFSUTSim);
+                SSF_ASSERT(_SSFFSUTMount(&vol, count, &outcome));
+                SSFFSStat(&vol, &stat);
+                SSF_ASSERT(stat.fileCount == 0);
+                SSFFSUnmount(&vol);
+            }
+        }
+    }
+    SSFFSSimDeInit(&_ssfFSUTSim);
+    _ssfFSUTSimUp = false;
+}
 #endif /* SSF_FS_ENABLE_STORAGE_SIM */
 
 #if SSF_FS_ENABLE_STORAGE_SIM == 1
@@ -2931,7 +2985,8 @@ static void _SSFFSUTRemoveCutData(void)
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests the limit AR12: Format of a volume with a file in every sector, cut at each op of  */
 /* each kind. A Mount gives the old volume whole, the new empty one, or the old one without the  */
-/* sector Format erased first; then a removed file whose deletion records were there is back.    */
+/* file in the sector Format erased first; a removed file whose deletion records were there is   */
+/* back if both are gone.                                                                        */
 /* Shape 0: one file in each sector; shape 1: also "x", removed, its records in sector 0.        */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSUTFormatCutFull(void)
@@ -2939,15 +2994,19 @@ static void _SSFFSUTFormatCutFull(void)
     static const char *const names[] = { "a", "b", "c", "d", "e", "f", "g", "h" };
     SSFFSVol_t vol;
     SSFFSStat_t stat;
+    SSFFSSlot_t slot;
     SSFFSOutcome_t outcome;
     SSFFSSimCut_t kind;
     uint32_t k;
     size_t readLen;
+    uint8_t body[SSF_FS_SLOT_SIZE];
     uint32_t losses = 0;
+    uint32_t backs = 0;
     uint16_t i;
     uint8_t shape;
     bool isDone;
     bool isHalf;
+    bool hasTomb;
 
     SSF_REQUIRE((sizeof(names) / sizeof(names[0])) == SSF_FS_UT_SECTORS);
     for (shape = 0; shape < 2u; shape++)
@@ -2974,6 +3033,17 @@ static void _SSFFSUTFormatCutFull(void)
                 SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
                 SSFFSStat(&vol, &stat);
 
+                /* Did the cut leave a deletion record of "x"? Looked at before a write moves it */
+                hasTomb = false;
+                for (i = 1; i < 3u; i++)
+                {
+                    if ((vol.sector[0].state == SSF_FS_SECTOR_DATA) &&
+                        SSFFSSimRead(&_ssfFSUTSim,
+                                     (uint32_t)(_SSFFSUTSlotPtr(0, i) - _ssfFSUTMem), body,
+                                     sizeof(body)) &&
+                        _SSFFSSlotDecodeForTest(body, sizeof(body), &slot)) hasTomb = true;
+                }
+
                 /* A cut erase of sector 0 may leave one header copy or data with no slot, which */
                 /* the walker refuses though Mount takes it: a write in use is the check then    */
                 isHalf = (stat.fileCount != 0) && (vol.sector[0].state == SSF_FS_SECTOR_DATA) &&
@@ -2991,23 +3061,27 @@ static void _SSFFSUTFormatCutFull(void)
                     SSF_ASSERT(isDone == false);
                     for (i = 0; i < SSF_FS_UT_SECTORS; i++)
                     { _SSFFSUTCheckImageFile(&vol, names[i], 100, (uint8_t)(1u + i)); }
-                    _SSFFSUTCheckAbsent(&vol, "x");
                 }
                 else
                 {
-                    /* The old volume without sector 0: "a" lost, and "x" back */
+                    /* The old volume without "a" */
                     SSF_ASSERT((isDone == false) && (outcome == SSF_FS_OUTCOME_NOT_FOUND));
                     for (i = 1; i < SSF_FS_UT_SECTORS; i++)
                     { _SSFFSUTCheckImageFile(&vol, names[i], 100, (uint8_t)(1u + i)); }
-                    if (shape == 1u) _SSFFSUTCheckImageFile(&vol, "x", 50, 10);
-                    else _SSFFSUTCheckAbsent(&vol, "x");
                     losses++;
                 }
+                /* In the old volume "x" is back if the erase left none of its deletion records */
+                if ((stat.fileCount != 0) && (shape == 1u) && (hasTomb == false))
+                {
+                    _SSFFSUTCheckImageFile(&vol, "x", 50, 10);
+                    backs++;
+                }
+                else _SSFFSUTCheckAbsent(&vol, "x");
                 SSFFSUnmount(&vol);
             }
         }
     }
-    SSF_ASSERT(losses >= 2u);
+    SSF_ASSERT((losses >= 2u) && (backs >= 1u));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -12467,6 +12541,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTFormat();
     _SSFFSUTFormatCut();
     _SSFFSUTFormatCutNoHeader();
+    _SSFFSUTFormatCutTwice();
     _SSFFSUTMountDBC();
 #endif
 #if SSF_FS_UT_STD

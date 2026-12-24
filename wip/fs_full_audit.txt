@@ -393,6 +393,11 @@ F4-04  Medium (reviewer: High)  [experiment, p1 2] [recheck: reproduced, rule re
             sectors. No acknowledged data is lost; deleted data returns.
   Needs:    Two cut Formats. The application's own flag (P14) avoids it.
   Fix:      Erase the sectors of the newest generation last.
+  FIXED     2026-12-24. Among file-free sectors, Format erases those of the newest generation after older
+            ones (_SSFFSFormatRank), so the new header is written before the last one of the empty volume
+            goes. p1 2: 24 pairs of sector count and cut kind brought files back before, 0 after (PU 1, 16).
+            Test: _SSFFSUTFormatCutTwice; mutant ssffs_AR12_newest. _SSFFSUTFormatCutFull wrongly failed on
+            some simulator seeds, when a cut erase left "x"'s deletion record or lost only that; corrected.
 
 F4-05  Medium  [experiment, p1 13] [recheck: reproduced, code read]  new
   Where:    ssffs.c:5169, _SSFFSRemoveBody: the result of the second deletion record is ignored

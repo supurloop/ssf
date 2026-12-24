@@ -3684,6 +3684,57 @@ static void _SSFFSUTCreateNoEmpty(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests that a deletion record stays needed when the flash stops answering, at each read,  */
+/* while an erase is finished and older records are looked for (F5-12): "z" has one in sector 1. */
+/* Released, its deletion record would be erased later and the file be back.                     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTSilentRelease(void)
+{
+    SSFFSVol_t vol;
+    uint16_t cases = 0;
+    uint16_t n;
+
+    /* Past the blank check, which reads the sector in work buffers */
+    for (n = 0; n < ((SSF_FS_SECTOR_SIZE / SSF_FS_WORK_BUF_SIZE) + 40u); n++)
+    {
+        /* Sector 0 holds only an old record, so the first reclaim erases it */
+        _SSFFSUTFormattedN(3u);
+        _SSFFSUTAddFile(0, "g", 1u, 1000u);
+        _SSFFSUTAddFile(1, "z", 2u, 10u);
+        _SSFFSUTAddFile(1, "keep", 3u, SSF_FS_UT_BIG_LEN);
+        _SSFFSUTAddFile(2, "g", 4u, 10u);
+        _SSFFSUTAddTomb(2, "z", 5u);
+        _SSFFSUTAddTomb(2, "z", 5u);
+        _SSFFSUTRemountRaw(&vol, 3u);
+        SSFFSSimSetEraseBusy(&_ssfFSUTSim, 3u);
+        SSF_ASSERT(SSFFSReclaim(&vol, NULL, NULL));
+        SSF_ASSERT(vol.sector[0].state == SSF_FS_SECTOR_ERASING);
+
+        while (SSFFSSimIsBusy(&_ssfFSUTSim)) { }
+        SSFFSSimSetEraseBusy(&_ssfFSUTSim, 0);
+
+        /* Read n and all after it in the call that finishes the erase fail */
+        SSFFSSimReadOutageAt(&_ssfFSUTSim, n, SSF_FS_UT_OUTAGE_LASTING);
+        (void)SSFFSReclaim(&vol, NULL, NULL);
+        SSFFSSimReadOutageAt(&_ssfFSUTSim, 0, 0);
+        SSF_ASSERT(_SSFFSUTEntry(&vol, "z") != NULL);
+        SSF_ASSERT((_SSFFSUTEntry(&vol, "z")->flags & SSF_FS_ENTRY_TOMB_NEEDED) != 0);
+        if (vol.isReleaseOwed) cases++;
+
+        /* The next call makes up for it: "z" keeps its tombstone or its old record is erased */
+        SSF_ASSERT(SSFFSReclaim(&vol, NULL, NULL));
+        SSF_ASSERT(vol.isReleaseOwed == false);
+        SSF_ASSERT((_SSFFSUTEntry(&vol, "z") != NULL) || (vol.sector[1].slotCount == 0u));
+        SSFFSUnmount(&vol);
+        _SSFFSUTRemountRaw(&vol, 3u);
+        _SSFFSUTCheckAbsent(&vol, "z");
+        _SSFFSUTCheckImageFile(&vol, "keep", SSF_FS_UT_BIG_LEN, 3u);
+        SSFFSUnmount(&vol);
+    }
+    SSF_ASSERT(cases > 0u);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Asserts no sector of vol is excluded.                                                         */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSUTCheckNoExcluded(const SSFFSVol_t *vol)
@@ -12956,6 +13007,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTRemoveVoid();
     _SSFFSUTCreateAfterErase();
     _SSFFSUTCreateNoEmpty();
+    _SSFFSUTSilentRelease();
     _SSFFSUTMountSlotOverlap();
     _SSFFSUTReadWrongSlot();
     _SSFFSUTSameSlotChanged();

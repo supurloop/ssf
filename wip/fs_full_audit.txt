@@ -569,6 +569,16 @@ F5-11  Info  [experiment] [recheck: not repeated]  new
   What:     OLDER_VERSION can be older than the version just before the lost one. Remove can poll IS_BUSY
             twice for one erase (C14 says once).
 
+F5-12  Medium  [experiment]  new; found 2026-12-24 while working on F5-05, not in the counts above
+  Where:    _SSFFSReleaseTombs
+  Rule:     AR11, AR20 "nothing is written or treated as lost"
+  What:     The flash stops answering as an erase finishes. Older records that do not read count as gone, so
+            a deletion record they still need is given up and later erased: the removed file is back, OK
+            (6 of 2,753 outages at PU 1, 3 of 2,561 at PU 16).
+  Fix:      Release nothing if the flash did not answer; look again at the next call.
+  FIXED     2026-12-24. As above, with the read guard. 0 at PU 1 and 16.
+            Test: _SSFFSUTSilentRelease; mutant ssffs_AR11_silentrel.
+
 Open:        74 fuzz failures under bursts of failed reads; those traced were F5-05 or F5-08.
 Not checked: time figures, wear bounds, real parts, stack sizes.
 

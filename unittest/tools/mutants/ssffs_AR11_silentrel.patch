@@ -1,0 +1,19 @@
+Control: a tombstone is released if the flash does not answer while older records are looked for (F5-12).
+Entry: AR11
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -3580,11 +3580,7 @@ static void _SSFFSReleaseTombs(SSFFSVol_
+     isAnswering = (vol->readGuard != SSF_FS_GUARD_SILENT);
+     vol->readGuard = SSF_FS_GUARD_OFF;
+     /* Did the flash not answer? An older record may be there unread: look again later (F5-12) */
+-    if (isAnswering == false)
+-    {
+-        vol->isReleaseOwed = true;
+-        return;
+-    }
++    (void)isAnswering;
+     for (e = 0; e < SSF_FS_MAX_FILES; e++)
+     {
+         ent = &vol->entry[e];

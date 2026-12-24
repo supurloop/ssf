@@ -3552,6 +3552,7 @@ static void _SSFFSReleaseTombs(SSFFSVol_t *vol)
     uint16_t e;
     int16_t f;
     bool isAny = false;
+    bool isAnswering;
 
     SSF_REQUIRE(vol != NULL);
 
@@ -3561,6 +3562,7 @@ static void _SSFFSReleaseTombs(SSFFSVol_t *vol)
     if (isAny == false) return;
 
     memset(needed, 0, sizeof(needed));
+    vol->readGuard = SSF_FS_GUARD_ON;
     for (i = 0; i < vol->sectorCount; i++)
     {
         if (_SSFFSMayHoldRecords(vol, i) == false) continue;
@@ -3574,6 +3576,14 @@ static void _SSFFSReleaseTombs(SSFFSVol_t *vol)
             if ((f >= 0) && (vol->entry[f].flags & SSF_FS_ENTRY_TOMB_NEEDED) &&
                 (slot.sequence < vol->entry[f].tombSequence)) needed[f] = true;
         }
+    }
+    isAnswering = (vol->readGuard != SSF_FS_GUARD_SILENT);
+    vol->readGuard = SSF_FS_GUARD_OFF;
+    /* Did the flash not answer? An older record may be there unread: look again later (F5-12) */
+    if (isAnswering == false)
+    {
+        vol->isReleaseOwed = true;
+        return;
     }
     for (e = 0; e < SSF_FS_MAX_FILES; e++)
     {

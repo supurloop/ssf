@@ -2333,7 +2333,8 @@ static void _SSFFSSubLive(SSFFSSector_t *sec, uint32_t bytes)
 /* --------------------------------------------------------------------------------------------- */
 /* Adds (isAdd) or removes the slots and padded data of ver to or from its sectors' liveBytes.   */
 /* Returns false if a slot does not read, so its data is not counted: after a removal, the       */
-/* caller then updates the index and calls _SSFFSCountLive().                                    */
+/* caller then updates the index and calls _SSFFSCountLive(); after an add, the next call counts */
+/* again (F5-05).                                                                                */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSAdjustLive(SSFFSVol_t *vol, const SSFFSVersion_t *ver, bool isAdd)
 {
@@ -2353,7 +2354,11 @@ static bool _SSFFSAdjustLive(SSFFSVol_t *vol, const SSFFSVersion_t *ver, bool is
         /* Is the slot readable, so its data counts too? */
         if (_SSFFSReadSlot(vol, ver->ext[x].sector, ver->ext[x].slot, &slot))
         { bytes += SSF_FS_ROUND_UP_PU((uint32_t)slot.length); }
-        else isRead = false;
+        else
+        {
+            isRead = false;
+            if (isAdd) vol->isLiveOwed = true;
+        }
         if (isAdd) sec->liveBytes += bytes;
         else _SSFFSSubLive(sec, bytes);
     }
@@ -2371,6 +2376,7 @@ static SSF_NOINLINE void _SSFFSCountLive(SSFFSVol_t *vol)
 
     SSF_REQUIRE(vol != NULL);
 
+    vol->isLiveOwed = false;
     for (i = 0; i < vol->sectorCount; i++) vol->sector[i].liveBytes = 0;
     for (e = 0; e < SSF_FS_MAX_FILES; e++)
     {
@@ -2380,6 +2386,16 @@ static SSF_NOINLINE void _SSFFSCountLive(SSFFSVol_t *vol)
         if (ent->flags & SSF_FS_ENTRY_TOMB_NEEDED)
         { vol->sector[ent->tomb.sector].liveBytes += SSF_FS_TOMB_REGION; }
     }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Counts live bytes again if a slot did not read when they were counted last (F5-05).           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSCountIfOwed(SSFFSVol_t *vol)
+{
+    SSF_REQUIRE(vol != NULL);
+
+    if (vol->isLiveOwed) _SSFFSCountLive(vol);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -4336,6 +4352,57 @@ static bool _SSFFSReclaimObsolete(SSFFSVol_t *vol, uint16_t v)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Points ent's needed tombstone, if in dest, back at its pair in v; it stays if none reads.     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUndoTomb(SSFFSVol_t *vol, SSFFSEntry_t *ent, uint16_t v, uint16_t dest)
+{
+    SSFFSSlot_t slot;
+    uint16_t k;
+
+    SSF_REQUIRE((vol != NULL) && (ent != NULL));
+    SSF_REQUIRE((v < vol->sectorCount) && (dest < vol->sectorCount));
+
+    if (((ent->flags & SSF_FS_ENTRY_TOMB_NEEDED) == 0) || (ent->tomb.sector != dest)) return;
+    for (k = 0; k < vol->sector[v].slotCount; k++)
+    {
+        if ((_SSFFSReadSlot(vol, v, k, &slot) == false) ||
+            ((slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) == 0) ||
+            (slot.sequence != ent->tombSequence) || (strcmp(slot.name, ent->name) != 0)) continue;
+        ent->tomb.sector = v;
+        ent->tomb.slot = k;
+        return;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* After a failed copy, points the index back at the records in v that were copied to dest: live */
+/* records split over both could leave no step room to go on (F5-05). They are whole until v is  */
+/* marked obsolete, and Mount takes them too. The next step erases dest or copies again.         */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSReclaimUndo(SSFFSVol_t *vol, uint16_t v, uint16_t dest)
+{
+    SSFFSEntry_t *ent;
+    uint16_t e;
+    uint8_t x;
+
+    SSF_REQUIRE(vol != NULL);
+
+    for (e = 0; e < SSF_FS_MAX_FILES; e++)
+    {
+        ent = &vol->entry[e];
+        for (x = 0; (ent->flags & SSF_FS_ENTRY_HAS_CURRENT) &&
+                    (x < SSF_FS_VER_EXT_COUNT(&ent->current)); x++)
+        {
+            /* A record that was in dest before has no other copy, and stays */
+            if (ent->current.ext[x].sector == dest) (void)_SSFFSUseOtherCopy(vol, ent, x, dest);
+        }
+        _SSFFSUndoTomb(vol, ent, v, dest);
+    }
+    /* Not added up: the count may have been too low for the step to fit, and would be again */
+    _SSFFSCountLive(vol);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Reclaims sector v: moves its live records, then erases it; OK, FULL or DEVICE.                */
 /* --------------------------------------------------------------------------------------------- */
 static SSFFSOutcome_t _SSFFSReclaimSector(SSFFSVol_t *vol, uint16_t v)
@@ -4359,7 +4426,12 @@ static SSFFSOutcome_t _SSFFSReclaimSector(SSFFSVol_t *vol, uint16_t v)
             ent = &vol->entry[e];
             if ((_SSFFSReclaimCurrent(vol, v, ent, step.dest) == false) ||
                 (_SSFFSReclaimTomb(vol, v, ent, step.dest) == false))
-            { return SSF_FS_OUTCOME_DEVICE; }
+            {
+                /* A source that did not read has excluded v: what was copied stays in dest */
+                if ((sec->state == SSF_FS_SECTOR_DATA) && (step.dest != SSF_FS_NO_SECTOR))
+                { _SSFFSReclaimUndo(vol, v, step.dest); }
+                return SSF_FS_OUTCOME_DEVICE;
+            }
             _SSFFSReclaimPrevious(ent, v);
         }
         SSF_ASSERT(sec->liveBytes == 0);
@@ -4825,6 +4897,7 @@ void SSFFSStat(SSFFSVol_t *vol, SSFFSStat_t *statOut)
     SSF_REQUIRE(statOut != NULL);
 
     SSF_FS_THREAD_SYNC_ACQUIRE(vol);
+    _SSFFSCountIfOwed(vol);
     _SSFFSStatBody(vol, statOut);
     SSF_FS_WIPE_STACK(vol->encrypted);
     SSF_FS_THREAD_SYNC_RELEASE(vol);
@@ -5206,6 +5279,7 @@ bool SSFFSWriteFile(SSFFSVol_t *vol, const char *nameStr, const uint8_t *data, s
     SSF_REQUIRE(dataLen <= SSF_FS_MAX_FILE_SIZE);
 
     SSF_FS_THREAD_SYNC_ACQUIRE(vol);
+    _SSFFSCountIfOwed(vol);
     result = _SSFFSWriteFileBody(vol, nameStr, data, dataLen, outcomeOutOpt);
     SSF_FS_WIPE_STACK(vol->encrypted);
     SSF_FS_THREAD_SYNC_RELEASE(vol);
@@ -5490,6 +5564,7 @@ bool SSFFSRemove(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_t *outcomeOu
     SSF_REQUIRE(_SSFFSIsNameValid(nameStr));
 
     SSF_FS_THREAD_SYNC_ACQUIRE(vol);
+    _SSFFSCountIfOwed(vol);
     result = _SSFFSRemoveBody(vol, nameStr, outcomeOutOpt);
     SSF_FS_WIPE_STACK(vol->encrypted);
     SSF_FS_THREAD_SYNC_RELEASE(vol);
@@ -5603,6 +5678,7 @@ bool SSFFSReclaim(SSFFSVol_t *vol, bool *moreWorkOutOpt, SSFFSOutcome_t *outcome
     SSF_REQUIRE(vol->magic == SSF_FS_INIT_MAGIC);
 
     SSF_FS_THREAD_SYNC_ACQUIRE(vol);
+    _SSFFSCountIfOwed(vol);
     result = _SSFFSReclaimBody(vol, moreWorkOutOpt, outcomeOutOpt);
     SSF_FS_WIPE_STACK(vol->encrypted);
     SSF_FS_THREAD_SYNC_RELEASE(vol);

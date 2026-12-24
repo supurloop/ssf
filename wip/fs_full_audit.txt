@@ -531,6 +531,10 @@ F5-05  Medium  [experiment, p1 4 and 12] [recheck: reproduced]  new
             that gives OK: live bytes are counted too low, maxWriteBytes says 1,500 for 857, and writes give
             DEVICE until the next Mount. No data is lost.
   Fix:      (b) Count again at the next call. (a) No small fix known; document it.
+  FIXED     2026-12-24. (a) A failed copy points the index back at the originals, so the step is done again.
+            (b) As above. A source that does not read still leaves its sector out until the next Mount, as
+            ssffs.md says. Tests: _SSFFSUTCopyFails, _SSFFSUTCountAgain; mutants ssffs_AR14_noundo,
+            _undocount, _nocount and ssffs_AR10_undotomb.
 
 F5-06  Low  [experiment, fz_c] [recheck: reproduced]  new
   Where:    ssffs.c:4511 _SSFFSStatBody; ssffs.md:674

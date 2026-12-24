@@ -12,8 +12,8 @@ Caught-by: fsresources
  #include "ssfport.h"
  #include "ssf.h"
  #include "ssfassert.h"
-@@ -4320,6 +4321,11 @@
-     SSF_FS_THREAD_SYNC_ACQUIRE(vol);
+@@ -4900,6 +4901,11 @@ void SSFFSStat(SSFFSVol_t *vol, SSFFSSta
+     _SSFFSCountIfOwed(vol);
      _SSFFSStatBody(vol, statOut);
      SSF_FS_WIPE_STACK(vol->encrypted);
 +    {

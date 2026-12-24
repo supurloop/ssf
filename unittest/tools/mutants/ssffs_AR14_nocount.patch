@@ -1,0 +1,14 @@
+Control: live bytes a failed read left too low are not counted again (F5-05).
+Entry: AR14
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -2357,7 +2357,6 @@ static bool _SSFFSAdjustLive(SSFFSVol_t
+         else
+         {
+             isRead = false;
+-            if (isAdd) vol->isLiveOwed = true;
+         }
+         if (isAdd) sec->liveBytes += bytes;
+         else _SSFFSSubLive(sec, bytes);

@@ -4,7 +4,7 @@ Caught-by: fsresources
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -4317,6 +4317,9 @@
+@@ -4896,6 +4896,9 @@ void SSFFSStat(SSFFSVol_t *vol, SSFFSSta
      SSF_REQUIRE(vol->magic == SSF_FS_INIT_MAGIC);
      SSF_REQUIRE(statOut != NULL);
  
@@ -12,5 +12,5 @@ Caught-by: fsresources
 +
 +    calls++;
      SSF_FS_THREAD_SYNC_ACQUIRE(vol);
+     _SSFFSCountIfOwed(vol);
      _SSFFSStatBody(vol, statOut);
-     SSF_FS_WIPE_STACK(vol->encrypted);

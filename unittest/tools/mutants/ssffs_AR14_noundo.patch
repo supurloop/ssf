@@ -1,0 +1,15 @@
+Control: a failed copy in reclaim leaves the live records split over two sectors (F5-05).
+Entry: AR14
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -4429,7 +4429,7 @@ static SSFFSOutcome_t _SSFFSReclaimSecto
+             {
+                 /* A source that did not read has excluded v: what was copied stays in dest */
+                 if ((sec->state == SSF_FS_SECTOR_DATA) && (step.dest != SSF_FS_NO_SECTOR))
+-                { _SSFFSReclaimUndo(vol, v, step.dest); }
++                { (void)_SSFFSReclaimUndo; }
+                 return SSF_FS_OUTCOME_DEVICE;
+             }
+             _SSFFSReclaimPrevious(ent, v);

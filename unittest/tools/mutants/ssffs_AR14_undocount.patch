@@ -1,0 +1,15 @@
+Control: reclaim keeps a live count that was too low for a step to fit (F5-05).
+Entry: AR14
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -4398,8 +4398,6 @@ static void _SSFFSReclaimUndo(SSFFSVol_t
+         }
+         _SSFFSUndoTomb(vol, ent, v, dest);
+     }
+-    /* Not added up: the count may have been too low for the step to fit, and would be again */
+-    _SSFFSCountLive(vol);
+ }
+ 
+ /* --------------------------------------------------------------------------------------------- */

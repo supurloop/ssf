@@ -4,7 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -3574,7 +3574,7 @@ static void _SSFFSReleaseTombs(SSFFSVol_
+@@ -3590,7 +3590,7 @@ static void _SSFFSReleaseTombs(SSFFSVol_
              f = _SSFFSFind(vol, slot.name);
              /* Is it a record older than its name's needed tombstone? */
              if ((f >= 0) && (vol->entry[f].flags & SSF_FS_ENTRY_TOMB_NEEDED) &&

@@ -1,0 +1,15 @@
+Control: a failed copy in reclaim leaves the index on a needed tombstone's copy (F5-05).
+Entry: AR10
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -4396,7 +4396,7 @@ static void _SSFFSReclaimUndo(SSFFSVol_t
+             /* A record that was in dest before has no other copy, and stays */
+             if (ent->current.ext[x].sector == dest) (void)_SSFFSUseOtherCopy(vol, ent, x, dest);
+         }
+-        _SSFFSUndoTomb(vol, ent, v, dest);
++        (void)_SSFFSUndoTomb;
+     }
+     /* Not added up: the count may have been too low for the step to fit, and would be again */
+     _SSFFSCountLive(vol);

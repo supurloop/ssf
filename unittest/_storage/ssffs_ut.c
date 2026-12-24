@@ -2736,11 +2736,12 @@ static void _SSFFSUTZeroLive(void)
 
         if (how == 0u)
         {
-            /* The copy of "a" fits, then "b" does not: DEVICE, as in _SSFFSUTUnderstatedLive */
+            /* The copy of "a" fits, then "b" does not: DEVICE, as in _SSFFSUTUnderstatedLive, */
+            /* and the index goes back to "a" in sector 0 (F5-05), which then has no garbage   */
             outcome = SSF_FS_OUTCOME_MAX;
             SSF_ASSERT(SSFFSReclaim(&vol, &more, &outcome) == false);
             SSF_ASSERT(outcome == SSF_FS_OUTCOME_DEVICE);
-            SSF_ASSERT(_SSFFSUTEntry(&vol, "a")->current.ext[0].sector == 1u);
+            SSF_ASSERT(_SSFFSUTEntry(&vol, "a")->current.ext[0].sector == 0u);
             SSF_ASSERT(_SSFFSUTEntry(&vol, "b")->current.ext[0].sector == 0u);
         }
         else
@@ -2761,8 +2762,11 @@ static void _SSFFSUTZeroLive(void)
             if (more == false) break;
         }
         SSF_ASSERT(more == false);
-        SSF_ASSERT(_SSFFSUTEntry(&vol, "b")->current.ext[0].sector != 0u);
-        SSF_ASSERT(vol.sector[0].eraseCount > 0u);
+        if (how == 1u)
+        {
+            SSF_ASSERT(_SSFFSUTEntry(&vol, "b")->current.ext[0].sector != 0u);
+            SSF_ASSERT(vol.sector[0].eraseCount > 0u);
+        }
         SSF_ASSERT(_SSFFSCheckForTest(&vol));
         _SSFFSUTCheckLive(&vol);
 
@@ -3732,6 +3736,100 @@ static void _SSFFSUTSilentRelease(void)
         SSFFSUnmount(&vol);
     }
     SSF_ASSERT(cases > 0u);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that writes go on after a program fails, at each one, while reclaim copies the     */
+/* live records of one of two sectors (F5-05): the index goes back to the originals, so the      */
+/* half-filled copy is erased and the step done again. "z" is removed, its tombstone needed.     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTCopyFails(void)
+{
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    SSFFSOutcome_t first;
+    uint16_t undone = 0;
+    uint16_t n;
+    uint16_t v;
+    uint8_t j;
+
+    for (n = 0; n < 60u; n++)
+    {
+        _SSFFSUTFresh(&vol, SSF_FS_MIN_SECTORS);
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "z", 1, 1, SSF_FS_OUTCOME_OK));
+        SSF_ASSERT(SSFFSRemove(&vol, "z", NULL));
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 1000, 2, SSF_FS_OUTCOME_OK));
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "b", 1200, 3, SSF_FS_OUTCOME_OK));
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "c", 600, 4, SSF_FS_OUTCOME_OK));
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "c", 300, 5, SSF_FS_OUTCOME_OK));
+        v = _SSFFSUTEntry(&vol, "a")->current.ext[0].sector;
+        SSF_ASSERT((_SSFFSUTEntry(&vol, "z")->flags & SSF_FS_ENTRY_TOMB_NEEDED) != 0);
+        SSF_ASSERT((vol.sector[v].slotCount == 7u) && (vol.sector[v ^ 1u].slotCount == 0u));
+
+        SSFFSSimFailAt(&_ssfFSUTSim, n);
+        (void)SSFFSWriteFile(&vol, "d", _SSFFSUTPattern(500, 6), 500, &first);
+        SSFFSSimPowerOn(&_ssfFSUTSim);
+        /* Was a copy cut short after another, or after the tombstone's? */
+        if ((first == SSF_FS_OUTCOME_DEVICE) && (vol.sector[v].state == SSF_FS_SECTOR_DATA) &&
+            (vol.sector[v].slotCount == 7u) && (vol.sector[v ^ 1u].slotCount > 2u))
+        {
+            undone++;
+            _SSFFSUTCheckLive(&vol);
+            SSF_ASSERT(vol.sector[v ^ 1u].liveBytes == 0u);
+            SSF_ASSERT(_SSFFSUTEntry(&vol, "z")->tomb.sector == v);
+            SSF_ASSERT(_SSFFSUTEntry(&vol, "a")->current.ext[0].sector == v);
+        }
+
+        /* Not once the sector could not be retired, which leaves it out until the next Mount */
+        if ((vol.sector[0].state != SSF_FS_SECTOR_EXCLUDED) &&
+            (vol.sector[1].state != SSF_FS_SECTOR_EXCLUDED))
+        {
+            outcome = SSF_FS_OUTCOME_MAX;
+            for (j = 0; j < 4u; j++)
+            {
+                if (SSFFSWriteFile(&vol, "d", _SSFFSUTPattern(500, 6), 500, &outcome)) break;
+            }
+            SSF_ASSERT((outcome == SSF_FS_OUTCOME_OK) || (outcome == SSF_FS_OUTCOME_UNCHANGED));
+            _SSFFSUTCheckRead(&vol, "d", 500, 6, SSF_FS_OUTCOME_OK);
+        }
+        _SSFFSUTRemount(&vol);
+        _SSFFSUTCheckAbsent(&vol, "z");
+        _SSFFSUTCheckRead(&vol, "a", 1000, 2, SSF_FS_OUTCOME_OK);
+        _SSFFSUTCheckRead(&vol, "b", 1200, 3, SSF_FS_OUTCOME_OK);
+        _SSFFSUTCheckRead(&vol, "c", 300, 5, SSF_FS_OUTCOME_OK);
+        SSFFSUnmount(&vol);
+    }
+    SSF_ASSERT(undone > 0u);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that live bytes counted while the flash does not answer, from each read of a       */
+/* Remove on, are counted again by the next call, here SSFFSStat() (F5-05).                      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTCountAgain(void)
+{
+    SSFFSVol_t vol;
+    SSFFSStat_t stat;
+    uint16_t owed = 0;
+    uint16_t n;
+    bool isRemoved;
+
+    for (n = 0; n < 60u; n++)
+    {
+        _SSFFSUTFresh(&vol, 3u);
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 1000, 1, SSF_FS_OUTCOME_OK));
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "b", 1200, 2, SSF_FS_OUTCOME_OK));
+        SSFFSSimReadOutageAt(&_ssfFSUTSim, n, SSF_FS_UT_OUTAGE_LASTING);
+        isRemoved = SSFFSRemove(&vol, "a", NULL);
+        SSFFSSimReadOutageAt(&_ssfFSUTSim, 0, 0);
+        /* A Remove that failed may still have left its tombstone for the next Mount */
+        if (isRemoved && vol.isLiveOwed) owed++;
+        SSFFSStat(&vol, &stat);
+        SSF_ASSERT(vol.isLiveOwed == false);
+        if (isRemoved) _SSFFSUTCheckLive(&vol);
+        SSFFSUnmount(&vol);
+    }
+    SSF_ASSERT(owed > 0u);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -13008,6 +13106,8 @@ void SSFFSUnitTest(void)
     _SSFFSUTCreateAfterErase();
     _SSFFSUTCreateNoEmpty();
     _SSFFSUTSilentRelease();
+    _SSFFSUTCopyFails();
+    _SSFFSUTCountAgain();
     _SSFFSUTMountSlotOverlap();
     _SSFFSUTReadWrongSlot();
     _SSFFSUTSameSlotChanged();

@@ -230,6 +230,7 @@ typedef struct
     SSFFSLoc_t lost[SSF_FS_LOST_KEPT]; /* Slots the last Mount found lost, lostCount of them */
     uint8_t lostCount;
     bool isLostOwed;                   /* Mount found lost slots; void them before a change */
+    bool isLiveOwed;                   /* A failed read made liveBytes too low; count again */
     bool isTombOwed;                   /* A deletion record may lack a copy; reclaim looks */
     bool isReleaseOwed;                /* An erase finished mid-write; release its tombstones */
     uint8_t readGuard;                 /* SSF_FS_GUARD_*: is a failed read the flash or a unit? */

@@ -244,6 +244,8 @@ C5-03  Low  [experiment] [recheck: code read, output seen]
             allows, makes the call fail and the node NONE. Works with glibc.
   Expected: ssfgobj.md: valueLen may be 0; false only if allocation failed.
   Fix:      Allocate at least 1 byte.
+  Done:     2026-12-23. At least 1 byte is allocated (user's choice). Checked with an allocator that
+            returns NULL for 0; glibc does not, so the unit test cannot show the old failure.
 
 C5-04  Low  [experiment] [recheck: output seen]
   Where:    ssfgobj.c:162-212, the Set functions

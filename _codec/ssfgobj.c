@@ -181,8 +181,8 @@ static bool _SSFGObjSetField(SSFGObj_t *gobj, void **dstInOut, const void *srcOp
     /* Is there data to set to field? */
     if (srcOpt != NULL)
     {
-        /* Yes, allocate room to set data to field */
-        *dstInOut = SSF_MALLOC(srcSize);
+        /* Yes, allocate room to set data to field; malloc(0) may return NULL, so at least 1 */
+        *dstInOut = SSF_MALLOC((srcSize != 0) ? srcSize : 1u);
 
         /* Did allocation succeed? */
         if (*dstInOut == NULL)

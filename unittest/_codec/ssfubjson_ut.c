@@ -327,6 +327,13 @@ static void _SSFUBJsonUTArrays(void)
         { "[$T#U\x03", 6, true, false },
         { "[$U#U\x02\x01", 7, false, true },                /* One too few */
 
+        /* No-ops as the type: empty, whatever the count, and with no body */
+        { "[$N#U\x00", 6, true, false },
+        { "[$N#U\x01", 6, true, false },
+        { "[$N#I\x02\x00", 7, true, false },
+        { "[$N#U\x01N", 7, false, true },
+        { "[$N", 3, false, true },
+
         /* Trailing data */
         { "[]zz", 4, false, true },
         { "[]N", 3, false, true },
@@ -597,6 +604,29 @@ static void _SSFUBJsonUTLengths(void)
                 SSF_ASSERT(SSFUBJsonIsValid(js, lenAt + 1u + 128u + lens[j] + 2u) == false);
             }
         }
+    }
+
+    /* An array of no-ops has no element at any index, and what follows it is found */
+    {
+        static const uint8_t noops[] = { '[', '[', '$', 'N', '#', 'I', 2u, 0u, 'i', 7u, ']' };
+        size_t inner = 0;
+        int8_t i8 = 0;
+
+        memset(path, 0, sizeof(path));
+        SSF_GPATH_SET_INDEX(path[0], &i);
+        i = 0;
+        SSF_ASSERT(SSFUBJsonGetType((uint8_t *)noops, sizeof(noops), path) ==
+                   SSF_UBJSON_TYPE_ARRAY);
+        SSF_GPATH_SET_INDEX(path[1], &inner);
+        for (inner = 0; inner < 513u; inner++)
+        {
+            SSF_ASSERT(SSFUBJsonGetType((uint8_t *)noops, sizeof(noops), path) ==
+                       SSF_UBJSON_TYPE_ERROR);
+        }
+        i = 1u;
+        memset(&path[1], 0, sizeof(path[1]));
+        SSF_ASSERT(SSFUBJsonGetInt8((uint8_t *)noops, sizeof(noops), path, &i8));
+        SSF_ASSERT(i8 == 7);
     }
 
     /* Nor may no-ops come before a string's or a name's length */

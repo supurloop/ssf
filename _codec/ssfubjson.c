@@ -344,6 +344,13 @@ static bool _SSFUBJsonArray(const uint8_t *js, size_t jsLen, size_t *indexInOut,
     (*indexInOut)++; if (*indexInOut >= jsLen) return false;
     if (!_SSFUBJsonArrayHeader(js, jsLen, indexInOut, &t, &len)) return false;
 
+    /* Is it a typed array of no-ops? */
+    if (t == UBJ_TYPE_NOOP)
+    {
+        /* Yes, they have no payload and are no values: it is empty */
+        len = 0;
+    }
+
     /* Is the next path entry an array element index? */
     if ((pathOpt != NULL) && (pathOpt[depth].kind == SSF_GPATH_INDEX))
     {

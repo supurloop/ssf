@@ -34,6 +34,9 @@ generator, which writes a message through one printer callback per object or arr
   [`SSF_UBJSON_CONFIG_MAX_IN_LEN`](#opt-max-in-len) even for elements without data (`Z`, `T`,
   `F`); other arrays have no element limit; the generator's optimized arrays are only of integer
   types; no optimized objects; no NUL in member names.
+- **No-ops** (`N`) are skipped among the elements of an array and before the members of an
+  object, and a typed array of them (`[$N#`) is empty. One before or after the message, or
+  before a length, makes the message invalid.
 
 <a id="configuration"></a>
 

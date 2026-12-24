@@ -1725,19 +1725,23 @@ static void _SSFFSRReaderAt(SSFFSRReader_t *reader, uint16_t i, uint32_t seq, ui
     reader->nonce = nonce;
     reader->pos = SSF_FSR_RECORD_AREA;
     reader->sectorEnd = 0;
+    reader->skip = 0;
     reader->isPosValid = true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Moves reader to the next readable window sector: OK if the next one, CORRUPT if any skipped.  */
+/* On DEVICE reader->skip says where to go on: sectors already passed are not read again, or two */
+/* bad ones would take turns to fail for ever (F7-02).                                           */
 /* --------------------------------------------------------------------------------------------- */
 static SSFFSROutcome_t _SSFFSRReaderSkipSector(SSFFSRVol_t *vol, SSFFSRReader_t *reader,
                                                uint32_t damageAt, uint32_t *failAtOut)
 {
     SSFFSRHeader_t hdr;
-    uint16_t i = reader->sector;
     uint32_t seq = reader->sequence;
-    bool isNext = true;
+    uint16_t k = (reader->skip != 0) ? reader->skip : 1u;
+    uint16_t i;
+    bool isNext = (k == 1u);
     bool isFail = false;
     bool isOurs;
 
@@ -1745,9 +1749,9 @@ static SSFFSROutcome_t _SSFFSRReaderSkipSector(SSFFSRVol_t *vol, SSFFSRReader_t 
     SSF_REQUIRE(reader != NULL);
     SSF_REQUIRE(reader->sector != vol->head);
 
-    for (;;)
+    for (;; k++)
     {
-        i = (uint16_t)((i + 1u) % vol->sectorCount);
+        i = (uint16_t)(((uint32_t)reader->sector + k) % vol->sectorCount);
         /* Is it the head? */
         if (i == vol->head)
         {
@@ -1765,6 +1769,7 @@ static SSFFSROutcome_t _SSFFSRReaderSkipSector(SSFFSRVol_t *vol, SSFFSRReader_t 
         if (isFail && (SSF_FSR_SECTOR_OFFSET(i) != damageAt))
         {
             /* Yes, DEVICE with the reader not moved */
+            reader->skip = k;
             *failAtOut = SSF_FSR_SECTOR_OFFSET(i);
             return SSF_FSR_OUTCOME_DEVICE;
         }
@@ -2453,7 +2458,12 @@ static bool _SSFFSRReaderNext(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint32_t
     /* OK, CORRUPT if a sector was skipped, or DEVICE */
     outcome = _SSFFSRReaderSkipSector(vol, reader, damageAt, &failAt);
     if ((outcome == SSF_FSR_OUTCOME_OK) && isClean) return true;
-    if (outcome == SSF_FSR_OUTCOME_DEVICE) return _SSFFSRReadFailed(reader, failAt, outcomeOutOpt);
+    if (outcome == SSF_FSR_OUTCOME_DEVICE)
+    {
+        /* Nothing lost so far? Then the retry looks at the reader's place again */
+        if (isClean && (reader->skip == 1u)) reader->skip = 0;
+        return _SSFFSRReadFailed(reader, failAt, outcomeOutOpt);
+    }
     _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_CORRUPT);
     return false;
 }
@@ -2535,6 +2545,14 @@ static SSFFSRStep_t _SSFFSRReaderBound(SSFFSRVol_t *vol, SSFFSRReader_t *reader,
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(reader != NULL);
     SSF_REQUIRE(boundOut != NULL);
+
+    /* Was the rest of the reader's sector given up by a call that then gave DEVICE? */
+    if (reader->skip != 0)
+    {
+        /* Yes, go on from there: CORRUPT, or DEVICE at a further sector */
+        (void)_SSFFSRReaderNext(vol, reader, damageAt, false, outcomeOutOpt);
+        return SSF_FSR_STEP_STOP;
+    }
 
     /* Is the reader in the head? Then the sector's logical end is the stream end */
     if (reader->sector == vol->head) *boundOut = vol->endOffset;
@@ -2665,6 +2683,14 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
     damageAt = isRetry ? reader->readFailAt : 0xfffffffful;
     reader->isReadFailed = false;
     *recordLenOut = 0;
+
+    /* Is a failed read made again while the flash does not answer? */
+    if (isRetry && (reader->offset >= vol->startOffset) && (reader->offset < vol->endOffset) &&
+        (_SSFFSRIsAnswering(vol) == false))
+    {
+        /* Yes, an outage is not damage: DEVICE, and nothing is passed (F7-02) */
+        return _SSFFSRReadFailed(reader, damageAt, outcomeOutOpt);
+    }
     for (;;)
     {
         /* Find the record header at the reader, past dropped records and sector ends */

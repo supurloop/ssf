@@ -89,6 +89,8 @@ encryption. No heap.
   flash is not answering: Mount returns `DEVICE` and writes nothing. `Format` does the same if no
   sector header reads back. `ReadRecord` returns `DEVICE` with the record not passed; the same read
   failing again on that reader (a length query in between does not count) is `CORRUPT`, moved on.
+  While no sector header reads, the flash is not answering: `ReadRecord` returns `DEVICE` each time
+  and passes nothing, so limit the retries.
   Retry with the same reader: a new one starts over.
 - **Wrong reads:** Mount reads a sector header, record header or record that fails its check once
   more, so one read that returns wrong bytes unreported hides no record and moves no cursor back.
@@ -125,8 +127,9 @@ encryption. No heap.
   | `KEY` | `Mount` (false) | Key missing for an encrypted volume, wrong, or given for an unencrypted one. With the right key, the flash was altered: never mount without the key. |
 
   After `LOST`, `CORRUPT` or `AUTH_FAIL` the reader has moved on, and after `DEVICE` it retries
-  the same record: call again. A reader gives `DEVICE` at most once for each failing place in a
-  record: the same read failing again is `CORRUPT` and moves on.
+  the same record: call again. A reader gives `DEVICE` at most once for each failing place: the
+  same read failing again is `CORRUPT` and moves on. Only while the flash does not answer at all
+  does `DEVICE` repeat; more in a row than the volume has sectors, plus one, means that.
 - **Threads** (`SSF_CONFIG_ENABLE_THREAD_SUPPORT` `1`): each mounted volume has a mutex held for
   every call, so one volume may be used from several threads. No call may overlap its Mount or
   Unmount; calls on different volumes may overlap, Mount included; a reader is used by one
@@ -191,6 +194,7 @@ bool AppLogEvent(SSFFSRVol_t *vol, uint32_t time, uint16_t code, uint16_t arg)
 ```c
 /* Room for at least two of the largest records, each with a 2-byte length prefix */
 #define APP_UPLOAD_BATCH (2u * (SSF_FSR_MAX_RECORD + 2u))
+#define APP_LOG_RETRIES  (20u)   /* DEVICEs in a row: more than the volume's sectors, plus one */
 
 bool AppUpload(const uint8_t *data, size_t len);   /* true once the server acknowledged */
 
@@ -203,6 +207,7 @@ bool AppLogUploadOnce(SSFFSRVol_t *vol)
     SSFFSROutcome_t outcome;
     size_t used = 0;
     size_t len;
+    uint8_t fails = 0;
 
     SSFFSRReaderInit(vol, &reader, SSF_FSR_FROM_SERVICE, 0);
     while ((sizeof(batch) - used) > 2u)
@@ -213,14 +218,21 @@ bool AppLogUploadOnce(SSFFSRVol_t *vol)
             batch[used] = (uint8_t)len;
             batch[used + 1u] = (uint8_t)(len >> 8);
             used += 2u + len;
+            fails = 0;
         }
         /* END: nothing more; BUF_TOO_SMALL: the next record goes in the next batch */
         else if ((outcome == SSF_FSR_OUTCOME_END) ||
                  (outcome == SSF_FSR_OUTCOME_BUF_TOO_SMALL)) break;
-        /* LOST, CORRUPT, AUTH_FAIL: moved past the gap; DEVICE: the record not passed, */
-        /* the next call retries it; keep reading                                       */
+        /* DEVICE: the record not passed, the next call retries it; give up if the flash does */
+        /* not answer                                                                         */
+        else if (outcome == SSF_FSR_OUTCOME_DEVICE)
+        {
+            if (++fails > APP_LOG_RETRIES) break;
+        }
+        /* LOST, CORRUPT, AUTH_FAIL: moved past the gap; keep reading */
+        else fails = 0;
     }
-    if (used == 0) return true;
+    if (used == 0) return (outcome != SSF_FSR_OUTCOME_DEVICE);
     if (AppUpload(batch, used) == false) return false;
     return SSFFSRService(vol, 0, SSFFSRTell(&reader), &outcome);
 }
@@ -230,6 +242,8 @@ bool AppLogUploadOnce(SSFFSRVol_t *vol)
 
 <!-- doccheck: include ssffsr.h -->
 ```c
+#define APP_LOG_RETRIES  (20u)   /* DEVICEs in a row: more than the volume's sectors, plus one */
+
 void AppPrintRecord(const uint8_t *rec, size_t len);
 
 /* Reads from the oldest record to the end; services nothing, so uploads are unaffected. */
@@ -239,14 +253,16 @@ void AppLogDump(SSFFSRVol_t *vol)
     SSFFSRReader_t reader;
     SSFFSROutcome_t outcome;
     size_t len;
+    uint8_t fails = 0;
 
     SSFFSRReaderInit(vol, &reader, SSF_FSR_FROM_OLDEST, 0);
-    for (;;)
+    while (fails <= APP_LOG_RETRIES)
     {
         if (SSFFSRReadRecord(vol, &reader, rec, sizeof(rec), &len, &outcome))
         { AppPrintRecord(rec, len); }
         else if (outcome == SSF_FSR_OUTCOME_END) break;
-        /* Else a gap was skipped, or DEVICE: the next call retries the same record */
+        /* DEVICE: the next call retries the same record; else a gap was skipped */
+        fails = (outcome == SSF_FSR_OUTCOME_DEVICE) ? (uint8_t)(fails + 1u) : 0;
     }
 }
 ```
@@ -530,7 +546,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
   [for ssffs](ssffs.md#resources). It does not raise the module's peak, but every call that uses
   a key then needs at least about 2.4 KB.
 - `SSFFSRVol_t` is 152 bytes (296 encrypted, plus a mutex with thread support), `SSFFSRReader_t`
-  56. A reader that takes any record needs an `SSF_FSR_MAX_RECORD`-byte buffer.
+  64. A reader that takes any record needs an `SSF_FSR_MAX_RECORD`-byte buffer.
 
 <a id="api-summary"></a>
 
@@ -811,7 +827,8 @@ bool SSFFSRReadRecord(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint8_t *bufOut,
 Reads and checks the next record and moves past it. With `bufSize` 0 it only reports the
 length (`BUF_TOO_SMALL`). A failed port read is `DEVICE` with the record not passed; the same read
 failing again on the next read of the record (after `END` or `BUF_TOO_SMALL` too) is `CORRUPT`
-and moves on. Bytes skipped by `LOST` or `CORRUPT` show as the change in `SSFFSRTell()`.
+and moves on, but if no sector header reads it is `DEVICE` again. Bytes skipped by `LOST` or
+`CORRUPT` show as the change in `SSFFSRTell()`.
 Service records are never returned, but each one passed is checked like a data record (a length
 query too): one that fails is `CORRUPT` (`AUTH_FAIL` encrypted) with `bufOut` untouched, so
 service records written over data records cannot hide them.

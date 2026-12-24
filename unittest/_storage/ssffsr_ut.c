@@ -2326,6 +2326,191 @@ static void _SSFFSRUTResetFailedAppend(void)
     _SSFFSRUTSimDeInit();
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that a reader passes any set of bad places in a row, each DEVICE at most once, and */
+/* that a flash that stops answering for a while makes it pass nothing (F7-02).                  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTReadBadPlaces(void)
+{
+#define SSF_FSR_UT_BAD_SECTORS (6u)
+    static uint8_t mem[SSF_FSR_UT_BAD_SECTORS * SSF_FSR_SECTOR_SIZE];
+    static uint8_t data[SSF_FSR_MAX_RECORD];
+    static uint8_t buf[SSF_FSR_MAX_RECORD];
+    static const uint32_t counts[] = { 1u, 2u, 3u, 5u, 6u, 7u, 8u, 12u, 13u, 30u };
+    const uint16_t head = SSF_FSR_UT_BAD_SECTORS - 2u;
+    const uint32_t size = SSF_FSR_RECORD_SIZE(SSF_FSR_MAX_RECORD, SSF_FSR_REC_CRC_SIZE);
+    const uint32_t perSector = (SSF_FSR_SECTOR_SIZE - SSF_FSR_RECORD_AREA) / size;
+    uint32_t got[SSF_FSR_UT_BAD_SECTORS];
+    SSFFSSim_t sim;
+    SSFFSRVol_t vol;
+    SSFFSRReader_t reader;
+    SSFFSROutcome_t outcome;
+    uint64_t start[SSF_FSR_UT_BAD_SECTORS];
+    uint64_t at;
+    uint64_t next;
+    size_t len;
+    uint32_t bad;
+    uint32_t bads;
+    uint32_t calls;
+    uint32_t devices;
+    uint32_t r;
+    uint32_t w;
+    uint16_t s;
+    bool isRead;
+
+    /* The second record of the first sector is one of the bad places: is there one? */
+    if (perSector < 2u) return;
+
+    /* Bit 0 of bad: that record's header; bits 1 to 3: the headers of the next three sectors; */
+    /* bit 4: the reader starts at the oldest record, not after it                             */
+    for (bad = 0; bad < 32u; bad++)
+    {
+        memset(&vol, 0, sizeof(vol));
+        SSFFSSimInit(&sim, mem, sizeof(mem), SSF_FSR_UT_BAD_SECTORS, SSF_FSR_SECTOR_SIZE,
+                     SSF_FSR_PROGRAM_UNIT, NULL);
+        SSF_ASSERT(SSFFSRFormat(&sim, SSF_FSR_UT_BAD_SECTORS, NULL, 0, NULL, NULL));
+        SSF_ASSERT(SSFFSRMount(&vol, &sim, SSF_FSR_UT_BAD_SECTORS, NULL, 0, NULL, NULL));
+        start[0] = vol.headStart;
+        while ((vol.head != head) || (vol.headPos == (SSF_FSR_RECORD_AREA + size)))
+        {
+            at = vol.endOffset;
+            for (r = 0; r < sizeof(data); r++) data[r] = _SSFFSRUTPattern(at, sizeof(data), r);
+            SSF_ASSERT(SSFFSRAppend(&vol, data, sizeof(data), NULL));
+            SSF_ASSERT((vol.endOffset - size) == at);
+            start[vol.head] = vol.headStart;
+        }
+        SSF_ASSERT((vol.oldest == 0) && (vol.windowCount == (SSF_FSR_UT_BAD_SECTORS - 1u)));
+
+        SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+        memset(got, 0, sizeof(got));
+        if ((bad & 16u) == 0)
+        {
+            SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &len, &outcome));
+            got[0]++;
+        }
+        bads = 0;
+        if ((bad & 1u) != 0)
+        {
+            SSF_ASSERT(SSFFSSimSetUnreadable(&sim, SSF_FSR_RECORD_AREA + size));
+            bads++;
+        }
+        for (s = 1; s < head; s++)
+        {
+            if ((bad & (1u << s)) == 0) continue;
+            SSF_ASSERT(SSFFSSimSetUnreadable(&sim, (uint32_t)s * SSF_FSR_SECTOR_SIZE));
+            bads++;
+        }
+
+        /* Read to the end */
+        devices = 0;
+        next = SSFFSRTell(&reader);
+        for (calls = 0; ; calls++)
+        {
+            SSF_ASSERT(calls < ((SSF_FSR_UT_BAD_SECTORS * perSector) + 32u));
+            isRead = SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &len, &outcome);
+            at = SSFFSRTell(&reader);
+            SSF_ASSERT(at >= next);
+            next = at;
+            if (isRead)
+            {
+                SSF_ASSERT(len == sizeof(buf));
+                at -= size;
+                for (r = 0; r < len; r++) SSF_ASSERT(buf[r] == _SSFFSRUTPattern(at, len, r));
+                for (s = head; start[s] > at; s--) { }
+                got[s]++;
+            }
+            else if (outcome == SSF_FSR_OUTCOME_END) break;
+            else if (outcome == SSF_FSR_OUTCOME_DEVICE) devices++;
+            else SSF_ASSERT(outcome == SSF_FSR_OUTCOME_CORRUPT);
+        }
+        SSF_ASSERT(next == vol.endOffset);
+        SSF_ASSERT(devices <= bads);
+        SSF_ASSERT((bads > 0) || (calls == ((uint32_t)head * perSector) +
+                                           ((vol.headPos - SSF_FSR_RECORD_AREA) / size) -
+                                           (((bad & 16u) == 0) ? 1u : 0)));
+
+        SSF_ASSERT(got[head] == ((vol.headPos - SSF_FSR_RECORD_AREA) / size));
+        if (((bad & 16u) != 0) && ((bad & 14u) != 0))
+        {
+            /* A reader with no place yet finds it from the head back: only the sectors after */
+            /* the newest bad header are left (LR10)                                          */
+            for (s = head - 1u; (bad & (1u << s)) == 0; s--) SSF_ASSERT(got[s] == perSector);
+            for (r = 0; r <= s; r++) SSF_ASSERT(got[r] == 0);
+        }
+        else
+        {
+            /* No sector whose own header and the next one are good loses a record */
+            for (s = 1; s < head; s++)
+            {
+                if ((bad & (1u << s)) != 0) SSF_ASSERT(got[s] == 0);
+                else if ((bad & (2u << s) & 0x0fu) == 0) SSF_ASSERT(got[s] == perSector);
+            }
+            if ((bad & 3u) == 0) SSF_ASSERT(got[0] == perSector);
+            if ((bad & 1u) != 0) SSF_ASSERT(got[0] == 1u);
+        }
+        SSFFSRUnmount(&vol);
+        if (bad < 31u) SSFFSSimDeInit(&sim);
+    }
+
+    /* The same log with no bad place: an outage from any read on, for any time, passes nothing */
+    SSFFSSimDeInit(&sim);
+    memset(&vol, 0, sizeof(vol));
+    SSFFSSimInit(&sim, mem, sizeof(mem), SSF_FSR_UT_BAD_SECTORS, SSF_FSR_SECTOR_SIZE,
+                 SSF_FSR_PROGRAM_UNIT, NULL);
+    SSF_ASSERT(SSFFSRFormat(&sim, SSF_FSR_UT_BAD_SECTORS, NULL, 0, NULL, NULL));
+    SSF_ASSERT(SSFFSRMount(&vol, &sim, SSF_FSR_UT_BAD_SECTORS, NULL, 0, NULL, NULL));
+    memset(data, 0x3c, sizeof(data));
+    while (vol.head != head) SSF_ASSERT(SSFFSRAppend(&vol, data, sizeof(data), NULL));
+    for (w = 0; w < (sizeof(counts) / sizeof(counts[0])); w++)
+    {
+        for (r = 0; r < 10u; r++)
+        {
+            /* The outage starts in the last records of the first sector, or at its end */
+            SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+            next = vol.startOffset;
+            for (calls = 0; calls < (perSector - 1u); calls++)
+            {
+                SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &len, NULL));
+                next += size;
+            }
+            SSFFSSimReadOutageAt(&sim, r, counts[w]);
+            devices = 0;
+            for (calls = 0; calls < (perSector + 2u); )
+            {
+                if (SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &len, &outcome))
+                {
+                    next += size;
+                    SSF_ASSERT(SSFFSRTell(&reader) == next);
+                    calls++;
+                    continue;
+                }
+                SSF_ASSERT((outcome == SSF_FSR_OUTCOME_DEVICE) && (devices < counts[w]));
+                SSF_ASSERT(SSFFSRTell(&reader) == next);
+                devices++;
+            }
+            SSF_ASSERT((devices > 0) || (r >= (3u * (perSector + 2u))));
+            SSFFSSimReadOutageAt(&sim, 0, 0);
+        }
+    }
+
+    /* One that lasts gives DEVICE each time and moves nothing; a length query is no way past it */
+    SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+    SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &len, NULL));
+    at = SSFFSRTell(&reader);
+    SSFFSSimReadOutageAt(&sim, 0, 0xfffffffful);
+    for (calls = 0; calls < 50u; calls++)
+    {
+        SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, buf, ((calls % 3u) == 1u) ? 0 : sizeof(buf),
+                                    &len, &outcome) == false);
+        SSF_ASSERT((outcome == SSF_FSR_OUTCOME_DEVICE) && (SSFFSRTell(&reader) == at));
+    }
+    SSFFSSimReadOutageAt(&sim, 0, 0);
+    SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &len, &outcome));
+    SSF_ASSERT(SSFFSRTell(&reader) == (at + size));
+    SSFFSRUnmount(&vol);
+    SSFFSSimDeInit(&sim);
+}
+
 /* The reader model: every data record appended, in order (section 17.3)                         */
 #define SSF_FSR_UT_MODEL_MAX (4096u)
 typedef struct
@@ -8732,6 +8917,7 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTAppendFail();
     _SSFFSRUTReset();
     _SSFFSRUTResetFailedAppend();
+    _SSFFSRUTReadBadPlaces();
     _SSFFSRUTReadModel();
     _ssfFSRUTBusy = 2u;
     _SSFFSRUTReadModel();   /* With erases busy, pump calls and idle devices (FS-V05) */

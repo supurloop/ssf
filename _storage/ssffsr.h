@@ -209,6 +209,7 @@ typedef struct
     uint32_t sequence;                 /* Cached sector's sequence */
     uint32_t mountId;
     uint16_t sector;                   /* Cached sector index */
+    uint16_t skip;                     /* Rest of sector given up: sectors on to try, else 0 */
     bool isPosValid;                   /* sector, pos and sequence describe offset */
     bool isReadFailed;                 /* The last read gave DEVICE */
     uint32_t readFailAt;               /* With isReadFailed: the flash offset that failed */

@@ -712,6 +712,12 @@ F7-02  Medium  [experiment, p1 11 and 12] [recheck: reproduced, code read]  new
   Needs:    A unit left unreadable by a cut and the next header decayed while mounted, or a read outage that
             starts inside a sector and stays.
   Fix:      Count DEVICEs at one position and take the next failure as damage; bound the example loops.
+  FIXED     2026-12-24, otherwise than above. A reader that gives up a sector remembers how far it has skipped
+            (reader->skip; SSFFSRReader_t is 64 bytes, was 56), so passed places are not read again. The user
+            chose that an outage is not damage: a retry first checks that a sector header reads, else DEVICE
+            again with nothing passed (LR14, LR15 amended). Both example loops have a retry limit. Test:
+            _SSFFSRUTReadBadPlaces; mutants ssffsr_LR15_turns, ssffsr_LR14_outage, ssffsr_LR14_cleanskip.
+            This audit's tester, with F7-01's Reset rule corrected, is clean in 18 runs without K or P.
 
 F7-03  Medium  [experiment, p1 4] [recheck: reproduced, rule read]  new. NEEDS A DECISION
   Where:    _SSFFSROpenSector; SSFFSRFormat; ssffsr.md:80 "never stops the volume"

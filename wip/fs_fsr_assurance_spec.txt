@@ -575,15 +575,16 @@ LR13 [D] Flash that does not answer is not a blank volume
 LR14 [D] One bad read is not a loss
      Shall: a failed read is made again, and only the same read failing twice in a row counts as
        damage. A wrong, unreported read of the newest header at Mount does not cost its records.
-       ReadRecord gives DEVICE at most once for each failing place, then moves on.
+       ReadRecord gives DEVICE at most once for each failing place, then moves on. While no sector
+       header reads, it gives DEVICE each time and passes nothing.
      Under: F06.
-     Refuted by: a record lost, skipped or overwritten after one bad read; a reader that never
-       moves on.
+     Refuted by: a record lost, skipped or overwritten after one bad read or in an outage; a reader
+       that never moves on though a sector header reads.
 
 LR15 [D] A lasting bad unit never stops the log
      Shall: a unit that never reads back costs at most LR10's reach; Mount, Append and reading go on.
      Under: F02 (bad ECC after a cut), F04.
-     Refuted by: an endless DEVICE, or a Mount that fails while a header reads back.
+     Refuted by: an endless DEVICE while a header reads back, or a Mount that fails while one does.
 
 LR16 [D] The spare is known blank before use
      Shall: a sector is used only after it read back erased since its last erase in this mount. One

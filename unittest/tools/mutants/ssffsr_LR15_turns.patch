@@ -1,0 +1,14 @@
+Control: A skip that gave DEVICE starts over, so two bad places take turns to fail for ever (F7-02).
+Entry: LR15
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1769,7 +1769,6 @@
+         if (isFail && (SSF_FSR_SECTOR_OFFSET(i) != damageAt))
+         {
+             /* Yes, DEVICE with the reader not moved */
+-            reader->skip = k;
+             *failAtOut = SSF_FSR_SECTOR_OFFSET(i);
+             return SSF_FSR_OUTCOME_DEVICE;
+         }

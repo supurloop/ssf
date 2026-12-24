@@ -1,0 +1,14 @@
+Control: One failed read at a sector end reads as CORRUPT with nothing lost (F7-02).
+Entry: LR14
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2461,7 +2461,6 @@
+     if (outcome == SSF_FSR_OUTCOME_DEVICE)
+     {
+         /* Nothing lost so far? Then the retry looks at the reader's place again */
+-        if (isClean && (reader->skip == 1u)) reader->skip = 0;
+         return _SSFFSRReadFailed(reader, failAt, outcomeOutOpt);
+     }
+     _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_CORRUPT);

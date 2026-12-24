@@ -334,6 +334,8 @@ C6-02  Low (contract)  [experiment] [recheck: code read]
             1-byte BMPString, a 2-byte UniversalString. EncInt and EncBitString trap on the like.
   Expected: X.690 8.19.2. Caller data only.
   Fix:      The same checks as SSF_REQUIRE, or one line in the page.
+  Done:     2026-12-24. The decoder's own rules, as SSF_REQUIRE (user's choice); that includes a
+            NUL in an 8-bit string, which was also encoded.
 
 C6-03  Info  [experiment] [recheck: code read]
   Where:    ssfasn1.c:54, 100

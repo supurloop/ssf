@@ -65,6 +65,19 @@ static bool _SSFASN1IsStringTag(uint16_t tag)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if str is a possible body for tag: a whole number of BMP or Universal            */
+/* characters, or no NUL in the 8-bit types.                                                     */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFASN1StringBodyValid(uint16_t tag, const uint8_t *str, uint32_t strLen)
+{
+    SSF_REQUIRE((str != NULL) || (strLen == 0u));
+
+    if (tag == SSF_ASN1_TAG_BMP_STRING) return ((strLen % 2u) == 0u);
+    if (tag == SSF_ASN1_TAG_UNIVERSAL_STRING) return ((strLen % 4u) == 0u);
+    return ((strLen == 0u) || (memchr(str, 0, strLen) == NULL));
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns the DER tag + length header size parsed from buf, or 0 if truncated or invalid.       */
 /* --------------------------------------------------------------------------------------------- */
 static uint32_t _SSFASN1ParseTL(const uint8_t *buf, uint32_t bufLen, uint16_t *tagOut,
@@ -650,12 +663,9 @@ bool SSFASN1DecGetString(const SSFASN1Cursor_t *cursor, const uint8_t **strOut,
         return false;
     }
     /* Yes, is the body impossible for its type? */
-    if (((tag == SSF_ASN1_TAG_BMP_STRING) && ((*strLenOut % 2u) != 0u)) ||
-        ((tag == SSF_ASN1_TAG_UNIVERSAL_STRING) && ((*strLenOut % 4u) != 0u)) ||
-        ((tag != SSF_ASN1_TAG_BMP_STRING) && (tag != SSF_ASN1_TAG_UNIVERSAL_STRING) &&
-         (*strLenOut > 0u) && (memchr(*strOut, 0, *strLenOut) != NULL)))
+    if (!_SSFASN1StringBodyValid(tag, *strOut, *strLenOut))
     {
-        /* Yes: odd BMP length, Universal length not a multiple of 4, or a NUL in an 8-bit type */
+        /* Yes */
         return false;
     }
     /* No */
@@ -1297,7 +1307,7 @@ bool SSFASN1EncOIDRaw(uint8_t *derOutOpt, uint32_t derSize, const uint8_t *oidRa
                       uint32_t oidRawLen, uint32_t *derLenOut)
 {
     SSF_REQUIRE(oidRaw != NULL);
-    SSF_REQUIRE(oidRawLen > 0u);
+    SSF_REQUIRE(_SSFASN1OIDSubIdsValid(oidRaw, oidRawLen));
     return SSFASN1EncWrap(derOutOpt, derSize, SSF_ASN1_TAG_OID, oidRaw, oidRawLen, derLenOut);
 }
 
@@ -1307,6 +1317,7 @@ bool SSFASN1EncString(uint8_t *derOutOpt, uint32_t derSize, uint16_t strTag, con
 {
     SSF_REQUIRE((str != NULL) || (strLen == 0u));
     SSF_REQUIRE(_SSFASN1IsStringTag(strTag));
+    SSF_REQUIRE(_SSFASN1StringBodyValid(strTag, str, strLen));
     return SSFASN1EncWrap(derOutOpt, derSize, strTag, str, strLen, derLenOut);
 }
 

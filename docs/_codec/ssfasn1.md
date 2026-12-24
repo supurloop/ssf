@@ -753,7 +753,8 @@ Writes 2 bytes: `05 00`.
 bool SSFASN1EncOIDRaw(uint8_t *derOutOpt, uint32_t derSize, const uint8_t *oidRaw,
                       uint32_t oidRawLen, uint32_t *derLenOut);
 ```
-Wraps an already base-128-encoded OID body in the OID tag and length.
+Wraps an already base-128-encoded OID body in the OID tag and length. Traps on a body
+[`SSFASN1DecGetOIDRaw()`](#ssfasn1decgetoidraw) would refuse; decode bytes from outside first.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -771,7 +772,9 @@ Wraps an already base-128-encoded OID body in the OID tag and length.
 bool SSFASN1EncString(uint8_t *derOutOpt, uint32_t derSize, uint16_t strTag, const uint8_t *str,
                       uint32_t strLen, uint32_t *derLenOut);
 ```
-The body is not checked against the tag's character set.
+Traps on a body [`SSFASN1DecGetString()`](#ssfasn1decgetstring) would refuse: a `BMP_STRING` length
+that is odd, a `UNIVERSAL_STRING` length that is not a multiple of 4, or a NUL in any other type.
+The body is not otherwise checked against the tag's character set.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

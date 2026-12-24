@@ -975,7 +975,9 @@ void SSFASN1UnitTest(void)
         uint32_t arcs[SSF_ASN1_UT_MAX_OID_ARCS];
         uint8_t arcsLen;
 
-        SSF_ASSERT(SSFASN1EncOIDRaw(buf, sizeof(buf), oidRaw, sizeof(oidRaw), &len) == true);
+        /* The OID encoder refuses such a body, so wrap it directly */
+        SSF_ASSERT(SSFASN1EncWrap(buf, sizeof(buf), SSF_ASN1_TAG_OID, oidRaw, sizeof(oidRaw),
+                                  &len) == true);
         cursor.buf = buf; cursor.bufLen = len;
         SSF_ASSERT(SSFASN1DecGetOID(&cursor, arcs, SSF_ASN1_UT_MAX_OID_ARCS, &arcsLen,
                    &next) == false);
@@ -1278,9 +1280,74 @@ void SSFASN1UnitTest(void)
         SSF_ASSERT(written == 0u);
     }
 
+    /* ---- OID and string bodies the decoder refuses trap, measuring or not ---- */
+    {
+        static const struct { uint8_t oid[4]; uint32_t len; bool isValid; } oids[] = {
+            { { 0x80u, 0x01u }, 2u, false },                /* first number padded with 0x80 */
+            { { 0x2Au, 0x80u, 0x01u }, 3u, false },         /* a later one padded            */
+            { { 0x2Au, 0x86u }, 2u, false },                /* cut in a number               */
+            { { 0x2Au, 0x86u, 0x48u }, 3u, true },
+            { { 0x2Au, 0x81u, 0x80u, 0x01u }, 4u, true },   /* 0x80 inside a number          */
+            { { 0x00u }, 1u, true },
+        };
+        static const struct { uint16_t tag; uint8_t str[8]; uint32_t len; bool isValid; } strs[] = {
+            { SSF_ASN1_TAG_BMP_STRING, { 0, 'a', 0 }, 3u, false },
+            { SSF_ASN1_TAG_BMP_STRING, { 0, 'a' }, 2u, true },
+            { SSF_ASN1_TAG_UNIVERSAL_STRING, { 0, 0, 0, 'a', 0, 0 }, 6u, false },
+            { SSF_ASN1_TAG_UNIVERSAL_STRING, { 0, 0, 0, 'a' }, 4u, true },
+            { SSF_ASN1_TAG_UTF8_STRING, { 'a', 0, 'b' }, 3u, false },
+            { SSF_ASN1_TAG_PRINTABLE_STRING, { 'a', 0 }, 2u, false },
+            { SSF_ASN1_TAG_IA5_STRING, { 0 }, 1u, false },
+            { SSF_ASN1_TAG_T61_STRING, { 0, 'a' }, 2u, false },
+            { SSF_ASN1_TAG_UTF8_STRING, { 'a', 'b', 'c' }, 3u, true },
+        };
+        SSFASN1Cursor_t cur;
+        SSFASN1Cursor_t nxt;
+        const uint8_t *body;
+        uint32_t bodyLen;
+        uint32_t written;
+        size_t i;
+
+        for (i = 0; i < (sizeof(oids) / sizeof(oids[0])); i++)
+        {
+            if (!oids[i].isValid)
+            {
+                SSF_ASSERT_TEST(SSFASN1EncOIDRaw(NULL, 0, oids[i].oid, oids[i].len, &written));
+                SSF_ASSERT_TEST(SSFASN1EncOIDRaw(buf, sizeof(buf), oids[i].oid, oids[i].len,
+                                                 &written));
+                continue;
+            }
+            SSF_ASSERT(SSFASN1EncOIDRaw(buf, sizeof(buf), oids[i].oid, oids[i].len, &written));
+            cur.buf = buf; cur.bufLen = written;
+            SSF_ASSERT(SSFASN1DecGetOIDRaw(&cur, &body, &bodyLen, &nxt));
+            SSF_ASSERT((bodyLen == oids[i].len) && (memcmp(body, oids[i].oid, bodyLen) == 0));
+        }
+        for (i = 0; i < (sizeof(strs) / sizeof(strs[0])); i++)
+        {
+            if (!strs[i].isValid)
+            {
+                SSF_ASSERT_TEST(SSFASN1EncString(NULL, 0, strs[i].tag, strs[i].str, strs[i].len,
+                                                 &written));
+                SSF_ASSERT_TEST(SSFASN1EncString(buf, sizeof(buf), strs[i].tag, strs[i].str,
+                                                 strs[i].len, &written));
+                continue;
+            }
+            SSF_ASSERT(SSFASN1EncString(buf, sizeof(buf), strs[i].tag, strs[i].str, strs[i].len,
+                                        &written));
+            cur.buf = buf; cur.bufLen = written;
+            SSF_ASSERT(SSFASN1DecGetString(&cur, &body, &bodyLen, NULL, &nxt));
+            SSF_ASSERT((bodyLen == strs[i].len) && (memcmp(body, strs[i].str, bodyLen) == 0));
+        }
+
+        /* An empty string has no body to check */
+        SSF_ASSERT(SSFASN1EncString(buf, sizeof(buf), SSF_ASN1_TAG_UTF8_STRING, NULL, 0, &written));
+        SSF_ASSERT(SSFASN1EncString(buf, sizeof(buf), SSF_ASN1_TAG_BMP_STRING, NULL, 0, &written));
+    }
+
     /* ---- API #5: measure mode matches actual-encode size across all encoders ---- */
     {
         static const uint8_t stub[4] = { 0xDEu, 0xADu, 0xBEu, 0xEFu };
+        static const uint8_t oidStub[4] = { 0x2Au, 0x86u, 0x48u, 0x01u };
         uint32_t needed;
         uint32_t written;
 
@@ -1294,8 +1361,9 @@ void SSFASN1UnitTest(void)
                    == true);
         SSF_ASSERT(needed == written);
 
-        SSF_ASSERT(SSFASN1EncOIDRaw(NULL, 0, stub, sizeof(stub), &needed) == true);
-        SSF_ASSERT(SSFASN1EncOIDRaw(buf, sizeof(buf), stub, sizeof(stub), &written) == true);
+        SSF_ASSERT(SSFASN1EncOIDRaw(NULL, 0, oidStub, sizeof(oidStub), &needed) == true);
+        SSF_ASSERT(SSFASN1EncOIDRaw(buf, sizeof(buf), oidStub, sizeof(oidStub), &written)
+                   == true);
         SSF_ASSERT(needed == written);
 
         SSF_ASSERT(SSFASN1EncString(NULL, 0, SSF_ASN1_TAG_PRINTABLE_STRING, stub, sizeof(stub),

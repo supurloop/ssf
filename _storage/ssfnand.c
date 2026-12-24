@@ -85,10 +85,11 @@
 #define SSF_NAND_BLOCK_BAD     (4u)        /* Factory bad mark (DR08): never erased */
 #define SSF_NAND_BLOCK_FAILED  (5u)        /* An erase or program failed (DR07, ND16) */
 #define SSF_NAND_BLOCK_ERASED  (6u)        /* Erased this mount, not yet used (plan 9.3) */
-#define SSF_NAND_BLOCK_LANDED  (7u)        /* Its commit's read-back failed at the port, so it */
-                                           /* may be its sector's newest: erased only if no     */
-                                           /* other block is left, until a newer commit of that */
-                                           /* sector is verified (repo audit NAND-8)            */
+#define SSF_NAND_BLOCK_LANDED  (7u)        /* Its commit's read-back failed at the port, or   */
+                                           /* Mount found it bad (F2-03), so it may be its      */
+                                           /* sector's newest: erased only if no other block is */
+                                           /* left, until a newer commit of that sector is      */
+                                           /* verified (repo audit NAND-8)                      */
 
 /* Sector flags */
 #define SSF_NAND_SECTOR_LOST    (0x01u)    /* A used log page lost both header copies (ND07) */
@@ -97,8 +98,9 @@
 #define SSF_NAND_SECTOR_SCRUB   (0x04u)    /* A read corrected bits at the threshold (ND12) */
 #define SSF_NAND_SECTOR_DECAYED (0x08u)    /* Newest block's commit is gone: fails until erased */
 #define SSF_NAND_SECTOR_WEAK    (0x10u)    /* Mounted: it holds the last page written, which a */
-                                           /* cut may have left marginal: rewritten before any */
-                                           /* other program or erase (F2-11)                   */
+                                           /* cut may have left marginal, or has a landed block */
+                                           /* (F2-03): rewritten before any other program or    */
+                                           /* erase (F2-11)                                     */
 #define SSF_NAND_SECTOR_REWRITE (SSF_NAND_SECTOR_SUSPECT | SSF_NAND_SECTOR_SCRUB)
 
 /* What a page read holds (readKind) */
@@ -1483,6 +1485,50 @@ static bool _SSFNANDMountWeak(SSFNAND_t *nand)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Finds the garbage blocks that hold a compaction newer than their sector's data, with a commit */
+/* that a cut left unreadable. That commit may read later, so new generations go above it, and   */
+/* the block is landed: were its erase cut too, the commit could stay over image pages that are  */
+/* gone. The sector is rewritten first, which frees the block (F2-03). Returns false if a port   */
+/* read failed.                                                                                  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFNANDMountLanded(SSFNAND_t *nand)
+{
+    SSFNANDSector_t *sec;
+    SSFNANDHdr_t hdr;
+    SSFNANDHdr_t other;
+    uint16_t b;
+    uint16_t img;
+    uint8_t kind;
+
+    for (b = 0; b < nand->geo.blockCount; b++)
+    {
+        if (nand->blockState[b] != SSF_NAND_BLOCK_GARBAGE) continue;
+        if (_SSFNANDReadPage(nand, b, 0, &kind, &hdr) == false) return false;
+        if ((kind < SSF_NAND_PAGE_HDR) || (hdr.kind != SSF_NAND_KIND_IMAGE) ||
+            (hdr.sector >= nand->sectorCount)) continue;
+        sec = &nand->sector[hdr.sector];
+        if ((sec->block != SSF_NAND_NONE) && (hdr.generation <= sec->generation)) continue;
+
+        /* Is the commit page blank? A cut one may read so too, but the image before it is whole */
+        img = _SSFNANDPartOf(nand, hdr.sector)->imagePages;
+        if (_SSFNANDReadPage(nand, b, img, &kind, &other) == false) return false;
+        if (kind == SSF_NAND_PAGE_CLEAN)
+        {
+            /* Yes, was its program never begun? Then the block is garbage for good */
+            if (_SSFNANDReadPage(nand, b, (uint16_t)(img - 1u), &kind, &other) == false)
+            { return false; }
+            if (kind != SSF_NAND_PAGE_GOOD) continue;
+        }
+        if (hdr.generation >= sec->nextGeneration) sec->nextGeneration = hdr.generation + 1u;
+        nand->blockState[b] = SSF_NAND_BLOCK_LANDED;
+        nand->blockSector[b] = hdr.sector;
+        if ((sec->block != SSF_NAND_NONE) && ((sec->flags & SSF_NAND_SECTOR_DECAYED) == 0))
+        { sec->flags |= SSF_NAND_SECTOR_WEAK; }
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Mounts the layer on the device behind portCtx: reads page 0 of every block (and the commit    */
 /* page of image blocks) and the log of each active block, writes nothing (DR03, plan 8.3, 9.1). */
 /* Returns false if a port read failed, leaving nand unmounted.                                  */
@@ -1529,6 +1575,7 @@ bool SSFNANDMount(SSFNAND_t *nand, void *portCtx, const SSFNANDGeometry_t *geo,
         nand->sector[s].flags |= SSF_NAND_SECTOR_SUSPECT;
     }
     if (isOK) isOK = _SSFNANDMountWeak(nand);
+    if (isOK) isOK = _SSFNANDMountLanded(nand);
     if (isOK == false)
     {
         memset(nand, 0, sizeof(SSFNAND_t));

@@ -45,8 +45,9 @@ no heap.
 - **The last page before a cut** may be marginal: it reads at Mount and fails later. The upper
   volumes count on what they read, so before the first program or erase after a mount, on any
   partition, the layer rewrites the sector that holds the newest page (every page carries a
-  sequence number), and any sector whose last page does not read. One rewrite per boot that
-  writes is usual; after 2^32 - 1 page programs, one for each sector.
+  sequence number), and any sector whose last page does not read or whose compaction was cut at
+  its commit. One rewrite per boot that writes is usual; after 2^32 - 1 page programs, one for each
+  sector.
 - **If that page failed first**, programs and erases return `false`, reads go on, and
   [`SSFNANDIsRemountNeeded()`](#ssfnandisremountneeded) returns `true`: unmount the volumes and
   the layer and mount them again. The cut program is then gone and the data from before it stands.
@@ -54,6 +55,9 @@ no heap.
   the commit fail, the next mount goes back to it. It is used earlier only if no other block is
   left or the others have over 1000 erases more. [`SSFNANDTask()`](#ssfnandtask) may then erase
   fewer blocks ahead.
+- **A cut commit that does not read at Mount** may read at a later one. Its block is therefore
+  erased only if no other is left, until that rewrite commits, so a second cut cannot leave the
+  commit over lost data.
 - **Bad blocks:** factory-marked blocks are never erased or programmed. A mark with at most 3
   bits clear on a block holding the layer's data is taken as flipped bits, and the block is used;
   on any other block it costs the block until the bits read set again. A block whose erase,
@@ -301,7 +305,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 7.5 KB | — | 504 B | — |
+| 7.7 KB | — | 504 B | — |
 
 - Peak stack excludes the port's calls; with `ssfnandsim` as the port it is 1.0 KB. An upper
   volume's peak stack adds `SSFNANDProgram()`'s. Mount's frame holds

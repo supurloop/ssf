@@ -187,6 +187,11 @@ F2-03  Medium  [experiment] [recheck: reproduced, code read]  new; NAND-8 closed
             whole.
   Needs:    Two cuts, and a commit page that reads bad, then good.
   Fix:      Treat such a block as LANDED, and take new generations from above its own.
+  FIXED     2026-12-24. As above, if its image is newer than the sector's data and either the commit page is
+            not blank or the last image page is good: a cut commit can read blank and still come back. Its
+            sector is also rewritten before any other write, as in F2-11, which frees the block.
+            This audit's tester with cuts and aging, 19,200 histories: 23 bad before, 1 after (F2-13).
+            Test: _SSFNANDUTCommitReturns; 6 broken versions of the fix, all caught.
 
 F2-04  Medium  [experiment] [recheck: reproduced, code and doc read]  new; as NAND-5, on another path
   Where:    ssfnand.c:1066-1071, _SSFNANDProgramBody
@@ -258,6 +263,15 @@ F2-12  Medium  [experiment, by hand] [found with F2-11]  new. NEEDS A DECISION
             0xFF again: NOT_FOUND. Shown by changing the byte by hand (/var/tmp/ssf-f202/nor).
   Doubt:    That a real NOR cell reads right at Mount and wrong much later was not shown.
   Fix:      Perhaps as for F2-11: write the newest record again before the first erase after a Mount.
+
+F2-13  Low  [experiment] [found with F2-03, not in the counts above]  new
+  Where:    ssfnand.c _SSFNANDLeastWorn; ssfnand.md "used earlier only if no other block is left"
+  What:     When only kept blocks are left, the least worn is taken, even the one behind the weak commit
+            being rewritten. A second cut there, and that commit then failing, leave the sector erased:
+            acknowledged data lost. The doc's limit, but another sector's kept block would do. Seen at 9
+            and 12 blocks for 4 and 5 sectors (/var/tmp/ssf-f203, fnew 6 0x103 90152 1; 5 0x103 90038 1).
+  Needs:    Few spare blocks, two cuts, and a commit that reads good, then bad.
+  Fix:      Take the kept block of a sector being rewritten last. Not tried.
 
 Not checked: the shipped unit tests, program unit 1 over it, real threads, big-endian, wear spread,
 ssffsr over F2-01 to F2-04.

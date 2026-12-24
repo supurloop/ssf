@@ -1981,10 +1981,10 @@ static SSFCStrIn_t _SSFHTTPDStaticPath(const SSFHTTPDConn_t *conn, SSFCStrOut_t 
     SSF_REQUIRE(pathStrOut != NULL);
     SSF_REQUIRE(pathStrSize > 0);
 
-    /* Are there no files, or is the path too long to be one's? */
+    /* Are there no files, or is the path as sent too long for the buffer? */
     if ((_ssfhttpd.opts.staticCount == 0) || (conn->pathLen >= pathStrSize))
     {
-        /* Yes, removing dot segments never shortens it enough (RFC 3986 5.2.4) */
+        /* Yes, none is found, even if removing dot segments would have made it fit */
         return NULL;
     }
     /* No */

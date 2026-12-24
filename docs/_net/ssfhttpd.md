@@ -475,11 +475,12 @@ static const SSFCStrIn_t hosts[] = { "thermostat.local", "thermostat" };
 ## [↑](#ssfhttpd--http11-server) Static Content
 
 A browser app's files (HTML, scripts, styles, icons) can be served from a table of
-`SSFHTTPDStatic_t` in flash, `opts.staticOpt`. A request that no route takes, with `GET`
-or `HEAD`, whose path after removing dot segments ([RFC 3986] 5.2.4) equals an entry's `path`
-byte for byte, is answered by the server with that entry; the query is ignored. Paths are not
-percent-decoded, case-folded or mapped to `index.html`: `/` is its own entry. Nothing outside
-the table can be reached.
+`SSFHTTPDStatic_t` in flash, `opts.staticOpt`. A request that no route takes, with `GET` or
+`HEAD`, whose path after removing dot segments ([RFC 3986] 5.2.4) equals an entry's `path` byte
+for byte, is answered by the server with that entry; the query is ignored. A path of more than
+`SSF_HTTPD_STATIC_PATH_MAX_LEN` (128) characters as sent, dot segments included, finds no file
+(browsers remove the segments themselves). Paths are not percent-decoded, case-folded or mapped
+to `index.html`: `/` is its own entry. Nothing outside the table can be reached.
 
 - **gzip:** a path may have a plain file and a gzip-coded one (`isGzip`). The gzip file is sent
   with `Content-Encoding: gzip` if `Accept-Encoding` takes gzip ([RFC 9110] 12.5.3: no field,

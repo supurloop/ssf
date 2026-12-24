@@ -6128,6 +6128,7 @@ static void _SSFHTTPDUTStaticIs(const SSFHTTPDStatic_t *e, bool isHead, bool isV
     SSF_ASSERT((_utDone.calls == 0) && (_utDone.doneCount == 0));
 }
 
+#define SSF_HTTPD_UT_A59 "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 #define SSF_HTTPD_UT_GET(path, fields) "GET " path " HTTP/1.1\r\nHost: h\r\n" fields "\r\n"
 #define SSF_HTTPD_UT_AE(v) "Accept-Encoding: " v "\r\n"
 
@@ -6151,6 +6152,10 @@ static void _SSFHTTPDUTStatic(void)
         { SSF_HTTPD_UT_GET("/a/../", ""), 200u, 0, false },
         { SSF_HTTPD_UT_GET("/./app.js", SSF_HTTPD_UT_AE("identity")), 200u, 2, true },
         { SSF_HTTPD_UT_GET("/q/./../s.css", ""), 200u, 3, true },
+        /* The length limit is on the path as sent: 128 characters, then 129 */
+        { SSF_HTTPD_UT_GET("/" SSF_HTTPD_UT_A59 SSF_HTTPD_UT_A59 "/../s.css", ""), 200u, 3, true },
+        { SSF_HTTPD_UT_GET("/a" SSF_HTTPD_UT_A59 SSF_HTTPD_UT_A59 "/../s.css", ""), 404u, -1,
+          false },
         { SSF_HTTPD_UT_GET("/empty", ""), 200u, 5, false },
         { SSF_HTTPD_UT_GET("/big", ""), 200u, 4, false },
         { SSF_HTTPD_UT_GET("/App.js", ""), 404u, -1, false },

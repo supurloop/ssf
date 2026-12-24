@@ -4,9 +4,9 @@ One reviewer at a time; every finding is rechecked before it is listed. IDs are 
 
 RESULT    Finished 2026-12-23. 0 High, 0 Medium, 20 Low, 19 Info.
           Done: C1-01, C1-02, C1-03, C1-04, C1-05, C2-01, C2-02, C2-03, C2-04, C2-05,
-          C2-06, C2-07, C3-01, C3-02, C3-04, C3-05, C4-01, C4-02, C4-03, C4-04, C4-05,
-          C5-01, C5-02, C5-03, C5-04, C5-05, C5-06, C5-07, C5-08, C5-09, C5-10, C6-01,
-          C6-02, C6-03, C6-04, C7-01, C7-02, C7-03. The rest is open.
+          C2-06, C2-07, C3-01, C3-02, C3-03, C3-04, C3-05, C4-01, C4-02, C4-03, C4-04,
+          C4-05, C5-01, C5-02, C5-03, C5-04, C5-05, C5-06, C5-07, C5-08, C5-09, C5-10,
+          C6-01, C6-02, C6-03, C6-04, C7-01, C7-02, C7-03. None is open.
           No input data caused a memory error or a trap with default options (C5-10 needs an
           option value of 256 or more). No wrong decode was accepted from ordinary input.
 
@@ -169,6 +169,7 @@ C3-03  Low  [experiment on the function; the 404 by reading] [recheck: code read
             file is reported as not found. Fails safe; browsers remove the segments themselves.
   Expected: ssfhttpd.md, Static Content: the path after removing dot segments selects the file.
   Fix:      Correct the comment and document the limit on the path as sent.
+  Done:     2026-12-24. As above (user's choice); a unit test pins the limit.
 
 C3-04  Info  [experiment]
   Where:    ssftlv.c, SSFTLVRead, variable mode; ssftlv.md:28

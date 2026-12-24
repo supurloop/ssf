@@ -871,7 +871,7 @@ static bool _SSFTLSCCheckSHVersion(SSFTLSCSession_t *s, const uint8_t *body, siz
         _SSF_TLSC_SH_REJECT(s, "the server negotiated TLS 1.2 or earlier; TLS 1.3 is required",
                             SSF_TLS_ALERT_PROTOCOL_VERSION);
     }
-    /* Is legacy_version other than 0x0303, the value TLS 1.3 requires (4.1.3)? */
+    /* Is legacy_version other than 0x0303, the value TLS 1.3 requires (RFC 9846 4.2.3)? */
     if ((body[0] != 0x03u) || (body[1] != 0x03u))
     {
         _SSF_TLSC_SH_REJECT(s, "legacy_version is not 0x0303", SSF_TLS_ALERT_PROTOCOL_VERSION);

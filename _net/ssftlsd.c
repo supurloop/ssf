@@ -1089,10 +1089,16 @@ static bool _SSFTLSDParseHelloHead(SSFTLSDConn_t *c, const uint8_t *body, size_t
     SSF_REQUIRE(posOut != NULL);
     SSF_REQUIRE(alertOut != NULL);
 
-    /* legacy_version (ignored: supported_versions decides, 4.2.1), random, legacy_session_id */
+    /* legacy_version, random, legacy_session_id */
     if (bodyLen < (2u + 32u + 1u))
     {
         return _SSFTLSDRefuse(c, "too short", SSF_TLS_ALERT_DECODE_ERROR, alertOut);
+    }
+    /* Is legacy_version other than 0x0303, all TLS 1.3 clients send (RFC 9846 4.2.2)? */
+    if (_SSFTLSDGet16(body) != 0x0303u)
+    {
+        return _SSFTLSDRefuse(c, "legacy_version is not 0x0303", SSF_TLS_ALERT_PROTOCOL_VERSION,
+                              alertOut);
     }
     pos = 2u + 32u;
     n = body[pos++];

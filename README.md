@@ -297,7 +297,7 @@ Non-blocking network protocol clients, an HTTP server, and the byte stream trans
 | [Transport Interface](_net/README.md#ssfnet-transport-interface) | Non-blocking byte stream transport interface every client and transport implements (header only) | — | — | — | — | — |
 | [TCP/UDP Transport](_net/README.md#ssfnetsock-tcp-and-udp-transport) | Plaintext TCP or UDP over BSD sockets or Winsock, with non-blocking name resolution | n/a | n/a | n/a | — | No⁶⁵ |
 | [TLS 1.3 Client](_net/README.md#ssftlsc-tls-13-client) | TLS 1.3 client transport (RFC 8446) over another transport; server and optional client certificates, ML-DSA included | 10.0–11.4 KB | — | 5.9–17.4 KB | — | Yes |
-| [TLS 1.3 Server](docs/_net/ssftlsd.md) | TLS 1.3 server (RFC 8446) as a listener over another listener: HTTPS with the HTTP server; ALPN, optional client certificates, ML-DSA and hybrid groups included | 8.8–9.7 KB | — | 7.6–17.3 KB | — | Yes |
+| [TLS 1.3 Server](docs/_net/ssftlsd.md) | TLS 1.3 server (RFC 8446) as a listener over another listener: HTTPS with the HTTP server; ALPN, optional client certificates, ML-DSA and hybrid groups included | 9.3–10.3 KB | — | 7.6–17.3 KB | — | Yes |
 | [TLS Record](docs/_net/ssftlsrec.md) | TLS 1.3 record connection shared by the client and server: records, alerts, KeyUpdate, close_notify, certificate checks, trust store | 6.0–6.3 KB | — | 4.4–7.7 KB | — | Yes |
 | [WebSocket](docs/_net/ssfnetws.md) | WebSocket client transport (RFC 6455): ws:// over TCP, wss:// over TLS | 3.6–3.7 KB | — | 770 B–2.2 KB | — | Yes |
 | [HTTP Header](docs/_net/ssfhttphdr.md) | HTTP/1.1 request head builder, strict response head parser (RFC 9112), body framing checks and chunked codec | 4.5 KB | — | 230 B | — | Yes |
@@ -321,7 +321,7 @@ Reliable non-volatile storage with versioning and integrity checking for configu
 | Module | Description | Flash | Static RAM | Peak Stack | Heap | Reentrant |
 |--------|-------------|-------|------------|------------|------|-----------|
 | [Storage](docs/_storage/ssfcfg.md) | Version-controlled interface for reliably storing configuration to NV storage | 440–470 B | 4.0–12 KB | 100–120 B | — | Yes |
-| [Flash File System](docs/_storage/ssffs.md) | Power-fail-safe file system for small configuration files on NOR flash: atomic replace, previous-version fallback, wear levelling, optional AES-SIV encryption | 17.2–19.5 KB | — | 1.1–2.9 KB⁶⁸ | — | Yes⁶⁶ |
+| [Flash File System](docs/_storage/ssffs.md) | Power-fail-safe file system for small configuration files on NOR flash: atomic replace, previous-version fallback, wear levelling, optional AES-SIV encryption | 17.6–20.0 KB | — | 1.1–2.9 KB⁶⁸ | — | Yes⁶⁶ |
 | [Flash Record Log](docs/_storage/ssffsr.md) | Power-fail-safe record log for event and data logging on NOR flash: atomic appends, a ring with even wear, persistent service cursors for uploaders, optional AES-CTR / AES-CMAC encryption | 8.8–11.2 KB | — | 1.1–2.9 KB⁷⁰ | — | Yes⁶⁹ |
 | [NAND-to-NOR Layer](docs/_storage/ssfnand.md) | Runs the file system and record log unchanged on raw SLC NAND: whole-page writes, power-cut safe, bad-block retirement, ECC scrubbing, wear spread over the device | 7.5 KB | — | 504 B⁷¹ | — | Yes⁷² |
 | [NOR Flash Simulator](docs/_storage/ssffssim.md) | Strict NOR flash simulator with power-cut and fault injection, for host builds and tests of the file system and record log | 3.9 KB | — | 700–710 B | — | No⁶⁷ |

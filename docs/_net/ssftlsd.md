@@ -110,6 +110,11 @@ with bad_record_mac. They are read and dropped without being buffered, so their 
 depend on `SSF_TLSD_CONFIG_MAX_RECV_RECORD`; one over 2^14 + 256 bytes ends it with
 record_overflow.
 
+**legacy_version.** A ClientHello whose legacy_version is not 0x0303 is refused with
+protocol_version, as RFC 9846 4.2.2 requires, whatever its supported_versions says; a ClientHello
+after a HelloRetryRequest too. Every TLS 1.3 client sends 0x0303. OpenSSL and GnuTLS servers still
+accept some other values.
+
 **Failures.** Each refusal sends RFC 8446's alert. A trace callback
 ([`SetTrace`](#ssftlsdlistenersettrace)) tells why, with the choices of each handshake at INFO.
 
@@ -287,7 +292,7 @@ the crypto modules under [Dependencies](#dependencies) add their own.
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 8.8–9.7 KB | — | 7.6–17.3 KB | — |
+| 9.3–10.3 KB | — | 7.6–17.3 KB | — |
 
 - **Peak Stack:** a child's `send()` or `recv()` building the server flight, whose
   CertificateVerify signature is the deepest step; 17.2 KB at the defaults, with ML-DSA-87

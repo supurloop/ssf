@@ -1220,6 +1220,36 @@ static void _SSFTLSDUnitTestCHStructure(void)
         _UTChDone();
     }
 
+    /* legacy_version other than 0x0303, TLS 1.3 offered or not: protocol_version (RFC 9846 */
+    /* 4.2.2), and that is the reason given even when the compression is wrong too          */
+    {
+        static const uint16_t versions[] = { 0x0000u, 0x0003u, 0x0203u, 0x0300u, 0x0301u, 0x0302u,
+                                             0x0304u, 0x0305u, 0x0403u, 0x7f1cu, 0xffffu };
+        UTCH_t full;
+        uint8_t k;
+        uint8_t m;
+
+        SSFTLSDListenerSetTrace(&_utLs, _UTRefuseTrace, NULL);
+        for (k = 0; k < (uint8_t)(sizeof(versions) / sizeof(versions[0])); k++)
+        {
+            for (m = 0; m < 3u; m++)
+            {
+                _UTChDefault(&full, (m == 1u) ? UT_CH_NO_VERSIONS : 0u);
+                _UTChStart(&ch, 0, _utSuitesAll, sizeof(_utSuitesAll),
+                           (m == 2u) ? comp2 : _utComp,
+                           (uint8_t)((m == 2u) ? sizeof(comp2) : sizeof(_utComp)));
+                _UTWBytes(&ch, &full.buf[full.extStart], full.len - full.extStart);
+                ch.buf[4] = (uint8_t)(versions[k] >> 8);
+                ch.buf[5] = (uint8_t)versions[k];
+                _utRefuseWhy[0] = 0;
+                SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_PROTOCOL_VERSION);
+                SSF_ASSERT(strcmp(_utRefuseWhy, "legacy_version is not 0x0303") == 0);
+                _UTChDone();
+            }
+        }
+        SSFTLSDListenerSetTrace(&_utLs, NULL, NULL);
+    }
+
     /* supported_versions: missing, without TLS 1.3, malformed */
     _UTChDefault(&ch, UT_CH_NO_VERSIONS);
     SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_PROTOCOL_VERSION);
@@ -2527,7 +2557,8 @@ static void _SSFTLSDUnitTestRfc8448Hrr(void)
 #define UT_CH2_NOT_HELLO (6u)
 #define UT_CH2_RSL_ADDED (7u)        /* record_size_limit only in ClientHello2 (audit T11) */
 #define UT_CH2_RSL_DROPPED (8u)      /* record_size_limit only in ClientHello1 */
-#define UT_CH2_COUNT (9u)
+#define UT_CH2_VERSION (9u)          /* legacy_version 0x0304 */
+#define UT_CH2_COUNT (10u)
 
 /* record_size_limit 2^14 + 1: the largest, so no record is cut by it */
 static const uint8_t _utRslMax[2] = { 0x40u, 0x01u };
@@ -2573,6 +2604,7 @@ static void _UTHrrCh2(UTCH_t *ch, uint32_t v, uint16_t suite, const uint8_t *kx)
         memcpy(&ch->buf[39u + _utChSidLen + 8u], other, sizeof(other));
     }
     if (v == UT_CH2_NOT_HELLO) ch->buf[0] = SSF_TLS_HS_FINISHED;
+    if (v == UT_CH2_VERSION) ch->buf[5] = 0x04u;
 }
 
 /* Queues ch to child 0 as one plaintext record of record version 0x0303 */
@@ -2602,7 +2634,8 @@ static void _SSFTLSDUnitTestHrr(void)
                                                  SSF_TLS_ALERT_ILLEGAL_PARAMETER,
                                                  SSF_TLS_ALERT_UNEXPECTED_MSG,
                                                  SSF_TLS_ALERT_ILLEGAL_PARAMETER,
-                                                 SSF_TLS_ALERT_ILLEGAL_PARAMETER };
+                                                 SSF_TLS_ALERT_ILLEGAL_PARAMETER,
+                                                 SSF_TLS_ALERT_PROTOCOL_VERSION };
     static const uint16_t groupX25519 = SSF_TLS_GROUP_X25519;
     uint8_t priv[32];
     uint8_t kx[32];

@@ -4286,6 +4286,13 @@ static void _SSFHTTPDUTAuth(void)
     static const SSFHTTPDUTAuthCase_t cases[] =
     {
         { "", 0, 0, 0, false, "", "", false, "" },
+        /* The examples of RFC 7617 2 and 2.1, and of RFC 6750 2.1 */
+        { SSF_HTTPD_UT_AUTH("Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ=="), 0, 0, 0, true, "Aladdin",
+          "open sesame", false, "" },
+        { SSF_HTTPD_UT_AUTH("Basic dGVzdDoxMjPCow=="), 0, 0, 0, true, "test", "123\xc2\xa3",
+          false, "" },
+        { SSF_HTTPD_UT_AUTH("Bearer mF_9.B5f-4.1JqM"), 0, 0, 0, false, "", "", true,
+          "mF_9.B5f-4.1JqM" },
         { SSF_HTTPD_UT_AUTH("Basic dXNlcjpwYTpzcw=="), 0, 0, 0, true, "user", "pa:ss", false,
           "" },
         { SSF_HTTPD_UT_AUTH("basic   dXNlcjpwYTpzcw=="), 0, 0, 0, true, "user", "pa:ss",
@@ -4414,6 +4421,23 @@ static void _SSFHTTPDUTAuth(void)
     SSF_ASSERT((_utAuth.authCalls == 1u) && (_utAuth.authReq != NULL));
     SSF_ASSERT_TEST(SSFHTTPDGetReqId(_utAuth.authReq));
     SSF_ASSERT_TEST(SSFHTTPDGetMethod(_utAuth.authReq));
+    SSFHTTPDDeInit();
+
+    /* A refused CONNECT closes even a kept connection: what follows it is not taken as a request */
+    _SSFHTTPDUTSetupAuth();
+    uc = _SSFHTTPDUTAuthRun("CONNECT h:80 HTTP/1.1\r\nHost: h:80\r\n\r\n"
+                            SSF_HTTPD_UT_REQ("/open"));
+    {
+        SSFHTTPHdrResponse_t resp;
+        const uint8_t *h;
+        const uint8_t *body;
+        size_t bodyLen;
+
+        off = 0;
+        SSF_ASSERT(_SSFHTTPDUTNextResp(uc, &off, false, &resp, &h, &body, &bodyLen) == 501u);
+        SSF_ASSERT(_SSFHTTPDUTHas(h, &resp, "connection", "close"));
+        SSF_ASSERT((off == uc->txLen) && (_utAuth.handlerCalls == 0) && (uc->isOpen == false));
+    }
     SSFHTTPDDeInit();
 
     /* A server-made answer to HEAD has no body, so a kept connection stays in step */

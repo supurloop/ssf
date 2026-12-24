@@ -2187,7 +2187,8 @@ static uint16_t _SSFHTTPDCheckRequest(SSFHTTPDConn_t *conn, char **methodOut)
     /* No, is it CONNECT, which needs a tunnel (RFC 9110 9.3.6)? */
     if (_SSFHTTPDStrEq(method, "CONNECT"))
     {
-        /* Yes, not implemented */
+        /* Yes, not implemented; what follows may be the tunnel's data, so close (RFC 9931 8) */
+        conn->isClose = true;
         return 501u;
     }
     /* No, is it a server-wide OPTIONS (RFC 9110 9.3.7)? */

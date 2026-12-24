@@ -116,7 +116,7 @@ A checked request is answered by the first rule that applies:
 
 | # | Request | Answer |
 |---|---------|--------|
-| 1 | `CONNECT` | 501 |
+| 1 | `CONNECT` | 501, and the connection closes |
 | 2 | Target `*` | `OPTIONS`: 204. Others: 400. |
 | 3 | Target with a fragment (`#`), or not origin-form (`/...`) nor absolute-form (`http://` or `https://`, case ignored, with a host) | 400 |
 | 4 | A route whose pattern matches the path and whose method is the request's, or `NULL` (any) | That route's handler, after its [`authFnOpt`](#auth) accepts |
@@ -1662,7 +1662,8 @@ bool SSFHTTPDBearerToken(const SSFHTTPDReq_t *req, SSFCStrOut_t tokenStrOut,
 
 Copies the Bearer token (RFC 6750 2.1) of the request's `Authorization` field: the scheme
 `Bearer`, case ignored, one or more spaces, then the token: letters, digits and `-._~+/`,
-then any `=`. From [`authFnOpt`](#auth) or a handler, before it responds.
+then any `=`. From [`authFnOpt`](#auth) or a handler, before it responds. RFC 6750 5.3 requires TLS
+for Bearer tokens; this does not check for it.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

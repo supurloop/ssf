@@ -548,6 +548,8 @@ bool SSFGObjRemoveChild(SSFGObj_t *gobjParent, SSFGObj_t *gobjChild)
         if (item == (SSFLLItem_t *)gobjChild)
         {
             SSFLLGetItem(&(gobjParent->children), &item, SSF_LL_LOC_ITEM, item);
+            /* The child is now the root of its own tree */
+            _SSFGObjRebaseDepth(gobjChild, 0);
             return true;
         }
         item = SSF_LL_NEXT_ITEM(item);

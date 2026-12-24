@@ -883,7 +883,7 @@ bool SSFGObjRemoveChild(SSFGObj_t *gobjParent, SSFGObj_t *gobjChild);
 ```
 
 Detaches `gobjChild`; the caller then owns it (re-insert it or free it with
-[`SSFGObjDeInit()`](#ssfgobjdeinit)).
+[`SSFGObjDeInit()`](#ssfgobjdeinit)). It is then the root of its own tree, at depth `0`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

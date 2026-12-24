@@ -229,6 +229,8 @@ C5-01  Low  [experiment] [recheck: reproduced]
             can refuse new children. The stale depth is never too small. No library caller.
   Expected: ssfgobj.md: depth is the node's depth in its tree, the root being 0.
   Fix:      _SSFGObjRebaseDepth(gobjChild, 0) after removal.
+  Done:     2026-12-23. SSFGObjRemoveChild resets the depth of the child and all below it (user's
+            choice).
 
 C5-02  Low (contract)  [experiment] [recheck: reproduced]
   Where:    ssfgobj.c:507-528, SSFGObjInsertChild

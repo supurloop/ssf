@@ -119,6 +119,63 @@ static SSFGObj_t *_SSFGObjUTChild(SSFGObj_t *parent, SSFCStrIn_t label, uint16_t
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Tests that a removed node is the root of its own tree, with room for the full depth.         */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFGObjUTRemoveDepth(void)
+{
+    SSFGObj_t *chain[SSF_GOBJ_CONFIG_MAX_IN_DEPTH];
+    SSFGObj_t *leaf = NULL;
+    SSFGObj_t *deep = NULL;
+    size_t i;
+
+    /* The deepest chain, chain[0] being the root */
+    for (i = 0; i < SSF_GOBJ_CONFIG_MAX_IN_DEPTH; i++)
+    {
+        chain[i] = NULL;
+        SSF_ASSERT(SSFGObjInit(&chain[i], 2u));
+        SSF_ASSERT(SSFGObjSetObject(chain[i]));
+        if (i > 0) SSF_ASSERT(SSFGObjInsertChild(chain[i - 1u], chain[i]));
+        SSF_ASSERT(SSFGObjGetDepth(chain[i]) == i);
+    }
+    SSF_ASSERT(SSFGObjInit(&leaf, 2u));
+    SSF_ASSERT(SSFGObjSetInt(leaf, 1));
+    SSF_ASSERT(SSFGObjInit(&deep, 0));
+    SSF_ASSERT(SSFGObjSetInt(deep, 2));
+
+    /* A failed removal changes no depth */
+    SSF_ASSERT(SSFGObjRemoveChild(chain[0], chain[2]) == false);
+    SSF_ASSERT(SSFGObjGetDepth(chain[2]) == 2u);
+
+    /* The removed node is a root, and the nodes below it follow */
+    SSF_ASSERT(SSFGObjRemoveChild(chain[0], chain[1]));
+    for (i = 1; i < SSF_GOBJ_CONFIG_MAX_IN_DEPTH; i++)
+    {
+        SSF_ASSERT(SSFGObjGetDepth(chain[i]) == (i - 1u));
+    }
+
+    /* Its tree has room for one more level, and no more */
+    SSF_ASSERT(SSFGObjInsertChild(chain[SSF_GOBJ_CONFIG_MAX_IN_DEPTH - 1u], leaf));
+    SSF_ASSERT(SSFGObjGetDepth(leaf) == (SSF_GOBJ_CONFIG_MAX_IN_DEPTH - 1u));
+    SSF_ASSERT(SSFGObjInsertChild(chain[0], chain[1]) == false);
+    SSF_ASSERT(SSFGObjGetDepth(chain[1]) == 0);
+    SSF_ASSERT(SSFGObjSetObject(leaf));
+    SSF_ASSERT(SSFGObjInsertChild(leaf, deep) == false);
+
+    /* Without that level it goes back, at its old depth */
+    SSF_ASSERT(SSFGObjRemoveChild(chain[SSF_GOBJ_CONFIG_MAX_IN_DEPTH - 1u], leaf));
+    SSF_ASSERT(SSFGObjGetDepth(leaf) == 0);
+    SSF_ASSERT(SSFGObjInsertChild(chain[0], chain[1]));
+    for (i = 0; i < SSF_GOBJ_CONFIG_MAX_IN_DEPTH; i++)
+    {
+        SSF_ASSERT(SSFGObjGetDepth(chain[i]) == i);
+    }
+    SSFGObjDeInit(&deep);
+    SSFGObjDeInit(&leaf);
+    SSFGObjDeInit(&chain[0]);
+    SSF_ASSERT(SSFGObjIsMemoryBalanced());
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit test for Generic Object interface, does not return on failure.                           */
 /* --------------------------------------------------------------------------------------------- */
 void SSFGObjUnitTest(void)
@@ -512,6 +569,8 @@ void SSFGObjUnitTest(void)
         SSFGObjDeInit(&chain[0]);
         SSF_ASSERT(SSFGObjIsMemoryBalanced());
     }
+
+    _SSFGObjUTRemoveDepth();
 
     /* ---- AUDIT GOBJ-1: a path only matches a tree of its shape ---- */
     /* Keys never match array nodes, indexes never match object nodes, scalars match nothing */

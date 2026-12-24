@@ -136,19 +136,15 @@ bool SSFHexBinToBytes(const uint8_t *bin, size_t binLen, SSFCStrOut_t hexStrOut,
 
     *hexStrOut = 0;
     if (hexStrLenOutOpt != NULL) *hexStrLenOutOpt = 0;
-    /* Is the input to be encoded in reverse and non-empty? */
-    if ((rev) && (binLen > 0))
-    {
-        /* Yes, start at the last input byte */
-        bin += (binLen - 1);
-    }
     /* Is there input left and room for 2 hex chars plus the terminator? */
     while ((binLen > 0) && (hexStrSize >= 3))
     {
-        /* Yes, encode the next byte */
-        if (!SSFHexBinToByte(*bin, hexStrOut, hexStrSize, hcase)) return false;
-        if (rev) bin--;
-        else bin++;
+        /* Yes, encode the next byte: the last one left if in reverse */
+        if (!SSFHexBinToByte(rev ? bin[binLen - 1u] : *bin, hexStrOut, hexStrSize, hcase))
+        {
+            return false;
+        }
+        if (!rev) bin++;
         binLen--;
         hexStrOut += 2;
         hexStrSize -= 2;

@@ -51,6 +51,7 @@ C1-03  Info  [reading] [recheck: code read]
   Where:    ssfhex.c:143
   What:     With rev, the pointer ends one before the array (undefined in C11 6.5.6p8, never read).
   Fix:      Index with bin[binLen - 1].
+  Done:     2026-12-24. As above. Never seen to fail, so no test shows it.
 
 C1-04  Info  [recheck: page read]
   Where:    ssfutf8.md:85, 127, 162, 186, 223, 201

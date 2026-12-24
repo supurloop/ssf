@@ -1,0 +1,1263 @@
+SSF CRYPTO RFC COMPLIANCE AUDIT
+===============================
+Date:    2026-12-23
+Commit:  04e5e8d7 (branch mqtt), reviewed in a frozen copy
+Scope:   every module in _crypto/ and the modules they depend on
+Method:  one reviewer per slice, one at a time, dependencies first. Each compares the code with the
+         text of the current RFCs and their verified errata, clause by clause. Each finding is
+         checked again before it is recorded here. No source file is changed by this audit.
+Related: wip/crypto_correctness_audit.txt (same day, separate) covers arithmetic correctness.
+
+Slices (IDs are stable; status is updated in place)
+   1  Hash, MAC, KDF    ssfsha1, ssfsha2, ssfsha3, ssfhmac, ssfhkdf, ssfcrypt   R1-   DONE
+   2  Symmetric         ssfaes*, ssfchacha20, ssfpoly1305, ssfchacha20poly1305,
+                        ssfprng, SSFPortGetEntropy                              R2-   DONE
+   3  Elliptic curves   ssfbn, ssfec, ssfecdsa, ssffe25519, ssfx25519,
+                        ssfed25519                                              R3-   DONE
+   4  RSA and DER       ssfrsa, ssfasn1                                         R4-   DONE
+   5  Post-quantum      ssfmlkem, ssfmldsa, ssflms, ssfslhdsa                   R5-   DONE
+   6  Key files         ssfpem, ssfpkey, ssfbase64                              R6-   DONE
+   7  X.509             ssfx509, ssfx509enc, ssfx509path, ssfx509sig, ssfutf8,
+                        ssfdtime                                                R7-   DONE
+   8  CMS               ssfcms                                                  R8-   DONE
+   9  TLS core          ssftls, ssfstr                                          R9-   DONE
+
+Part 2, modules that depend on _crypto and what they depend on (commit 5fe700be, frozen copy)
+  10  TLS client        ssftlsrec, ssftlsc, ssfrtc                              R10-  DONE
+  11  TLS server        ssftlsd                                                 R11-  DONE
+  12  HTTP client       ssfhttphdr, ssfhttpc, ssfmatch                          R12-  DONE
+  13  HTTP server       ssfhttpd, ssfuri, ssfhex                                R13-  DONE
+  14  WebSocket         ssfnetws                                                R14-  DONE
+  15  SNTP and time     ssfsntpc, ssfrtc, ssfdtime                              R15-  DONE
+  16  MQTT and AWS      ssfmqttc, ssfmqttpkt, ssfawsprov                        R16-  DONE
+  17  Data codecs       ssfjson, ssfubjson, ssfbase64url, ssfhex, ssfdec        R17-  DONE
+  18  Storage           ssffs, ssffsr, ssfnand, ssfcrc16, ssfcrc32, ssffcsum    R18-  DONE
+  No RFC governs ssfsm, ssfll, ssfmpool, ssfgobj, ssffssim, ssfnandsim: not reviewed.
+
+SUMMARY, PART 1 (slices 1 to 9)
+66 findings: 0 High, 10 Medium, 24 Low, 32 Info. R8-01 has the same cause as R7-03.
+No hash, cipher, MAC or key schedule output departs from its RFC; one signature case does
+(R3-01, valid but not the RFC 6979 value for SHA-3 digests). The other deviations are in what is
+accepted, refused or encoded around them, and in advice the docs give or omit.
+Medium, in suggested order of work
+  R7-03, R8-01  id-RSASSA-PSS key parameters not enforced (RFC 4055, 4056)
+                - FIXED (e381b0fd)
+  R2-01, R2-02  docs advise random ChaCha20-Poly1305 nonces, and an unsafe CTR IV rule
+                - FIXED (53e5e188)
+  R7-01         self-issued certificates counted and constrained: key rollover chains refused - FIXED (67e896fd)
+  R7-02         certificate encoder writes certificates RFC 5280 forbids
+                FIXED in a0fc2f66, 67e896fd, f4eb70d4
+  R8-02, R8-03  CMS: ML-DSA digestAlgorithm not ignored; one unknown co-signer fails the message
+                R8-02 FIXED (2da47325), R8-03 FIXED (a71c22b8)
+  R4-01         DER DATE and DATE-TIME in the wrong form (no caller uses them)
+                FIXED in 3c040b0b
+  R6-01         BER private keys refused, not documented
+                FIXED in 21359d80
+Most of the rest is one or two lines in a doc, or a missing RFC test vector.
+
+SUMMARY, PART 2 (slices 10 to 18)
+71 findings: 1 High, 15 Medium, 37 Low, 18 Info. No case was found where forged, altered or
+unauthenticated data is accepted as genuine. Most findings are a valid peer refused, a wrong alert or
+status, or a duty that the docs do not pass on.
+High
+  R11-01        TLS server, mutual TLS: clients whose certificates come from an RSA CA cannot connect
+                FIXED in af4053a6
+Medium, in suggested order of work
+  R12-01        HTTP client: an early 2xx stops the upload but reports OK - FIXED (0fa2fcf4)
+  R12-02, R12-03  a response taken before the request is sent - FIXED (0fa2fcf4); "gzip, chunked" body delivered as gzip
+                - FIXED (f0a86001)
+  R13-01, R13-02  HTTP server: https target accepted on plain TCP; If-Match ignored on static files
+                - FIXED (fdfe421e)
+  R15-01        SNTP: a server's RATE request is ignored after a failed query - FIXED (2ff64bc8)
+  R10-01        TLS client: HelloRetryRequest with only a cookie refused - FIXED (1165cd99)
+  R11-02        TLS server: legacy_version other than 0x0303 accepted - FIXED (dc015de0)
+  R17-01        JSON: base64 and hex getters do not unescape - FIXED (1bc3a8ff)
+  R16-01        MQTT: PUBACK order for dropped packets (documented)
+                DOCUMENTED in 9f71c47d
+  R17-03        UBJSON: negative length accepted (not an RFC) - FIXED (39a1fe50)
+  R12-04        HTTP client doc: examples send credentials over http
+  R12-05 to R12-07  HTTP client: CONNECT with a path and body; User-Agent sent twice; TRACE with a body
+                - R12-04 to R12-07 FIXED (e43258ee)
+Both parts: 137 findings: 1 High, 25 Medium, 61 Low, 50 Info.
+Status 2026-12-24: every High, Medium and Low finding is fixed or documented (Low: 30aaa6fe to
+89b86a4a, and three by earlier commits). The Info findings are done too (a0b5853c to 5a5aa521),
+except R18-02 and R18-03, which are in ssffsr and ssffs: for the file system work.
+Commits 253fe739 and d5a852f1 changed ssffs and ssffsr after the frozen copy. Their diffs touch no key,
+tag, nonce or seed code, and the slice 18 findings still apply; they were not reviewed further.
+
+FINDINGS
+
+------------------------------------------------------------------------------------------
+SLICE 1. HASH, MAC, KDF: 0 High, 0 Medium, 0 Low, 4 Info
+------------------------------------------------------------------------------------------
+Code conforms. RFC 3174, 6234, 2104, 5869, 6194, 6151 and FIPS 180-4, 198-1, 202. All 77
+whole-octet digests published in RFC 3174, 6234, 2202, 4231 and 5869 pass. The findings are in docs
+and tests.
+
+R1-01  FIXED (c8fbddaf)  Info  [experiment] [recheck: labels and doc lines read]
+  Where:    ssfhmac.md:287, ssfhkdf.md:233; ssfsha1_ut.c, ssfsha2_ut.c, ssfhmac_ut.c, ssfhkdf_ut.c
+  What:     The docs name whole RFC vector sets, but the unit tests carry only part. Absent: RFC
+            3174 #4; RFC 2202 SHA-1 #3-7; RFC 4231 SHA-256 #4,5, SHA-384 #2-5, SHA-512 #2-6; RFC
+            5869 #5,6; several of RFC 6234. ssfhmac_ut.c:654 is labelled case 4 but is case 6.
+            All absent vectors pass in a probe; OpenSSL builds cover the same paths.
+  Fix:      Add the vectors, correct the label, make the doc lines exact.
+
+R1-02  FIXED (bcdb6559)  Info  [reading] [recheck: docs searched]
+  Where:    ssfsha1.md, ssfsha2.md, ssfhmac.md
+  RFC:      3174 s4, 6234 s4: a message is "a bit string"
+  What:     Input is whole bytes only. Only ssfsha3.md:51 says so.
+  Fix:      Add the same sentence to the three docs.
+
+R1-03  FIXED (bcdb6559)  Info  [reading] [recheck: doc read]
+  Where:    ssfhmac.md:27-28, 220
+  RFC:      2104 s3: keys "chosen at random ... and periodically refreshed"
+  What:     Not passed on to the caller. The example key is 17 bytes, below the doc's own minimum.
+  Fix:      One sentence, and a full-length key in the example.
+
+R1-04  FIXED (bcdb6559)  Info  [reading] [recheck: doc read]
+  Where:    ssfhkdf.md:26
+  RFC:      5869 s3.1-3.3, s4
+  What:     Not passed on: the salt must not be chosen by an attacker; info should be independent of
+            IKM; using PRK directly as OKM is not recommended; HKDF does not slow password guessing.
+            Callers inside the library comply.
+  Fix:      Two or three bullets.
+
+Not checked: non-x86 targets; every size_t to uint32_t cast in the TLS modules and ssfrsa.
+
+------------------------------------------------------------------------------------------
+SLICE 2. SYMMETRIC AND PRNG: 0 High, 2 Medium, 3 Low, 4 Info
+------------------------------------------------------------------------------------------
+The algorithms conform; both Medium findings are wrong advice in the docs, not wrong code. RFC 5116,
+5288, 6655, 3610, 3686, 4493, 5297, 8439, 4086. All RFC vectors run pass, the 24 CCM packet
+vectors included. Every AEAD returns false and zeroes the output when authentication fails.
+
+R2-01  FIXED (53e5e188)  Medium (doc)  [reading] [recheck: doc and RFC read]
+  Where:    ssfchacha20poly1305.md:25
+  RFC:      8439 s2.6: the nonce "MUST NOT be randomly generated"; s4 also rules out a truncated
+            128-bit block cipher counter, which is what ssfprng output is
+  What:     The doc says "Use a counter, or a random nonce from ssfprng". TLS uses the sequence
+            number and is right; applications that follow the doc are not.
+  Fix:      Counter only.
+  Fixed:    2026-12-23. Random nonces ruled out; sender ID and message counter, with code.
+
+R2-02  FIXED (53e5e188)  Medium (doc)  [experiment] [recheck: doc read]
+  Where:    ssfaesctr.md:25, 84
+  RFC:      SP 800-38A s6.5: all counters under one key must be distinct
+  What:     The doc asks only for a fresh IV. The IV is the whole counter, so IVs 1 and 2 under one
+            key share keystream from the second block. ssffsr and ssfaessiv handle this correctly.
+  Fix:      Say that counter ranges must not overlap; show the RFC 3686 layout.
+  Fixed:    2026-12-23, as proposed, with code that gives the RFC 3686 IVs. The unit test now shows
+            the shared keystream of IVs 1 and 2, and the 2^32 - 1 block limit.
+
+R2-03  DOCUMENTED (89b86a4a)  Low (doc)  [reading] [recheck: docs and RFC read]
+  Where:    ssfchacha20poly1305.md:32-33, ssfpoly1305.md:26
+  RFC:      8439 s4: "Tag truncation MUST NOT be done."
+  What:     Both docs tell the caller how to use a truncated tag. The code takes full tags only.
+  Fix:      State the prohibition instead.
+  Done:     Both pages say not to truncate the tag (RFC 8439 s4).
+
+R2-04  DOCUMENTED (89b86a4a)  Low (doc)  [reading] [recheck: docs searched]
+  Where:    ssfaesgcm.md, ssfaesccm.md
+  RFC:      SP 800-38D s8.3: 2^32 invocations per key for random or non-96-bit IVs; 3610 s2.6: 2^61
+            block operations per key
+  What:     Neither limit is in the docs. ssfaescmac.md and ssfaessiv.md give theirs.
+  Fix:      One line in each.
+  Done:     Stated in ssfaesgcm.md and ssfaesccm.md.
+
+R2-05  FIXED (93262dd0)  Low  [reading] [recheck: code and docs read]  same cause as B1-02 in the correctness audit
+  Where:    ssfport.c, SSFPortGetEntropy; ssfport.md:220; comment at ssfsntpc.c:948
+  RFC:      4086 s7.1.2: /dev/urandom "may be adequate for session keys"; /dev/random is the one for
+            long-term keys
+  What:     /dev/urandom serves all keys and does not wait for the pool at first boot. ssfsntpc's
+            comment says the call blocks until it has entropy; it does not.
+  Fix:      getrandom() where available. Also say that a port's TRNG output must be conditioned.
+  Done:     Fixed with B1-02 by the other audit; ssfport.md covers the first boot.
+
+R2-06  FIXED (bcdb6559)  Info  [reading]
+  Where:    ssfaessiv.md:34
+  RFC:      5297 s3: a random nonce "SHOULD be at least 128 bits in length"
+  Fix:      Add the length.
+
+R2-07  FIXED (c8fbddaf)  Info  [experiment]
+  Where:    ssfaesccm_ut.c:6; ssfpoly1305_ut.c
+  What:     The CCM test header claims RFC 3610 vectors but has none of the 24. RFC 8439 s2.6.2 and
+            A.4 #2-3 (Poly1305 key generation) are absent too. All pass in a probe.
+  Fix:      Add them.
+
+R2-08  FIXED (bcdb6559)  Info  [experiment]  same as B2-01 in the correctness audit
+  Where:    ssfchacha20poly1305.md:205
+  What:     Comment says the ciphertext survives a failed in-place decrypt; it is zeroed.
+
+R2-09  FIXED (bcdb6559)  Info  [recheck: files listed]
+  Where:    ssfchacha20, ssfpoly1305, ssfchacha20poly1305 (.c, .h); ssfchacha20poly1305.md:116;
+            README.md; _crypto/README.md
+  What:     Cite RFC 7539, obsoleted by 8439.
+
+Documented subset: CCM AAD under 0xFF00 bytes; GCM and ChaCha20-Poly1305 plaintext under 512 MiB;
+ssfprng is not an SP 800-90A DRBG; AES is not constant time.
+Not checked: an unseeded kernel, Windows entropy path, big-endian and 32-bit builds.
+
+------------------------------------------------------------------------------------------
+SLICE 3. ELLIPTIC CURVES: 0 High, 0 Medium, 1 Low, 4 Info
+------------------------------------------------------------------------------------------
+Code conforms. RFC 6979, 6090, 5903, 5480, 3279 s2.2.3, 5758 s3.2, 7748, 8032, 9846 key share rules,
+FIPS 186-5. Point validation, DER strictness, S < L, non-canonical encodings and the all-zero secret
+check behave as the text requires.
+
+R3-01  DOCUMENTED (89b86a4a)  Low  [experiment] [recheck: code, doc and RFC read]
+  Where:    ssfecdsa.c:206, _SSFECDSANonceHMACHash; ssfecdsa.md:33
+  RFC:      6979 s3.1.1: HMAC "with the same hash function H as the one used to process the input
+            message"
+  What:     The hash is guessed from hashLen, so SHA3-256/384/512 and SHA-512/256 digests get a
+            SHA-2 nonce HMAC. The doc says it is the digest's own hash. The signature is valid and
+            the nonce sound (s3.6 allows two hashes), but it is not the RFC's deterministic value.
+            Library callers sign SHA-256 and SHA-384 digests only.
+  Fix:      Name these hashes in the doc, or let the caller pass the hash.
+  Done:     Stated in ssfecdsa.md.
+
+R3-02  FIXED (bcdb6559)  Info  [reading] [recheck: doc and RFC read]
+  Where:    ssfx25519.md:35 and the ComputeSecret example
+  RFC:      7748 s6.1: a KDF "that includes K, K_A, and K_B"
+  What:     The doc says to use HKDF but not to include both public keys. TLS is covered by its
+            transcript.
+  Fix:      One sentence, and both keys in the example's info.
+
+R3-03  FIXED (bcdb6559)  Info  [experiment]  same as B4-03 in the correctness audit
+  Where:    ssfecdsa.md:45
+  What:     Gives 39 and 71 bytes as minimum signature sizes; a valid one can be 8 bytes.
+
+R3-04  FIXED (c8fbddaf)  Info  [experiment] [recheck: test labels searched]
+  Where:    ssfecdsa_ut.c, ssfx25519_ut.c, ssfed25519_ut.c, ssfec_ut.c
+  What:     Absent RFC vectors: 6979 "test" messages and P-384 SHA-1; both 7748 s5.2 single vectors;
+            8032 SHA(abc); 5903 public keys and the second direction. All pass in a probe. Two test
+            comments cite FIPS 186-4, superseded by 186-5.
+  Fix:      Add them. The second 7748 s5.2 vector matters most: its u has the top bit set.
+
+R3-05  FIXED (bcdb6559)  Info  [experiment] [recheck: doc read]
+  Where:    ssfed25519.md:39-41
+  RFC:      8032 s5.1.7, s8.8
+  What:     The note on cofactorless verification names only an R with a small-order part. A public
+            key with one also gives a different verdict from a cofactored verifier.
+  Fix:      Add the public key to the sentence.
+
+Documented subset: P-256 and P-384, uncompressed points, no low-S rule, pure Ed25519, no X448 / Ed448.
+Not checked: the 1,000,000 round X25519 vector; SEC 1, SP 800-186 and 800-56A (not fetched).
+Passed to slice 7: RFC 5758 s3.2 and the ECDSA OIDs that ssfx509 recognises.
+
+------------------------------------------------------------------------------------------
+SLICE 4. RSA AND DER: 0 High, 1 Medium, 1 Low, 4 Info
+------------------------------------------------------------------------------------------
+RSA signing and verification conform to RFC 8017, 4055, 5756, 3279 and 9846, and key generation
+meets the prime rules of FIPS 186-5. 184 RSA probe cases, one mismatch (R4-02). ssfasn1 follows
+X.690 (02/2021) except for two time types.
+
+R4-01  FIXED (3c040b0b)  Medium  [experiment] [recheck: code and X.690 read]
+  Where:    ssfasn1.c:858, 881, 904, 1428, 1440 (SSFASN1DecGetDate / DecGetDateTime / EncDate /
+            EncDateTime); ssfasn1.md
+  Rule:     X.690 s8.26.2.2, s8.26.4.2: contents "after the removal of ... all HYPHEN-MINUS", colons
+            and "T"
+  What:     Encodes "2024-06-15" where DER is "20240615", and "2024-06-15T12:00:00" where DER is
+            "20240615120000". The decoders accept only the wrong form. The unit test round-trips
+            SSF's own output, so it cannot see this. No library module calls the four functions,
+            and no RFC in this audit uses the types.
+  Fix:      Formats "YMD" and "YMDhms", lengths 8 and 14, fixed byte vectors, doc. Or remove them.
+            Done: the formats were fixed; the functions stay.
+
+R4-02  FIXED (30aaa6fe)  Low  [experiment] [recheck: code read]
+  Where:    ssfrsa.c:1168-1204, SSFRSAPrivKeyIsValid
+  RFC:      8017 s3.2: d is "a positive integer less than n"
+  What:     d >= n is accepted when d is still right mod p-1 and q-1. Signing never uses d, so there
+            is no security effect. OpenSSL's check accepts such a key too.
+  Fix:      Compare d with n, or document it.
+  Done:     d >= n is refused.
+
+R4-03  FIXED (bcdb6559)  Info  [experiment] [recheck: doc read]
+  Where:    ssfasn1.md:48
+  What:     "Decoders return false on any non-DER input" is too strong: SSFASN1DecGetTLV and DecSkip
+            pass a constructed INTEGER or a primitive SEQUENCE (the typed decoders refuse them). The
+            rules left to callers are not listed: SET and SET OF order, DEFAULT omitted, named bit
+            list trailing zeros, data after the outer element, UTCTime through 2049 on encode.
+  Fix:      Correct the sentence; add a "left to the caller" list.
+
+R4-04  FIXED (bcdb6559)  Info  [reading] [recheck: doc read]
+  Where:    ssfasn1.md:510; ssfasn1.c:58, 646
+  RFC:      5280 s4.1.2.4: DirectoryString has no IA5String, and each choice is SIZE (1..MAX)
+  What:     The doc calls IA5 a DirectoryString type and does not say empty strings are accepted.
+  Fix:      Wording.
+
+R4-05  FIXED (bcdb6559)  Info  [reading] [recheck: doc read]
+  Where:    ssfrsa.md:183, "Differences from FIPS 186-5"
+  What:     The list omits that random bits come from ssfprng, not an SP 800-90A generator (s5.4 f).
+  Fix:      One more item.
+
+R4-06  FIXED (bcdb6559)  Info  [reading]
+  Where:    ssfrsa.md
+  RFC:      8017 s6: one key for two signature schemes "is NOT RECOMMENDED"
+  What:     Not passed on to the caller.
+  Fix:      One sentence.
+
+Documented subset: two-prime keys; sign at 2048, 3072, 4096; generation with e = 65537; salt at most
+the hash length; no SHA-1; no RSA encryption.
+Not checked: CRT fault injection; 16/32-bit builds.
+Passed to slice 7: RFC 4055 s3.3, the parameters of an id-RSASSA-PSS key are not enforced against the
+signature (ssfx509.md says so, but the RFC has a MUST).
+
+------------------------------------------------------------------------------------------
+SLICE 5. POST-QUANTUM: 0 High, 0 Medium, 0 Low, 3 Info
+------------------------------------------------------------------------------------------
+No requirement violated. RFC 8554, 9858, SP 800-208, FIPS 203, 204, 205, and the algorithm level of
+RFC 9881, 9882, 9935, 9936, 9814, 9909, 9708, 9802. The published RFC 9935, 9936, 9881, 9909 and
+9802 examples pass; malformed keys, hints, typecodes and lengths are refused.
+
+R5-01  FIXED (87b39e2a)  Info  [reading, calculation] [recheck: NIST sheet and code read]
+  Where:    ssfmldsa.c:65, 111; ssfmldsa.h:210; ssfmldsa.md:72-74; ssfmldsa_ut.c:2188, 2282
+  Rule:     FIPS 204 App. C: a loop limit "shall not" be lower than Table 3 (814)
+  What:     814 complies today. NIST's update sheet for FIPS 204 announces 821 and mean attempts of
+            4.36 / 5.14 / 3.91 (the doc says 4.25 / 5.1 / 3.85).
+  Fix:      Raise the limit to 821 or more; update the doc, comment and tests.
+
+R5-02  FIXED (87b39e2a)  Info  [reading] [recheck: doc read]
+  Where:    ssfmldsa.md:62-64
+  Rule:     FIPS 204 s3.6.1: for ML-DSA-44 the random source should have 192-bit and shall have
+            128-bit strength
+  What:     The doc gives the strengths for 65 and 87 only.
+  Fix:      Add 44.
+
+R5-03  FIXED (5536020c)  Info  [experiment]
+  Where:    ssfmlkem_ut.c
+  What:     The RFC 9935 App. C keys and the RFC 9936 example are absent. All behave correctly in a
+            probe.
+  Fix:      Add the RFC 9935 C.4 inconsistent keys and the RFC 9936 example at least.
+  Done:     C.4 keys 2 to 4 and the RFC 9936 example are tested; key 1 (another seed) is not.
+
+For a future ML-KEM key importer: RFC 9935 C.4 keys 1 and 4 pass the FIPS 203 hash check; only
+expanding the seed and comparing catches them.
+Documented subset: ssflms and ssfslhdsa verify only; no pre-hash forms; ML-KEM-512 and ML-DSA-44 off
+by default.
+Not checked: LMS parameter rows without a vector were compared by reading; full SLH-DSA ACVP set.
+
+------------------------------------------------------------------------------------------
+SLICE 6. KEY FILES: 0 High, 1 Medium, 4 Low, 4 Info
+------------------------------------------------------------------------------------------
+RFC 7468, 1421 s4.6, 4648, 5958, 5915, 5480, 8017 App. A, 8410, 9881. DER keys decode and encode as
+the RFCs ask, byte for byte with OpenSSL. The reviewer also found R4-02 (RSA d >= n) through
+ssfpkey; it is not counted twice.
+
+R6-01  FIXED (21359d80)  Medium  [experiment] [recheck: RFC, code and doc read]
+  Where:    ssfpkey.c:527 (PKCS#8), :181 (SEC 1); ssfpkey.md
+  RFC:      5958 s2, s3: "receivers MUST support BER"; 5915 s4 has it as a SHOULD
+  What:     Only DER is decoded; the BER key in RFC 8410 App. A is refused. No doc names this
+            deviation. RFC 8410 itself notes that "some acceptors will only decode DER formats".
+  Fix:      State it in ssfpkey.md as a deliberate subset. A BER parser is not worth its risk here.
+            Done: documented in ssfpkey.md; no code change.
+
+R6-02  DOCUMENTED (30aaa6fe)  Low  [experiment] [recheck: RFC and erratum status read]
+  Where:    ssfpkey.c, _SSFPKeyWInner
+  RFC:      5915 s3: "MUST always include the parameters field"
+  What:     An EC key inside PKCS#8 is written without it. OpenSSL does the same, and erratum 5008
+            (Reported, not Verified) says it must not be there.
+  Fix:      Keep the code; cite the clause and the erratum in the doc.
+  Done:     Stated in ssfpkey.md.
+
+R6-03  DOCUMENTED (30aaa6fe)  Low  [experiment] [recheck: code read]
+  Where:    ssfpkey.c:471, _SSFPKeyPKCS8Tail
+  RFC:      5958 s2: "If publicKey is present, then version is set to v2 else version is set to v1"
+  What:     v2 without a public key is accepted. OpenSSL accepts it too.
+  Fix:      Refuse it, or document it.
+  Done:     Stated in ssfpkey.md.
+
+R6-04  FIXED (30aaa6fe)  Low  [experiment] [recheck: code read]
+  Where:    ssfpem.c:100, _SSFPEMIsSpace; ssfpem.md:29
+  RFC:      7468 s2: parsers "SHOULD ignore whitespace", which includes VT and FF
+  What:     VT or FF inside a block is an error. The doc says whitespace is allowed anywhere.
+  Fix:      Add both characters.
+  Done:     VT and FF count as whitespace.
+
+R6-05  FIXED (30aaa6fe)  Low  [experiment] [recheck: RFC read]
+  Where:    ssfpem.c:296, _SSFPEMLabelIsValid, and _SSFPEMLabel
+  RFC:      7468 s2: labels have no consecutive, leading or trailing spaces or hyphens
+  What:     Such labels are written and accepted ("A  B", "-A"). ssfpkey then ignores the block, so
+            no key is taken for another.
+  Fix:      Check labels against the RFC's grammar.
+  Done:     One label check by the RFC 7468 grammar, for both directions.
+
+R6-06  FIXED (a0b5853c)  Info  [experiment] [recheck: code read]
+  Where:    ssfpkey.c:482
+  What:     PKCS#8 attributes are skipped unread, malformed content included; not documented.
+  Fix:      Document it, or check that they are well-formed.
+
+R6-07  FIXED (a0b5853c)  Info  [reading] [recheck: comment read]
+  Where:    ssfpkey.c:561
+  What:     The comment says an ML-DSA public key in the file could be checked only by a key
+            generation. The key's tr is a hash of the public key, so it can be compared (RFC 9881
+            s6 allows the field for this).
+  Fix:      Compare it, or correct the comment.
+
+R6-08  FIXED (a0b5853c)  Info  [reading; refusals by experiment]
+  Where:    ssfpem.md, ssfpkey.md
+  What:     ssfpem.md does not pass on the labels RFC 7468 s5.1, s6, s7 forbid generators to write.
+            ssfpkey.md's "Refused" list omits keys under id-ecDH and id-ecMQV (RFC 5480: MAY).
+  Fix:      One line each.
+
+R6-09  FIXED (5536020c)  Info  [reading; behaviour by experiment]
+  Where:    ssfpkey_ut.c, ssfpem_ut.c, ssfbase64_ut.c
+  What:     Absent: RFC 8410 s10.3 keys and App. A invalid keys, the RFC 7468 figures, RFC 4648 s10
+            beyond "" and "f".
+  Fix:      Add them.
+
+Documented subset: no encrypted, id-RSASSA-PSS, multi-prime, compressed-point or X25519 keys; ML-DSA
+keys decode only. ssfbase64url is not used by any crypto module and was not reviewed.
+Not checked: P-384 and RSA-3072/4096 forms of the structural tests.
+
+------------------------------------------------------------------------------------------
+SLICE 7. X.509: 0 High, 3 Medium, 7 Low, 3 Info
+------------------------------------------------------------------------------------------
+RFC 5280 (with 6818, 9549, 9598, 9608, 9618), 9525, 3279, 4055, 5480, 5758, 8410, 9802, 9814, 9881,
+9909, 2986, 3629, 9846 s4.5.1.2. No chain was accepted with a bad signature, date, cA, keyCertSign,
+path length or enforced name constraint.
+  NIST PKITS, no CRLs supplied: 120 agree. 44 invalid paths accepted: 35 need revocation, 9 policy
+  processing, both documented as absent. 40 valid paths refused: documented limits, R7-01, 04, 10.
+  x509-limbo: 9,710 of 9,810 agree; the rest are documented limits, R7-01 or R7-06.
+
+R7-01  FIXED (67e896fd)  Medium  [experiment: PKITS 4.6.15, 4.6.17, limbo] [recheck: code and RFC read]
+  Where:    ssfx509path.c:917, 929 (path length); 963, 998 (name constraints)
+  RFC:      5280 s4.2.1.9: the "maximum number of non-self-issued intermediate certificates";
+            s4.2.1.10: "Name constraints are not applied to self-issued certificates"
+  What:     Every intermediate is counted and constrained, so valid key rollover chains are refused.
+            Fails closed. Not in the docs or tests.
+  Fix:      Skip a non-leaf certificate whose issuer equals its subject in both checks.
+
+R7-02  FIXED (a0fc2f66, 67e896fd, f4eb70d4)  Medium  [experiment] [recheck: code read, output decoded with OpenSSL]
+  Where:    ssfx509enc.c:1452, _SSFX509RequireGenParams; ssfx509.md:533
+  RFC:      5280 s4.1.2.2, s4.1.2.4, s4.1.2.6, s4.2, s4.2.1.3
+  What:     The doc says params that describe a certificate RFC 5280 does not allow will trap. These
+            are encoded: serial 0; serials of 21 and 22 content bytes; empty issuer; empty subject
+            without SAN; CA with empty subject; empty CN; Key Usage with no bits, an undefined bit,
+            or keyCertSign without cA; malformed dNSName; a second Key Usage extension.
+            SSFX509Parse refuses the long serials: 20 random bytes fail about half the time.
+            No library code generates certificates, only CSRs.
+  Fix:      Add the checks, or list exactly what traps.
+            Done: long serials are refused, the Key Usage cases trap, and ssfx509.md lists the
+            rest as not checked (user's choice, see C7-02 in codec_audit.txt).
+
+R7-03  FIXED (e381b0fd)  Medium, documented in part  [experiment] [recheck: reproduced]
+  Where:    ssfx509sig.c:719, _SSFX509VerifyRSAPSS; ssfx509.md:158
+  RFC:      4055 s3.3: signature parameters "MUST match the parameters in the key structure"; its
+            salt "MUST be greater or equal"
+  What:     The parameters of an id-RSASSA-PSS key are ignored, malformed ones too. A key limited to
+            SHA-384 verifies a SHA-256 signature.
+  Fix:      Keep the key's parameters and compare them.
+  Fixed:    2026-12-23, as proposed. Nine key limits in a chain and five in CMS give OpenSSL's answer.
+
+R7-04  FIXED (30aaa6fe)  Low  [experiment: PKITS 4.2.3]
+  Where:    SSFASN1DecGetTime through ssfx509.c; ssfx509.md:87
+  RFC:      5280 s4.1.2.5.1: YY of 50 or more is 19YY
+  What:     Dates from 1950 to 1969 fail the parse. "Floor 1970" in the doc reads as a clamp.
+  Fix:      Clamp to 0, or say "refused".
+  Done:     Times before 1970 decode to 0.
+
+R7-05  FIXED (30aaa6fe)  Low  [experiment]
+  Where:    ssfx509enc.c:262; ssfx509.md:44
+  RFC:      5280 s4.1.2.5: no expiry "SHOULD" be 99991231235959Z
+  What:     The encoder stops at 2199 and cannot write that value. The doc gives the limit as 9999.
+  Fix:      Encode it from SSF_ASN1_TIME_FAR_FUTURE; correct the doc.
+  Done:     The far-future time is written as 99991231235959Z.
+
+R7-06  FIXED (30aaa6fe)  Low  [experiment] [recheck: doc list read]
+  Where:    ssfx509.c:566, 1458; ssfx509.md:113
+  RFC:      5280 s4.1.2.4, s4.1.2.6
+  What:     Accepted and missing from the "Also accepted" list: empty issuer; CA with empty subject;
+            empty subject with no SAN or a non-critical one; empty strings; unsorted RDN sets; Key
+            Usage with trailing zero bits. All inside the signed part.
+  Fix:      Refuse the first three; document or refuse the rest.
+  Done:     Empty issuers, and CAs with an empty subject, are refused; the rest is documented.
+
+R7-07  FIXED (30aaa6fe)  Low  [experiment] [recheck: docs searched]
+  Where:    ssfx509path.c, host name match; ssfx509.md:204; TLS headers
+  RFC:      9525 s6.3: U-labels MUST be converted to A-labels before checking
+  What:     Neither done nor passed on. A U-label host does not match an A-label SAN.
+  Fix:      Document that the caller passes A-labels; refuse bytes of 0x80 and above.
+  Done:     A hostname with a byte of 0x80 or more matches nothing.
+
+R7-08  FIXED (30aaa6fe)  Low  [experiment]
+  Where:    ssfx509path.c:48-117
+  RFC:      9525 s6.3: an identifier with a bad wildcard "MUST be ignored"
+  What:     "*.*.example.com" is compared literally. Only a host name containing "*" can match.
+  Fix:      Skip such SANs.
+  Done:     A hostname with '*' matches nothing.
+
+R7-09  DOCUMENTED (30aaa6fe)  Low  [experiment]
+  Where:    ssfx509.c, extension handling
+  RFC:      9608 s3: noRevAvail in a CA certificate, or beside CRL DP, is invalid
+  What:     Both accepted; the docs do not mention the extension. The RFC allows for parties that do
+            not know it.
+  Fix:      One line in the docs, or the check.
+  Done:     Stated in ssfx509.md.
+
+R7-10  DOCUMENTED (30aaa6fe)  Low, documented  [experiment: PKITS 4.3.4, 4.3.5, 4.3.10, 4.3.11]
+  Where:    ssfx509.md:57, 226
+  RFC:      5280 s7.1: "MUST support name comparisons using caseIgnoreMatch"
+  What:     Names are compared as bytes. Documented, but not as a deviation from the RFC. A
+            conforming CA writes both names the same way (s4.1.2.6).
+  Fix:      Name the clause in the doc.
+  Done:     Stated in ssfx509.md.
+
+R7-11  FIXED (5a5aa521)  Info  Obsolete or wrong citations: RFC 6125 (now 9525) at ssfx509.md:204, ssfx509path.c:46;
+            RFC 8446 s4.4.2.2 (now 9846 s4.5.1.2); ssfx509path.c:525 cites 5280 s6.1.1(c) for the v3
+            rule, which is s6.1.4(k).
+R7-12  FIXED (5a5aa521)  Info  [experiment] RFC 9295 and 8813 forbid keyEncipherment for Ed25519 and EC keys; such
+            leaves pass. The rule binds the CA. The doc lists only RFC 9802, 9881 and 9909 here.
+R7-13  FIXED (bcdb6559)  Info  ssfutf8.md does not say that a BOM passes as U+FEFF (RFC 3629 s6 leaves it to the
+            protocol).
+
+Handed over: RFC 5758 s3.2 is read as binding per hash used, so SHA-256 and SHA-384 alone meet it;
+SHA-224 and SHA-512 are a documented subset. RFC 4055 s3.3 is R7-03.
+Documented subset: no revocation; no policy processing (critical policy extensions refused, though
+RFC 5280 s4.2 says they MUST be recognised); IPv6, directoryName, email and URI constraints fail
+closed; no backtracking; 16 extensions; depth 6.
+Not in the unit tests: PKITS, x509-limbo, RFC 5280 App. C, RFC 8410 s10.
+Not checked: RFC 5280 App. C certificates; malformed content inside SAN forms that are not used.
+
+------------------------------------------------------------------------------------------
+SLICE 8. CMS: 0 High, 3 Medium, 5 Low, 1 Info
+------------------------------------------------------------------------------------------
+RFC 5652, 8933, 6211, 5754, 5753, 3370, 4056, 8419, 8702, 9708, 9882, 9814, 5035. OpenSSL 4.0.4 was
+the oracle where it could verify the case. No altered content, signature or digest was accepted.
+Digest, content type and message-digest rules, EKU and Key Usage are enforced.
+
+R8-01  FIXED (e381b0fd)  Medium  [experiment] [recheck: RFC read]  same cause as R7-03
+  Where:    ssfcms.c:1151 into ssfx509sig.c:719
+  RFC:      4056 s3: on a mismatch with the key's parameters the check "MUST fail validation"
+  What:     A key limited to SHA-512 / salt 64 verifies a SHA-256 / salt 32 signature. OpenSSL
+            refuses. ssfcms.md lists id-RSASSA-PSS (RFC 4056) as supported without this limit.
+  Fix:      With R7-03.
+  Fixed:    With R7-03; ssfcms_ut_pss.h has a limited signer key and a limited root key.
+
+R8-02  FIXED (2da47325)  Medium  [experiment] [recheck: RFC, code and doc read]
+  Where:    ssfcms.c:1175, _SSFCMSSignerDigestAlg; _SSFCMSParseSignerInfo
+  RFC:      9882 s3.3: without signed attributes "implementations MUST ignore the content of the
+            digestAlgorithm field"
+  What:     An ML-DSA signer without attributes is refused unless its digest is supported and listed.
+            Signers that follow the RFC send SHA-512, which works.
+  Fix:      Skip both checks in this case. SLH-DSA could do the same (RFC 9814 s4).
+            Done for both, the parameters in SignerInfo included. An entry in digestAlgorithms
+            with bad parameters still fails the parse.
+
+R8-03  FIXED (a71c22b8)  Medium  [experiment] [recheck: RFC and probe output read]
+  Where:    ssfcms.c, _SSFCMSParseSid and _SSFCMSDigestParamsOk
+  RFC:      5652 s5.1: "MUST gracefully handle unimplemented versions of SignerInfo" and
+            "unimplemented signature algorithms"
+  What:     One co-signer with a version 4 SignerInfo, or an Ed448 co-signer, fails the whole parse,
+            so the good signer cannot be used. An unknown signature OID is handled. If a clean
+            false counts as graceful, this is Low.
+  Fix:      Keep such a signer, marked as not verifiable.
+            Done: Ed448 is kept and never verifies; an unknown version is skipped and counted in
+            signersSkipped, since its layout is unknown.
+
+R8-04  DOCUMENTED (30aaa6fe)  Low (reviewer: Medium)  [experiment] [recheck: RFC, code and doc read]
+  Where:    ssfcms.c:523, _SSFCMSParseAttr; ssfcms.md:69-71
+  RFC:      5035 s5.4: if the certificate hash does not match, "the signature MUST be considered
+            invalid"
+  What:     The signing-certificate attribute is ignored. A re-issued certificate with the same key
+            can then be put in place of the one the signer named. Lowered here: RFC 5035 is
+            optional, ssfcms does not claim it, and OpenSSL checks it only with -cades. But the doc
+            says ignored attributes cannot change "which certificates are trusted".
+  Fix:      Check the first ESSCertID, or name the attribute as unchecked.
+  Done:     Stated in ssfcms.md.
+
+R8-05  DOCUMENTED (30aaa6fe)  Low  [experiment] [recheck: RFC read]
+  Where:    ssfcms.c:1210, _SSFCMSParamsEquivalent
+  RFC:      6211 s3: default values "MUST compare as identical", defaulted or explicit
+  What:     Parameters are compared as bytes, so an explicit PSS default on one side is refused.
+            Fails closed; an explicit default is not DER.
+  Fix:      Compare decoded PSS parameters.
+  Done:     Stated in ssfcms.md.
+
+R8-06  FIXED (30aaa6fe)  Low  [experiment] [recheck: probe output read]
+  Where:    ssfcms.c, _SSFCMSParseCertificates and SSFCMSParse; ssfcms.md:47
+  RFC:      5652 s5.1: version 4 with v2 attribute certificates, 5 with "other" formats
+  What:     With these present, version 1 is accepted and the right version refused. The doc says a
+            mismatch fails the parse.
+  Fix:      Refuse version 1 and 3 in these cases, or accept 4 and 5.
+  Done:     The version is checked by RFC 5652 5.1.
+
+R8-07  FIXED (30aaa6fe)  Low  [experiment] [recheck: probe output read]
+  Where:    ssfcms.c; ssfcms.md:63, "Parse is strict"
+  RFC:      5652 s5.2, s5.3, s11.1, s11.2, s11.4
+  What:     Accepted: unsorted signedAttrs; content-type or message-digest as unsigned attributes;
+            malformed unsignedAttrs and crls; a countersignature as a signed attribute. None changes
+            what the signature covers.
+  Fix:      Check them, or list them in the doc.
+  Done:     Each crls entry must be a whole element; the rest is documented.
+
+R8-08  DOCUMENTED (30aaa6fe)  Low  [experiment] [recheck: probe output read]
+  Where:    ssfcms.c, _SSFCMSParseAttr
+  RFC:      5652 s11.3: dates from 1950 to 2049 "MUST be encoded as UTCTime"
+  What:     GeneralizedTime 2025 is accepted. A valid signing-time before 1970 fails the whole parse
+            (see R7-04).
+  Fix:      Check the tag; clamp early dates.
+  Done:     Stated in ssfcms.md.
+
+R8-09  FIXED (5a5aa521)  Info  ssfcms.md:5 claims PKCS#7, but version 1 with a non-data type is refused.
+            _crypto/README.md omits SLH-DSA and SHAKE128 from the ssfcms row.
+
+Documented subset: DER only; 2 signers, 4 certificates, 2 digest algorithms; no SHA-1; no revocation,
+countersignatures or timestamps; first signer that verifies wins.
+Vectors: RFC 9882 App. B present; RFC 9708 and 9814 publish none; RFC 4134 absent.
+Not checked: HSS with new messages; SLH-DSA "s" sets; RFC 2634 receipts and labels.
+
+------------------------------------------------------------------------------------------
+SLICE 9. TLS CORE: 0 High, 0 Medium, 3 Low, 5 Info
+------------------------------------------------------------------------------------------
+Key schedule, transcript hash, Finished and record protection conform to RFC 9846 (July 2026,
+obsoletes 8446). RFC 8448 sections 3 to 7 replayed in full: every extract, secret, key, Finished,
+transcript hash and record matches. R9-01 and R9-03 are in ssftlsrec, a caller of ssftls that was
+read only for duties ssftls leaves to it; the handshake state machines were not audited.
+
+R9-01  FIXED (cf20f758)  Low  [reading] [recheck: code and RFC read]
+  Where:    ssftlsrec.c:657, 815
+  RFC:      9846 s5.4: on an empty protected handshake or alert record, terminate with
+            "unexpected_message"
+  What:     The connection ends, but with decode_error.
+  Fix:      Use SSF_TLS_ALERT_UNEXPECTED_MSG in this case; keep decode_error for other bad lengths.
+  Done:     unexpected_message for empty protected handshake and alert records.
+
+R9-02  FIXED (cf20f758)  Low  [experiment] [recheck: code and RFC read]
+  Where:    ssftls.c:73, SSFTLSHkdfExpandLabel; ssftls.md:173; ssftlsc.c:4277 (exporter)
+  RFC:      9846 s7.1: "opaque label<7..255>", so at least one byte after "tls13 "
+  What:     An empty label is accepted and gives an encoding the syntax does not allow. Only an
+            application's exporter label can be empty.
+  Fix:      Require at least one byte; say "1 to 249" in the doc.
+  Done:     An empty label asserts.
+
+R9-03  FIXED (cf20f758)  Low  [reading] [recheck: code and RFC read]
+  Where:    ssftlsrec.c, record header of the first ClientHello
+  RFC:      9846 s5.1: a record with an initial ClientHello "SHOULD have version 0x0301"
+  What:     0x0303 is always written.
+  Fix:      Write 0x0301 there, or document the choice.
+  Done:     The first ClientHello's record says 0x0301.
+
+R9-04  FIXED (c2400656)  Info  [reading] ssftls.md gives a re-key limit for AES-GCM only. RFC 9846 s5.5 now says MUST;
+            RFC 9147 s4.5.3 gives 2^23 full-size records for AES-CCM. The callers update at 2^24
+            records, which is within it at the default 8 KiB send size but not at 16 KiB.
+R9-05  FIXED (5a5aa521)  Info  [reading] ssftls.md:58 lists CCM_8 without a caution; its registry entry is not
+            "Recommended" (RFC 8447). The client never offers it and the server refuses it.
+R9-06  FIXED (5a5aa521)  Info  [experiment] SSFTLSRecordEncrypt accepts empty handshake and alert records and any
+            non-zero type (RFC 9846 s5.1, s5.4 forbid sending them). The doc does not pass this on.
+R9-07  FIXED (5a5aa521)  Info  [reading] ssftls.md:34, 295: after a HelloRetryRequest the transcript needs the
+            message_hash message (RFC 9846 s4.1), and it stops at the client Finished. Neither is
+            said. Both callers do it right.
+R9-08  FIXED (5536020c, 5a5aa521)  Info  Citations are to RFC 8446. Two sections are wrong in either RFC: ssftls.c:382 (wrap rule,
+            s5.3) and :575 (all-zero record, s5.4). ssftls_ut.c has only part of RFC 8448 s3 and no
+            SHA-384 key schedule vector; no test carries s4.
+  Done:     RFC 8448 s3's derived secrets, traffic keys and Finished values, and SHA-384 rows from a
+            separate model. The Extract steps and s4 are not carried.
+
+Documented subset: labels up to 249, context up to 48, output up to 255 bytes; no padding on send; no
+PSK, resumption or 0-RTT.
+Not checked: the handshake state machines; 16-bit size_t builds.
+
+==========================================================================================
+PART 2. MODULES THAT DEPEND ON _CRYPTO (commit 5fe700be)
+==========================================================================================
+
+------------------------------------------------------------------------------------------
+SLICE 10. TLS CLIENT AND RECORD LAYER: 0 High, 1 Medium, 6 Low, 1 Info
+------------------------------------------------------------------------------------------
+RFC 9846 (obsoletes 8446), 8449, 6066, 7301, 10024, 9954, 8701, 9525, 9325, draft-ietf-tls-mldsa-06.
+About 150 scripted hostile-server cases: every message a MUST tells the client to reject is
+rejected; the findings are alert codes, one unsupported case and docs. OpenSSL runs passed for the
+suites, groups, hybrids, HelloRetryRequest, ALPN, mutual TLS and certificate types tried.
+
+R10-01  FIXED (1165cd99)  Medium, documented in part  [experiment] [recheck: code, README and RFC read]
+  Where:    ssftlsc.c:1056-1066; _net/README.md:242, 249
+  RFC:      9846 s4.2.4: "the client MUST process all extensions in the HelloRetryRequest"; s9.2 lists
+            Cookie as mandatory to implement
+  What:     A HelloRetryRequest with only a cookie is refused, so a server in stateless mode cannot
+            be reached. The README says so, but its mandatory-to-implement note leaves it out.
+            SSF_TLSC_CONFIG_MAX_HRR_COOKIE is 0 by default, which is documented.
+  Fix:      Send the same shares again with the cookie, or name s9.2 as a deviation.
+
+R10-02  FIXED (cf20f758)  Low  [experiment] [recheck: code and RFC read]
+  Where:    ssftlsrec.c:693-697
+  RFC:      9846 s6.1: after user_canceled, "SHOULD continue to read data from the peer until a
+            close_notify is received" (new in 9846)
+  What:     recv() returns ERROR; later data and the close_notify are lost. README:538 describes it.
+  Fix:      Ignore the alert and keep reading.
+  Done:     user_canceled is ignored.
+
+R10-03  FIXED (cf20f758)  Low  [experiment] [recheck: code and RFC read]
+  Where:    ssftlsc.c:1045
+  RFC:      9846 s4.3: "decode_error" if data is left over in an extension
+  What:     A supported_versions of the wrong length gives illegal_parameter.
+  Fix:      Test the length first.
+  Done:     decode_error.
+
+R10-04  FIXED (cf20f758)  Low  [experiment] [recheck: code read]
+  Where:    ssftlsrec.c:1922
+  RFC:      9846 s4.3, s6
+  What:     Any extension in a certificate entry gives unsupported_extension. A known extension in
+            the wrong message should give illegal_parameter, a malformed list decode_error.
+  Fix:      Parse the list as EncryptedExtensions does.
+  Done:     Entry extensions get the alert of RFC 9846 4.3.
+
+R10-05  FIXED (cf20f758)  Low  [experiment] [recheck: code and RFC read]
+  Where:    ssftlsc.c:2409
+  RFC:      9846 s4.4.2: "Extension extensions<0..2^16-1>" (8446 had a minimum of 2)
+  What:     A CertificateRequest with no extensions gives decode_error; it should be
+            missing_extension.
+  Fix:      Drop the minimum length.
+  Done:     missing_extension.
+
+R10-06  DOCUMENTED (cf20f758)  Low (doc)  [reading]
+  Where:    ssftlsc.c:2461; _net/README.md, "Not implemented"
+  RFC:      9846 s4.3.4, s4.3.5
+  What:     certificate_authorities and oid_filters are ignored when the client picks its certificate.
+            Ignoring an extension that is not implemented is allowed; the README does not say it.
+  Fix:      Add both to the list.
+  Done:     Both are listed in _net/README.md.
+
+R10-07  DOCUMENTED (cf20f758)  Low (doc)  [experiment]  same duty as R7-07, seen in SNI
+  Where:    SSFTLSC open(); _net/README.md
+  RFC:      6066 s3: HostName is ASCII, with A-labels
+  What:     A U-label, "a..b" or a name with a space goes out in SNI as given. The certificate match
+            then fails, so this is safe.
+  Fix:      Say that the host must be A-labels, or refuse such names.
+  Done:     _net/README.md asks for A-labels.
+
+R10-08  FIXED (5a5aa521)  Info  [recheck: RFC and README read]
+  Where:    ssftlsc, ssftlsrec, _net/README.md:243-245
+  What:     RFC 8446 is cited throughout. The README calls refusing a wrong legacy_version
+            "deliberately strict"; RFC 9846 s4.2.3 now requires it.
+
+Documented subset: no PSK, resumption, 0-RTT, post-handshake client authentication, OCSP or CRL.
+Traces in the unit test: RFC 8448 sections 3, 5, 6, 7.
+Not checked: option sets other than the default; the KeyUpdate at 2^24 records, by reading only.
+
+------------------------------------------------------------------------------------------
+SLICE 11. TLS SERVER: 1 High, 1 Medium, 3 Low, 2 Info
+------------------------------------------------------------------------------------------
+RFC 9846 (obsoletes 8446), 8449, 6066, 7301, 10024, 9954, 8701, 9325, draft-ietf-tls-mldsa-06. About
+270 crafted or real-client runs. Out of place messages, bad shares, bad Finished and
+CertificateVerify, a second ClientHello with forbidden changes and early data are all handled as
+the RFC says. No application data goes out before the client Finished.
+
+R11-01  FIXED (af4053a6)  High (mutual TLS only)  [experiment] [recheck: reproduced with SSF, Java 25 and OpenSSL]
+  Where:    ssftlsd.c:173, _SSFTLSDVerifySchemes; _SSFTLSDBuildCR
+  RFC:      9846 s4.3.3: with no "signature_algorithms_cert" extension, "signature_algorithms" also
+            applies to signatures in certificates; only "implementations which have the same policy
+            in both cases MAY omit" it
+  What:     CertificateRequest lists no rsa_pkcs1 scheme, though the server does verify certificates
+            signed that way. A client that follows the list holds back any certificate issued by an
+            RSA CA with sha256WithRSAEncryption, and the handshake ends with certificate_required.
+            SSF's own client and Java do this; OpenSSL and GnuTLS send it anyway and connect. The
+            same leaf from an EC CA works with all. When certificates are only requested, the client
+            would be left unauthenticated (by reading).
+  Fix:      Send signature_algorithms_cert with every algorithm ssfx509 verifies.
+  Until then: issue client certificates from an EC, Ed25519 or ML-DSA CA.
+  Fixed:    2026-12-23, commit af4053a6. In place of the extension, rsa_pkcs1_sha256, 384 and 512 are now
+            in signature_algorithms, where the RFC gives them a meaning for certificates only. SSF,
+            Java and OpenSSL clients connect; a CertificateVerify with PKCS#1 is still refused.
+            Same commit, found during the fix: the client did not list rsa_pkcs1_sha512, so a Java
+            server with such a certificate refused it. SSF_TLS_CONFIG_MAX_ALPN_LEN is now at most 217.
+
+R11-02  FIXED (dc015de0)  Medium  [experiment] [recheck: code and both RFCs read]
+  Where:    ssftlsd.c:1084
+  RFC:      9846 s4.2.2: a legacy_version "not equal to 0x0303 MUST abort the handshake with a
+            protocol_version alert"
+  What:     The field is ignored: 0x0300, 0x0301, 0x0304 and 0xffff all complete. RFC 8446 s D.5 asked
+            for this for 0x0300 only, so most of the rule is new.
+  Fix:      Once TLS 1.3 is chosen, refuse any value but 0x0303.
+
+R11-03  DOCUMENTED (cf20f758)  Low  [experiment] [recheck: RFC read]
+  Where:    ssftlsd.c:1745, _SSFTLSDBuildEE
+  RFC:      9846 s4.3.7: a server that prefers another group "SHOULD send supported_groups"
+  What:     Never sent, not documented.
+  Fix:      Send it, or document the omission.
+  Done:     Stated in ssftlsd.md.
+
+R11-04  DOCUMENTED (cf20f758)  Low  [experiment]
+  Where:    ssftlsd.c:3273, SSFTLSDListenerSetCert; ssftlsd.md
+  RFC:      9846 s4.5.1.2: digitalSignature "MUST be set if the Key Usage extension is present"
+  What:     A server certificate without that bit, or signed with SHA-1, is accepted; clients then
+            refuse it. The docs do not give this duty to the caller.
+  Fix:      Check it there, or document it.
+  Done:     Stated at SSFTLSDListenerSetCert().
+
+R11-05  FIXED (30aaa6fe)  Low  [experiment] [recheck: RFC read]
+  Where:    ssftlsrec.c, SSFTLSRecChainAlert; ssfx509path.c:709
+  RFC:      9846 s4.5.1.3: "bad_certificate" for an MD5 signature (MUST), SHA-1 (RECOMMENDED)
+  What:     Such certificates are refused, but with unknown_ca. Shared with the client.
+  Fix:      A separate error code for an unsupported signature algorithm.
+  Done:     Such a certificate gives ERR_SIGNATURE, so bad_certificate.
+
+R11-06  FIXED (5a5aa521)  Info  Without SetSNICheck every name is accepted. RFC 9325 s3.7 says a server SHOULD NOT go on
+            with a name it does not recognise. ssftlsd.md gives the default, not the advice.
+R11-07  FIXED (5a5aa521)  Info  ssftlsd.md:108 says early data past 64 KiB ends with bad_record_mac; after a
+            HelloRetryRequest it is unexpected_message. RFC 8446 is cited throughout.
+
+R10-02 matters more here: Java sends user_canceled in an ordinary close, so recv() reports ERROR.
+Documented subset: TLS 1.3 only; no PSK, tickets or 0-RTT; one certificate per listener; the
+ClientHello must fit one record.
+Traces in the unit test: RFC 8448 sections 3 and 5.
+Not checked: builds with groups or RSA left out; ML-DSA client certificates on the wire.
+
+------------------------------------------------------------------------------------------
+SLICE 12. HTTP CLIENT: 0 High, 7 Medium, 3 Low, 1 Info
+------------------------------------------------------------------------------------------
+RFC 9110, 9112, 9931, 7617, 6750, 3986, 6585, 5234. 56 scripted responses, each whole and one byte at
+a time. Message framing follows RFC 9112 s6.3 except for CONNECT; header injection, Host, chunk
+grammar, interim responses, persistence, retries and truncation over TLS are right.
+
+R12-01  FIXED (0fa2fcf4)  Medium (reviewer: Low)  [experiment] [recheck: code, doc and RFC read]
+  Where:    ssfhttpc.c:1075; ssfhttpc.md:107, "Early response"
+  RFC:      9110 s7.5: a client that gets a response while sending "SHOULD continue sending that
+            request unless it receives an explicit indication to the contrary"
+  What:     Any final response stops the upload. A server that answered 200 after the head and kept
+            reading got 9,471 of 3,000,000 bytes, and the application got OK and status 200. The doc
+            describes the stop with a 413 only, and the application is not told of the cut. Raised
+            here because lost data is reported as success.
+  Fix:      Go on sending after a 2xx without "Connection: close", or report the cut.
+  Fixed:    2026-12-23. The cut is reported: the new SSF_HTTPC_RESULT_EARLY, for any status, when the
+            response came before the request was all sent. Sending still stops, so the SHOULD is not
+            followed; the doc says so.
+
+R12-02  FIXED (0fa2fcf4)  Medium  [experiment] [recheck: code and RFC read]
+  Where:    ssfhttpc.c:2443, _SSFHTTPCPumpSending
+  RFC:      9112 s9.2: data with no outstanding request: "the client MUST NOT consider that data to
+            be a valid response"
+  What:     On a new connection a response that is already waiting is accepted before any request byte
+            is sent: a POST ended OK with nothing sent. A reused connection is guarded.
+  Fix:      Treat bytes received while txSent is 0 as a protocol error on any connection.
+  Fixed:    2026-12-23, as above: MALFORMED on a new connection. A response read after the first
+            request byte is EARLY (or OK once all is sent): the client cannot tell when it was sent.
+
+R12-03  FIXED (f0a86001)  Medium  [experiment] [recheck: code and RFC read]
+  Where:    ssfhttpc.c:1132; ssfhttphdr.c:1288
+  RFC:      9112 s6.1: Transfer-Encoding lists the codings "applied to the content in order"
+  What:     "gzip, chunked" is dechunked only; the application gets gzip bytes with result OK.
+  Fix:      UNSUPPORTED_CODING when any coding but chunked is listed.
+  Fixed:    2026-12-23, as proposed, through a new parser result, SSF_HTTP_HDR_TE_CODED_CHUNKED.
+
+R12-04  FIXED (e43258ee)  Medium (doc)  [reading] [recheck: doc and RFC read]
+  Where:    ssfhttpc.md:795 (Bearer example), 1100 (REST example)
+  RFC:      6750 s5.3: "Clients MUST always use TLS"; 7617 s4 has a SHOULD for Basic
+  What:     Both examples send credentials over plain http, and no text warns of it.
+  Fix:      Make both https; add a sentence.
+            Done: Both examples use https; the page says credentials only over https.
+
+R12-05  FIXED (e43258ee)  Medium  [experiment] [recheck: reproduced]
+  Where:    ssfhttpc.c:1865
+  RFC:      9112 s3.2.3 (target is host and port); 9110 s9.3.6: "MUST ignore any Content-Length" in a
+            2xx to CONNECT
+  What:     CONNECT is accepted with a path target, and its 200 is read with a body.
+  Fix:      Refuse CONNECT.
+            Done: CONNECT is refused.
+
+R12-06  FIXED (e43258ee)  Medium  [experiment] [recheck: reproduced]
+  Where:    ssfhttpc.c:55, 559
+  RFC:      9110 s5.3: "MUST NOT generate multiple field lines with the same name"
+  What:     With userAgentOpt set, an application User-Agent gives two. Two Content-Type fields are
+            sent too. The docs do not pass this duty on.
+  Fix:      Refuse a second User-Agent; document the rest.
+            Done: A User-Agent beside userAgentOpt is refused; other repeats are documented.
+
+R12-07  FIXED (e43258ee)  Medium  [experiment] [recheck: reproduced]
+  Where:    ssfhttpc.c:510
+  RFC:      9110 s9.3.8: "MUST NOT send content in a TRACE request"; s9.3.7: OPTIONS with content needs
+            a Content-Type
+  What:     Both are sent, a TRACE with an Authorization field too.
+  Fix:      Refuse a TRACE body; document the rest.
+            Done: TRACE is refused altogether; the OPTIONS duty is documented.
+
+R12-08  FIXED (639b780e)  Low  [experiment] [recheck: reproduced]
+  Where:    ssfhttphdr.c:255
+  RFC:      3986 s3.3, s3.4: "[" and "]" are not allowed in a path or query
+  What:     "/a[1]?x[]=2" is sent as given.
+  Fix:      Drop both from the set.
+  Done:     Both are refused.
+
+R12-09  DOCUMENTED (639b780e)  Low  [experiment] [recheck: RFC read]
+  Where:    ssfhttphdr.c:752
+  RFC:      9110 s15: an invalid status code SHOULD be handled as a 5xx
+  What:     600, 999 and 099 end as MALFORMED. The range is documented, not the deviation.
+  Done:     ssfhttphdr.md names the deviation.
+
+R12-10  FIXED (639b780e)  Low  [reading]
+  Where:    ssfhttpc.md:884, resumed firmware download example
+  RFC:      9110 s15.3.7.3: parts may be combined only with the same strong validator
+  What:     No ETag, If-Range or total length check, so a file changed in between is spliced and
+            reported as a success.
+  Fix:      Keep the ETag and send If-Range.
+  Done:     The example keeps a strong ETag and sends If-Range.
+
+R12-11  FIXED (5a5aa521)  Info  [experiment]
+  Where:    ssfhttphdr.c:624
+  What:     A folded header line is refused. RFC 9112 s5.2 says a user agent MUST replace the fold with
+            spaces. ssfhttphdr.md gives a reason but not that it breaks a client MUST.
+
+Documented subset: origin-form targets; IPv4; no pipelining, Expect, TE or Upgrade; trailers dropped;
+redirects, cookies, challenges, content codings and proxies left to the application.
+Not checked: default port omitted from Host, by reading only.
+
+------------------------------------------------------------------------------------------
+SLICE 13. HTTP SERVER AND URI: 0 High, 2 Medium, 6 Low, 4 Info
+------------------------------------------------------------------------------------------
+RFC 9110, 9112, 9931, 3986, 9844, 7617, 6750, 6585. Request smuggling cases are all refused and the
+connection closed; a 413 reaches the client; pipelined answers keep their order; encoded dot
+segments, %2F, %00 and backslash never reach a static file. ssfuri has no deviation: all 42 examples
+of RFC 3986 s5.4 match, and 200,000 comparisons with an independent parser gave no difference.
+
+R13-01  FIXED (fdfe421e)  Medium  [experiment on plain TCP, reading for TLS] [recheck: reproduced]
+  Where:    ssfhttpd.c:2135, 1243
+  RFC:      9110 s7.4: a request for an https resource "MUST be rejected unless it has been received
+            over a connection that has been secured"
+  What:     "GET https://host/path" on plain TCP is answered 200. The scheme is dropped, so the
+            application cannot tell. Over TLS nothing compares Host with the certificate or SNI, and
+            the docs do not say that allowedHostsOpt should match the certificate.
+  Fix:      A per-listener "is secure" option and 421 on a mismatch; a sentence on allowedHostsOpt.
+  Fixed:    2026-12-23, by SSFNetListener_t.isSecure, set by ssftlsd, and 421. Host against the
+            certificate is documented (allowedHostsOpt), not checked.
+
+R13-02  FIXED (fdfe421e)  Medium  [experiment] [recheck: reproduced]
+  Where:    ssfhttpd.c:2096
+  RFC:      9110 s13.1.1: "MUST evaluate the If-Match condition"; s13.2.2 puts it first
+  What:     Static files ignore If-Match: a wrong tag gives 200, or 304 with a matching
+            If-None-Match, where 412 is required. No ranges are served, so the effect is small.
+  Fix:      Evaluate it first, with strong comparison.
+  Fixed:    2026-12-23, as proposed; 412. If-None-Match: * on a file with no tag now gives 304.
+
+R13-03  FIXED (fdfe421e)  Low  [experiment] [recheck: reproduced]
+  Where:    ssfhttpd.c:2096
+  RFC:      9110 s13.1.2: "If-None-Match: *" is false when the file exists, so 304
+  What:     A static file without etagOpt answers 200.
+  Fix:      Test for "*" without a tag too.
+  Done:     Fixed, with a test, along with R13-02.
+
+R13-04  FIXED (639b780e)  Low  [experiment; the 426 case by reading] [recheck: RFC read]
+  Where:    ssfhttpd.c:3603-3660
+  RFC:      9110 s15.3.6: no content in a 205; s15.5.22: a 426 "MUST send an Upgrade header field"
+  What:     A 205 body from the application is sent. 426 is allowed but Upgrade asserts, so a right
+            426 cannot be sent. An application's 401 without WWW-Authenticate or 405 without Allow
+            goes out as given. The docs do not pass these duties on.
+  Fix:      Refuse a 205 body, allow Upgrade with 426, list the application's duties.
+  Done:     A 205 body and a 426 assert; the duties are documented.
+
+R13-05  FIXED (639b780e)  Low  [experiment] [recheck: reproduced]
+  Where:    ssfhttpd.c:1243
+  RFC:      9112 s3.2: an invalid request line SHOULD get 400
+  What:     "/e?%zz", "/e#f" and characters outside the URI set are served in origin-form;
+            absolute-form with "%zz" gets 400.
+  Fix:      Check origin-form with ssfuri too (a leading "//" needs care).
+  Done:     '#' gets 400. Invalid escapes and characters browsers send stay accepted, documented.
+
+R13-06  FIXED (f0a86001)  Low  [experiment] [recheck: reproduced]
+  Where:    ssfhttpd.c:2368
+  RFC:      9110 s5.6.1.2: "MUST parse and ignore a reasonable number of empty list elements"
+  What:     "Transfer-Encoding: chunked," gives 501 and closes. Fails safe.
+  Fix:      Decide from the parsed codings, or document it.
+  Done:     Fixed, with a test, along with R12-03.
+
+R13-07  DOCUMENTED (639b780e)  Low  [reading]
+  Where:    ssfhttpd.c, authFnOpt; ssfhttpd.md
+  RFC:      6750 s3: after a failed token the 401 "SHOULD include the error attribute"
+  What:     The 401 always carries the fixed authChallengeOpt; the docs name no other way.
+  Done:     The page says to answer such a 401 from the handler.
+
+R13-08  DOCUMENTED (639b780e)  Low  [experiment]
+  Where:    ssfhttpd.c:2592; ssfhttpd.md
+  RFC:      9112 s3: request lines of 8000 bytes RECOMMENDED; an over-long method SHOULD get 501
+  What:     The default buffer is 2048 and the docs do not name the figure. A 3000-byte method gets
+            414.
+  Done:     The status table gives the size and the 414.
+
+R13-09  FIXED (6f217e6e)  Info  [experiment, reproduced] "Host: :80", a port with no host, is answered 200.
+R13-10  FIXED (d4694a7c)  Info  [experiment] After a refused CONNECT the connection stays open. RFC 9931 s8 has a MUST to
+            close for proxies only; closing here is cheap hardening.
+R13-11  FIXED (d4694a7c)  Info  ssfhttpd.md:380 says TLS is "not yet supported", but line 1717 describes HTTPS. The
+            Bearer section does not say that RFC 6750 requires TLS.
+  Done:     The "not yet supported" line was already gone.
+R13-12  FIXED (d4694a7c)  Info  Not in the unit tests: the RFC 7617 and RFC 6750 examples, If-Match, 205, 426.
+  Done:     The examples are added. If-Match had tests; 205 and 426 have contract tests only.
+
+Documented subset: CONNECT and TRACE give 501; no ranges, Digest, multipart, cookies or upgrade; bare
+LF refused; paths and routes are not percent-decoded.
+Not checked: ssfhttpd over ssftlsd; heap mode and options other than the default.
+
+------------------------------------------------------------------------------------------
+SLICE 14. WEBSOCKET: 0 High, 0 Medium, 8 Low, 2 Info
+------------------------------------------------------------------------------------------
+RFC 6455, 9110, 9112, 3986, 6750, 7692, 7936, 8307, MQTT 3.1.1 s6. Client role only. About 60 scripted
+cases, each whole and one byte at a time, plus four over TLS. The accept value, masking, fragmentation,
+control frame limits, close codes and UTF-8 checks behave as RFC 6455 requires.
+
+R14-01  DOCUMENTED (c6b9243e)  Low, documented  [experiment] [recheck: code and doc read]
+  Where:    ssfnetws.c:210; ssfnetws.md:201
+  RFC:      6455 s4.1: Host carries the port "when not using the default port"
+  What:     The port is dropped for 80 and 443 whatever the scheme, so wss://h:80 names another
+            authority.
+  Fix:      Always send the port for these two (RFC 9110 allows it), or take a secure flag.
+  Done:     Kept: a port would not match the Host an AWS SigV4 presigned request signs.
+
+R14-02  FIXED (c6b9243e)  Low  [experiment]
+  Where:    ssfnetws.c:211
+  RFC:      6455 s4.1: an invalid resource name MUST fail the connection
+  What:     A path without a leading "/" ("mqtt", "*") is sent as given.
+  Fix:      Refuse it in open().
+  Done:     open() refuses it.
+
+R14-03  FIXED (c6b9243e)  Low  [experiment] [recheck: code and RFC read]
+  Where:    ssfnetws.c:248
+  RFC:      9110 s15.2: a client "MUST be able to parse one or more 1xx responses received prior to a
+            final response"
+  What:     A 100 or 103 before the 101 fails the open.
+  Fix:      Skip a few interim heads, as ssfhttpc does.
+  Done:     Up to 8 are skipped.
+
+R14-04  FIXED (c6b9243e)  Low  [experiment] [recheck: code and doc read]
+  Where:    ssfnetws.c:709, 803; ssfnetws.md:199
+  RFC:      6455 s5.5.1: the Close reply "SHOULD do so as soon as practical"
+  What:     If the transport is blocked when the server's Close arrives, send() and recv() return
+            CLOSED without flushing it. The doc says they send it.
+  Fix:      Flush before both returns.
+  Done:     The next send() or recv() flushes it.
+
+R14-05  DOCUMENTED (c6b9243e)  Low  [experiment] [recheck: code and RFC read]
+  Where:    ssfnetws.c:528
+  RFC:      6455 s5.2: "the minimal number of bytes MUST be used to encode the length"
+  What:     Longer forms from the server are accepted; the unit test expects it, the doc is silent.
+            The MUST binds the sender.
+  Fix:      Fail with 1002, or document it.
+  Done:     Stated under Known Trade-offs.
+
+R14-06  DOCUMENTED (c6b9243e)  Low  [experiment; ssfmqttc by reading] [recheck: code and RFC read]
+  Where:    ssfnetws.c:872, 894; ssfmqttc.c:2089
+  RFC:      6455 s5.5.1: "the client SHOULD wait for the server to close the connection"
+  What:     The client closes TCP first, and ssfmqttc closes before the server's Close can arrive.
+  Fix:      Document "shutdown(), then recv() until CLOSED with a time limit, then close()", and do it
+            in ssfmqttc.
+  Done:     The clean end is described. ssfmqttc still closes first, which RFC 6455 allows.
+
+R14-07  DOCUMENTED (c6b9243e)  Low  [experiment]
+  Where:    ssfnetws.c:399
+  RFC:      6455 s5.5.2: a Ping MUST be answered unless a Close was received
+  What:     A Ping after our own Close gets no Pong. By then the sending side is shut down.
+  Fix:      Document it.
+  Done:     Stated under Known Trade-offs.
+
+R14-08  DOCUMENTED (8a4e93a8)  Low  [reading] [recheck: code and RFC read]
+  Where:    ssfmqttc.c:1335; ssfmqttc.md:36
+  RFC:      6455 s7.2.3: the first reconnect "SHOULD be delayed by a random amount of time"
+  What:     The wait is fixed and then doubles. A fleet that loses its broker returns in step. The doc
+            says "no jitter" but does not tell the application to vary the wait.
+  Fix:      Add jitter, or tell integrators to vary reconnectMinWait per device.
+  Done:     The page says to vary reconnectMinWait per device.
+
+R14-09  FIXED (28515763)  Info  Missing from ssfnetws.md: one CONNECTING connection per address (s4.1); TLS for Bearer
+            tokens in fieldsOpt; application fields given twice are sent twice; backoff; the close
+            code is dropped, and a bare TCP end looks like a Close except in SSFNetWSGetState().
+R14-10  FIXED (28515763)  Info  A text frame fails with 1002; 1003 is the code for it. The s5.7 example frames are not in
+            the unit test (the s1.3 key is).
+  Done:     Inside another message a text frame still gets 1002.
+
+Documented subset: no server role, extensions, proxy, redirects or text; subprotocol fixed at mqtt.
+Not checked: a third-party WebSocket server; ssfmqttc over ssfnetws was read, not run.
+
+------------------------------------------------------------------------------------------
+SLICE 15. SNTP AND TIME: 0 High, 1 Medium, 3 Low, 2 Info
+------------------------------------------------------------------------------------------
+RFC 5905 (s14, SNTP), 4330, 8633, 9109, 7822, 3339. 2,000 requests: 48 bytes, all optional fields zero,
+unique nonce, a new source port each time. Replayed, off by one bit, short, wrong mode or version and
+unsynchronised replies are dropped or refused. The 2036 rollover is right. ssfdtime matched Python on
+all 84,006 days it covers.
+
+R15-01  FIXED (2ff64bc8)  Medium  [experiment] [recheck: code and RFC read]
+  Where:    ssfsntpc.c:620, 885-895
+  RFC:      5905 s7.4 with verified erratum 3007: on RATE the client "MUST immediately increase its
+            polling interval to that server"
+  What:     The longer interval is used only after a good time. When a query fails, the retry and the
+            failover ignore it: after a RATE, dropped requests brought queries 72, 149 and 247 s apart
+            to a server that had asked for less.
+  Fix:      Keep an earliest next query time per server; failover and retry wait for it.
+
+R15-02  FIXED (f145c34f)  Low  [experiment] [recheck: code and doc read]
+  Where:    ssfsntpc.c:212; ssfsntpc.md:200, 214
+  RFC:      8633 s5.2: do not step the clock "to a time earlier than the compile date"
+  What:     A server clock before the era pivot (2026-01-01) is delivered 136 years ahead: 2020 becomes
+            2156. The safeguard the doc suggests, "not before its build date", then passes. Certificate
+            checks would run at that date.
+  Fix:      Refuse a time far past the pivot, or document an upper bound and show both in the examples.
+  Done:     Times 2^31 s or more past the pivot are a bad reply.
+
+R15-03  DOCUMENTED (f145c34f)  Low  [experiment] [recheck: RFC read]
+  Where:    ssfsntpc.c:1005; ssfsntpc.md, "Stopping" and the Stop example
+  RFC:      4330 s10: "MUST NOT under any conditions use a poll interval less than 15 seconds"; 5905
+            s7.4: stop sending after DENY or RSTR
+  What:     Stop and Start clears every limit, DENY included; requests 9 ms apart were seen. The doc
+            says that Start resets, but gives no minimum time.
+  Fix:      Document the minimum and the DENY duty, or keep the last query time across Stop.
+  Done:     The pace and the DENY duty are stated under Stopping.
+
+R15-04  FIXED (f145c34f)  Low  [experiment] [recheck: RFCs read]
+  Where:    ssfsntpc.md:288-291
+  RFC:      4330 s10: start after a random one to five minutes; 8633 s3.7: no interval over 24 hours;
+            8633 s5.4: at most two hours after RATE; 4330 s5: no retry under a minute
+  What:     Defaults are 0 to 10 s, 26.4 h with jitter, 7 days and 57.6 s. No reason is given.
+  Fix:      Only subtract jitter at 24 h; first retry at 60 s or more; document the rest.
+  Done:     Jitter only shortens waits; the first retry is at 63 to 70 s; the rest is documented.
+
+R15-05  FIXED (5a5aa521)  Info  [experiment] ssfsntpc.md:153 says that uncertainty bounds the error, but it leaves out the
+            server's precision (RFC 5905 s9.2): 999 ms error with 6 ms given. SNTP need not follow that
+            section; the doc claim is wrong.
+R15-06  FIXED (5a5aa521)  Info  [experiment] ssfiso8601 claims ISO 8601 only. Its doc should say that it is not an RFC 3339
+            parser: lower case t and z, second 60 and years before 1970 are refused, and "-00:00" is
+            read as "+00:00". No library module uses it.
+
+Documented subset: IPv4, unicast, no NTS or MAC, one server believed, no slewing, no leap seconds.
+Not checked: Winsock, real name lookups, tick rates other than 1000. No real NTP server was contacted.
+
+------------------------------------------------------------------------------------------
+SLICE 16. MQTT AND AWS PROVISIONING: 0 High, 1 Medium, 3 Low, 1 Info
+------------------------------------------------------------------------------------------
+No RFC governs MQTT: checked against OASIS MQTT 3.1.1 with errata 01, the only version implemented.
+Every client statement of its Appendix B is met except those below. 66 broker scenarios, each whole
+and one byte at a time. ssfawsprov: RFC 2986, 5280, 7468, 8259 and the AWS provisioning pages all
+match; OpenSSL verifies the CSRs; the issued certificate must carry the device's own key.
+
+R16-01  DOCUMENTED (9f71c47d)  Medium  [experiment] [recheck: code, doc, broker log and standard read]
+  Where:    ssfmqttc.c:747, 776, 1023; ssfmqttc.md:718
+  Rule:     MQTT-4.6.0-2: PUBACKs go "in the order in which the corresponding PUBLISH packets were
+            received"
+  What:     A dropped QoS 1 PUBLISH is acknowledged ahead of earlier ones still queued: 11 to 14 were
+            acknowledged 13, 11, 12, 14. A known trade-off in the doc, which cites the section but
+            does not say that it is a MUST.
+  Fix:      Queue a marker so that its PUBACK goes in turn, or name the statement as not met.
+            Done: ssfmqttc.md names MQTT-4.6.0-2 as not met, and why (user's choice). A marker
+            was prototyped: +156 bytes, but a second drop behind one message stops reads.
+
+R16-02  FIXED (8a4e93a8)  Low  [experiment]
+  Where:    ssfmqttc.c:688, 1099-1127; ssfmqttc.md:69
+  Rule:     MQTT-4.5.0-2: a client MUST acknowledge any PUBLISH it receives
+  What:     A QoS 1 PUBLISH dropped in the same read as the CONNACK gets no PUBACK; sent byte by byte
+            it does. Needs a broker that publishes before SUBSCRIBE. The doc says every one is
+            acknowledged.
+  Fix:      Stop reading packets while a CONNACK waits to be handled.
+  Done:     Packets behind a CONNACK wait until it is handled.
+
+R16-03  FIXED (8a4e93a8)  Low  [experiment] [recheck: code read]
+  Where:    ssfmqttc.c:441, _SSFMQTTCNextPacketId
+  Rule:     MQTT-2.3.1-2: a new packet MUST have "a currently unused Packet Identifier"
+  What:     After 65,535 publishes the id of one still waiting is used again, and its PUBACK then
+            completes the wrong message. Needs that many within txPublishTimeout.
+  Fix:      Skip ids that are in use.
+  Done:     Ids awaiting a PUBACK are skipped.
+
+R16-04  DOCUMENTED (536cfa6a)  Low  [experiment]
+  Where:    ssfjson.c, SSFJsonMessage, SSFJsonIsValid; ssfjson.md
+  RFC:      8259 s2, s9: any value may be the top level; a parser "MUST accept all texts that conform"
+  What:     123, "a", true and null are refused. The doc does not say so. AWS sends objects only.
+  Fix:      Accept them, or document it.
+  Done:     ssfjson.md says so.
+
+R16-05  FIXED (5a5aa521)  Info  ssfmqttc.md: (a) line 720 says an oversized PUBLISH's topic is not checked for wildcards;
+            it is (ssfmqttc.c:992). (b) An unknown PUBACK or PINGRESP is ignored, not PROTOCOL. (c)
+            Stop() before the CONNACK sends no DISCONNECT, so the will may fire. (d) Keep-alive runs
+            from the CONNACK, so connectTimeout should stay under 3/4 of keepAliveSec.
+
+Documented subset: QoS 0 and 1; clean session; no UNSUBSCRIBE; no re-sending; no MQTT 5; ssfawsprov
+does not check the CA signature on the issued certificate.
+Not checked: a live broker or AWS account; provisioning over TLS by reading and simulator only.
+
+------------------------------------------------------------------------------------------
+SLICE 17. DATA CODECS: 0 High, 2 Medium, 4 Low, 2 Info
+------------------------------------------------------------------------------------------
+RFC 8259, 7493, 4648, 7515, 3629; UBJSON Draft 12 (a specification, not an RFC). JSONTestSuite: all 188
+invalid files refused, 87 of 95 valid ones accepted, the other 8 being R16-04. 400,000 generated texts
+match Python's json. base64url and base16 match Python on every input tried.
+
+R17-01  FIXED (1bc3a8ff)  Medium  [experiment] [recheck: code read; Base64 case reproduced]
+  Where:    ssfjson.c:855, 879, SSFJsonGetHex and SSFJsonGetBase64
+  RFC:      8259 s7: "Any character may be escaped"
+  What:     The text between the quotes goes to the decoder unescaped, so "+\/8=" is refused where
+            "+/8=" is read. Some encoders write "/" as "\/". SSFJsonGetString does unescape. No
+            library module uses these two calls.
+  Fix:      Unescape while decoding.
+            Done for Base64. Hex still refuses an escaped digit, documented: digits need no
+            escape and no known encoder writes one.
+
+R17-02  DOCUMENTED (536cfa6a)  Low  [experiment] [recheck: code read]
+  Where:    ssfjson.c:707, 1132-1141, 1369
+  RFC:      8259 s6, s10: the decimal point is "."
+  What:     snprintf and strtod follow the C locale. After setlocale() to German, 1.5 is written
+            "1,500000", which is two elements in an array. The default locale is right.
+  Fix:      Replace the locale's decimal point, or document it.
+  Done:     ssfjson.md asks for LC_NUMERIC "C".
+
+R17-03  FIXED (39a1fe50)  Medium (UBJSON)  [experiment] [recheck: reproduced]
+  Where:    ssfubjson.c:204
+  What:     A negative int8 length is read as 128 to 255; the specification asks for a count of 0 or
+            more. Bounds checks hold, but another parser sees a different message.
+  Fix:      Refuse type "i" with a byte above 0x7F.
+  Done:     Fixed by the codec audit (C5-05).
+
+R17-04  FIXED (536cfa6a)  Low (UBJSON)  [experiment] [recheck: code read]
+  Where:    ssfubjson.c:168, 245-260
+  What:     Typed arrays of containers: the right form is refused, and a wrong one, with a marker on
+            each element, accepted.
+  Fix:      Refuse "$[" and "${".
+  Done:     Containers as elements are refused; documented.
+
+R17-05  FIXED (536cfa6a)  Low (UBJSON)  [experiment] [recheck: code read]
+  Where:    ssfubjson.c:253
+  What:     With a count of 0 the element type is not checked: "[$N#i\0" is accepted.
+  Done:     The type is always checked; "[$N#" stays valid and empty (user's choice, C5-06).
+
+R17-06  FIXED (536cfa6a)  Low (UBJSON)  [experiment]
+  Where:    ssfubjson.c:123, 412, 1098, 1330, 1349
+  What:     Accepted or written against the specification: char above 127, infinity and NaN as numbers,
+            ill-formed UTF-8, a high-precision number that is not a number.
+  Done:     Infinity and NaN are not written; what the parser accepts is documented.
+
+R17-07  FIXED (5a5aa521)  Info  [experiment] ssfjson.md leaves out number conversions: 2.7 as an integer gives 2, or 3
+            with FLOAT_PARSE; 1e400 gives infinity and true; "-0" is refused as unsigned.
+R17-08  FIXED (5536020c)  Info  Not in the unit tests: RFC 4648 s10 for base64url and hex, RFC 8259 s13, JSONTestSuite.
+            RFC 7515 App. C is there. ssfubjson.md names no version of its specification.
+  Done:     The RFC examples are added; JSONTestSuite is not. ssfubjson.md names draft 12.
+
+Documented subset: JSON names are compared as written, so an escaped name is not found by its plain
+form (RFC 8259 s8.3); depth 10; length 4095; raw UTF-8 not checked on input.
+Not checked: 32-bit and big-endian targets; UBJSON beyond about 35 messages made by hand.
+
+------------------------------------------------------------------------------------------
+SLICE 18. ENCRYPTED STORAGE AND CHECKSUMS: 0 High, 0 Medium, 1 Low, 3 Info
+------------------------------------------------------------------------------------------
+RFC 5869, 5297, 4493, 5116, 4086, 3686, 1952, 1146; SP 800-38A, 38B. Use of cryptography only; the file
+system logic has its own audits. An independent Python decoder reproduced every key, tag, counter block
+and plaintext of both formats. About 13,400 tamper cases: nothing forged was accepted. 9,000 boots with
+random power cuts and a fresh seed each: no counter block repeated. ssfnand has no RFC.
+
+R18-01  DOCUMENTED (89b86a4a)  Low  [experiment] [recheck: docs and RFCs read]
+  Where:    ssffs.md:294, 596, 621; ssffsr.md:297, 584, 610; ssfhkdf.md
+  RFC:      5116 s2.1: a key "MUST be generated in a way that is uniformly random or pseudorandom";
+            5869 s4: HKDF "cannot amplify entropy"
+  What:     The docs ask for a random salt and seed but never say it of the 32-byte key. Salt and key
+            check are in clear, so a password or serial number used as the key can be guessed offline:
+            615,000 tries a second in Python on one core.
+  Fix:      Say so at both keyOpt rows and in ssfhkdf.md.
+  Done:     Stated at both keyOpt rows and in ssfhkdf.md.
+
+R18-02  Info  [experiment] [recheck: reproduced] ssffsr.md:551 gives SSF_FSR_SEED_SIZE as 16 by default.
+            It is 32 in the default build. SSFFSRMount takes no seed length, so a caller who hard-codes
+            16 has 16 bytes read past the array. The doc's example uses the constant and is right.
+R18-03  Info  [experiment] [recheck: code read] ssffs: the slot tag covers the data's CRC-32 but not its
+            SIV tag, and the SIV covers the name only. Older data of the same file, length and CRC-32
+            can be put under a newer slot. The data is genuine, so this is rollback, which the doc
+            excludes, but only for records "at the place they were written". Putting the SIV tag in the
+            slot tag would close it; that changes the format, so decide before the first release.
+R18-04  FIXED (5a5aa521)  Info  [experiment] [recheck: check values reproduced] Checksum docs: ssfcrc16 is XMODEM (0x31C3),
+            not the FCS-16 of RFC 1662; ssfcrc32 (0xCBF43926, RFC 1952) does not state reflection or
+            final XOR; ssffcsum is "CRC-16-class" in its doc, yet 00000000 and FFFFFFFF both give 0.
+
+Documented subset: no rollback protection; equal versions of one file are visible; names, sizes and
+counts in clear; no key rotation in ssffsr.
+Not checked: Cortex-M stacks; tamper cases for ssffs at program units other than 1; both over ssfnand.

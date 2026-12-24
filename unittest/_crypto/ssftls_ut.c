@@ -67,6 +67,78 @@ static void _SSFTLSFinishedScrubHook(void *ctx, const uint8_t *finishedKey, size
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Tests the record nonce (RFC 9846 5.3) past the low byte, against records made with OpenSSL.   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFTLSUTRecordSeqNums(void)
+{
+    /* Plaintext "ssf", application data, key 00 01 02 ..., IV A0 A1 ... AB */
+    static const struct
+    {
+        uint16_t suite;
+        uint8_t keyLen;
+        uint64_t seqNum;
+        uint8_t body[4u + SSF_TLS_AEAD_TAG_SIZE];
+    } cases[] =
+    {
+        { SSF_TLS_CS_AES_128_GCM_SHA256, 16u, 0x00000000000000FFull,
+          { 0x84u, 0xD5u, 0x91u, 0x90u, 0x3Bu, 0x04u, 0x30u, 0x09u, 0xACu, 0x04u,
+            0xEFu, 0x91u, 0x5Bu, 0x3Cu, 0x4Au, 0x91u, 0x7Fu, 0x68u, 0xCBu, 0x25u } },
+        { SSF_TLS_CS_AES_128_GCM_SHA256, 16u, 0x0000000000000100ull,
+          { 0x64u, 0xA5u, 0x51u, 0x75u, 0x5Fu, 0x7Du, 0x22u, 0xEDu, 0xF6u, 0x22u,
+            0xB5u, 0xBDu, 0x09u, 0x3Cu, 0xFAu, 0x02u, 0xE7u, 0xE5u, 0xB5u, 0x51u } },
+        { SSF_TLS_CS_AES_128_GCM_SHA256, 16u, 0x0000000100000000ull,
+          { 0x4Fu, 0x3Fu, 0xD5u, 0x0Eu, 0xDDu, 0x4Bu, 0xFDu, 0x54u, 0xEFu, 0x1Cu,
+            0x1Fu, 0xAAu, 0xACu, 0xB0u, 0x6Cu, 0xF3u, 0xDAu, 0x2Fu, 0xCFu, 0x56u } },
+        { SSF_TLS_CS_AES_128_GCM_SHA256, 16u, 0x0102030405060708ull,
+          { 0x1Bu, 0x06u, 0xFEu, 0xA5u, 0x7Eu, 0x56u, 0xD8u, 0xB6u, 0xE5u, 0x12u,
+            0x3Cu, 0x7Fu, 0xB4u, 0x90u, 0x47u, 0x81u, 0x25u, 0xF4u, 0x17u, 0x92u } },
+        { SSF_TLS_CS_AES_128_CCM_SHA256, 16u, 0x0000000000000100ull,
+          { 0x13u, 0x0Fu, 0x82u, 0x9Du, 0xDAu, 0x63u, 0x91u, 0x6Bu, 0xD3u, 0x48u,
+            0x28u, 0xDDu, 0xB4u, 0x0Cu, 0x90u, 0x65u, 0x07u, 0xECu, 0x72u, 0xA7u } },
+        { SSF_TLS_CS_CHACHA20_POLY1305_SHA256, 32u, 0x0000000000000100ull,
+          { 0xA1u, 0x40u, 0x39u, 0x27u, 0x1Au, 0xDCu, 0x99u, 0x7Du, 0x99u, 0xF7u,
+            0xA5u, 0x44u, 0xC5u, 0x2Eu, 0xBFu, 0x79u, 0x7Eu, 0x85u, 0x0Bu, 0xA8u } }
+    };
+    static const uint8_t pt[] = { 's', 's', 'f' };
+    SSFTLSRecordState_t enc;
+    SSFTLSRecordState_t dec;
+    uint8_t key[SSF_TLS_MAX_KEY_SIZE];
+    uint8_t iv[SSF_TLS_IV_SIZE];
+    uint8_t record[SSF_TLS_RECORD_HEADER_SIZE + sizeof(cases[0].body)];
+    uint8_t out[sizeof(cases[0].body)];
+    uint8_t type;
+    size_t len;
+    size_t i;
+
+    for (i = 0; i < sizeof(key); i++) key[i] = (uint8_t)i;
+    for (i = 0; i < sizeof(iv); i++) iv[i] = (uint8_t)(0xA0u + i);
+    for (i = 0; i < (sizeof(cases) / sizeof(cases[0])); i++)
+    {
+        memset(&enc, 0, sizeof(enc));
+        memset(&dec, 0, sizeof(dec));
+        SSFTLSRecordStateInit(&enc, cases[i].suite, key, cases[i].keyLen, iv, sizeof(iv));
+        SSFTLSRecordStateInit(&dec, cases[i].suite, key, cases[i].keyLen, iv, sizeof(iv));
+        enc.seqNum = cases[i].seqNum;
+        dec.seqNum = cases[i].seqNum;
+
+        SSF_ASSERT(SSFTLSRecordEncrypt(&enc, SSF_TLS_CT_APPLICATION, pt, sizeof(pt), record,
+                                       sizeof(record), &len));
+        SSF_ASSERT(len == sizeof(record));
+        SSF_ASSERT(memcmp(&record[SSF_TLS_RECORD_HEADER_SIZE], cases[i].body,
+                          sizeof(cases[i].body)) == 0);
+        SSF_ASSERT(enc.seqNum == (cases[i].seqNum + 1u));
+
+        SSF_ASSERT(SSFTLSRecordDecrypt(&dec, record, cases[i].body, sizeof(cases[i].body), out,
+                                       sizeof(out), &len, &type));
+        SSF_ASSERT((len == sizeof(pt)) && (memcmp(out, pt, sizeof(pt)) == 0));
+        SSF_ASSERT(type == SSF_TLS_CT_APPLICATION);
+        SSF_ASSERT(dec.seqNum == (cases[i].seqNum + 1u));
+        SSFTLSRecordStateDeInit(&enc);
+        SSFTLSRecordStateDeInit(&dec);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Performs unit test on ssftls's external interface.                                            */
 /* --------------------------------------------------------------------------------------------- */
 void SSFTLSUnitTest(void)
@@ -1280,6 +1352,8 @@ void SSFTLSUnitTest(void)
         (void)t;
 #endif
     }
+
+    _SSFTLSUTRecordSeqNums();
 }
 #ifdef _WIN32
 #pragma warning(pop)

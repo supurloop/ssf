@@ -39,8 +39,9 @@ Medium, in suggested order of work
   DONE B4-01   a valid short scalar can assert in the P-256 / P-384 base multiply
   DONE B9-01   the certificate encoder writes serial numbers that SSFX509Parse refuses
 Low      DONE: B1-01, B1-02, B3-01, B4-02, B6-01, B6-02, B7-01, B9-02, B9-03, B10-01, B11-02
-Info     B2-01, B3-02 to B3-06, B4-03, B4-04, B5-03, B5-04, B6-03, B6-04, B7-02, B9-04,
-         B10-02 to B10-06, B11-01, B11-03
+Info     DONE: B9-04, B10-04, B11-01
+         B2-01, B3-02 to B3-06, B4-03, B4-04, B5-03, B5-04, B6-03, B6-04, B7-02, B10-02, B10-03,
+         B10-05, B10-06, B11-03
 
 Same item in wip/crypto_rfc_audit.txt (fix once)
   B1-02 = R2-05    B9-01, B9-03 = R7-02 (R7-02 lists more cases)    B9-02 = R7-01
@@ -390,6 +391,8 @@ B9-04  Info  [experiment]  new
   What:     Gives 9999-12-31T23:59:59Z as the last time that can be generated. It is 2199-12-31, so
             the usual "no expiration" date makes both encoders return false.
   Fix:      Correct the page, or let the encoder write 99991231235959Z.
+  Done:     2026-12-24, in the RFC audit's fixes (30aaa6fe): the page is corrected and the encoder
+            writes 99991231235959Z for SSF_ASN1_TIME_FAR_FUTURE.
 
 Not checked: PKITS, x509-limbo and real CA certificates, coverage-guided fuzzing, HSS and SLH-DSA
 certificates from other sources, stack use, timing.
@@ -411,6 +414,7 @@ B11-01  Info (reviewer: Low)  [experiment] [recheck: code and docs read]  new
             ssfcms.md does say the field "must still be supported and listed", so this is documented
             behaviour; it does not say that it departs from the RFCs.
   Fix:      Skip the check for these signers, or say in the docs that this is stricter than the RFC.
+  Done:     2026-12-23, as R8-02 (2da47325).
 
 B11-02  Low  [experiment] [recheck: code read]  new
   Where:    ssfcms.c:534, _SSFCMSParseSignedAttrs; ssfcms.md:63
@@ -465,6 +469,8 @@ B10-04  Info  [experiment]  new
             from record 256 passes the ssftls, ssftlsc and ssftlsd unit tests; only a 10 MB interop
             download catches it. The code is right.
   Fix:      Known-answer records at sequence 256 and 2^32.
+  Done:     2026-12-24. Records at 255, 256, 2^32 and 0x0102030405060708 (AES-GCM), and at 256 with
+            AES-CCM and ChaCha20-Poly1305, made with OpenSSL. Three planted nonce faults are caught.
 
 B10-05  Info  [experiment]  new
   Where:    unittest/_net/ssftlsc_ut.c:8272, ssftlsd_ut.c:1386

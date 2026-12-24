@@ -16,6 +16,7 @@ building a DOM; the generator appends into a caller buffer through chained print
 - [`ssfport.h`](../../ssfport.h)
 - [`ssfgpath.h`](ssfgpath.md) — lookup paths
 - [`ssfutf8.h`](ssfutf8.md) — `\uXXXX` decoding and UTF-8 checks
+- [`ssfcrypt.h`](../_crypto/ssfcrypt.md) — wipes the output of a failed Base64 decode
 - [`ssfgobj.h`](ssfgobj.md) — only when `SSF_JSON_GOBJ_ENABLE` is `1`
 
 <a id="notes"></a>
@@ -66,7 +67,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 4.1–6.1 KB | — | 1.1–3.6 KB | Yes |
+| 4.2–6.2 KB | — | 1.1–3.6 KB | Yes |
 
 - **Peak Stack:** about 220 B per level of `SSF_JSON_CONFIG_MAX_IN_DEPTH` (range measured at 4 to 10). `SSFJsonGObjCreate()` peaks highest: it also holds a `SSF_JSON_GOBJ_CONFIG_MAX_STR_SIZE` buffer.
 - **Flash:** the float, ASCII-output and gobj options add about 2 KB together.
@@ -317,6 +318,8 @@ bool SSFJsonGetHex(SSFCStrIn_t jsStr, const SSFGPath_t *path, uint8_t *binOut, s
 
 Decodes the hex string at `path` to bytes.
 
+Escapes are not decoded: a hex digit never needs one, and a string with one is refused.
+
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `jsStr` | in | `const char *` | JSON text, NUL-terminated. Non-`NULL`. |
@@ -357,6 +360,8 @@ bool SSFJsonGetBase64(SSFCStrIn_t jsStr, const SSFGPath_t *path, uint8_t *binOut
 
 Decodes the Base64 string at `path` to bytes.
 
+Escapes are decoded first (some encoders write `/` as `\/`, `+` as `\u002B` or `=` as `\u003d`).
+
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `jsStr` | in | `const char *` | JSON text, NUL-terminated. Non-`NULL`. |
@@ -366,6 +371,7 @@ Decodes the Base64 string at `path` to bytes.
 | `binLenOut` | out | `size_t *` | Bytes decoded. Non-`NULL`. |
 
 **Returns:** `true` on success; `false` if not found, not valid Base64, or it does not fit.
+On failure `*binLenOut` is `0` and any bytes already decoded are wiped.
 
 <!-- doccheck: body -->
 ```c

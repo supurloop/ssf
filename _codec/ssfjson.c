@@ -35,6 +35,7 @@
 #include "ssfbase64.h"
 #include "ssfhex.h"
 #include "ssfutf8.h"
+#include "ssfcrypt.h"
 #include "ssfdec.h"
 #if SSF_JSON_GOBJ_ENABLE == 1
 #include "ssfgobj.h"
@@ -833,6 +834,44 @@ bool SSFJsonGetUInt(SSFCStrIn_t jsStr, const SSFGPath_t *path, uint64_t *valueOu
 #endif /* SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE */
 
 /* --------------------------------------------------------------------------------------------- */
+/* Reads up to num characters of the string at *strInOut, unescaped, to chOut; returns how many. */
+/* A bad escape, or one that decodes to more than one byte, ends it short.                       */
+/* --------------------------------------------------------------------------------------------- */
+static size_t _SSFJsonTakeChars(SSFCStrIn_t *strInOut, size_t *lenInOut, char *chOut, size_t num)
+{
+    size_t n;
+
+    SSF_REQUIRE(strInOut != NULL);
+    SSF_REQUIRE(*strInOut != NULL);
+    SSF_REQUIRE(lenInOut != NULL);
+    SSF_REQUIRE(chOut != NULL);
+
+    for (n = 0; (n < num) && (*lenInOut != 0u); n++)
+    {
+        size_t used = 0;
+
+        chOut[n] = **strInOut;
+        /* Is it an escape? */
+        if (chOut[n] == '\\')
+        {
+            /* Yes, decode it; the characters wanted here are single bytes */
+            uint8_t utf8[4];
+            size_t utf8Len;
+
+            if ((!_SSFJsonUnescape(*strInOut + 1, *lenInOut - 1u, utf8, &utf8Len, &used)) ||
+                (utf8Len != 1u))
+            {
+                break;
+            }
+            chOut[n] = (char)utf8[0];
+        }
+        *strInOut += 1u + used;
+        *lenInOut -= 1u + used;
+    }
+    return n;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if found and completely converted to binary data, else false.                    */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFJsonGetHex(SSFCStrIn_t jsStr, const SSFGPath_t *path, uint8_t *binOut, size_t binSize,
@@ -864,7 +903,10 @@ bool SSFJsonGetBase64(SSFCStrIn_t jsStr, const SSFGPath_t *path, uint8_t *binOut
     size_t start;
     size_t end;
     size_t index;
+    size_t len;
+    size_t got = 3u;
     SSFJsonType_t jt;
+    char quad[4];
 
     SSF_REQUIRE(jsStr != NULL);
     SSF_REQUIRE(path != NULL);
@@ -872,11 +914,28 @@ bool SSFJsonGetBase64(SSFCStrIn_t jsStr, const SSFGPath_t *path, uint8_t *binOut
     SSF_REQUIRE(binOut != NULL);
     SSF_REQUIRE(binLenOut != NULL);
 
+    *binLenOut = 0;
     if (!SSFJsonMessage(jsStr, &index, &start, &end, path, 0, &jt)) return false;
     if (jt != SSF_JSON_TYPE_STRING) return false;
-    start++; end--;
+    jsStr += start + 1u;
+    len = (end - start) - 1u;
 
-    return SSFBase64Decode(&jsStr[start], ((end - start) + 1), binOut, binSize, binLenOut);
+    /* Decode each block; one shorter than 3 bytes was padded, so it must be the last */
+    for (index = 0; len != 0u; index += got)
+    {
+        if ((got != 3u) ||
+            (_SSFJsonTakeChars(&jsStr, &len, quad, sizeof(quad)) != sizeof(quad)) ||
+            (!SSFBase64Decode(quad, sizeof(quad), &binOut[index], binSize - index, &got)))
+        {
+            /* Wipe what was decoded, which may be key material, as SSFBase64Decode() does */
+            SSFCryptSecureZero(binOut, index);
+            SSFCryptSecureZero(quad, sizeof(quad));
+            return false;
+        }
+    }
+    SSFCryptSecureZero(quad, sizeof(quad));
+    *binLenOut = index;
+    return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */

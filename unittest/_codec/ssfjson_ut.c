@@ -1264,6 +1264,89 @@ static void _SSFJsonUTRefactorPins(void)
 #endif /* SSF_JSON_GOBJ_ENABLE */
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* Base64 strings: any character may be escaped (RFC 8259 s7); a failed call leaves no output.   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFJsonUTBase64Escapes(void)
+{
+    /* The text between the quotes, and what it decodes to; len 0 with a NULL bin is refused */
+    static const struct { const char *b64; const char *binOpt; size_t len; } cases[] = {
+        {"", "", 0u},
+        {"+/8=", "\xfb\xff", 2u},
+        {"+\\/8=", "\xfb\xff", 2u},                                /* PHP writes "/" as "\/"      */
+        {"\\u002B/8\\u003d", "\xfb\xff", 2u},                      /* either case of hex digit    */
+        {"\\u002b\\u002f\\u0038\\u003D", "\xfb\xff", 2u},          /* every character escaped     */
+        {"\\/\\/\\/\\/\\/\\/\\/\\/", "\xff\xff\xff\xff\xff\xff", 6u},
+        {"AQIDBA\\u003d\\u003d", "\x01\x02\x03\x04", 4u},          /* two pads, second block      */
+        {"AQIDBAU=", "\x01\x02\x03\x04\x05", 5u},
+        {"\\u0041\\u0051IDBAUG", "\x01\x02\x03\x04\x05\x06", 6u},
+
+        {"AQIDBA\\u003d", NULL, 0u},                               /* one character short         */
+        {"AQID\\/", NULL, 0u},                                     /* one character over          */
+        {"AQIDBAUG\\u002", NULL, 0u},                              /* cut escape                  */
+        {"AQI\\q", NULL, 0u},                                      /* not an escape               */
+        {"AQIDBAU\\n", NULL, 0u},                                  /* not in the alphabet         */
+        {"AQIDBAU\\\\", NULL, 0u},
+        {"AQIDBAU\\\"", NULL, 0u},
+        {"AQIDBAU\\u0000", NULL, 0u},
+        {"AQIDBAU\\u00e9", NULL, 0u},                              /* two bytes of UTF-8          */
+        {"AQIDBAU\\ud83d\\ude00", NULL, 0u},                       /* four bytes of UTF-8         */
+        {"AQIDBAU\\ud83d", NULL, 0u},                              /* lone surrogate              */
+        {"AQIDBAU\\u0141", NULL, 0u},                              /* low byte alone is "A"       */
+        {"AQ==\\u0041QID", NULL, 0u},                              /* padding before the end      */
+        {"AQI\\u003dAQID", NULL, 0u},
+    };
+    SSFGPath_t path[SSF_JSON_CONFIG_MAX_IN_DEPTH + 1];
+    char js[96];
+    uint8_t bin[8];
+    size_t binLen;
+    size_t size;
+    size_t i;
+    size_t j;
+
+    memset(path, 0, sizeof(path));
+    SSF_GPATH_SET_KEY(path[0], "k");
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
+    {
+        _SSFJsonUTWrapK(js, sizeof(js), cases[i].b64);
+
+        /* Every output size: exact and larger ones decode, smaller ones are refused */
+        for (size = 0; size <= sizeof(bin); size++)
+        {
+            bool fits = (cases[i].binOpt != NULL) && (size >= cases[i].len);
+
+            memset(bin, 0xEE, sizeof(bin));
+            binLen = 99u;
+            SSF_ASSERT(SSFJsonGetBase64(js, path, bin, size, &binLen) == fits);
+            if (fits)
+            {
+                SSF_ASSERT(binLen == cases[i].len);
+                SSF_ASSERT(memcmp(bin, cases[i].binOpt, binLen) == 0);
+            }
+            else
+            {
+                /* The first two bytes of data are 1 and 2, or 0xFB and 0xFF: none may stay */
+                SSF_ASSERT(binLen == 0u);
+                for (j = 0; j < size; j++) SSF_ASSERT((bin[j] == 0u) || (bin[j] == 0xEEu));
+            }
+            for (j = fits ? cases[i].len : size; j < sizeof(bin); j++) SSF_ASSERT(bin[j] == 0xEEu);
+        }
+    }
+
+    /* Not a string, or not there: also length 0 */
+    binLen = 99u;
+    SSF_ASSERT(SSFJsonGetBase64("{\"k\":1}", path, bin, sizeof(bin), &binLen) == false);
+    SSF_ASSERT(binLen == 0u);
+    binLen = 99u;
+    SSF_ASSERT(SSFJsonGetBase64("{\"j\":\"AQID\"}", path, bin, sizeof(bin), &binLen) == false);
+    SSF_ASSERT(binLen == 0u);
+
+    /* Hex digits need no escape, and an escaped one is refused (documented) */
+    SSF_ASSERT(SSFJsonGetHex("{\"k\":\"\\u0030a\"}", path, bin, sizeof(bin), &binLen, false) ==
+               false);
+    SSF_ASSERT(binLen == 0u);
+}
+
 void SSFJsonUnitTest(void)
 {
     uint32_t i;
@@ -1284,6 +1367,7 @@ void SSFJsonUnitTest(void)
     _SSFJsonUTControls();
     _SSFJsonUTIntLimits();
     _SSFJsonUTRefactorPins();
+    _SSFJsonUTBase64Escapes();
     _SSFJsonUTTrailing();
     _SSFJsonUTNumberPrefix();
 #if SSF_JSON_GOBJ_ENABLE == 1

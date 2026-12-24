@@ -3624,6 +3624,66 @@ static void _SSFFSUTCreateAfterErase(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests a new name at a full index with no empty sector, as a cut in a reclaim leaves it   */
+/* (F5-04). Case 0: a tombstone holds an entry, so the write makes an empty sector, releases the */
+/* tombstone and gets the entry, without a call of SSFFSReclaim(). Case 1: every entry holds a   */
+/* file, so the write is refused and changes nothing on flash, each time.                        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTCreateNoEmpty(void)
+{
+    SSFFSVol_t vol;
+    char name[4] = { 'f', '0', '0', 0 };
+    uint64_t writes;
+    uint16_t f;
+    uint8_t full;
+
+    for (full = 0; full < 2u; full++)
+    {
+        /* Sector 0: small files; sector 1: "z" and "big", more live bytes than sector 0's room; */
+        /* sector 2: only an old record                                                          */
+        _SSFFSUTFormattedN(3u);
+        _SSFFSUTAddFile(2, "f00", 2u, SSF_FS_UT_BIG_LEN);
+        for (f = 0; (f + 2u) < SSF_FS_MAX_FILES; f++)
+        {
+            name[1] = (char)('0' + (f / 10u));
+            name[2] = (char)('0' + (f % 10u));
+            _SSFFSUTAddFile(0, name, 10u + f, 1u);
+        }
+        _SSFFSUTAddFile(1, "z", 1u, 1u);
+        _SSFFSUTAddFile(1, "big", 100u, SSF_FS_UT_BIG_LEN);
+        if (full == 0u)
+        {
+            _SSFFSUTAddTomb(1, "z", 101u);
+            _SSFFSUTAddTomb(1, "z", 101u);
+        }
+        _SSFFSUTRemountRaw(&vol, 3u);
+        SSF_ASSERT(vol.sector[2].state == SSF_FS_SECTOR_DATA);
+        SSF_ASSERT((vol.sector[2].slotCount == 1u) && (vol.sector[2].liveBytes == 0u));
+        SSF_ASSERT(SSF_FS_UT_ROOM(&vol.sector[0]) < vol.sector[1].liveBytes);
+
+        writes = _SSFFSUTWrites();
+        if (full == 0u) SSF_ASSERT(_SSFFSUTWrite(&vol, "new", 8, 0x77u, SSF_FS_OUTCOME_OK));
+        else
+        {
+            for (f = 0; f < 2u; f++)
+            {
+                SSF_ASSERT(_SSFFSUTWrite(&vol, "new", 8, 0x77u, SSF_FS_OUTCOME_TOO_MANY_FILES) ==
+                           false);
+            }
+            SSF_ASSERT(_SSFFSUTWrites() == writes);
+        }
+        _SSFFSUTRemount(&vol);
+        if (full == 0u) _SSFFSUTCheckRead(&vol, "new", 8, 0x77u, SSF_FS_OUTCOME_OK);
+        else _SSFFSUTCheckAbsent(&vol, "new");
+        if (full == 0u) _SSFFSUTCheckAbsent(&vol, "z");
+        else _SSFFSUTCheckImageFile(&vol, "z", 1u, 1u);
+        _SSFFSUTCheckImageFile(&vol, "big", SSF_FS_UT_BIG_LEN, 100u);
+        _SSFFSUTCheckImageFile(&vol, "f00", 1u, 10u);
+        SSFFSUnmount(&vol);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Asserts no sector of vol is excluded.                                                         */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSUTCheckNoExcluded(const SSFFSVol_t *vol)
@@ -12895,6 +12955,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTRemoveReserveCut();
     _SSFFSUTRemoveVoid();
     _SSFFSUTCreateAfterErase();
+    _SSFFSUTCreateNoEmpty();
     _SSFFSUTMountSlotOverlap();
     _SSFFSUTReadWrongSlot();
     _SSFFSUTSameSlotChanged();

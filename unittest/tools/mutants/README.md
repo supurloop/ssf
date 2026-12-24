@@ -14,7 +14,7 @@ C04).
 ## Running
 
 ```sh
-unittest/tools/mutants/run.sh                 # all 258, about 4 minutes on 24 CPUs
+unittest/tools/mutants/run.sh                 # all 260, about 4 minutes on 24 CPUs
 unittest/tools/mutants/run.sh 'ssffsr_LR14'   # those whose name matches a regex
 ```
 
@@ -68,13 +68,13 @@ survives is a missing test: write the test, show it failing on the mutant, then 
 
 ## By entry
 
-258 mutants cover 74 of the 76 entries. The unit tests catch 231; the tools catch 18 more. The
+260 mutants cover 74 of the 76 entries. The unit tests catch 233; the tools catch 18 more. The
 last column names the mutants that survive the unit tests; the sections after the table say
 why.
 
 | Entry | Promise | Mutants | Caught | Survive |
 |---|---|---|---|---|
-| C01 | Outcome contract | 6 | 6 |  |
+| C01 | Outcome contract | 8 | 8 |  |
 | C02 | Misuse traps | 12 | 12 |  |
 | C03 | No trap, hang or reset from damage | 1 | 1 |  |
 | C04 | Memory safety against any flash contents | 6 | 4 | `ssffs_C04_rd`, `ssffsr_C04_fit` |

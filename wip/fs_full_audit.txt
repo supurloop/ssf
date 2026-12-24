@@ -518,6 +518,10 @@ F5-04  Medium  [experiment, pp 3] [recheck: reproduced, code read]  new; akin to
   What:     After one cut, a new file is refused with TOO_MANY_FILES with 4 files of 5, each time, until the
             application calls Reclaim (20 of 2,760 cuts). No sector is empty and a space step is not tried.
   Fix:      Try the space step when no sector is empty too.
+  FIXED     2026-12-24. As above, but only if a tombstone holds an entry (_SSFFSIsReleaseStuck): without
+            that, creates refused by a volume full of files cost 1,095 erases instead of 270. Refused
+            creates with a free place, after a cut: 48 of 4,215 before, 0 after, at PU 1; 50 of 4,040 and
+            0 at PU 16. Test: _SSFFSUTCreateNoEmpty; mutants ssffs_C01_stuck, _fullstep.
 
 F5-05  Medium  [experiment, p1 4 and 12] [recheck: reproduced]  new
   Where:    ssffs.c:3019, 3038 (a); 2280 _SSFFSCountLive (b)

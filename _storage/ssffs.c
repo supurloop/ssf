@@ -4916,6 +4916,26 @@ bool SSFFSReadFile(SSFFSVol_t *vol, const char *nameStr, uint8_t *bufOut, size_t
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if a removed file's tombstone holds an index entry and no sector is empty, as a  */
+/* cut in a reclaim leaves it, so no release may find a destination. In a volume full of files a */
+/* step would only cost an erase.                                                                */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSIsReleaseStuck(const SSFFSVol_t *vol)
+{
+    uint16_t e;
+
+    SSF_REQUIRE(vol != NULL);
+
+    if (_SSFFSEmptiesOf(vol->sector, vol->sectorCount) != 0u) return false;
+    for (e = 0; e < SSF_FS_MAX_FILES; e++)
+    {
+        if ((vol->entry[e].flags & (SSF_FS_ENTRY_TOMB_NEEDED | SSF_FS_ENTRY_HAS_CURRENT)) ==
+            SSF_FS_ENTRY_TOMB_NEEDED) return true;
+    }
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Takes an index entry for a new name, reclaiming to free one if needed; its index, or -1 with  */
 /* the reason in outcomeOut.                                                                     */
 /* --------------------------------------------------------------------------------------------- */
@@ -4938,9 +4958,11 @@ static int16_t _SSFFSClaimEntry(SSFFSVol_t *vol, SSFFSOutcome_t *outcomeOut)
             continue;
         }
         result = _SSFFSReleaseStep(vol, true);
-        /* Is there no release while a sector needs an erase? The erase may give the       */
-        /* release its destination; a space step erases such a sector first (FS-24)        */
-        if ((result == SSF_FS_OUTCOME_UNCHANGED) && _SSFFSIsAnyNeedsErase(vol))
+        /* Is there no release while a sector needs an erase, or for want of an empty one? */
+        /* A space step may give the release its destination; it erases a sector that      */
+        /* needs it first (FS-24, F5-04)                                                   */
+        if ((result == SSF_FS_OUTCOME_UNCHANGED) &&
+            (_SSFFSIsAnyNeedsErase(vol) || _SSFFSIsReleaseStuck(vol)))
         { result = _SSFFSSpaceStep(vol, true); }
         if (result == SSF_FS_OUTCOME_UNCHANGED) break;
         if (result != SSF_FS_OUTCOME_OK)

@@ -1,0 +1,15 @@
+Control: a create is refused with TOO_MANY_FILES though a tombstone's entry can be freed (F5-04).
+Entry: C01
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -4962,7 +4962,7 @@ static int16_t _SSFFSClaimEntry(SSFFSVol
+         /* A space step may give the release its destination; it erases a sector that      */
+         /* needs it first (FS-24, F5-04)                                                   */
+         if ((result == SSF_FS_OUTCOME_UNCHANGED) &&
+-            (_SSFFSIsAnyNeedsErase(vol) || _SSFFSIsReleaseStuck(vol)))
++            _SSFFSIsAnyNeedsErase(vol))
+         { result = _SSFFSSpaceStep(vol, true); }
+         if (result == SSF_FS_OUTCOME_UNCHANGED) break;
+         if (result != SSF_FS_OUTCOME_OK)

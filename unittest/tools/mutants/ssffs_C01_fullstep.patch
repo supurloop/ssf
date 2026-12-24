@@ -1,0 +1,15 @@
+Control: a create refused by a volume full of files still erases a sector (F5-04).
+Entry: C01
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -4932,7 +4932,7 @@ static bool _SSFFSIsReleaseStuck(const S
+         if ((vol->entry[e].flags & (SSF_FS_ENTRY_TOMB_NEEDED | SSF_FS_ENTRY_HAS_CURRENT)) ==
+             SSF_FS_ENTRY_TOMB_NEEDED) return true;
+     }
+-    return false;
++    return true;
+ }
+ 
+ /* --------------------------------------------------------------------------------------------- */

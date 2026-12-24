@@ -785,6 +785,57 @@ static void _SSFJsonUTFill(char *out, size_t outSize, size_t len, bool isArray)
 }
 #endif /* SSF_JSON_CONFIG_MAX_IN_LEN >= 8 */
 
+/* Checks the RFC 8259 13 examples: both documents are read, the lone values are refused. */
+static void _SSFJsonUTRFCExamples(void)
+{
+    static const char obj[] =
+        "{\n  \"Image\": {\n      \"Width\":  800,\n      \"Height\": 600,\n"
+        "      \"Title\":  \"View from 15th Floor\",\n      \"Thumbnail\": {\n"
+        "          \"Url\":    \"http://www.example.com/image/481989943\",\n"
+        "          \"Height\": 125,\n          \"Width\":  100\n      },\n"
+        "      \"Animated\" : false,\n      \"IDs\": [116, 943, 234, 38793]\n    }\n}\n";
+    static const char arr[] =
+        "[\n  {\n     \"precision\": \"zip\",\n     \"Latitude\":  37.7668,\n"
+        "     \"Longitude\": -122.3959,\n     \"Address\":   \"\",\n"
+        "     \"City\":      \"SAN FRANCISCO\",\n     \"State\":     \"CA\",\n"
+        "     \"Zip\":       \"94107\",\n     \"Country\":   \"US\"\n  },\n"
+        "  {\n     \"precision\": \"zip\",\n     \"Latitude\":  37.371991,\n"
+        "     \"Longitude\": -122.026020,\n     \"Address\":   \"\",\n"
+        "     \"City\":      \"SUNNYVALE\",\n     \"State\":     \"CA\",\n"
+        "     \"Zip\":       \"94085\",\n     \"Country\":   \"US\"\n  }\n]\n";
+    static const char *const scalars[] = { "\"Hello world!\"", "42", "true" };
+    SSFGPath_t path[SSF_JSON_CONFIG_MAX_IN_DEPTH + 1];
+    char s[24];
+    uint64_t u;
+    size_t idx;
+    uint32_t i;
+
+    SSF_ASSERT(SSFJsonIsValid(obj) && SSFJsonIsValid(arr));
+    memset((void *)path, 0, sizeof(path));
+    SSF_GPATH_SET_KEY(path[0], "Image");
+    SSF_GPATH_SET_KEY(path[1], "Animated");
+    SSF_ASSERT(SSFJsonGetType(obj, path) == SSF_JSON_TYPE_FALSE);
+    SSF_GPATH_SET_KEY(path[1], "Thumbnail");
+    SSF_GPATH_SET_KEY(path[2], "Height");
+    SSF_ASSERT(SSFJsonGetUInt(obj, path, &u) && (u == 125u));
+    SSF_GPATH_SET_KEY(path[1], "IDs");
+    idx = 3;
+    SSF_GPATH_SET_INDEX(path[2], &idx);
+    SSF_ASSERT(SSFJsonGetUInt(obj, path, &u) && (u == 38793u));
+
+    memset((void *)path, 0, sizeof(path));
+    idx = 1;
+    SSF_GPATH_SET_INDEX(path[0], &idx);
+    SSF_GPATH_SET_KEY(path[1], "City");
+    SSF_ASSERT(SSFJsonGetString(arr, path, s, sizeof(s), NULL) && (strcmp(s, "SUNNYVALE") == 0));
+    SSF_GPATH_SET_KEY(path[1], "Longitude");
+    SSF_ASSERT(SSFJsonGetType(arr, path) == SSF_JSON_TYPE_NUMBER);
+
+    /* The top level must be an object or array (documented) */
+    for (i = 0; i < (sizeof(scalars) / sizeof(scalars[0])); i++)
+    { SSF_ASSERT(SSFJsonIsValid(scalars[i]) == false); }
+}
+
 /* Checks input of exactly SSF_JSON_CONFIG_MAX_IN_LEN bytes is accepted and one more refused. */
 static void _SSFJsonUTMaxLen(void)
 {
@@ -1426,6 +1477,7 @@ void SSFJsonUnitTest(void)
     SSFGPath_t gpath[SSF_GOBJ_CONFIG_MAX_IN_DEPTH + 1];
 
     /* ---- SSF_JSON_CONFIG_MAX_IN_LEN: exactly the limit, one over, an AWS-sized response ---- */
+    _SSFJsonUTRFCExamples();
     _SSFJsonUTMaxLen();
     _SSFJsonUTAwsResponse();
     _SSFJsonUTUtf8();

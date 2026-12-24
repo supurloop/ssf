@@ -32,6 +32,7 @@
 /* --------------------------------------------------------------------------------------------- */
 #include "ssfassert.h"
 #include "ssftls.h"
+#include "rfc8448_kat.h"
 #include "ssfhkdf.h"
 #include "ssfaesgcm.h"
 
@@ -372,6 +373,47 @@ void SSFTLSUnitTest(void)
             SSFTLSComputeFinished(SSF_HMAC_HASH_SHA256, baseKey, 32,
                                   transcriptHash, 32, verifyData2, 32);
             SSF_ASSERT(memcmp(verifyData, verifyData2, 32) == 0);
+        }
+    }
+
+    /* ---- Every key schedule step of RFC 8448 Sec. 3, and the same steps with SHA-384 ---- */
+    {
+        uint8_t out[48];
+        uint8_t iv[SSF_TLS_IV_SIZE];
+        size_t n;
+        size_t k;
+
+        for (k = 0; k < (sizeof(_rfc8448Secrets) / sizeof(_rfc8448Secrets[0])); k++)
+        {
+            const RFC8448Secret_t *v = &_rfc8448Secrets[k];
+
+            n = v->hashLen;
+            memset(out, 0, sizeof(out));
+            SSFTLSDeriveSecret((n == 48u) ? SSF_HMAC_HASH_SHA384 : SSF_HMAC_HASH_SHA256,
+                               (const uint8_t *)v->secret, n, v->label,
+                               (const uint8_t *)v->hash, n, out, n);
+            SSF_ASSERT(memcmp(out, v->out, n) == 0);
+        }
+        for (k = 0; k < (sizeof(_rfc8448Keys) / sizeof(_rfc8448Keys[0])); k++)
+        {
+            const RFC8448Keys_t *v = &_rfc8448Keys[k];
+            size_t keyLen = (v->hashLen == 48u) ? 32u : 16u;
+
+            n = v->hashLen;
+            SSFTLSDeriveTrafficKeys((n == 48u) ? SSF_HMAC_HASH_SHA384 : SSF_HMAC_HASH_SHA256,
+                                    (const uint8_t *)v->secret, n, out, keyLen, iv, sizeof(iv));
+            SSF_ASSERT(memcmp(out, v->key, keyLen) == 0);
+            SSF_ASSERT(memcmp(iv, v->iv, sizeof(iv)) == 0);
+        }
+        for (k = 0; k < (sizeof(_rfc8448Finished) / sizeof(_rfc8448Finished[0])); k++)
+        {
+            const RFC8448Finished_t *v = &_rfc8448Finished[k];
+
+            n = v->hashLen;
+            SSFTLSComputeFinished((n == 48u) ? SSF_HMAC_HASH_SHA384 : SSF_HMAC_HASH_SHA256,
+                                  (const uint8_t *)v->secret, n, (const uint8_t *)v->hash, n,
+                                  out, n);
+            SSF_ASSERT(memcmp(out, v->out, n) == 0);
         }
     }
 
@@ -757,7 +799,7 @@ void SSFTLSUnitTest(void)
                    decrypted, sizeof(decrypted), &decLen, &ct) == false);
     }
 
-    /* RFC 8446 Sec. 5.5: encrypt and decrypt return false with seqNum at UINT64_MAX. */
+    /* RFC 8446 Sec. 5.3: encrypt and decrypt return false with seqNum at UINT64_MAX. */
     {
         SSFTLSRecordState_t encState = {0};
         SSFTLSRecordState_t decState = {0};

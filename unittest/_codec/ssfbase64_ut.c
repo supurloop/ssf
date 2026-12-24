@@ -73,6 +73,12 @@ SSBase64UT_t _b64BlockUT[] = {
 };
 
 SSBase64UT_t _b64StringUT[] = {
+    { (uint8_t *)"f", 1, "Zg==" },               /* RFC 4648 10 */
+    { (uint8_t *)"fo", 2, "Zm8=" },
+    { (uint8_t *)"foo", 3, "Zm9v" },
+    { (uint8_t *)"foob", 4, "Zm9vYg==" },
+    { (uint8_t *)"fooba", 5, "Zm9vYmE=" },
+    { (uint8_t *)"foobar", 6, "Zm9vYmFy" },
     { (uint8_t *)"a", 1, "YQ==" },
     { (uint8_t *)"ab", 2, "YWI=" },
     { (uint8_t *)"abc", 3, "YWJj" },

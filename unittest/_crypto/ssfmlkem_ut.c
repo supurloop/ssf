@@ -295,6 +295,54 @@ static const _UTSet_t *_UTFindSet(uint16_t n)
 }
 #endif /* any vector source */
 
+#if SSF_MLKEM_CONFIG_ENABLE_512 == 1
+#include "rfc_mlkem.h"
+/* --------------------------------------------------------------------------------------------- */
+/* Tests the RFC 9935 C.4 inconsistent ML-KEM-512 keys 2 to 4 and the RFC 9936 example.          */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTRFCExamples(void)
+{
+    static uint8_t ek[800];
+    static uint8_t dk[1632];
+    static uint8_t ct[768];
+    uint8_t seed[SSF_MLKEM_SEED_SIZE];
+    uint8_t key[SSF_MLKEM_SHARED_SIZE];
+    uint8_t key2[SSF_MLKEM_SHARED_SIZE];
+    uint8_t md[32];
+    uint32_t i;
+
+    for (i = 0; i < sizeof(seed); i++) seed[i] = (uint8_t)i;
+    for (i = 0; i < (sizeof(_rfc9935Bad) / sizeof(_rfc9935Bad[0])); i++)
+    {
+        const RFC9935Bad_t *v = &_rfc9935Bad[i];
+        bool isHashBad = (v->off == 1568u);     /* H(ek) changed; else s, or z, changed */
+
+        SSFMLKEMExpandKey(SSF_MLKEM_PARAM_512, seed, ek, sizeof(ek), dk, sizeof(dk));
+        SSF_ASSERT(dk[v->off] != v->val);
+        dk[v->off] = v->val;
+        SSFSHA3_256(dk, sizeof(dk), md, sizeof(md));
+        SSF_ASSERT(memcmp(md, v->sha3, sizeof(md)) == 0);
+        /* The FIPS 203 7.3 hash check sees only the changed hash */
+        SSF_ASSERT(SSFMLKEMCheckDecapsKey(SSF_MLKEM_PARAM_512, dk, sizeof(dk)) ==
+                   (isHashBad == false));
+        SSF_ASSERT(SSFMLKEMEncaps(SSF_MLKEM_PARAM_512, ek, sizeof(ek), ct, sizeof(ct), key));
+        SSF_ASSERT(SSFMLKEMDecaps(SSF_MLKEM_PARAM_512, dk, sizeof(dk), ct, sizeof(ct), key2) ==
+                   (isHashBad == false));
+        /* Is the hash good? */
+        if (isHashBad == false)
+        {
+            /* Yes, a changed s gives another key; a changed z is not seen by a good ciphertext */
+            SSF_ASSERT((memcmp(key, key2, sizeof(key)) == 0) == (v->off == 1631u));
+        }
+    }
+
+    memcpy(seed, _rfc9936Seed, sizeof(seed));
+    memcpy(ct, _rfc9936Ct, sizeof(ct));
+    SSF_ASSERT(SSFMLKEMDecapsFromSeed(SSF_MLKEM_PARAM_512, seed, ct, sizeof(ct), key));
+    SSF_ASSERT(memcmp(key, _rfc9936Key, sizeof(key)) == 0);
+}
+#endif /* SSF_MLKEM_CONFIG_ENABLE_512 */
+
 static uint8_t _utEk[SSF_MLKEM_1024_EK_SIZE];
 static uint8_t _utDk[SSF_MLKEM_1024_DK_SIZE];
 static uint8_t _utC[SSF_MLKEM_1024_CT_SIZE];
@@ -1637,6 +1685,11 @@ void SSFMLKEMUnitTest(void)
 #if SSF_MLKEM_OSSL_VERIFY == 1
     /* ---- T19: OpenSSL with the public functions ---- */
     for (i = 0; i < UT_SET_COUNT; i++) _UTOpenSSLPublicSet(&_utSets[i]);
+#endif
+
+#if SSF_MLKEM_CONFIG_ENABLE_512 == 1
+    /* ---- RFC 9935 C.4 and RFC 9936 examples ---- */
+    _UTRFCExamples();
 #endif
 
     /* ---- T20 and the seams: contract checks ---- */

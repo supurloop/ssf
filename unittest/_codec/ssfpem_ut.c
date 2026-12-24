@@ -32,6 +32,8 @@
 #include <stdio.h>
 #include <string.h>
 #include "ssfpem.h"
+#define RFC_PEM_7468
+#include "rfc_pem.h"
 #include "ssfport.h"
 
 #if SSF_CONFIG_PEM_UNIT_TEST == 1
@@ -486,6 +488,32 @@ void SSFPEMUnitTest(void)
     const char *label;
     size_t labelLen;
     size_t derLen;
+
+    /* ---- Every encoding RFC 7468 shows decodes, and encodes back to the same text ---- */
+    {
+        static uint8_t fig[600];
+        static char text[900];
+        size_t len;
+        uint32_t i;
+
+        for (i = 0; i < (sizeof(_rfc7468Figs) / sizeof(_rfc7468Figs[0])); i++)
+        {
+            const RFCPem_t *v = &_rfc7468Figs[i];
+
+            pos = 0;
+            SSF_ASSERT(_UTDecode(v->pem, &pos, &label, &labelLen, fig, sizeof(fig), &derLen) ==
+                       SSF_PEM_BLOCK);
+            SSF_ASSERT((pos == strlen(v->pem)) && (derLen == v->derLen));
+            SSF_ASSERT(SSFPEMLabelIs(label, labelLen, v->label));
+            SSF_ASSERT(SSFPEMEncode(v->label, fig, derLen, text, sizeof(text), &len));
+            SSF_ASSERT((len == strlen(v->pem)) && (strcmp(text, v->pem) == 0));
+        }
+        /* Explanatory text before the block is skipped */
+        pos = 0;
+        SSF_ASSERT(_UTDecode(_rfc7468Text, &pos, &label, &labelLen, fig, sizeof(fig), &derLen) ==
+                   SSF_PEM_BLOCK);
+        SSF_ASSERT(SSFPEMLabelIs(label, labelLen, "CERTIFICATE") && (fig[0] == 0x30u));
+    }
 
     /* ---- One block, then END ---- */
     {

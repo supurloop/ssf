@@ -42,6 +42,8 @@
 
 #if SSF_CONFIG_PKEY_UNIT_TEST == 1
 #include "ssfpkey_ut_fix.h"
+#define RFC_PEM_8410
+#include "rfc_pem.h"
 #include "ssfmldsa.h"
 #include "ssfpkey_ut_mldsa.h"
 
@@ -1396,6 +1398,35 @@ void SSFPKeyUnitTest(void)
     static _UTDer_t inner;
     SSFPKey_t key;
     size_t n;
+
+    /* ======== RFC 8410: the 10.3 keys decode, the Appendix A keys are refused ======== */
+    {
+        static const uint8_t priv[] =
+        {
+            0xD4u, 0xEEu, 0x72u, 0xDBu, 0xF9u, 0x13u, 0x58u, 0x4Au, 0xD5u, 0xB6u, 0xD8u, 0xF1u,
+            0xF7u, 0x69u, 0xF8u, 0xADu, 0x3Au, 0xFEu, 0x7Cu, 0x28u, 0xCBu, 0xF1u, 0xD4u, 0xFBu,
+            0xE0u, 0x97u, 0xA8u, 0x8Fu, 0x44u, 0x75u, 0x58u, 0x42u
+        };
+        static const uint8_t pub[] =
+        {
+            0x19u, 0xBFu, 0x44u, 0x09u, 0x69u, 0x84u, 0xCDu, 0xFEu, 0x85u, 0x41u, 0xBAu, 0xC1u,
+            0x67u, 0xDCu, 0x3Bu, 0x96u, 0xC8u, 0x50u, 0x86u, 0xAAu, 0x30u, 0xB6u, 0xB6u, 0xCBu,
+            0x0Cu, 0x5Cu, 0x38u, 0xADu, 0x70u, 0x31u, 0x66u, 0xE1u
+        };
+        const char *good[] = { _rfc8410Key, _rfc8410KeyPub };
+        const char *bad[] = { _rfc8410BadBer, _rfc8410BadX25519, _rfc8410BadFirst,
+                              _rfc8410BadLast };
+        uint32_t i;
+
+        for (i = 0; i < (sizeof(good) / sizeof(good[0])); i++)
+        {
+            SSF_ASSERT(_UT_PEM(good[i]) && (key.type == SSF_PKEY_TYPE_ED25519));
+            SSF_ASSERT((key.privLen == 32u) && (memcmp(key.priv, priv, 32u) == 0));
+            SSF_ASSERT((key.pubLen == 32u) && (memcmp(key.pub, pub, 32u) == 0));
+        }
+        for (i = 0; i < (sizeof(bad) / sizeof(bad[0])); i++)
+        { _UTRefusePEM(bad[i], strlen(bad[i])); }
+    }
 
     /* ======== Good keys, PEM (every format OpenSSL writes) ======== */
     _UT_RSA_GOOD(_UT_PEM(_pkRSAPKCS1Pem));

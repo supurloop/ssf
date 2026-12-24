@@ -71,6 +71,24 @@ void SSFHexUnitTest(void)
     char hexout[65];
     size_t outlen;
 
+    /* ---- RFC 4648 10 test vectors ---- */
+    {
+        static const char *const exp[] = { "", "66", "666F", "666F6F", "666F6F62", "666F6F6261",
+                                           "666F6F626172" };
+        char enc[16];
+        uint8_t dec[8];
+        size_t len;
+
+        for (i = 0; i < (sizeof(exp) / sizeof(exp[0])); i++)
+        {
+            SSF_ASSERT(SSFHexBinToBytes((const uint8_t *)"foobar", i, enc, sizeof(enc), &len, false,
+                                        SSF_HEX_CASE_UPPER));
+            SSF_ASSERT((len == strlen(exp[i])) && (strcmp(enc, exp[i]) == 0));
+            SSF_ASSERT(SSFHexBytesToBin(exp[i], strlen(exp[i]), dec, sizeof(dec), &len, false));
+            SSF_ASSERT((len == i) && (memcmp(dec, "foobar", i) == 0));
+        }
+    }
+
     SSF_ASSERT_TEST(SSFHexBytesToBin(NULL, strlen(_hexUTPass[0].ascii), binout, sizeof(binout),
                                      &outlen, false));
     SSF_ASSERT_TEST(SSFHexBytesToBin(_hexUTPass[0].ascii, strlen(_hexUTPass[0].ascii), NULL,

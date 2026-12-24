@@ -156,6 +156,23 @@ static bool _SSFBase64URLUTRefDecode(SSFCStrIn_t inStr, size_t inStrLen, uint8_t
 
 void SSFBase64URLUnitTest(void)
 {
+    /* ---- RFC 4648 10 test vectors without the padding ---- */
+    {
+        static const char *const exp[] = { "", "Zg", "Zm8", "Zm9v", "Zm9vYg", "Zm9vYmE", "Zm9vYmFy" };
+        char enc[16];
+        uint8_t dec[8];
+        size_t len;
+        uint32_t i;
+
+        for (i = 0; i < (sizeof(exp) / sizeof(exp[0])); i++)
+        {
+            SSF_ASSERT(SSFBase64URLEncode((const uint8_t *)"foobar", i, enc, sizeof(enc), &len));
+            SSF_ASSERT((len == strlen(exp[i])) && (strcmp(enc, exp[i]) == 0));
+            SSF_ASSERT(SSFBase64URLDecode(exp[i], strlen(exp[i]), dec, sizeof(dec), &len));
+            SSF_ASSERT((len == i) && (memcmp(dec, "foobar", i) == 0));
+        }
+    }
+
     /* ---- AWSPROV-G07: Encode matches the old branching encoder, output buffer byte for ---- */
     /* ---- byte (every input of 0 to 2 bytes, then random lengths 3 to 100), sizes too. ---- */
     {

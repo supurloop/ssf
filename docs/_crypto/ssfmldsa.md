@@ -61,7 +61,8 @@ deterministic signing, and verification of pure ML-DSA with a context string, in
   Begin. A signing context reads only the key's stored public-key hash at Begin.
 - **Port `SSFPortGetEntropy()` to a cryptographic source.** Key generation and each hedged
   signature draw 32 bytes; FIPS 204 section 3.6.1 asks for at least 192-bit strength for an
-  ML-DSA-65 key seed and 256-bit for ML-DSA-87. The POSIX port reads `/dev/urandom`.
+  ML-DSA-65 key seed and 256-bit for ML-DSA-87; for ML-DSA-44, 128-bit is required and 192-bit
+  advised. The POSIX port reads `/dev/urandom`.
 - Every function that returns `false` zeroes its outputs first, so a partial signature is never
   left behind.
 - **Outputs must not overlap inputs or each other**; overlap is not detected.
@@ -69,8 +70,9 @@ deterministic signing, and verification of pure ML-DSA with a context string, in
 - **`sig` must be private memory until signing returns:** each rejected attempt is built there,
   so other code or hardware that can read it during the call sees intermediate values. On
   return it holds the signature, or zeros.
-- **Signing time varies:** 4.25 / 5.1 / 3.85 attempts on average (44 / 65 / 87). After 814
-  attempts (FIPS 204 Appendix C) signing wipes its workspace and returns `false`; the chance is
+- **Signing time varies:** 4.36 / 5.14 / 3.91 attempts on average (44 / 65 / 87). After 821
+  attempts (FIPS 204 Appendix C asks for at least 814, which NIST plans to raise to 821) signing
+  wipes its workspace and returns `false`; the chance is
   below 2^-256, so in practice `false` means a bad key or no entropy. Allow for the tail in
   watchdogs and timeouts ([Cost](#cost)).
 - Constant time: no secret value is divided, used as a table index or branched on (checked in

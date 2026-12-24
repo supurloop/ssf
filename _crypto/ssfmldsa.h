@@ -207,7 +207,7 @@ bool _SSFMLDSAUTSignMuRnd(SSFMLDSAParam_t p, const uint8_t *sk, size_t skLen,
                           const uint8_t mu[SSF_MLDSA_MU_SIZE], const uint8_t rnd[32],
                           uint8_t *sigOut, size_t sigSize);
 
-/* Test-only: attempt limit (814), attempts of the last signature, rejects by z, r0, c t0, hints */
+/* Test-only: attempt limit (821), attempts of the last signature, rejects by z, r0, c t0, hints */
 extern uint32_t _ssfmldsaUTAttemptLimit;
 extern uint32_t _ssfmldsaUTAttempts;
 extern uint32_t _ssfmldsaUTRejects[4];

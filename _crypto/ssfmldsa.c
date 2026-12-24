@@ -51,6 +51,9 @@
 #error ssfmldsa requires SSF_SHA3_CONFIG_ENABLE to be 1 when any ML-DSA parameter set is enabled.
 #endif
 
+/* FIPS 204 Appendix C, Table 3 has 814; NIST's planned update for FIPS 204 raises it to 821 */
+#define SSF_MLDSA_SIGN_ATTEMPT_LIMIT (821u)
+
 #if SSF_CONFIG_MLDSA_UNIT_TEST == 1
 /* Test-only hook fired after a function wipes a secret workspace. */
 void (*_ssfmldsaScrubTestHook)(const void *buf, size_t len) = NULL;
@@ -62,7 +65,7 @@ bool _ssfmldsaUTEntropyFail = false;
 
 #if SSF_MLDSA_CONFIG_ENABLE_SIGN == 1
 /* Test-only: signing attempt limit, the last signature's attempts, and rejects by test */
-uint32_t _ssfmldsaUTAttemptLimit = 814u;
+uint32_t _ssfmldsaUTAttemptLimit = SSF_MLDSA_SIGN_ATTEMPT_LIMIT;
 uint32_t _ssfmldsaUTAttempts = 0;
 uint32_t _ssfmldsaUTRejects[4] = { 0u, 0u, 0u, 0u };
 #define _SSF_MLDSA_ATTEMPT_LIMIT (_ssfmldsaUTAttemptLimit)
@@ -108,7 +111,6 @@ uint32_t _ssfmldsaUTRejects[4] = { 0u, 0u, 0u, 0u };
 #define SSF_MLDSA_SK_TR_OFFSET (64u)           /* then tr */
 #define SSF_MLDSA_SK_S1_OFFSET (128u)          /* then s1, s2 and t0 */
 #define SSF_MLDSA_RND_SIZE (32u)               /* Per-signature randomness rnd */
-#define SSF_MLDSA_SIGN_ATTEMPT_LIMIT (814u)    /* FIPS 204 Appendix C, Table 3 */
 #define SSF_MLDSA_CONTEXT_MAGIC (0x4D4C4453ul) /* "MLDS" */
 #define SSF_MLDSA_ROLE_VERIFY (1u)
 #define SSF_MLDSA_ROLE_SIGN (2u)

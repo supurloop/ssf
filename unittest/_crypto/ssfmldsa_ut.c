@@ -2185,7 +2185,7 @@ static void _UTSign(const _UTSet_t *set)
     _UTRandBytes(seed2, sizeof(seed2));
     _UTRandBytes(msg, sizeof(msg));
     SSFMLDSAExpandKey(p, seed, _utPk, set->pkSize, _utSk, set->skSize);
-    SSF_ASSERT(_ssfmldsaUTAttemptLimit == 814u);
+    SSF_ASSERT(_ssfmldsaUTAttemptLimit == 821u);
 
     /* E6: hedged signatures of one message differ and verify, by every hedged entry */
     UT_SIGNED(_utSig, SSFMLDSASign(p, _utSk, set->skSize, msg, sizeof(msg), ctx, sizeof(ctx),
@@ -2279,7 +2279,7 @@ static void _UTSign(const _UTSet_t *set)
                (_UTScrubbed(192u) == 1u) && (_UTScrubbed(32u) == 1u));
     /* 64 bytes: rho'', mu, and the mask sampler's group, twice per polynomial and attempt */
     SSF_ASSERT(_UTScrubbed(64u) == (2u + (2u * set->l * (attempts - 1u))));
-    _ssfmldsaUTAttemptLimit = 814u;
+    _ssfmldsaUTAttemptLimit = 821u;
     _UTScrubReset();
     UT_SIGNED(_utSig, SSFMLDSASignDeterministic(p, _utSk, set->skSize, msg, sizeof(msg), NULL,
                                                 0, _utSig, set->sigSize));

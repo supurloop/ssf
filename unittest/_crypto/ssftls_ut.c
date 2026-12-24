@@ -376,7 +376,7 @@ void SSFTLSUnitTest(void)
         }
     }
 
-    /* ---- Every key schedule step of RFC 8448 Sec. 3, and the same steps with SHA-384 ---- */
+    /* ---- RFC 8448 Sec. 3 secrets, traffic keys and Finished, and the same with SHA-384 ---- */
     {
         uint8_t out[48];
         uint8_t iv[SSF_TLS_IV_SIZE];

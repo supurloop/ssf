@@ -436,12 +436,21 @@ static void _SSFMQTTCRxFreeList(SSFLL_t *ll)
 /* --------------------------------------------------------------------------------------------- */
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns the next non-zero packet id.                                                          */
+/* Returns the next non-zero packet id not awaiting its acknowledgement (MQTT-2.3.1-2).          */
 /* --------------------------------------------------------------------------------------------- */
 static uint16_t _SSFMQTTCNextPacketId(void)
 {
-    _mqttc.nextPacketId++;
-    if (_mqttc.nextPacketId == 0) _mqttc.nextPacketId = 1;
+    SSFLLItem_t *item;
+
+    do
+    {
+        _mqttc.nextPacketId++;
+        if (_mqttc.nextPacketId == 0) _mqttc.nextPacketId = 1;
+        /* Ends, as there are fewer tx blocks than ids; so ids still in txQueue are not near */
+        item = SSF_LL_HEAD(&_mqttc.txInflight);
+        while ((item != NULL) && (_SSFMQTTCTxBlockOf(item)->packetId != _mqttc.nextPacketId))
+        { item = SSF_LL_NEXT_ITEM(item); }
+    } while (item != NULL);
     return _mqttc.nextPacketId;
 }
 
@@ -1083,6 +1092,8 @@ static bool _SSFMQTTCRxFrameProcess(void)
     {
         /* Yes, but nothing further is processed while a PUBACK is owed */
         if (_mqttc.pubAckOwed != 0) return true;
+        /* Nor before the machine has taken the CONNACK: a PUBLISH could not be acknowledged */
+        if (_mqttc.isRxCtlPosted && (_mqttc.state == SSF_MQTTC_STATE_CONNECTING)) return true;
 
         /* Is an oversized PUBLISH being skipped? */
         if (_mqttc.rxSkip.left > 0)
@@ -1941,7 +1952,7 @@ void SSFMQTTCInit(SSFNetTransport_t *transport, uint32_t txBlocks, uint32_t txBl
     SSF_REQUIRE(transport->shutdown != NULL);
     SSF_REQUIRE(transport->close != NULL);
     SSF_REQUIRE(txBlocks >= 1);
-    SSF_REQUIRE(txBlocks <= (UINT32_MAX - SSF_MQTTC_CTL_BLOCKS));
+    SSF_REQUIRE(txBlocks < UINT16_MAX);                         /* Fewer than packet ids */
     SSF_REQUIRE(txBlockSize >= SSF_MQTTC_MIN_BLOCK_SIZE);
     SSF_REQUIRE(txBlockSize <= SSF_MQTTC_MAX_BLOCK_SIZE);
     SSF_REQUIRE(rxBlockSize >= SSF_MQTTC_MIN_BLOCK_SIZE);

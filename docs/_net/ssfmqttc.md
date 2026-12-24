@@ -33,7 +33,9 @@ to a callback one at a time. Runs on [ssfsm](../../_fsm/README.md) over an
 - **One client**, called only from the thread that runs `SSFSMTask()` and `SSFMQTTCTask()`.
   Every CONNECT requests a clean session.
 - **Self-healing.** After `SSFMQTTCStart()` every failure or lost connection is followed by a
-  doubling backoff (no jitter) and a new attempt, until `SSFMQTTCStop()`.
+  doubling backoff and a new attempt, until `SSFMQTTCStop()`. The backoff has no jitter, so a
+  fleet that loses its broker would return in step: give each device its own
+  `reconnectMinWait`, such as 1 s plus a random 0 to 5 s drawn at boot.
 - **UTF-8 strings** (1.5.3). Topics, filters, client id and user name must be well-formed UTF-8
   without U+0000, the controls U+0001–U+001F and U+007F–U+009F, or noncharacters, so no broker
   closes on them. Topic names may not hold `+` or `#`; filters must place them per 4.7.1. A bad
@@ -72,7 +74,7 @@ to a callback one at a time. Runs on [ssfsm](../../_fsm/README.md) over an
   (`RX_PUBLISH_TOO_LARGE`); its fields, topic included, are still checked. It delays everything
   behind it on a slow link. With a 16-bit `size_t`, any packet over 65,535 bytes ends the
   connection.
-- **Packet ids** start at 1 and continue across reconnects.
+- **Packet ids** start at 1 and continue across reconnects; one still unacknowledged is skipped.
 - **Packet codec** ([`ssfmqttpkt.h`](../../_net/ssfmqttpkt.h)): pure functions over caller
   buffers. Encoders assert if a packet does not fit, so check `SSFMQTTPktPublishLen()` first
   (it and `SSFMQTTPktConnectLen()` return 0 for an unencodable length). Decoders take one packet
@@ -280,7 +282,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 8.2 KB | 380 B | 480–510 B | Yes |
+| 8.3 KB | 380 B | 480–510 B | Yes |
 
 - **Static RAM:** 2 B per `SSF_MQTTC_CONFIG_MAX_SUBSCRIPTIONS`.
 - **Heap:** `SSFMQTTCInit()` builds three [ssfmpool](../_struct/ssfmpool.md#resources) pools: txBlocks × (txBlockSize + 68 B) + (`SSF_MQTTC_CONFIG_RX_PUBLISH_QUEUE_DEPTH` + 1) × (rxBlockSize + 68 B) + (depth + 2) × 72 B. Typical: 4 KB (2 × 256 B tx, 512 B rx, depth 4) to 15 KB (4 × 1 KB tx, 2 KB rx).
@@ -333,7 +335,7 @@ first). STOPPED on return, with no event. Asserts if already initialized.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `transport` | in | `SSFNetTransport_t *` | Transport with all six operations; must outlive the client. Non-`NULL`. |
-| `txBlocks` | in | `uint32_t` | tx blocks, `≥ 1` |
+| `txBlocks` | in | `uint32_t` | tx blocks, 1..65534 |
 | `txBlockSize` | in | `uint32_t` | tx block size, 4 to 268,435,460 and `≤ SIZE_MAX` |
 | `rxBlockSize` | in | `uint32_t` | rx block size, same range |
 | `rxPublishFn` | in | `SSFMQTTCRxPublishFn_t` | [Inbound publish callback](#callbacks). Non-`NULL`. |

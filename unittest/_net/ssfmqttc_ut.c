@@ -1606,12 +1606,15 @@ static void _SSFMQTTCUTPublishAcked(uint16_t id)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Tests packet ids run to 65535 and wrap to 1, never 0 (C12).                                   */
+/* Tests packet ids run to 65535 and wrap to 1, never 0 (C12) nor one in use.                    */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFMQTTCUTScenarioPacketIdWrap(void)
 {
+    static const uint8_t unacked[] = { 0x32, 0x05, 0x00, 0x01, 'a', 0x00, 0x03 };
+    static const uint8_t ack[] = { 0x40, 0x02, 0x00, 0x03 };
     SSFMQTTCOpts_t opts;
     uint32_t id;
+    uint32_t done;
 
     _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
     _SSFMQTTCUTOptsInit(&opts);
@@ -1621,6 +1624,19 @@ static void _SSFMQTTCUTScenarioPacketIdWrap(void)
     _SSFMQTTCUTPublishAcked(1);
     _SSFMQTTCUTPublishAcked(2);
     SSF_ASSERT(_utEventCount == 0);
+
+    /* The id of a publish still unacknowledged is not issued again (MQTT-2.3.1-2) */
+    SSF_ASSERT(SSFMQTTCTxPublish("a", NULL, 0, SSF_MQTTC_QOS_1, false, _SSFMQTTCUTTxDone, NULL));
+    _SSFMQTTCUTPump();
+    _SSFMQTTCUTExpectTx(SSF_MQTTC_UT_ARRAY(unacked));           /* Took id 3 */
+    for (id = 4; id <= 65535u; id++) _SSFMQTTCUTPublishAcked((uint16_t)id);
+    _SSFMQTTCUTPublishAcked(1);
+    _SSFMQTTCUTPublishAcked(2);
+    _SSFMQTTCUTPublishAcked(4);
+    done = _utTxDoneTrueCount;
+    _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(ack));
+    _SSFMQTTCUTPump();
+    SSF_ASSERT((_utTxDoneTrueCount == (done + 1u)) && (_utEventCount == 0));
     _SSFMQTTCUTEnd();
 }
 
@@ -2974,6 +2990,37 @@ static void _SSFMQTTCUTScenarioRxPublishBeforeConnAck(void)
     _utMock.txLen = 0;
     _utEventCount = 0;
     _SSFMQTTCUTEnd();
+
+    /* So a QoS 1 PUBLISH dropped there, too long a topic or too large, is acknowledged */
+    for (i = 0; i < 2u; i++)
+    {
+        static const uint8_t ack[] = { 0x40, 0x02, 0x12, 0x34 };
+
+#if SSF_MQTTC_UT_HAS_LONG_TOPIC
+        if (i == 0) _SSFMQTTCUTBeginRx(SSF_MQTTC_UT_TX_BLOCKS, SSF_MQTTC_UT_BIG_SIZE);
+#else
+        if (i == 0) continue;
+#endif
+        if (i == 1u) _SSFMQTTCUTBegin(SSF_MQTTC_UT_TX_BLOCKS);
+        _SSFMQTTCUTOptsInit(&opts);
+        len = (i == 0) ? _SSFMQTTCUTBuildPublish(pkt, sizeof(pkt), 0x32,
+                                                 SSF_MQTTC_CONFIG_MAX_TOPIC_SIZE, 0x1234, 1, 1,
+                                                 &hdrLen) :
+              _SSFMQTTCUTBuildPublish(pkt, sizeof(pkt), 0x32, 3, 0x1234, 200, 200, &hdrLen);
+        _SSFMQTTCUTInject(SSF_MQTTC_UT_ARRAY(_utPktConnAckOk));
+        _SSFMQTTCUTInject(pkt, len);
+        SSFMQTTCStart(&opts);
+        _SSFMQTTCUTPumpUntilState(SSF_MQTTC_STATE_SUBSCRIBING, SSF_MQTTC_UT_LOAD_TICKS);
+        _SSFMQTTCUTPump();
+        SSF_ASSERT(_utEventCount == 2u);             /* CONNECTED, then the drop */
+        SSF_ASSERT(_utEvents[0].event == SSF_MQTTC_EVENT_CONNECTED);
+        SSF_ASSERT(_utEvents[1].event == SSF_MQTTC_EVENT_RX_PUBLISH_DROPPED);
+        SSF_ASSERT(_utMock.txLen >= sizeof(ack));
+        SSF_ASSERT(memcmp(&_utMock.tx[_utMock.txLen - sizeof(ack)], ack, sizeof(ack)) == 0);
+        _utMock.txLen = 0;
+        _utEventCount = 0;
+        _SSFMQTTCUTEnd();
+    }
 
     /* Each connection starts over: a PUBLISH before the next CONNACK still fails it */
     {

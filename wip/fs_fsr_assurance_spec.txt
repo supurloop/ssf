@@ -182,6 +182,8 @@ C11  [D] Build and volume compatibility
      Shall: a volume of another sector size, program unit, sector count or format version fails
        Mount with MISMATCH, and is not changed. An invalid option value fails to compile.
      Under: F01.
+     Limits: an ssffsr build with larger sectors may find no header and give NOT_FORMATTED. Format over
+       another format version gives OK while Mount still gives MISMATCH.
      Refuted by: such a Mount that succeeds or writes; a build that accepts an #error value.
 
 C12  [D] Thread safety
@@ -211,6 +213,7 @@ C14  [D] No busy loop
      Shall: the module never polls IS_BUSY in a loop. The idle call (Reclaim, Task) only polls once
        and returns while an erase runs. Waiting is the port's, so a watchdog can be kicked there.
      Under: F01, F03.
+     Limits: an ssffs Remove can poll twice for one erase (small sectors or program unit 16 seen).
      Refuted by: more than one IS_BUSY per erase state in one call with the port always busy.
 
 =====================================================================================================
@@ -275,7 +278,8 @@ AR07 [D] Fallback to the previous version
        Mount has found the damage. Bytes of bufOut past the length that the bad version filled
        are zero.
      Under: F04.
-     Limits: Size reads only the index: until a ReadFile or Mount finds the damage it gives OK
+     Limits: the version given can be older than the one just before the lost one, if reclaim erased
+       that. Size reads only the index: until a ReadFile or Mount finds the damage it gives OK
        with the newest version's length. Reclaim may have dropped the previous version; then
        ReadFile gives CORRUPT (Size still OK with the lost version's length) until the next Mount,
        which gives OK without the file (NOT_FOUND). A later Mount reports OK for the previous
@@ -337,7 +341,8 @@ AR14 [D] Space promises hold
        erase and waits for none once Reclaim has run until moreWork is false. Remove works on a full
        volume.
      Under: F01, F02 (after recovery).
-     Limits: maxWriteBytes may be less than possible while a deletion record awaits release, and a
+     Limits: maxWriteBytes may be less than possible while a deletion record awaits release, or,
+       rarely, more: a write of just that size then gives FULL (F5-06). A
        new name with every index entry in use may fit less. Remove may give FULL while a cut,
        device failure or decay has left a record of the file partly marked void, or its mark
        unreadable, until reclaim moves it (Mount does not; with no erased sector to spare, maybe
@@ -472,9 +477,10 @@ AS10 [S] File records, deletion records and headers are authentic
        does not verify.
      Under: F09.
      Limits: erased, damaged or retired genuine records are not missed, and genuine older ones can be
-       put back where they were written (N04, N05). So a file may still be absent, or older, with no
-       sign of it. A genuine newer header of another volume under the same key, put at its own sector
-       index, cannot be told from a reformat: the files here are then gone.
+       put back where they were written (N04, N05). So a file may still be absent, or older, or back
+       after a remove (both deletion records voided), with no sign of it. A genuine header of another
+       volume under the same key, newer or for sector 0 as new, put at its own sector index, cannot
+       be told from a reformat: the files here are then gone.
      Refuted by: a name, size, deletion or header field ssffs did not write that shows in any result.
 
 =====================================================================================================
@@ -516,8 +522,9 @@ LR05 [D] Offsets only increase
      Shall: every record gets a 64-bit offset above all earlier ones, across sectors, cuts, Reset,
        Format and Mount. No offset is used for two different records a reader can see.
      Under: F02, F03, F04, F06.
-     Limits: a Format of a volume whose counters cannot rise restarts at 0 (crafted flash only).
-     Refuted by: a lower or repeated offset.
+     Limits: a Format of a volume whose counters cannot rise restarts at 0 (crafted flash only). After
+       the newest header decays, the offsets of the records lost with it can be used again.
+     Refuted by: a lower or repeated offset outside the limits.
 
 LR06 [D] Bounded, oldest-first loss in the ring
      Shall: opening a sector drops the oldest sector only, and only when the ring is full. The
@@ -531,7 +538,8 @@ LR07 [D] At-least-once service
        not serviced are delivered again after a Mount, or reported by LOST.
      Under: F02, F03, F04, F06.
      Limits: decay of a service record or a sector header can move a cursor back, so records are
-       delivered again. It never moves one forward.
+       delivered again. It never moves one forward. A Service that gave DEVICE can still take effect
+       at the next Mount; so can a Reset (LR12).
      Refuted by: an unserviced record skipped with no LOST, CORRUPT or AUTH_FAIL; one consumer's
        call that moves another's cursor.
 
@@ -543,7 +551,8 @@ LR08 [D] A cursor is always a record boundary
 
 LR09 [D] Damaged data is detected
      Shall: ReadRecord never returns true for bytes that were not appended as one record. On
-       CORRUPT the buffer is zeroed (a bad service record leaves it untouched).
+       CORRUPT of a data record the buffer is zeroed (a bad service record, record header or sector
+       header leaves it untouched, with length 0).
      Under: F04 to F07. Not F09: see LS02.
      Limits: as AR06.
      Refuted by: OK with bytes never appended.
@@ -553,7 +562,7 @@ LR10 [D] Decay has a bounded reach
        sector; the header of a sector in the window, that sector and older ones (LOST); the newest
        header, that sector's records, its cursor moves, and the Reset that opened it (the cleared
        records are back); a service record, that cursor move; the only header, the volume
-       (NOT_FORMATTED).
+       (NOT_FORMATTED, or the log before the last Format is back).
      Under: F04, F04 with F02.
      Refuted by: a loss beyond the row that applies.
 
@@ -587,6 +596,8 @@ LR14 [D] One bad read is not a loss
        ReadRecord gives DEVICE at most once for each failing place, then moves on. While no sector
        header reads, it gives DEVICE each time and passes nothing.
      Under: F06.
+     Limits: a record header that reads all 0xFF once at Mount, more than F06's one wrong bit, is taken
+       as the end: later records are hidden in that mount, and a cursor can stay back.
      Refuted by: a record lost, skipped or overwritten after one bad read or in an outage; a reader
        that never moves on though a sector header reads.
 
@@ -660,7 +671,8 @@ LS02 [D] Record authenticity, bound to its place
        or one from another volume, gives AUTH_FAIL, CORRUPT or LOST.
      Under: F09.
      Limits: records of two histories after a rollback may mix at their own offsets (N04). A whole
-       image of another volume under the same key is genuine (N04).
+       image of another volume under the same key is genuine (N04), and so is one sector of it: with an
+       equal or higher sequence it replaces this log, never mixed with it.
      Refuted by: true with a record never appended at that offset.
 
 LS03 [D] Headers, window and cursors are authentic
@@ -668,12 +680,13 @@ LS03 [D] Headers, window and cursors are authentic
        sequence, or cursor. Mount takes the newest header that verifies. A newer one, unencrypted or
        under another key, gives KEY.
      Under: F09.
-     Limits: genuine old headers and service records can be replayed (N04).
+     Limits: genuine old headers and service records can be replayed (N04). A forged header with our
+       key check value and a higher sequence can hide a newer unencrypted one: Mount gives OK, not KEY.
      Refuted by: a window, cursor or head that comes from bytes ssffsr did not write.
 
 LS04 [D] Authentication failure is closed
      Shall: the tag is verified before any plaintext reaches the caller's buffer; on AUTH_FAIL the
-       buffer is zeroed and the reader moves on.
+       buffer is zeroed (a service record's failure leaves it untouched) and the reader moves on.
      Under: F09.
      Refuted by: unauthenticated plaintext in bufOut at any time during or after the call.
 
@@ -684,7 +697,8 @@ LS05 [D] The keystream never repeats
      Limits: after a rollback it rests on the 64-bit random record nonce. Two records of B 16-byte
        blocks at the same sector sequence and position overlap with a chance of about 2B / 2^64: 1
        in 2^55 at 4 KB (B 256), 1 in 2^51 at 64 KB (B 4096). With k records there it is about k^2 / 2
-       times that: 1 in 2^32 at k 4096 and 4 KB. Without a rollback no pair can repeat.
+       times that: 1 in 2^32 at k 4096 and 4 KB. The same odds apply when several of the newest
+       headers decay and their sequences are used again. Otherwise no pair can repeat.
      Refuted by: one (key, counter block) pair used twice.
 
 LS06 [D] Key check
@@ -764,6 +778,7 @@ T02  Configurations. Evidence covers: program unit 1 and 16 at least, with 2, 4 
      support on and off; 32-bit and 64-bit, little and big endian.
 T03  Faults. The simulator can produce every class F02 to F07 and every shape F02 names, and traps
      every break of C08. What it cannot produce is listed, and has a targeted test or an argument.
+     Listed (ssffssim.md): a cut erase that clears bits; a failed read that writes to the buffer.
 T04  Cuts. Each call that writes is cut at every operation index it has, in each shape, from each
      state that changes its path (fresh, full, reserve in use, erase in flight, after a failure,
      during recovery), followed by Mount, a full check, and further use.

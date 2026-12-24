@@ -142,7 +142,7 @@ encryption; no heap.
   |---------|-------------|---------|
   | `OK` | all | Done |
   | `UNCHANGED` | `WriteFile`, `Reclaim` (true) | Data already stored / nothing reclaimed; no flash activity, except that a `WriteFile` may void cut records |
-  | `OLDER_VERSION` | `ReadFile`, `Size` (true) | Newest version unreadable; previous one used. `Size` reports it once a `ReadFile` or Mount has found the damage. Until the file is written or removed; a later Mount reports `OK` once reclaim has erased the lost version's records. |
+  | `OLDER_VERSION` | `ReadFile`, `Size` (true) | Newest version unreadable; an earlier one used: the one just before it, or an older one if reclaim has erased that. `Size` reports it once a `ReadFile` or Mount has found the damage. Until the file is written or removed; a later Mount reports `OK` once reclaim has erased the lost version's records. |
   | `NOT_FOUND` | `ReadFile`, `Size`, `ListNext` (false); `Remove` (true) | No such file (`ListNext`: no more files) |
   | `FULL` | `WriteFile`, `Remove` (false) | No space even after reclaim. `Remove` only when a cut, device failure or decay left a record of the file partly marked void (one bit cleared, or its mark unreadable), until reclaim moves that record; Mount does not clear it, and with no erased sector to spare reclaim may not move it until other files are removed or rewritten. Other files' removes are not affected. After an erase failure, until the next Mount: see `DEVICE`. |
   | `TOO_MANY_FILES` | `WriteFile`, `Mount` (false) | Index already holds `SSF_FS_MAX_FILES` files, a file a bad read hid at Mount included once it reads good again. Also a name dropped or not written because its record read wrong, while flash may still hold that record: with a sector excluded, until the next Mount. `Mount`: more than `SSF_FS_MAX_FILES` names have a file or a needed deletion record; names with neither, such as old deletion records, never count. |
@@ -351,12 +351,13 @@ encrypted and unencrypted volumes can coexist.
   names, sizes, deletions and volume parameters against forgery.
 - **Not protected:**
   - Names, sizes and write frequency are visible.
-  - Erasing or altering genuine records: a file can go missing, or read its older version with
-    `OK`, with no sign of it. Altered headers can make Mount fail with `KEY` or `MISMATCH`, or
-    `SSFFSFormat()` with `MISMATCH`.
+  - Erasing or altering genuine records: a file can go missing, read its older version with
+    `OK`, or come back after a remove (if both its deletion records are voided), with no sign of it.
+    Altered headers can make Mount fail with `KEY` or `MISMATCH`, or `SSFFSFormat()` with
+    `MISMATCH`.
   - Replay of genuine older records at the place they were written (no rollback protection). A
     header copied from another volume under the same key, at the same sector, counts as a
-    reformat if its generation is newer: the files here are then gone.
+    reformat if its generation is newer, or equal in sector 0: the files here are then gone.
   - A Mount without the key: it checks no tags (see the example).
   - Equal versions (SIV is deterministic: the same content under the same name
     stores the same bytes).
@@ -427,9 +428,9 @@ example in `_opt/ssffs_opt.h`):
 - **The port decides what waits:** `ERASE_START` may return at once or erase before
   returning; `READ` and `PROGRAM` must wait while the device is still erasing. A port with
   only a blocking erase erases in `ERASE_START` and returns `false` from `IS_BUSY`.
-- **What waits where:** ssffs never polls `IS_BUSY` in a loop. With a non-blocking
-  `ERASE_START`, a call that reads or programs while an erase runs waits in the port's `READ`
-  or `PROGRAM`; pump `SSFFSReclaim()` until `moreWork` is `false` to keep that rare. Kick the
+- **What waits where:** ssffs never polls `IS_BUSY` in a loop (a Remove may poll twice). With a
+  non-blocking `ERASE_START`, a call that reads or programs while an erase runs waits in the port's
+  `READ` or `PROGRAM`; pump `SSFFSReclaim()` until `moreWork` is `false` to keep that rare. Kick the
   watchdog in the port's wait.
 - **Split programs at page boundaries** on serial NOR whose page program wraps.
 - **ECC errors must return `false`, not fault:** a cut can leave a unit with bad ECC that Mount
@@ -457,7 +458,7 @@ example in `_opt/ssffs_opt.h`):
 ```c
 /* In the port: the volume starts at APP_FS_BASE on an SPI NOR with 256-byte pages. */
 bool AppNorRead(uint32_t addr, uint8_t *buf, size_t len);
-bool AppNorPageProgram(uint32_t addr, const uint8_t *data, size_t len);
+bool AppNorPageProgram(uint32_t addr, const uint8_t *data, size_t len); /* Waits until done */
 bool AppNorEraseSectorStart(uint32_t addr);  /* Issues the erase and returns */
 bool AppNorIsBusy(void);                     /* Status register busy bit */
 void AppWatchdogKick(void);
@@ -530,12 +531,12 @@ so the formatting build can still read every file.
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `SSF_FS_SECTOR_SIZE` | `4096` | Erase sector size: 512 to 65536, a multiple of the program unit |
+| `SSF_FS_SECTOR_SIZE` | `4096` | Erase sector size: 512 to 65536, a multiple of the program unit. A file may have at most 32 extents, so `(SSF_FS_MAX_FILE_SIZE + 16) / (SSF_FS_SECTOR_SIZE - H - R)` must be under 31 (`H`, `R`: [Sizing a volume](#ex-sizing)): with 512 the default file size does not build, and the largest is 9469, or 7423 at program unit 16. |
 | `SSF_FS_PROGRAM_UNIT` | `1` | Smallest program unit: 1, 2, 4, 8 or 16 bytes |
 | `SSF_FS_MAX_SECTORS` | `32` | Most sectors in a volume; 16 bytes each in `SSFFSVol_t` and on `SSFFSStat()`'s stack |
-| `SSF_FS_MAX_FILES` | `32` | Most files in a volume, 1 to 32767; sizes the RAM index in `SSFFSVol_t` |
+| `SSF_FS_MAX_FILES` | `32` | Most files in a volume, 1 to 32767; sizes the RAM index in `SSFFSVol_t`, and adds 24 bytes each to Mount's stack (1.0 KB for its largest frame at 32, 6.2 KB at 256) |
 | `SSF_FS_MAX_FILE_SIZE` | `12288` | Largest file in bytes; also sizes each index entry. Stored by Format (see above). |
-| `SSF_FS_MIN_EXTENT` | `256` | Smallest file piece started in a partly used sector |
+| `SSF_FS_MIN_EXTENT` | `256` | Smallest file piece started in a partly used sector; `SSF_FS_MAX_FILE_SIZE / SSF_FS_MIN_EXTENT + 2` must be at most 255 |
 | `SSF_FS_WORK_BUF_SIZE` | `64` | Stack work buffer, a multiple of the program unit; larger is faster |
 | `SSF_FS_ENABLE_ENCRYPTION` | `0` | `1` compiles in [encryption](#encryption) (`1` in the unit-test build) |
 | `SSF_FS_STACK_WIPE_SIZE` | `2304`, plus 4 for each byte of `SSF_FS_WORK_BUF_SIZE` over 64 | Dead stack zeroed at the end of calls that use a key, a multiple of 8 up to 65536; `0` turns it off (see [Resources](#resources)) |
@@ -627,6 +628,10 @@ erased only until two are empty (file-free sectors first), so Format erases at m
 rest keep their old headers and erase counts: Mount reports them in `needsEraseSectors` and
 `SSFFSReclaim()` erases them. A blank device reports erase counts `0`.
 
+Known limit: over a volume of another format version Format returns `OK`, but the sectors it leaves
+keep their old headers, so Mount still returns `MISMATCH`. Erase the volume's sectors first. Only
+version 1 exists today.
+
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `ctxOpt` | in | `void *` | Port context. With `ssffssim`, an `SSFFSSim_t *` matching the build's geometry with at least `sectorCount` sectors. |
@@ -653,7 +658,7 @@ be mounted again.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `vol` | out | `SSFFSVol_t *` | Volume. Non-`NULL`, not mounted. |
+| `vol` | out | `SSFFSVol_t *` | Volume: zeroed before its first Mount (a `static` one is), and not mounted. Non-`NULL`. |
 | `ctxOpt` | in | `void *` | Port context, as for `SSFFSFormat()` |
 | `sectorCount` | in | `uint16_t` | The count given to `SSFFSFormat()` |
 | `keyOpt` | in | `const uint8_t *` | `NULL` for no encryption, else the format key |
@@ -704,7 +709,7 @@ Fills `*statOut`:
 | `totalBytes` | Capacity: all sectors but the reserve, less headers |
 | `freeBytes` | Writable now without reclaim |
 | `reclaimableBytes` | Space reclaim can recover |
-| `maxWriteBytes` | Largest file a write can store now, after the reclaim it would run: a write of at most this succeeds, except a new name when every index entry is in use, whose reclaim to free an entry comes first and can leave less. Exact while no deletion record awaits release, else a lower bound (a write may release one first). `0` can also mean not even an empty file fits. |
+| `maxWriteBytes` | Largest file a write can store now, after the reclaim it would run: a write of at most this succeeds, except a new name when every index entry is in use, whose reclaim to free an entry comes first and can leave less. Exact while no deletion record awaits release, else a lower bound (a write may release one first), and then, rarely, a write of just this size gives `FULL`: do not plan on the last byte. `0` can also mean not even an empty file fits. |
 | `fileCount`, `maxFiles` | Files on the volume, and `SSF_FS_MAX_FILES` |
 | `minEraseCount`, `maxEraseCount` | Lowest and highest sector erase counts |
 | `needsEraseSectors` | Sectors waiting for erase |

@@ -62,10 +62,13 @@ injects power cuts, device failures, bit decay and read errors.
   byte does not change. A program of a 0 there or an erase of its sector settles it; a program of
   a 1 does not, as it does not touch a real cell. A program may land on a byte whose only 0 bits
   are marginal.
+- **Not modelled:** a cut erase never clears a bit, though many NOR parts program a sector to 0
+  before they erase it; a failed read leaves `dataOut` as it was, though a real port may leave
+  other bytes in it.
 - **Deterministic:** torn patterns and marginal reads come from a PRNG seeded with zeros at init, or by
   `SSFFSSimSetSeed()`; a run is reproducible from its seed and op indexes.
-- **Counters:** an op cut other than clean counts; a clean cut, a failure, or an op while off
-  does not.
+- **Counters:** an op cut other than clean counts; a clean cut, a `CLEAN` failure, or an op while
+  off does not. `LATE` and `SILENT` failures count.
 - **Threads:** no lock. One `ssffs`/`ssffsr` volume per instance is safe (the volume lock
   covers it); otherwise serialize the calls.
 

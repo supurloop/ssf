@@ -47,7 +47,9 @@ encryption. No heap.
   `SSF_FSR_PROGRAM_UNIT`.
 - **Offsets:** each record has a 64-bit logical offset that only increases, even across Reset and
   Format. Offsets count flash bytes (overhead included), not payload. The one exception: Format
-  restarts them at 0 on a volume whose counters cannot rise (crafted flash only).
+  restarts them at 0 on a volume whose counters cannot rise (crafted flash only). If the newest
+  sector's header decays, its records are lost and new ones can get their offsets again, so an
+  offset the application stored elsewhere may then name another record.
 - **Readers** are caller-owned positions, not registered with the volume: any number, no deinit.
   A reader is valid only for the mount it was initialized on. `SSF_FSR_FROM_LAST` starts one at
   the newest whole record, so the latest value is one read after boot ([example and
@@ -80,13 +82,18 @@ encryption. No heap.
   the bit reads 0 later, that record is lost, and if it is in a header, those after it as above.
 - **Mount only reads**, so a reboot loop cannot wear the flash. Damaged records never fail Mount.
   It walks the record headers of the newest sector, and of older ones only when the newest holds
-  no data record (only service records): back to the sector with the newest data record.
+  no data record (only service records): back to the sector with the newest data record. It also
+  walks the sector a service cursor points into. If a cut left the erase-ahead unfinished, Mount
+  gives up the rest of the newest sector, as a newer header may have been there, and the next
+  Append opens another.
 - **Bit decay** is not returned as data. A flip in a record reads as `CORRUPT` (`AUTH_FAIL`
   encrypted); in a record header, the rest of that sector reads as one `CORRUPT`; in a sector
   header in the window, that sector and older ones become `LOST`; in the newest sector header,
   that sector's records are lost. A flip in the only header (from Format until the first sector
-  opens) fails Mount with `NOT_FORMATTED`. One flipped bit is always found; random damage passes
-  a record's CRC-32 about 1 time in 2^32 (an encrypted record also has to pass its tag).
+  opens) fails Mount with `NOT_FORMATTED`, or, if the volume held a log before that Format, brings
+  the old log and its cursors back with `OK`: the records since the Format are lost. One flipped bit
+  is always found; random damage passes a record's CRC-32 about 1 time in 2^32 (an encrypted record
+  also has to pass its tag).
 - **What one flip can undo:** headers and service records are stored once. A flip in a service
   record or a sector header can move a service cursor back, so records are delivered again,
   never skipped; a cursor never moves forward. A flip in the header a `Reset` wrote undoes the
@@ -113,6 +120,9 @@ encryption. No heap.
   counters cannot rise (crafted flash) needs every sector to erase for `Format`.
 - **Wrong reads:** Mount reads a sector header, record header or record that fails its check once
   more, so one read that returns wrong bytes unreported hides no record and moves no cursor back.
+  The exception is a record header read as all `0xFF`, which looks like the end of the log and is
+  not read again: the records from there on are hidden until the next Mount, and if one was a
+  service record and the log is written meanwhile, its cursor stays back.
   The blank end of the newest sector is read twice and must be blank both times: a wrong read there
   only closes that sector early. In any other call a wrong read counts as decay.
 - **Wear:** strict rotation wears a volume's good sectors equally; volumes are not levelled against
@@ -138,8 +148,8 @@ encryption. No heap.
   | `END` | `ReadRecord` (false) | No record yet; no record was passed. |
   | `BUF_TOO_SMALL` | `ReadRecord` (false) | Nothing copied and the record not passed; `*recordLen` is the record's length. |
   | `LOST` | `ReadRecord` (false) | The reader's record was dropped (ring or `Reset`); the reader moved to the oldest record. |
-  | `CORRUPT` | `ReadRecord` (false) | A record or the rest of a sector failed its checks, or a record is longer than `SSF_FSR_MAX_RECORD` and `bufOut`, and was skipped; the buffer is zeroed. |
-  | `AUTH_FAIL` | `ReadRecord` (false) | An encrypted record failed authentication and was skipped; the buffer is zeroed. |
+  | `CORRUPT` | `ReadRecord` (false) | A record or the rest of a sector failed its checks, or a record is longer than `SSF_FSR_MAX_RECORD` and `bufOut`, and was skipped; `*recordLen` is 0. The buffer is zeroed for a bad or too long data record, and left as it was for a bad record header, sector header or service record. |
+  | `AUTH_FAIL` | `ReadRecord` (false) | An encrypted record failed authentication and was skipped; `*recordLen` is 0. The buffer is zeroed, or for a service record left as it was. |
   | `DEVICE` | `Format`, `Mount`, `Append`, `Reset`, `Service`, `Task`, `ReadRecord` (false) | A program or erase failed (read-back verify included): try again; a bad sector is passed over. `Mount`, `Format`: the flash is not answering; nothing written: try again, never format on it. `Append`: the record is not confirmed; it may still appear after a remount. `Task`: the spare did not read back erased; the next sector open erases it again. `ReadRecord`: a read failed; the record was not passed. |
   | `NOT_FORMATTED` | `Mount` (false) | No valid sector header. |
   | `MISMATCH` | `Mount`, `Format`, `Append`, `Reset`, `Service` (false) | `Mount`: another geometry or format version, or a crafted header. `Append`, `Reset`, `Service`: counters exhausted, which honest flash never reaches; format again. `Format`: counters exhausted and the salt is already on flash; format with a new salt. |
@@ -325,7 +335,7 @@ payload lifetime ~= rated cycles x N x A x len / RECORD_SIZE
 Example: 16 sectors of 64 KB, `P` 1, unencrypted, 200-byte events (212 bytes each) keep about
 4,300 events; at 100,000 rated cycles that is about 99 GB of events, 3 years at 1 KB/s. Blank
 sector tails and service records add 1 to 10%. Batch tiny events: a 32-byte event takes 44 bytes
-(56 encrypted).
+(64 encrypted).
 
 <a id="encryption"></a>
 
@@ -353,8 +363,9 @@ every record; the choice is per volume.
   return. `0` turns that off: key words can then stay on the stack, with some compilers half of an
   AES-256 key for whoever knows a block it encrypted. CPU registers are not cleared.
 - **No device binding:** a whole image of another volume under the same key, or of this volume
-  before a reformat, mounts and reads. Give each device, and each volume on it, a key of its
-  own.
+  before a reformat, mounts and reads. So does a single sector: one copied in from another volume
+  under the same key, with an equal or higher sequence, replaces this log with that volume's
+  records. Give each device, and each volume on it, a key of its own.
 - **Take the salt from a random source at each Format** (a hardware RNG or seeded
   [`ssfprng`](../_crypto/ssfprng.md)): it keeps nonces unique when a volume is erased outside
   ssffsr and reformatted with the same key, or one key serves several volumes.
@@ -364,8 +375,8 @@ every record; the choice is per volume.
   the new 64-bit record nonces keep the keystream from repeating, but for chance: two records
   of B 16-byte blocks at the same place overlap with odds of about 2B / 2^64, 1 in 2^55 for
   4 KB records. A seed reused across boots repeats the nonces, and with them the keystream.
-- **Reads** verify the tag before decrypting into the caller's buffer; on `AUTH_FAIL` the buffer
-  is zeroed.
+- **Reads** verify the tag before decrypting into the caller's buffer; on `AUTH_FAIL` of a data
+  record the buffer is zeroed; of a service record it is not written.
 - **Sizes:** lengths are plaintext lengths; each record takes 20 more bytes of flash.
 - **Not protected:** record lengths, count and timing; rollback to an older image, whole sectors
   included; removal of the newest records or of whole sectors; a mix of two histories after a
@@ -456,7 +467,7 @@ example in `_opt/ssffsr_opt.h`):
 ```c
 /* In the port: an SPI NOR with 256-byte pages; ctx says where each volume starts. */
 bool AppNorRead(uint32_t addr, uint8_t *buf, size_t len);
-bool AppNorPageProgram(uint32_t addr, const uint8_t *data, size_t len);
+bool AppNorPageProgram(uint32_t addr, const uint8_t *data, size_t len); /* Waits until done */
 bool AppNorEraseSectorStart(uint32_t addr);  /* Issues the erase and returns */
 bool AppNorIsBusy(void);                     /* Status register busy bit */
 void AppWatchdogKick(void);
@@ -526,7 +537,9 @@ bool AppNorPortIsBusy(void *ctx)
 
 Options are in [`ssffsr_opt.h`](../../_opt/ssffsr_opt.h), independent of ssffs's.
 `SSF_FSR_SECTOR_SIZE` and `SSF_FSR_PROGRAM_UNIT` are recorded on flash: changing them fails
-Mount with `MISMATCH`.
+Mount with `MISMATCH`. A build with larger sectors may not find the header of a volume with smaller
+ones and return `NOT_FORMATTED` instead, for which the usual start-up code formats, and the old log
+is gone: read it out before such an update.
 
 | Option | Default | Description |
 |--------|---------|-------------|
@@ -622,6 +635,10 @@ for the next one, which erases old records: only then can a cut, or `DEVICE`, le
 without its oldest sectors. On a volume whose counters cannot rise
 (crafted flash only) it erases every sector and restarts at sequence 1, offset 0; a cut then
 leaves part of the old volume, and Format again completes.
+
+Known limit: over a volume of another format version Format returns `OK`, but Mount returns
+`MISMATCH` while a sector still has its old header. Erase the volume's sectors first. Only version 1
+exists today.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -721,7 +738,8 @@ bool SSFFSRReset(SSFFSRVol_t *vol, SSFFSROutcome_t *outcomeOutOpt);
 
 Empties the log by opening the next sector as the new start, with every cursor at the end (no
 mass erase; old records stay until the ring erases them). Readers behind the new start get
-`LOST`.
+`LOST`. After `DEVICE` the log is as before in this mount, but the Reset may have reached the flash:
+after the next Mount the log can be empty.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -892,7 +910,9 @@ bool SSFFSRService(SSFFSRVol_t *vol, uint8_t consumer, uint64_t throughOffset,
 
 Records that `consumer` has handled every record before `throughOffset`, with one service record
 (or a sector open when the sector is full or its
-newest record is torn). A cut or failure keeps the previous cursor.
+newest record is torn). A cut or failure keeps the previous cursor, or the new one if the record
+reached the flash: after `DEVICE` the cursor is unchanged in this mount, and may have moved after
+the next.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -911,7 +931,8 @@ newest record is torn). A cut or failure keeps the previous cursor.
 uint64_t SSFFSRServiceTell(SSFFSRVol_t *vol, uint8_t consumer);
 ```
 
-Below `startOffset` means unserviced records were dropped. `endOffset` minus the cursor is not a
+Below `startOffset` means unserviced records may have been dropped (not if only service records
+followed the cursor in the dropped sectors). `endOffset` minus the cursor is not a
 count of unserviced records (service records count too).
 
 | Parameter | Direction | Type | Description |
@@ -923,7 +944,7 @@ count of unserviced records (service records count too).
 
 <!-- doccheck: include ssffsr.h -->
 ```c
-/* True if the ring dropped records consumer 0 had not serviced (the uploader fell behind). */
+/* True if the ring may have dropped records consumer 0 had not serviced (it fell behind). */
 bool AppLogUploadFellBehind(SSFFSRVol_t *vol)
 {
     SSFFSRStat_t stat;

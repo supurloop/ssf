@@ -186,7 +186,7 @@ smoke pass, comment out those tests in `main.c` or run a focused subset.
   (Debian's `gcc-<triple>` packages all do).
 - `qemu-user-static` translates Linux syscalls only; any code path that
   pokes platform-specific files outside `/dev/urandom` will need attention.
-- `_osal/ssflptask` and `_storage/ssfcfg` use generic POSIX file IO and
-  work fine under QEMU. If a future port references hardware-specific
+- `_osal/ssflptask` (threads) and `_storage/ssfcfg` (its RAM storage in the
+  test build) do no file IO and work fine under QEMU. If a future port references hardware-specific
   paths, that test will skip or fail under emulation — handle by gating
   the test on a config flag.

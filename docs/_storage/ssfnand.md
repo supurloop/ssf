@@ -167,7 +167,10 @@ With page size `S`, `pagesPerBlock` `P` and upper sector size `V`:
 - **Log pages per block:** `L = P - 1 - I`. An upper program of `n` bytes uses `ceil(n / Pp)`
   log pages; a full log costs one compaction (a block erase and `I + 1` pages).
 - **Blocks:** one per upper sector, plus `SSF_NAND_SPARE_BLOCKS` (checked by Format), plus the
-  free pool that spreads wear. Usable space is about `V / (S x P)` of the blocks used.
+  free pool that spreads wear. Do not size a device to the least count that Format accepts: with
+  few spare blocks the blocks kept after a cut ([Notes](#notes)) can be the only ones left. The
+  layer then uses one, and if the weak commit it stood behind fails later, that sector's data is
+  lost. Usable space is about `V / (S x P)` of the blocks used.
 
 | `S` | `P` | `V` | `I` | `L` |
 |-----|-----|-----|-----|-----|
@@ -221,7 +224,10 @@ example in `_opt/ssfnand_opt.h`):
 - **No verify needed:** the layer reads back every page it programs.
 - **Spare:** `spareSize` counts the spare bytes the port returns (the user bytes on parts whose
   ECC hides the rest). `bbmOffset` is the spare byte of page 0 holding the factory bad-block
-  mark; check the part's datasheet for where it is.
+  mark; check the part's datasheet for where it is. The layer looks at page 0 only. If the part
+  may mark a bad block in another page (some use page 1 or the last page), the port must read
+  that page too when page 0 is read, and return its mark at `bbmOffset` of page 0's spare;
+  otherwise the bad block is erased and used.
 - **Geometry** ([`SSFNANDGeometry_t`](#definitions)): `codewords` is the number of ECC
   codewords per page, so a header copy sits at the start of the first and of the last
   codeword. Set `scrubBits` below the ECC strength, so a page is rewritten before it fails.
@@ -311,10 +317,10 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 - Peak stack excludes the port's calls; with `ssfnandsim` as the port it is 1.0 KB. An upper
   volume's peak stack adds `SSFNANDProgram()`'s. Mount's frame holds
   `SSF_NAND_MAX_BLOCKS / 8` bytes of it.
-- `SSFNAND_t` is caller-owned: about 80 + 2 x (`SSF_NAND_MAX_PAGE_SIZE` +
-  `SSF_NAND_MAX_SPARE_SIZE`) + 7 x `SSF_NAND_MAX_BLOCKS` + `SSF_NAND_MAX_SECTORS` x (16 +
-  6.125 x `SSF_NAND_MAX_PAGES_PER_BLOCK`) bytes, plus a mutex with thread support: 24.0 KB at
-  the defaults, 7.8 KB with 64 blocks and 8 sectors.
+- `SSFNAND_t` is caller-owned: about 90 + 2 x (`SSF_NAND_MAX_PAGE_SIZE` +
+  `SSF_NAND_MAX_SPARE_SIZE`) + 7 x `SSF_NAND_MAX_BLOCKS` + `SSF_NAND_MAX_SECTORS` x (24 +
+  6.125 x `SSF_NAND_MAX_PAGES_PER_BLOCK`) bytes, plus a mutex with thread support: 24.2 KB at
+  the defaults, 7.9 KB with 64 blocks and 8 sectors.
 
 <a id="api-summary"></a>
 
@@ -364,9 +370,12 @@ bool SSFNANDFormat(SSFNAND_t *nand, void *portCtx, const SSFNANDGeometry_t *geo,
 ```
 
 Erases every block except factory bad ones, after checking that the good blocks hold every
-virtual sector plus `SSF_NAND_SPARE_BLOCKS`. A block that does not erase is left out. All data
-is lost, retired-block records included. `nand` is left unmounted. Configuration a build cannot
-hold traps (`SSF_REQUIRE`).
+virtual sector plus `SSF_NAND_SPARE_BLOCKS`. All data is lost, retired-block records included,
+with two exceptions. A block that does not erase is left out of the count but keeps what it
+holds, so Mount can bring that sector's old data back. A Format that a cut interrupts leaves some
+blocks unerased: Mount then still returns `true`, and a sector can hold data from before its last
+write. So repeat a cut Format, and format each upper volume after this one. `nand` is left
+unmounted. Configuration a build cannot hold traps (`SSF_REQUIRE`).
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -471,7 +480,8 @@ Upper port program: writes the bytes as one log record, or by compacting the sec
 when the log is full, the sector is suspect after a mount or a failure, or a page fails; over
 [unreadable data](#notes) it does both. Returns
 once the data is on NAND and read back. The bytes must not have been programmed since the
-sector's last erase (`SSF_REQUIRE`).
+sector's last erase. That is checked (`SSF_REQUIRE`) only against the sector's log: over bytes a
+compaction has moved into the image, the program returns `true` and changes them.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

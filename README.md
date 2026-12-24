@@ -320,7 +320,7 @@ Reliable non-volatile storage with versioning and integrity checking for configu
 
 | Module | Description | Flash | Static RAM | Peak Stack | Heap | Reentrant |
 |--------|-------------|-------|------------|------------|------|-----------|
-| [Storage](docs/_storage/ssfcfg.md) | Version-controlled interface for reliably storing configuration to NV storage | 440–470 B | 4.0–12 KB | 100–120 B | — | Yes |
+| [Storage](docs/_storage/ssfcfg.md) | Versioned, CRC-checked configuration blocks in NV storage, one sector and one copy each; a power cut during a write can lose the block | 440–470 B | 4.0–12 KB | 100–120 B | — | Yes⁷⁴ |
 | [Flash File System](docs/_storage/ssffs.md) | Power-fail-safe file system for small configuration files on NOR flash: atomic replace, previous-version fallback, wear levelling, optional AES-SIV encryption | 19.1–21.5 KB | — | 1.1–2.9 KB⁶⁸ | — | Yes⁶⁶ |
 | [Flash Record Log](docs/_storage/ssffsr.md) | Power-fail-safe record log for event and data logging on NOR flash: atomic appends, a ring with even wear, persistent service cursors for uploaders, optional AES-CTR / AES-CMAC encryption | 9.6–12.0 KB | — | 1.1–2.9 KB⁷⁰ | — | Yes⁶⁹ |
 | [NAND-to-NOR Layer](docs/_storage/ssfnand.md) | Runs the file system and record log unchanged on raw SLC NAND: whole-page writes, power-cut safe, bad-block retirement, ECC scrubbing, wear spread over the device | 7.8 KB | — | 504 B⁷¹ | — | Yes⁷² |
@@ -340,6 +340,8 @@ Reliable non-volatile storage with versioning and integrity checking for configu
 ⁷¹ ssfnand's own frames; add the port's deepest call. With [`ssfnandsim`](docs/_storage/ssfnandsim.md) as the port the measured peak is 1.0 KB. See [ssfnand Resources](docs/_storage/ssfnand.md#resources).
 
 ⁷² Each mounted instance has one lock with `SSF_CONFIG_ENABLE_THREAD_SUPPORT` enabled, held for each whole call; `SSFNANDFormat()` takes none. See [ssfnand Threads](docs/_storage/ssfnand.md#notes).
+
+⁷⁴ One lock for the module with `SSF_CONFIG_ENABLE_THREAD_SUPPORT` enabled; without it, calls on the same block must not overlap. See [ssfcfg Notes](docs/_storage/ssfcfg.md#notes).
 
 #### [Finite State Machine](_fsm/README.md)
 

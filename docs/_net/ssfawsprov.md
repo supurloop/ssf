@@ -380,7 +380,7 @@ bool AppStart(SSFMQTTCRxPublishFn_t rxFn, SSFMQTTCEventFn_t eventFn, const SSFMQ
 |---|---|---|
 | `SSFAWSProvWork_t` | 13,696 B (Cortex-M4) | Caller owned, during a run only |
 | `SSFAWSProvCred_t` | 2,808 B (Cortex-M4) | Caller owned, as long as the operational TLS session |
-| Credentials blob | at most `SSF_AWSPROV_CRED_BLOB_MAX_SIZE` (1,790 B) | Fits one ssfcfg record |
+| Credentials blob | at most `SSF_AWSPROV_CRED_BLOB_MAX_SIZE` (1,790 B) | Holds the device's private key: store it in an encrypted [`ssffs`](../_storage/ssffs.md) volume. It fits one ssfcfg block, but ssfcfg keeps it in clear and a cut can lose it. |
 | ssfmqttc `rxBlockSize` | at least `SSF_AWSPROV_MIN_RX_BLOCK_SIZE` (4,190 B) | Any response the parsers accept fits; smaller drops responses and the step times out |
 | ssfmqttc `txBlockSize` | at least `SSF_AWSPROV_MIN_TX_BLOCK_SIZE` (2,645 B) | The largest request; smaller ends runs with `SSF_AWSPROV_REASON_TX_REFUSED` |
 

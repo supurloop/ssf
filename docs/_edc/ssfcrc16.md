@@ -99,7 +99,7 @@ crc = SSFCRC16((uint8_t *)"e",   1, crc);
 /* crc == 0x3EE1 */
 
 uint8_t  packet[]  = {0x01u, 0x02u, 0x03u, 0x04u};
-uint16_t expected  = 0x89C3u;
+uint16_t expected  = 0x0D03u;
 if (SSFCRC16(packet, sizeof(packet), SSF_CRC16_INITIAL) == expected)
 {
     /* intact */

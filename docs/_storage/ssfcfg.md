@@ -30,6 +30,14 @@ sector. Writes of unchanged data are skipped; reads return the stored version fo
 - A write erases the sector before programming it, so power loss during a write can lose both the
   old and the new block; the next read then returns `SSF_CFG_DATA_VERSION_INVALID`. Keep defaults
   to fall back on.
+- **When to use [`ssffs`](ssffs.md) instead:** each changed write erases the same sector, with no
+  wear levelling; there is no second copy; and the data is stored in clear, with a CRC that finds
+  damage but proves nothing about who wrote it. For data that must survive a cut, changes often,
+  or is secret (a private key), use `ssffs`, with a key for secrets.
+- The header is stored in the CPU's byte order: storage written by a build of the other byte order
+  reads as no valid block.
+- **Without thread support** (`SSF_CONFIG_ENABLE_THREAD_SUPPORT` `0`) there is no lock: calls on
+  the same `dataId` must not overlap.
 - **Thread-safe builds** (`SSF_CONFIG_ENABLE_THREAD_SUPPORT` `1`): call
   [`SSFCfgInit()`](#ssfcfginit) first; `Read`/`Write` assert otherwise. `Init`/`DeInit` exist
   only in those builds.
@@ -42,8 +50,8 @@ Options are in [`_opt/ssfcfg_opt.h`](../../_opt/ssfcfg_opt.h).
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `SSF_CFG_MAX_STORAGE_SIZE` | `4096` | Bytes in one erasable NV sector, at most 65536 |
-| `SSF_CFG_WRITE_CHECK_CHUNK_SIZE` | `32` | Stack buffer for the unchanged-data check; lower to save stack |
+| `SSF_CFG_MAX_STORAGE_SIZE` | `4096` | Bytes in one erasable NV sector, 17 to 65536 (not checked below 17) |
+| `SSF_CFG_WRITE_CHECK_CHUNK_SIZE` | `32` | Stack buffer for the unchanged-data check; lower to save stack. 1 to 65535 (not checked: with `0` or 65536 an unchanged write never returns). |
 | `SSF_CFG_ENABLE_STORAGE_RAM` | `1` | `1`: RAM-simulated storage (tests). `0`: hardware via the port macros below. |
 | `SSF_CFG_MAX_SECTORS` | `3` | Number of sectors, so of `dataId_t` values, for any storage |
 | `SSF_CFG_TYPEDEF_STRUCT` | `typedef struct` | Add a packed attribute to the internal header if needed |
@@ -56,6 +64,18 @@ storage, reading `0xff`, so every read reports no data):
 | `SSF_CFG_ERASE_STORAGE(dataId)` | Erase the sector for `dataId` |
 | `SSF_CFG_WRITE_STORAGE(data, dataLen, dataId, dataOffset)` | Write `dataLen` bytes at `dataOffset` in the sector |
 | `SSF_CFG_READ_STORAGE(data, dataSize, dataId, dataOffset)` | Read `dataSize` bytes at `dataOffset` in the sector |
+
+What the port must do:
+
+- **Return only when done:** the macros report nothing back, so an erase or write must be complete,
+  and any wait for a busy device over, when the macro ends.
+- **Take any length and split it:** a write is not aligned or padded to a program unit and may cross
+  device pages. The port pads the last unit and splits at page boundaries. `dataLen` can be `0`
+  (a block with no data): do nothing.
+- **Two programs per block:** the 16-byte header at offset 0, then the data at offset 16. A device
+  whose program unit is over 16 bytes would program its first unit twice; with ECC flash that
+  fails, and no block is ever stored. Do not use `ssfcfg` on such a device unless the port joins
+  the two.
 
 **Thread sync macros** (when `SSF_CONFIG_ENABLE_THREAD_SUPPORT` is `1`; default to the `SSF_MUTEX_*` port macros):
 
@@ -212,7 +232,7 @@ Reads the block for `dataId` into `dataOut` and checks the CRC of its header and
 |-----------|-----------|------|-------------|
 | `dataOut` | out | `uint8_t *` | Data. Non-`NULL`. May be overwritten even when the read fails. |
 | `dataLenOut` | out | `uint16_t *` | Data length, written only on success. Non-`NULL`. |
-| `dataSize` | in | `size_t` | Size of `dataOut`; smaller than the stored data fails the read |
+| `dataSize` | in | `size_t` | Size of `dataOut`; smaller than the stored data fails the read, so make it hold the largest block any version of the firmware has stored |
 | `dataId` | in | `dataId_t` | Block ID, `< SSF_CFG_MAX_SECTORS` |
 
 **Returns:** the stored version; [`SSF_CFG_DATA_VERSION_INVALID`](#ssf-cfg-data-version-invalid)
@@ -226,7 +246,7 @@ if there is no valid block or it does not fit.
 #define MY_CFG_VER_1 (1u)
 #define MY_CFG_VER_2 (2u)
 
-uint8_t       cfg[32];
+uint8_t       cfg[32];  /* Holds the largest block any version stores */
 uint16_t      cfgLen;
 dataVersion_t ver;
 
@@ -241,10 +261,15 @@ else if (ver == MY_CFG_VER_1)
     /* ... migrate cfg to V2 ... */
     SSFCfgWrite(cfg, cfgLen, MY_CFG_ID, MY_CFG_VER_2);
 }
-else
+else if (ver == SSF_CFG_DATA_VERSION_INVALID)
 {
     /* not found: write defaults */
     memset(cfg, 0, sizeof(cfg));
     SSFCfgWrite(cfg, sizeof(cfg), MY_CFG_ID, MY_CFG_VER_2);
+}
+else
+{
+    /* Stored by newer firmware (this one was rolled back): run on defaults, do not overwrite */
+    memset(cfg, 0, sizeof(cfg));
 }
 ```

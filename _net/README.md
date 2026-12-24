@@ -248,8 +248,9 @@ ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
   added, on the same keys. The ServerHello's legacy_version must be 0x0303, else
   protocol_version (RFC 9846 4.2.3).
 - Not implemented: certificate revocation (no OCSP stapling or status_request, no CRLs),
-  post-handshake client authentication, the rsa_pss_pss signature schemes, Ed448, X448, P-521,
-  FFDHE groups, and record padding on send. Of the RFC 8446 9.1 mandatory-to-implement items,
+  certificate_authorities and oid_filters (in a CertificateRequest they are ignored, so the client
+  sends its one certificate whatever they ask for), post-handshake client authentication, the
+  rsa_pss_pss signature schemes, Ed448, X448, P-521, FFDHE groups, and record padding on send. Of the RFC 8446 9.1 mandatory-to-implement items,
   secp256r1 needs `SSF_EC_CONFIG_ENABLE_P256` and is reached only through a HelloRetryRequest
   (ClientHello1 does not carry its share), and rsa_pss_rsae_sha256 and rsa_pkcs1_sha256 need the
   RSA options. `TLS_AES_128_CCM_8_SHA256` is in ssftls but never offered.
@@ -294,6 +295,8 @@ ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
   while ssfaes, under AES-GCM and AES-CCM, is not, and it is fast without AES hardware), then
   AES-128-GCM (mandatory to implement; SHA-256 is cheaper than SHA-384 on 32-bit cores),
   AES-256-GCM and AES-128-CCM.
+- `open()` takes an internationalized host name as A-labels (`xn--...`, RFC 6066 3); a name with a
+  byte of 0x80 or more matches no certificate.
 - IPv4 only (ssfnet.h): `open()` refuses an IPv6 literal host whatever the inner transport.
 - A host ending in one dot, an absolute DNS name such as `example.com.`, is passed to the inner
   transport as given (the resolver adds no search domain), but sent as SNI and matched against
@@ -403,7 +406,7 @@ ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
 ### Resources
 
 Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../README.md#interfaces).
-Flash counts ssftlsc only; ssftlsrec (6.0–6.3 KB, shared with the server ssftlsd), ssftls,
+Flash counts ssftlsc only; ssftlsrec (6.3–6.6 KB, shared with the server ssftlsd), ssftls,
 ssfx509 and the crypto modules it uses add their own.
 
 | Flash | Static RAM | Peak Stack | Heap |
@@ -519,7 +522,7 @@ ssfx509 and the crypto modules it uses add their own.
   ends (a peer close_notify or alert, a failure, or `close()`), so export before then. An absent
   context (`contextOpt` NULL, `contextLen` 0) and an empty one give the same output, as RFC 8446
   7.5 asks. The output depends on `okmLen`: ask for the whole length a protocol defines, then
-  split it. `labelStr` is at most `SSF_TLSC_EXPORT_MAX_LABEL_LEN` (249) characters and `okmLen` 1
+  split it. `labelStr` is 1 to `SSF_TLSC_EXPORT_MAX_LABEL_LEN` (249) characters and `okmLen` 1
   to `SSF_TLSC_EXPORT_MAX_OUT_LEN` (255) bytes; anything else asserts. EAP-TLS (RFC 9190 2.3)
   exports 128 bytes with label `EXPORTER_EAP_TLS_Key_Material` and the one-byte context 0x0D (the
   EAP-TLS Type-Code): the MSK is the first 64 bytes and the EMSK the last 64. The session keeps
@@ -541,9 +544,9 @@ ssfx509 and the crypto modules it uses add their own.
   handshake and leaves it false. After `recv()` returns `CLOSED`, true is an orderly closure
   and false an incomplete close: the connection ended without close_notify, which RFC 8446 6.1
   warns can be a truncation attack, and after which RFC 9112 9.8 counts a response as complete
-  only if its Content-Length or final chunk arrived. Only close_notify counts: a fatal alert or
-  user_canceled makes `recv()` return `ERROR` and leaves it false. Read it before `close()`: like
-  all connection state it is reset by `close()` and by `open()`.
+  only if its Content-Length or final chunk arrived. Only close_notify counts: a fatal alert
+  makes `recv()` return `ERROR` and leaves it false, and user_canceled is ignored (RFC 9846 6.1).
+  Read it before `close()`: like all connection state it is reset by `close()` and by `open()`.
 
 ## See Also
 

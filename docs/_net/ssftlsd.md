@@ -96,7 +96,9 @@ supported_groups, key_share, signature_algorithms, signature_algorithms_cert, se
 record_size_limit, early_data, pre_shared_key, psk_key_exchange_modes) is illegal_parameter. Any
 other extension (cookie, padding, GREASE, unknown types) is skipped unread, duplicates included:
 it cannot change what is negotiated, and checking every pair would cost time quadratic in the
-ClientHello (RFC 8446 4.2 does not require a receiver to detect duplicates).
+ClientHello (RFC 8446 4.2 does not require a receiver to detect duplicates). The server does not
+send supported_groups in EncryptedExtensions, though RFC 9846 4.3.7 suggests it when the server
+prefers a group the client sent no share for; it is only a hint for the client's next connection.
 
 **ALPN.** [`SetALPN`](#ssftlsdlistenersetalpn) gives the protocols in preference order. The
 server picks its first one the client also lists; both list some, none shared: the handshake
@@ -287,7 +289,7 @@ built follow the crypto modules' own options, as for ssftlsc.
 ## [↑](#ssftlsd--tls-13-server) Resources
 
 Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured:
-[README](../../README.md#interfaces). Flash counts this module only; ssftlsrec (6.0–6.3 KB) and
+[README](../../README.md#interfaces). Flash counts this module only; ssftlsrec (6.3–6.6 KB) and
 the crypto modules under [Dependencies](#dependencies) add their own.
 
 | Flash | Static RAM | Peak Stack | Heap |
@@ -418,6 +420,9 @@ bool SSFTLSDListenerSetCert(SSFTLSDListener_t *ls, const uint8_t *const *chainDe
 Sets the certificate chain the server sends and the leaf's private key; all `NULL` and 0 clear
 them. A listening listener with none refuses each handshake (internal_error) until one is set
 again.
+
+The certificate is not judged: use one that is in date, has `digitalSignature` if it has Key
+Usage and is not signed with MD5 or SHA-1 (RFC 9846 §4.5.1.2), since clients refuse others.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

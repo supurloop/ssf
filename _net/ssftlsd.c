@@ -54,10 +54,7 @@
 #define SSF_TLSD_CONN_MAGIC (0x544c5344ul)       /* 'TLSD' */
 
 /* Extensions ssftls.h does not name */
-#define SSF_TLSD_EXT_RECORD_SIZE_LIMIT (28u)     /* RFC 8449 4 */
 #define SSF_TLSD_EXT_EARLY_DATA (42u)            /* RFC 8446 4.2.10 */
-#define SSF_TLSD_EXT_SIG_ALGS_CERT (50u)         /* RFC 8446 4.2.3 */
-#define SSF_TLSD_EXT_COOKIE (44u)                /* RFC 8446 4.2.2 */
 #define SSF_TLSD_HS_MESSAGE_HASH (254u)          /* RFC 8446 4.4.1 */
 #define SSF_TLSD_ALERT_UNRECOGNIZED_NAME ((uint8_t)112u) /* RFC 6066 3 */
 #define SSF_TLSD_ALERT_ACCESS_DENIED ((uint8_t)49u)      /* RFC 8446 6.2 */
@@ -827,10 +824,10 @@ static uint32_t _SSFTLSDExtBit(uint16_t type)
     case SSF_TLS_EXT_SUPPORTED_GROUPS: return SSF_TLSD_SEEN_GROUPS;
     case SSF_TLS_EXT_KEY_SHARE: return SSF_TLSD_SEEN_KEY_SHARE;
     case SSF_TLS_EXT_SIGNATURE_ALGS: return SSF_TLSD_SEEN_SIG_ALGS;
-    case SSF_TLSD_EXT_SIG_ALGS_CERT: return SSF_TLSD_SEEN_SIG_ALGS_CERT;
+    case SSF_TLS_EXT_SIG_ALGS_CERT: return SSF_TLSD_SEEN_SIG_ALGS_CERT;
     case SSF_TLS_EXT_SERVER_NAME: return SSF_TLSD_SEEN_SERVER_NAME;
     case SSF_TLS_EXT_ALPN: return SSF_TLSD_SEEN_ALPN;
-    case SSF_TLSD_EXT_RECORD_SIZE_LIMIT: return SSF_TLSD_SEEN_RSL;
+    case SSF_TLS_EXT_RECORD_SIZE_LIMIT: return SSF_TLSD_SEEN_RSL;
     case SSF_TLSD_EXT_EARLY_DATA: return SSF_TLSD_SEEN_EARLY_DATA;
     case SSF_TLS_EXT_PRE_SHARED_KEY: return SSF_TLSD_SEEN_PSK;
     case SSF_TLS_EXT_PSK_KEY_EXCHANGE: return SSF_TLSD_SEEN_PSK_MODES;
@@ -954,7 +951,7 @@ static bool _SSFTLSDParseExt(SSFTLSDConn_t *c, uint16_t eType, const uint8_t *ex
     case SSF_TLS_EXT_SIGNATURE_ALGS:
         isOk = _SSFTLSDIsList16(ext, eLen, &h->sigAlgs, &h->sigAlgsLen);
         break;
-    case SSF_TLSD_EXT_SIG_ALGS_CERT:
+    case SSF_TLS_EXT_SIG_ALGS_CERT:
     {
         const uint8_t *certAlgs;
         size_t certAlgsLen;
@@ -977,7 +974,7 @@ static bool _SSFTLSDParseExt(SSFTLSDConn_t *c, uint16_t eType, const uint8_t *ex
     case SSF_TLS_EXT_ALPN:
         isOk = _SSFTLSDIsAlpnList(ext, eLen, &h->alpn, &h->alpnLen);
         break;
-    case SSF_TLSD_EXT_RECORD_SIZE_LIMIT:
+    case SSF_TLS_EXT_RECORD_SIZE_LIMIT:
         isOk = (eLen == 2u);
         /* Is the limit below the least allowed (RFC 8449 4)? */
         if (isOk && (_SSFTLSDGet16(ext) < SSF_TLSD_RSL_MIN))
@@ -1798,7 +1795,7 @@ static size_t _SSFTLSDBuildEE(const SSFTLSDConn_t *c, uint8_t *eeOut)
     if (c->rec.peerRecordLimit != 0u)
     {
         /* Yes, a TLSInnerPlaintext of the largest record plus its content type */
-        _SSFTLSDPut16(&eeOut[i], SSF_TLSD_EXT_RECORD_SIZE_LIMIT);
+        _SSFTLSDPut16(&eeOut[i], SSF_TLS_EXT_RECORD_SIZE_LIMIT);
         _SSFTLSDPut16(&eeOut[i + 2u], 2u);
         _SSFTLSDPut16(&eeOut[i + 4u], SSF_TLSD_CONFIG_MAX_RECV_RECORD + 1u);
         i += 6u;
@@ -2515,7 +2512,7 @@ static void _SSFTLSDBuildHrr(SSFTLSDConn_t *c)
     {
         /* Yes */
         SSF_ASSERT(_ssftlsdUTInject.cookieLen <= 255u);
-        _SSFTLSDPut16(&m[e], SSF_TLSD_EXT_COOKIE);
+        _SSFTLSDPut16(&m[e], SSF_TLS_EXT_COOKIE);
         _SSFTLSDPut16(&m[e + 2u], 2u + (size_t)_ssftlsdUTInject.cookieLen);
         _SSFTLSDPut16(&m[e + 4u], _ssftlsdUTInject.cookieLen);
         memcpy(&m[e + 6u], _ssftlsdUTInject.cookie, _ssftlsdUTInject.cookieLen);

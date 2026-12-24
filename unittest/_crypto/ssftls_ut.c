@@ -785,6 +785,10 @@ void SSFTLSUnitTest(void)
         SSF_ASSERT_TEST(SSFTLSHkdfExpandLabel(SSF_HMAC_HASH_SHA256,
                                               scratchSecret, sizeof(scratchSecret), longLabel,
                                               NULL, 0u, scratchOut, sizeof(scratchOut)));
+        /* R9-02: empty label; "tls13 " alone is under the 7 bytes of opaque label<7..255> */
+        SSF_ASSERT_TEST(SSFTLSHkdfExpandLabel(SSF_HMAC_HASH_SHA256,
+                                              scratchSecret, sizeof(scratchSecret), "",
+                                              NULL, 0u, scratchOut, sizeof(scratchOut)));
         /* AUDIT TLS-3: context NULL with ctxLen > 0 used to build a malformed HkdfLabel */
         SSF_ASSERT_TEST(SSFTLSHkdfExpandLabel(SSF_HMAC_HASH_SHA256,
                                               scratchSecret, sizeof(scratchSecret), "key",

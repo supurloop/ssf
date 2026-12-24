@@ -245,6 +245,7 @@ void SSFTLSRecCertMsgCopy(const uint8_t *const *chainDer, const uint32_t *chainL
 SSFTLSRecLeafKey_t SSFTLSRecLeafKeyType(const SSFX509Cert_t *cert);
 bool SSFTLSRecSchemeMatchesKey(uint16_t scheme, SSFTLSRecLeafKey_t key);
 uint8_t SSFTLSRecChainAlert(SSFX509VerifyCode_t code);
+bool SSFTLSRecIsKnownExt(uint16_t eType);
 bool SSFTLSRecParseCertificate(const uint8_t *body, size_t bodyLen,
                                const uint8_t **chainDerPtrsOut, uint32_t *chainDerLensOut,
                                uint8_t *chainLenOut, uint8_t *seenOut, uint8_t *alertOut);

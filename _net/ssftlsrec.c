@@ -321,7 +321,10 @@ SSFTLSIOResult_t SSFTLSRecSendPlainOnce(SSFTLSRec_t *r, uint8_t ct,
         /* Yes, frame the header and data in the send buffer */
         if (((size_t)5u + len) > io->sendBufSize) return SSF_TLS_IO_ERROR;
         io->sendBuf[0] = ct;
-        io->sendBuf[1] = 0x03u; io->sendBuf[2] = 0x03u;
+        /* 0x0303, but 0x0301 for the first ClientHello, for older servers (RFC 9846 5.1) */
+        io->sendBuf[1] = 0x03u;
+        io->sendBuf[2] = ((ct == SSF_TLS_CT_HANDSHAKE) && (r->role == SSF_TLSREC_ROLE_CLIENT) &&
+                          (!r->helloSent)) ? 0x01u : 0x03u;
         io->sendBuf[3] = (uint8_t)((len >> 8) & 0xFFu);
         io->sendBuf[4] = (uint8_t)(len & 0xFFu);
         if (len > 0) memcpy(&io->sendBuf[5], data, len);
@@ -646,7 +649,8 @@ static SSFTLSIOResult_t _SSFTLSRecDeprotect(SSFTLSRec_t *r, uint8_t *ptOut, size
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: takes an alert record, one two-byte alert (RFC 8446 6), and records how it ends     */
+/* Internal: takes an alert record, one two-byte alert (RFC 8446 6); one that ends the           */
+/* connection, all but user_canceled, sets peerClosed or peerAlerted.                            */
 /* --------------------------------------------------------------------------------------------- */
 static SSFTLSIOResult_t _SSFTLSRecOnAlertRecord(SSFTLSRec_t *r, const uint8_t *pt, size_t ptLen)
 {
@@ -690,9 +694,10 @@ static SSFTLSIOResult_t _SSFTLSRecOnAlertRecord(SSFTLSRec_t *r, const uint8_t *p
         r->peerAlerted = true;
         r->peerClosed = true;
     }
-    else
+    /* No, is it other than user_canceled, after which reading goes on until close_notify (6.1)? */
+    else if (pt[1] != SSF_TLS_ALERT_USER_CANCELED)
     {
-        /* No, any other alert ends the connection without a reply */
+        /* Yes, any other alert ends the connection without a reply */
         r->peerAlerted = true;
     }
     return SSF_TLS_IO_SUCCESS;
@@ -816,16 +821,20 @@ static SSFTLSIOResult_t _SSFTLSRecRecvOnce(SSFTLSRec_t *r, uint8_t *ptOut, size_
             *ptLenOut = fragLen;
         }
 
-        /* Is it an empty handshake record (RFC 8446 5.1)? */
-        if ((*contentTypeOut == SSF_TLS_CT_HANDSHAKE) && (*ptLenOut == 0u))
+        /* Is it an empty handshake or alert record (RFC 9846 5.1; 5.4 if protected)? */
+        if (((*contentTypeOut == SSF_TLS_CT_HANDSHAKE) || (*contentTypeOut == SSF_TLS_CT_ALERT)) &&
+            (*ptLenOut == 0u))
         {
-            SSF_TLS_TRACE_REC_ERROR(&r->trace, "RecvRecord: empty handshake record");
-            SSFTLSRecSetAlert(r, SSF_TLS_ALERT_DECODE_ERROR); return SSF_TLS_IO_ERROR;
+            SSF_TLS_TRACE_REC_ERROR(&r->trace, "RecvRecord: empty record of type %u",
+                                    *contentTypeOut);
+            SSFTLSRecSetAlert(r, r->recvEncrypted ? SSF_TLS_ALERT_UNEXPECTED_MSG :
+                                                    SSF_TLS_ALERT_DECODE_ERROR);
+            return SSF_TLS_IO_ERROR;
         }
         /* Is it an alert? */
         if (*contentTypeOut == SSF_TLS_CT_ALERT)
         {
-            /* Yes, it ends the connection */
+            /* Yes */
             return _SSFTLSRecOnAlertRecord(r, ptOut, *ptLenOut);
         }
         return SSF_TLS_IO_SUCCESS;
@@ -896,13 +905,15 @@ SSFTLSIOResult_t SSFTLSRecRecvHandshakeOnce(SSFTLSRec_t *r, const uint8_t **msgO
                                    &ptLen, &ct);
         if (ior != SSF_TLS_IO_SUCCESS) return ior;
 
-        /* Is it a compatibility CCS, never allowed inside a fragmented message (RFC 8446 5.1)? */
-        if (ct == SSF_TLS_CT_CHANGE_CIPHER)
+        /* Is it a compatibility CCS or an alert that does not end the connection, never allowed */
+        /* inside a fragmented message (RFC 8446 5.1)?                                           */
+        if ((ct == SSF_TLS_CT_CHANGE_CIPHER) ||
+            ((ct == SSF_TLS_CT_ALERT) && (!r->peerClosed) && (!r->peerAlerted)))
         {
             /* Yes, is it between messages? */
             if (avail == 0u)
             {
-                /* Yes, it is dropped (RFC 8446 5); a run of them returns now and then */
+                /* Yes, it is dropped (RFC 9846 5, 6.1); a run of them returns now and then */
                 ccsDropped++;
                 if (ccsDropped >= SSF_TLSREC_RECV_MAX_RECORDS) return SSF_TLS_IO_WANT_READ;
                 continue;
@@ -1291,9 +1302,11 @@ SSFTLSIOResult_t SSFTLSRecAppRecv(SSFTLSRec_t *r, uint8_t *bufOut, size_t bufSiz
         }
         else if (ct == SSF_TLS_CT_ALERT)
         {
-            /* No, an alert ends the connection; is it close_notify? */
-            if ((ptLen >= 2u) && (r->buf[1] == SSF_TLS_ALERT_CLOSE_NOTIFY)) r->peerClosed = true;
-            return SSF_TLS_IO_ERROR;
+            /* No, does the alert end the connection? */
+            if ((r->peerClosed) || (r->peerAlerted)) return SSF_TLS_IO_ERROR;
+            /* No, nothing for the application */
+            r->bufLen = 0;
+            r->bufPos = 0;
         }
         else if (ct == SSF_TLS_CT_HANDSHAKE)
         {
@@ -1858,6 +1871,26 @@ uint8_t SSFTLSRecChainAlert(SSFX509VerifyCode_t code)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if eType is one of the extensions recognized in any message.                     */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFTLSRecIsKnownExt(uint16_t eType)
+{
+    static const uint8_t known[] = {
+        SSF_TLS_EXT_SERVER_NAME, SSF_TLS_EXT_SUPPORTED_GROUPS, SSF_TLS_EXT_RECORD_SIZE_LIMIT,
+        SSF_TLS_EXT_ALPN, SSF_TLS_EXT_SUPPORTED_VERSIONS, SSF_TLS_EXT_KEY_SHARE,
+        SSF_TLS_EXT_SIGNATURE_ALGS, SSF_TLS_EXT_PSK_KEY_EXCHANGE, SSF_TLS_EXT_COOKIE,
+        SSF_TLS_EXT_SIG_ALGS_CERT
+    };
+    size_t i;
+
+    for (i = 0; i < sizeof(known); i++)
+    {
+        if (known[i] == eType) return true;
+    }
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Parses a Certificate message body (RFC 8446 4.4.2)                                            */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFTLSRecParseCertificate(const uint8_t *body, size_t bodyLen,
@@ -1919,8 +1952,15 @@ bool SSFTLSRecParseCertificate(const uint8_t *body, size_t bodyLen,
         extLen = _SSFTLSRecGet16(&body[pos]);
         pos += 2;
         if (extLen > (listEnd - pos)) return false;
-        if (extLen != 0u) { *alertOut = SSF_TLS_ALERT_UNSUPPORTED_EXT; return false; }
-        pos += extLen;
+        if (extLen != 0u)
+        {
+            /* Is the first one cut short? */
+            if ((extLen < 4u) || (_SSFTLSRecGet16(&body[pos + 2u]) > (extLen - 4u))) return false;
+            /* No, is it recognized, but not specified for this message (RFC 9846 4.3)? */
+            *alertOut = SSFTLSRecIsKnownExt(_SSFTLSRecGet16(&body[pos])) ?
+                        SSF_TLS_ALERT_ILLEGAL_PARAMETER : SSF_TLS_ALERT_UNSUPPORTED_EXT;
+            return false;
+        }
     }
 
     *chainLenOut = count;

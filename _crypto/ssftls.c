@@ -71,6 +71,7 @@ void SSFTLSHkdfExpandLabel(SSFHMACHash_t hash, const uint8_t *secret, size_t sec
     SSF_REQUIRE(contextLen <= SSF_TLS_MAX_HASH_SIZE);
     SSF_REQUIRE((context != NULL) || (contextLen == 0u));
     SSF_REQUIRE(SSFStrLen(labelStr, SSF_TLS_HKDF_LABEL_MAX_LEN + 1u, &labelLen));
+    SSF_REQUIRE(labelLen >= 1u);
 
     /* uint16 Length */
     hkdfLabel[pos++] = (uint8_t)((okmLen >> 8) & 0xFFu);

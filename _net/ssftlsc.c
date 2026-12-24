@@ -54,12 +54,9 @@
 #define SSF_TLSC_MAX_HOSTNAME_LEN (255u)
 
 /* record_size_limit extension (RFC 8449 4): a TLSInnerPlaintext limit of 64..2^14+1 */
-#define SSF_TLSC_EXT_RECORD_SIZE_LIMIT (28u)
 #define SSF_TLSC_RSL_MIN (64u)
 /* signature_algorithms_cert (RFC 8446 4.2.3): schemes for signatures in certificates */
-#define SSF_TLSC_EXT_SIG_ALGS_CERT (50u)
 /* cookie (RFC 8446 4.2.2): only in HelloRetryRequest and ClientHello2 */
-#define SSF_TLSC_EXT_COOKIE (44u)
 /* A warning: reported, the handshake goes on */
 #define _SSF_TLSC_CERT_WARN(T, ...) \
     _SSF_TLS_TRACE(T, SSF_TLS_TRACE_WARN, SSF_TLS_TRACE_CERT, __VA_ARGS__)
@@ -588,7 +585,7 @@ static bool _SSFTLSCBuildClientHello(SSFTLSCSession_t *s, const uint8_t random[3
     _SSFTLSCW16(&w, 2); _SSFTLSCW8(&w, 1); _SSFTLSCW8(&w, 1);
 
     /* record_size_limit (RFC 8449 4): the receive buffer's TLSInnerPlaintext size, always sent */
-    _SSFTLSCW16(&w, SSF_TLSC_EXT_RECORD_SIZE_LIMIT);
+    _SSFTLSCW16(&w, SSF_TLS_EXT_RECORD_SIZE_LIMIT);
     _SSFTLSCW16(&w, 2); _SSFTLSCW16(&w, (uint16_t)(SSF_TLSC_CONFIG_MAX_RECV_RECORD + 1u));
 
     /* Is there a HelloRetryRequest cookie to echo unchanged (RFC 8446 4.2.2)? */
@@ -820,26 +817,6 @@ static bool _SSFTLSCShHasVersions(const uint8_t *body, size_t bodyLen)
     return false;
 }
 
-/* --------------------------------------------------------------------------------------------- */
-/* Internal: true if eType is one of the extensions this client recognizes in any message.       */
-/* --------------------------------------------------------------------------------------------- */
-static bool _SSFTLSCIsKnownExt(uint16_t eType)
-{
-    static const uint16_t known[] = {
-        SSF_TLS_EXT_SERVER_NAME, SSF_TLS_EXT_SUPPORTED_GROUPS, SSF_TLSC_EXT_RECORD_SIZE_LIMIT,
-        SSF_TLS_EXT_ALPN, SSF_TLS_EXT_SUPPORTED_VERSIONS, SSF_TLS_EXT_KEY_SHARE,
-        SSF_TLS_EXT_SIGNATURE_ALGS, SSF_TLS_EXT_PSK_KEY_EXCHANGE, SSF_TLSC_EXT_COOKIE,
-        SSF_TLSC_EXT_SIG_ALGS_CERT
-    };
-    size_t i;
-
-    for (i = 0; i < (sizeof(known) / sizeof(known[0])); i++)
-    {
-        if (known[i] == eType) return true;
-    }
-    return false;
-}
-
 #define _SSF_TLSC_SH_REJECT(s, what, alert) do { \
     SSF_TLS_TRACE_HS_ERROR(&(s)->rec.trace, "ServerHello rejected: %s%s", (what), \
                            isHrr ? " (HelloRetryRequest)" : ""); \
@@ -1042,8 +1019,10 @@ static bool _SSFTLSCTakeSHVersion(SSFTLSCSession_t *s, const uint8_t *ext, uint1
     if (*hasInOut)
     { _SSF_TLSC_SH_REJECT(s, "duplicate supported_versions", SSF_TLS_ALERT_ILLEGAL_PARAMETER); }
     *hasInOut = true;
+    if (eLen != 2u)
+    { _SSF_TLSC_SH_REJECT(s, "supported_versions length", SSF_TLS_ALERT_DECODE_ERROR); }
     /* Is it anything but TLS 1.3? */
-    if ((eLen != 2u) || (_SSFTLSCGet16(ext) != SSF_TLS_VERSION_13))
+    if (_SSFTLSCGet16(ext) != SSF_TLS_VERSION_13)
     {
         _SSF_TLSC_SH_REJECT(s, "supported_versions is not TLS 1.3",
                             SSF_TLS_ALERT_ILLEGAL_PARAMETER);
@@ -1124,7 +1103,7 @@ static bool _SSFTLSCParseServerHello(SSFTLSCSession_t *s, const uint8_t *body, s
                                          serverPubKeyOutOpt, serverPubKeyLenOutOpt, serverGroupOut))
             { return false; }
         }
-        else if (isHrr && (eType == SSF_TLSC_EXT_COOKIE))
+        else if (isHrr && (eType == SSF_TLS_EXT_COOKIE))
         {
             /* No, an HRR cookie (4.2.2) */
             if (!_SSFTLSCTakeCookie(s, &body[pos], eLen, isHrr, &hasCookie, cookieOutOpt,
@@ -1132,7 +1111,7 @@ static bool _SSFTLSCParseServerHello(SSFTLSCSession_t *s, const uint8_t *body, s
             { return false; }
         }
         /* signature_algorithms_cert is not in this set: it falls to unsolicited below */
-        else if (_SSFTLSCIsKnownExt(eType) && (eType != SSF_TLSC_EXT_SIG_ALGS_CERT))
+        else if (SSFTLSRecIsKnownExt(eType) && (eType != SSF_TLS_EXT_SIG_ALGS_CERT))
         {
             /* No, recognized but not allowed in this message (4.2) */
             _SSF_TLSC_SH_REJECT(s, "extension not allowed here", SSF_TLS_ALERT_ILLEGAL_PARAMETER);
@@ -1962,7 +1941,7 @@ static bool _SSFTLSCAddCookie(SSFTLSCSession_t *session, const uint8_t *cookieEx
         return false;
     }
     /* The last extension: no pre_shared_key is offered, which would have to be (4.2.11) */
-    len += _SSFTLSCPut16(&ch[len], SSF_TLSC_EXT_COOKIE);
+    len += _SSFTLSCPut16(&ch[len], SSF_TLS_EXT_COOKIE);
     len += _SSFTLSCPut16(&ch[len], cookieExtLen);
     memcpy(&ch[len], cookieExt, cookieExtLen);
     len += cookieExtLen;
@@ -2321,7 +2300,7 @@ static bool _SSFTLSCParseEncryptedExtensions(const uint8_t *body, size_t bodyLen
             hasGroups = true;
             if (!_SSFTLSCIsGroupList(&body[pos], eLen)) return false;
             break;
-        case SSF_TLSC_EXT_RECORD_SIZE_LIMIT:
+        case SSF_TLS_EXT_RECORD_SIZE_LIMIT:
             if (!_SSFTLSCTakeRsl(&body[pos], eLen, &hasRecordLimit, recordLimitOut, alertOut))
             { return false; }
             break;
@@ -2331,7 +2310,7 @@ static bool _SSFTLSCParseEncryptedExtensions(const uint8_t *body, size_t bodyLen
             break;
         default:
             /* Is it recognized, but not specified for EncryptedExtensions (4.2)? */
-            if (_SSFTLSCIsKnownExt(eType))
+            if (SSFTLSRecIsKnownExt(eType))
             {
                 /* Yes, illegal_parameter */
                 *alertOut = SSF_TLS_ALERT_ILLEGAL_PARAMETER;
@@ -2448,8 +2427,8 @@ static bool _SSFTLSCParseCertificateRequest(const uint8_t *body, size_t bodyLen,
     if ((bodyLen - 1u) < (ctxLen + 2u)) return false;
     start = (1u + ctxLen) + 2u;
     end = start + ((size_t)_SSFTLSCGet16(&body[1u + ctxLen]));
-    /* Do the extensions not fill the message, or are they too short to be a list? */
-    if ((end != bodyLen) || ((end - start) < 2u)) return false;
+    /* Do the extensions not fill the message? */
+    if (end != bodyLen) return false;
     /* Is there a context, used only for post-handshake authentication the client never offers? */
     if (ctxLen != 0u) { *alertOut = SSF_TLS_ALERT_ILLEGAL_PARAMETER; return false; }
 
@@ -2466,7 +2445,7 @@ static bool _SSFTLSCParseCertificateRequest(const uint8_t *body, size_t bodyLen,
 
         /* Is it a second one of a type used here (4.2)? Any other type is refused or ignored */
         if (((eType == SSF_TLS_EXT_SIGNATURE_ALGS) && hasSigAlgs) ||
-            ((eType == SSF_TLSC_EXT_SIG_ALGS_CERT) && (certAlgs != NULL)))
+            ((eType == SSF_TLS_EXT_SIG_ALGS_CERT) && (certAlgs != NULL)))
         {
             /* Yes */
             *alertOut = SSF_TLS_ALERT_ILLEGAL_PARAMETER;
@@ -2476,11 +2455,11 @@ static bool _SSFTLSCParseCertificateRequest(const uint8_t *body, size_t bodyLen,
         switch (eType)
         {
         case SSF_TLS_EXT_SIGNATURE_ALGS:
-        case SSF_TLSC_EXT_SIG_ALGS_CERT:
+        case SSF_TLS_EXT_SIG_ALGS_CERT:
             /* SignatureSchemeList<2..2^16-2> filling the extension (4.2.3) */
             if (!_SSFTLSCIsSchemeList(&body[pos + 4u], eLen)) return false;
             /* Is it signature_algorithms_cert? */
-            if (eType == SSF_TLSC_EXT_SIG_ALGS_CERT)
+            if (eType == SSF_TLS_EXT_SIG_ALGS_CERT)
             {
                 /* Yes, keep its list for the certificate signatures */
                 certAlgs = &body[pos + 6u];
@@ -2495,7 +2474,7 @@ static bool _SSFTLSCParseCertificateRequest(const uint8_t *body, size_t bodyLen,
             break;
         default:
             /* Is it recognized, but not specified for CertificateRequest (4.2)? */
-            if (_SSFTLSCIsKnownExt(eType))
+            if (SSFTLSRecIsKnownExt(eType))
             {
                 /* Yes, illegal_parameter */
                 *alertOut = SSF_TLS_ALERT_ILLEGAL_PARAMETER;
@@ -4318,6 +4297,7 @@ bool SSFTLSCExportKeyingMaterial(SSFTLSCSession_t *session, const char *labelStr
     SSF_REQUIRE(session->magic == SSF_TLSC_MAGIC);
     SSF_REQUIRE(labelStr != NULL);
     SSF_REQUIRE(SSFStrLen(labelStr, SSF_TLSC_EXPORT_MAX_LABEL_LEN + 1u, &labelLen));
+    SSF_REQUIRE(labelLen >= 1u);
     SSF_REQUIRE((contextOpt != NULL) || (contextLen == 0u));
     SSF_REQUIRE(okmOut != NULL);
     SSF_REQUIRE((okmLen >= 1u) && (okmLen <= SSF_TLSC_EXPORT_MAX_OUT_LEN));

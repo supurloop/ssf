@@ -401,6 +401,39 @@ static void _SSFTLSCUTParseCertificate(void)
     }
     manyLen = _SSFTLSCUTCertN(many, sizeof(many), SSF_X509_CONFIG_MAX_CHAIN_DEPTH + 1u, 1u);
     SSF_ASSERT(_SSFTLSCParseCertificateForTest(many, manyLen, d, l, &n) == false);
+
+    /* R10-04: the alert for an entry's extensions (RFC 9846 4.3): offered by no one, recognized */
+    /* but not for this message, and not a list                                                  */
+    {
+        static const struct { uint8_t ext[9]; uint8_t extLen; uint8_t alert; } exts[] = {
+            { { 0x00, 0x05, 0x00, 0x00 }, 4u, SSF_TLS_ALERT_UNSUPPORTED_EXT },
+            { { 0x00, 0x12, 0x00, 0x01, 0xAA }, 5u, SSF_TLS_ALERT_UNSUPPORTED_EXT },
+            { { 0x00, 0x33, 0x00, 0x00 }, 4u, SSF_TLS_ALERT_ILLEGAL_PARAMETER },
+            { { 0x00, 0x1C, 0x00, 0x02, 0x40, 0x00 }, 6u, SSF_TLS_ALERT_ILLEGAL_PARAMETER },
+            { { 0x00, 0x32, 0x00, 0x00 }, 4u, SSF_TLS_ALERT_ILLEGAL_PARAMETER },
+            { { 0x00 }, 1u, SSF_TLS_ALERT_DECODE_ERROR },
+            { { 0x00, 0x05, 0x00 }, 3u, SSF_TLS_ALERT_DECODE_ERROR },
+            { { 0x00, 0x05, 0x00, 0x01 }, 4u, SSF_TLS_ALERT_DECODE_ERROR },
+            { { 0x00, 0x33, 0x00, 0x02, 0xAA }, 5u, SSF_TLS_ALERT_DECODE_ERROR }
+        };
+        uint8_t body[32];
+        uint8_t seen;
+        uint8_t alert;
+        uint32_t k;
+
+        for (k = 0; k < (sizeof(exts) / sizeof(exts[0])); k++)
+        {
+            memset(body, 0, sizeof(body));
+            body[3] = (uint8_t)(3u + 1u + 2u + exts[k].extLen);
+            body[6] = 1u;
+            body[7] = 'A';
+            body[9] = exts[k].extLen;
+            memcpy(&body[10], exts[k].ext, exts[k].extLen);
+            SSF_ASSERT(SSFTLSRecParseCertificate(body, 10u + exts[k].extLen, d, l, &n, &seen,
+                                                 &alert) == false);
+            SSF_ASSERT((alert == exts[k].alert) && (n == 0u));
+        }
+    }
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -644,7 +677,7 @@ static void _SSFTLSCUTParseCertificateRequest(void)
     SSF_TLSC_UT_CR(_utCrContext, SSF_TLS_ALERT_ILLEGAL_PARAMETER);
     SSF_TLSC_UT_CR(_utCrNoSigAlgs, SSF_TLS_ALERT_MISSING_EXTENSION);
     SSF_TLSC_UT_CR(_utCrOnlyUnk, SSF_TLS_ALERT_MISSING_EXTENSION);
-    SSF_TLSC_UT_CR(_utCrNoExts, SSF_TLS_ALERT_DECODE_ERROR);
+    SSF_TLSC_UT_CR(_utCrNoExts, SSF_TLS_ALERT_MISSING_EXTENSION);   /* R10-05 */
     SSF_TLSC_UT_CR(_utCrSigEmpty, SSF_TLS_ALERT_DECODE_ERROR);
     SSF_TLSC_UT_CR(_utCrSigOdd, SSF_TLS_ALERT_DECODE_ERROR);
     SSF_TLSC_UT_CR(_utCrSigMis, SSF_TLS_ALERT_DECODE_ERROR);
@@ -1066,6 +1099,7 @@ static void _SSFTLSCUTClientHelloRetry(SSFTLSCUTFd_t l, uint16_t port)
         }
     }
     SSF_ASSERT(n > 0u);
+    SSF_ASSERT((ch2Rec[1] == 0x03u) && (ch2Rec[2] == 0x03u));   /* R9-03: 0x0301 is ch1's alone */
     _SSFTLSCUTParseClientHello(ch2Rec, n, &ch2);
     SSF_ASSERT(memcmp(ch2.random, ch1.random, 32) == 0);                  /* Same random */
     SSF_ASSERT((ch2.sidLen == ch1.sidLen) && (memcmp(ch2.sid, ch1.sid, ch1.sidLen) == 0));
@@ -2148,8 +2182,9 @@ static void _SSFTLSCUTPeerCloseNotify(void)
     static const uint8_t closeNotify[] = { 1u, SSF_TLS_ALERT_CLOSE_NOTIFY };
     static const uint8_t alerts[][2] =
     {
-        { 2u, SSF_TLS_ALERT_HANDSHAKE_FAILURE }, { 1u, SSF_TLS_ALERT_USER_CANCELED }
+        { 2u, SSF_TLS_ALERT_HANDSHAKE_FAILURE }, { 2u, SSF_TLS_ALERT_INTERNAL_ERROR }
     };
+    static const uint8_t userCanceled[] = { 1u, SSF_TLS_ALERT_USER_CANCELED };
     SSFTLSCSession_t *s = &_utSession2;
     SSFNetTransport_t *t = &s->transport;
     uint8_t buf[16];
@@ -2203,7 +2238,43 @@ static void _SSFTLSCUTPeerCloseNotify(void)
     SSFTLSRecordStateDeInit(&_utSrvRecv);
     _utFakeRecvClosed = false;
 
-    /* A fatal alert, and user_canceled, are not close_notify */
+    /* R10-02: user_canceled is ignored, reading goes on until close_notify (RFC 9846 6.1) */
+    _UTAppSession(s);
+    off = 0;
+    for (i = 0; i < 6u; i++)
+    { _UTSrvRecord(SSF_TLS_CT_ALERT, userCanceled, sizeof(userCanceled)); }
+    _UTSrvRecord(SSF_TLS_CT_APPLICATION, (const uint8_t *)"abc", 3u);
+    _UTSrvRecord(SSF_TLS_CT_ALERT, userCanceled, sizeof(userCanceled));
+    _UTSrvRecord(SSF_TLS_CT_ALERT, closeNotify, sizeof(closeNotify));
+    SSF_ASSERT(t->recv(t, buf, sizeof(buf), &n) == SSF_NET_IO_WANT_READ);   /* 4 at most a call */
+    SSF_ASSERT((t->recv(t, buf, sizeof(buf), &n) == SSF_NET_IO_SUCCESS) && (n == 3u));
+    SSF_ASSERT(SSFTLSCIsPeerCloseNotify(s) == false);
+    SSF_ASSERT((t->recv(t, buf, sizeof(buf), &n) == SSF_NET_IO_CLOSED) && (n == 0u));
+    SSF_ASSERT(SSFTLSCIsPeerCloseNotify(s));
+    SSF_ASSERT(_UTCliRecord(&off, pt, sizeof(pt), &ptLen) == SSF_TLS_CT_ALERT);
+    SSF_ASSERT((ptLen == 2u) && (pt[1] == SSF_TLS_ALERT_CLOSE_NOTIFY));
+    t->close(t);
+    SSFTLSCDeInit(s);
+    SSFTLSRecordStateDeInit(&_utSrvSend);
+    SSFTLSRecordStateDeInit(&_utSrvRecv);
+
+    /* R9-01: an empty protected handshake or alert record is unexpected_message (RFC 9846 5.4) */
+    for (i = 0; i < 2u; i++)
+    {
+        _UTAppSession(s);
+        s->rec.helloSent = true;
+        off = 0;
+        _UTSrvRecord((i == 0u) ? SSF_TLS_CT_ALERT : SSF_TLS_CT_HANDSHAKE, closeNotify, 0u);
+        SSF_ASSERT(t->recv(t, buf, sizeof(buf), &n) == SSF_NET_IO_ERROR);
+        SSF_ASSERT(_UTCliRecord(&off, pt, sizeof(pt), &ptLen) == SSF_TLS_CT_ALERT);
+        SSF_ASSERT((ptLen == 2u) && (pt[1] == SSF_TLS_ALERT_UNEXPECTED_MSG));
+        t->close(t);
+        SSFTLSCDeInit(s);
+        SSFTLSRecordStateDeInit(&_utSrvSend);
+        SSFTLSRecordStateDeInit(&_utSrvRecv);
+    }
+
+    /* A fatal alert is not close_notify */
     for (i = 0; i < (sizeof(alerts) / sizeof(alerts[0])); i++)
     {
         _UTAppSession(s);
@@ -2288,6 +2359,28 @@ static void _SSFTLSCUTClientHelloSent(void)
     SSF_ASSERT(SSFTLSCIsClientHelloSent(s) == false);
     SSF_ASSERT(t->pollOpen(t) == SSF_NET_IO_WANT_READ);
     SSF_ASSERT(SSFTLSCIsClientHelloSent(s));
+
+    /* ---- R9-03: the first ClientHello's record says 0x0301, its CCS 0x0303 (RFC 9846 5.1) ---- */
+    {
+        size_t chLen = (((size_t)_utFakeOut[3]) << 8) + _utFakeOut[4];
+
+        SSF_ASSERT((_utFakeOut[0] == SSF_TLS_CT_HANDSHAKE) && (_utFakeOut[1] == 0x03u) &&
+                   (_utFakeOut[2] == 0x01u));
+        SSF_ASSERT((_utFakeOut[5u + chLen] == SSF_TLS_CT_CHANGE_CIPHER) &&
+                   (_utFakeOut[7u + chLen] == 0x03u));
+    }
+
+    /* ---- R10-02: user_canceled does not end a handshake; what follows it does ---- */
+    {
+        static const uint8_t canceled[] = { 1u, SSF_TLS_ALERT_USER_CANCELED };
+        static const uint8_t closeNotify[] = { 1u, SSF_TLS_ALERT_CLOSE_NOTIFY };
+
+        _UTPlainRecord(SSF_TLS_CT_ALERT, canceled, sizeof(canceled));
+        SSF_ASSERT(t->pollOpen(t) == SSF_NET_IO_WANT_READ);
+        _UTPlainRecord(SSF_TLS_CT_ALERT, closeNotify, sizeof(closeNotify));
+        r = t->pollOpen(t);
+        SSF_ASSERT((r == SSF_NET_IO_ERROR) || (r == SSF_NET_IO_CLOSED));
+    }
     t->close(t);                                    /* Abandoned once the server has seen it */
     SSF_ASSERT(SSFTLSCIsClientHelloSent(s));
 
@@ -2784,7 +2877,7 @@ static void _SSFTLSCUTClientCert(void)
                                                  0x00, 0x06, 0x05, 0x03, 0x08, 0x05, 0x08, 0x04 };
         static const uint8_t crRsaUnusable[] = { 0x00, 0x00, 0x0c, 0x00, 0x0d, 0x00, 0x08,
                                                  0x00, 0x06, 0x04, 0x01, 0x05, 0x01, 0x08, 0x09 };
-        static const uint8_t crBad[] = { 0x00, 0x00, 0x00 };
+        static const uint8_t crBad[] = { 0x00, 0x00, 0x01 };
 
         SSF_TLSC_UT_CS(crEcdsa256, SSF_PKEY_TYPE_P256, SSF_TLS_SIG_ECDSA_SECP256R1_SHA256);
         SSF_TLSC_UT_CS(crEcdsa256, SSF_PKEY_TYPE_P384, 0u);           /* P-384 key: no match */
@@ -4944,7 +5037,7 @@ static void _SSFTLSCUTEmptyRecordFlood(void)
     s->transport.close(&s->transport);
     SSFTLSCDeInit(s);
 
-    /* ---- A protected handshake record with no content, after the ServerHello: the same ---- */
+    /* ---- A protected handshake record with no content (RFC 9846 5.4): unexpected_message */
     _UTR8Start(s, _utR8ClientHello, sizeof(_utR8ClientHello), _utR8ClientPriv, NULL, 0u, NULL);
     _UTQueueRecord(_utR8ShRecord, sizeof(_utR8ShRecord));
     memset(&st, 0, sizeof(st));
@@ -4960,7 +5053,7 @@ static void _SSFTLSCUTEmptyRecordFlood(void)
         r = s->transport.pollOpen(&s->transport);
     }
     SSF_ASSERT(r == SSF_NET_IO_ERROR);
-    SSF_ASSERT(_UTR8SentAlert(true) == SSF_TLS_ALERT_DECODE_ERROR);
+    SSF_ASSERT(_UTR8SentAlert(true) == SSF_TLS_ALERT_UNEXPECTED_MSG);
     s->transport.close(&s->transport);
     SSFTLSCDeInit(s);
 }
@@ -5726,12 +5819,25 @@ static void _SSFTLSCUTServerHelloVersion(void)
     /* supported_versions present but not TLS 1.3 stays illegal_parameter (4.2.1) */
     {
         static const uint8_t v12[] = { 0x00, 0x2b, 0x00, 0x02, 0x03, 0x03 };
+        static const uint8_t v1[] = { 0x00, 0x2b, 0x00, 0x01, 0x03 };
+        static const uint8_t v3[] = { 0x00, 0x2b, 0x00, 0x03, 0x03, 0x04, 0x00 };
 
         n = _UTSh12Body(sh, 32u, true, v12, sizeof(v12));
         memset(&sh[35], 0x22, 32u);                               /* Echo the session id */
         sh[67] = 0x13; sh[68] = 0x01;                             /* A TLS 1.3 suite */
         SSF_ASSERT(!_SSFTLSCParseServerHelloForTest(&_utSession2, sh, n, false, &a));
         SSF_ASSERT(a == SSF_TLS_ALERT_ILLEGAL_PARAMETER);
+        /* R10-03: a wrong length is decode_error (RFC 9846 6.2) */
+        n = _UTSh12Body(sh, 32u, true, v1, sizeof(v1));
+        memset(&sh[35], 0x22, 32u);
+        sh[67] = 0x13; sh[68] = 0x01;
+        SSF_ASSERT(!_SSFTLSCParseServerHelloForTest(&_utSession2, sh, n, false, &a));
+        SSF_ASSERT(a == SSF_TLS_ALERT_DECODE_ERROR);
+        n = _UTSh12Body(sh, 32u, true, v3, sizeof(v3));
+        memset(&sh[35], 0x22, 32u);
+        sh[67] = 0x13; sh[68] = 0x01;
+        SSF_ASSERT(!_SSFTLSCParseServerHelloForTest(&_utSession2, sh, n, false, &a));
+        SSF_ASSERT(a == SSF_TLS_ALERT_DECODE_ERROR);
     }
     SSFTLSCDeInit(&_utSession2);
 }
@@ -8344,6 +8450,7 @@ static void _SSFTLSCUTExporter(void)
     SSF_ASSERT_TEST(SSFTLSCExportKeyingMaterial(s, longLabel, NULL, 0, exp, 32u));
     SSF_ASSERT_TEST(SSFTLSCExportKeyingMaterial(NULL, "x", NULL, 0, exp, 32u));
     SSF_ASSERT_TEST(SSFTLSCExportKeyingMaterial(s, NULL, NULL, 0, exp, 32u));
+    SSF_ASSERT_TEST(SSFTLSCExportKeyingMaterial(s, "", NULL, 0, exp, 32u));   /* R9-02 */
     SSF_ASSERT_TEST(SSFTLSCExportKeyingMaterial(s, "x", NULL, 1u, exp, 32u));
     SSF_ASSERT_TEST(SSFTLSCExportKeyingMaterial(s, "x", NULL, 0, NULL, 32u));
     SSF_ASSERT_TEST(SSFTLSCExportKeyingMaterial(s, "x", NULL, 0, exp, 0u));
@@ -8808,7 +8915,7 @@ void SSFTLSCUnitTest(void)
 
         SSF_ASSERT(got >= 9);
         SSF_ASSERT(rec[0] == SSF_TLS_CT_HANDSHAKE);           /* Record: handshake */
-        SSF_ASSERT((rec[1] == 0x03u) && (rec[2] == 0x03u));   /* legacy_record_version */
+        SSF_ASSERT((rec[1] == 0x03u) && (rec[2] == 0x01u));   /* First record (RFC 9846 5.1) */
         SSF_ASSERT(rec[5] == SSF_TLS_HS_CLIENT_HELLO);
         for (i = 0; (i + sizeof("localhost") - 1u) <= (size_t)got; i++)
         { if (memcmp(&rec[i], "localhost", sizeof("localhost") - 1u) == 0) hasSni = true; }

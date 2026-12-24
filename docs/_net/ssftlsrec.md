@@ -107,6 +107,7 @@ For the TLS roles:
 | [`SSFTLSRecLeafKey_t SSFTLSRecLeafKeyType(cert)`](#ssftlsrecleafkeytype) | Key type of a certificate |
 | [`bool SSFTLSRecSchemeMatchesKey(scheme, key)`](#ssftlsrecschemematcheskey) | Check a CertificateVerify scheme fits a key type |
 | [`uint8_t SSFTLSRecChainAlert(code)`](#ssftlsrecchainalert) | Alert for a failed chain |
+| [`bool SSFTLSRecIsKnownExt(eType)`](#ssftlsrecisknownext) | Tell whether an extension is recognized in any message |
 | [`bool SSFTLSRecParseCertificate(body, bodyLen, chainDerPtrsOut, chainDerLensOut, chainLenOut, seenOut, alertOut)`](#ssftlsrecparsecertificate) | Parse a Certificate message |
 | [`bool SSFTLSRecVerifyCV(scheme, pubKey, pubKeyLen, content, contentLen, sig, sigLen)`](#ssftlsrecverifycv) | Verify a CertificateVerify signature |
 
@@ -783,6 +784,23 @@ The alert (RFC 8446 6.2) for a chain that failed verification: `unsupported_cert
 
 **Returns:** the alert description.
 
+<a id="ssftlsrecisknownext"></a>
+
+### [↑](#functions) [`bool SSFTLSRecIsKnownExt()`](#functions)
+
+```c
+bool SSFTLSRecIsKnownExt(uint16_t eType);
+```
+
+Tells which alert an extension not allowed in its message gets (RFC 9846 4.3):
+`illegal_parameter` if it is recognized in some other message, else `unsupported_extension`.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `eType` | in | `uint16_t` | extension_type |
+
+**Returns:** `true` if a role reads or writes the extension in any message; else `false`.
+
 <a id="ssftlsrecparsecertificate"></a>
 
 ### [↑](#functions) [`bool SSFTLSRecParseCertificate()`](#functions)
@@ -806,7 +824,7 @@ Every entry is checked; the first `SSF_X509_CONFIG_MAX_CHAIN_DEPTH` are kept, po
 | `chainDerLensOut` | out | `uint32_t *` | Their lengths. Non-`NULL`. |
 | `chainLenOut` | out | `uint8_t *` | Certificates kept. Non-`NULL`. |
 | `seenOut` | out | `uint8_t *` | Certificates in the message, saturating at 255. Non-`NULL`. |
-| `alertOut` | out | `uint8_t *` | On failure, the alert: `decode_error`, `illegal_parameter` (a context) or `unsupported_extension` (an entry extension). Non-`NULL`. |
+| `alertOut` | out | `uint8_t *` | On failure, the alert: `decode_error`, `illegal_parameter` (a context, or an entry extension that belongs in another message) or `unsupported_extension` (any other entry extension). Non-`NULL`. |
 
 **Returns:** true if the message is well formed and holds at least one certificate.
 

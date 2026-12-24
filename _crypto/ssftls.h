@@ -189,6 +189,9 @@ typedef struct SSFTLSTraceCtx
 #define SSF_TLS_EXT_SUPPORTED_VERSIONS (43u)
 #define SSF_TLS_EXT_ALPN               (16u)
 #define SSF_TLS_EXT_PSK_KEY_EXCHANGE   (45u)
+#define SSF_TLS_EXT_RECORD_SIZE_LIMIT  (28u)
+#define SSF_TLS_EXT_COOKIE             (44u)
+#define SSF_TLS_EXT_SIG_ALGS_CERT      (50u)
 #define SSF_TLS_EXT_PRE_SHARED_KEY     (41u)
 #define SSF_TLS_EXT_KEY_SHARE          (51u)
 

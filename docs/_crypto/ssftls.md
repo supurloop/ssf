@@ -78,7 +78,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 1.9 KB | — | 2.5 KB | — |
+| 2.0 KB | — | 2.5 KB | — |
 
 - No levers move these figures. The peak is in the Finished computation (HMAC over SHA-384).
 - **Debug:** `SSF_TLS_CONFIG_ENABLE_TRACE` is off in every measured configuration.
@@ -131,7 +131,7 @@ Wire-format constants for callers that drive the handshake:
 | Cipher suites | `SSF_TLS_CS_*`; see the [suite table](#suites) |
 | Named groups | `SSF_TLS_GROUP_SECP256R1`, `_SECP384R1`, `_X25519`, `_X25519MLKEM768`, `_SECP256R1MLKEM768`, `_SECP384R1MLKEM1024` |
 | Signature schemes | `SSF_TLS_SIG_ECDSA_SECP256R1_SHA256`, `_ECDSA_SECP384R1_SHA384`, `_RSA_PSS_RSAE_SHA256`, `_RSA_PSS_RSAE_SHA384`, `_RSA_PKCS1_SHA256`, `_RSA_PKCS1_SHA384`, `_ED25519`, `_MLDSA44`, `_MLDSA65`, `_MLDSA87` |
-| Extension types | `SSF_TLS_EXT_SERVER_NAME`, `_SUPPORTED_GROUPS`, `_SIGNATURE_ALGS`, `_SUPPORTED_VERSIONS`, `_ALPN`, `_PSK_KEY_EXCHANGE`, `_PRE_SHARED_KEY`, `_KEY_SHARE` |
+| Extension types | `SSF_TLS_EXT_SERVER_NAME`, `_SUPPORTED_GROUPS`, `_SIGNATURE_ALGS`, `_SUPPORTED_VERSIONS`, `_ALPN`, `_PSK_KEY_EXCHANGE`, `_PRE_SHARED_KEY`, `_KEY_SHARE`, `_RECORD_SIZE_LIMIT`, `_COOKIE`, `_SIG_ALGS_CERT` |
 | Alert codes | `SSF_TLS_ALERT_CLOSE_NOTIFY` (`0`), `_UNEXPECTED_MSG` (`10`), `_BAD_RECORD_MAC` (`20`), `_RECORD_OVERFLOW` (`22`), `_HANDSHAKE_FAILURE` (`40`), `_BAD_CERTIFICATE` (`42`), `_UNSUPPORTED_CERTIFICATE` (`43`), `_CERTIFICATE_EXPIRED` (`45`), `_CERTIFICATE_UNKNOWN` (`46`), `_ILLEGAL_PARAMETER` (`47`), `_UNKNOWN_CA` (`48`), `_DECODE_ERROR` (`50`), `_DECRYPT_ERROR` (`51`), `_PROTOCOL_VERSION` (`70`), `_INTERNAL_ERROR` (`80`), `_USER_CANCELED` (`90`), `_MISSING_EXTENSION` (`109`), `_UNSUPPORTED_EXT` (`110`), `_CERTIFICATE_REQUIRED` (`116`), `_NO_APPLICATION_PROTOCOL` (`120`) |
 | CertificateVerify | `SSF_TLS_CV_SIGN_CONTENT_MAX_SIZE` (`146`) — largest signed-content buffer |
 
@@ -170,7 +170,7 @@ Uses about 300 bytes of stack.
 | `hash` | in | `SSFHMACHash_t` | Suite hash |
 | `secret` | in | `const uint8_t *` | Secret. Non-`NULL`. |
 | `secretLen` | in | `size_t` | Secret length |
-| `labelStr` | in | `const char *` | Label without `"tls13 "`, NUL-terminated, at most 249 chars. Non-`NULL`. |
+| `labelStr` | in | `const char *` | Label without `"tls13 "`, NUL-terminated, 1 to 249 chars. Non-`NULL`. |
 | `context` | in | `const uint8_t *` | Context. May be `NULL` if `contextLen` is `0`. |
 | `contextLen` | in | `size_t` | Context length. `<= SSF_TLS_MAX_HASH_SIZE`. |
 | `okmOut` | out | `uint8_t *` | Output. Non-`NULL`. |

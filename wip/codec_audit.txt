@@ -3,7 +3,8 @@ Started 2026-12-23. Source: dc666f0b, frozen. Read-only: no library, test or doc
 One reviewer at a time; every finding is rechecked before it is listed. IDs are fixed once given.
 
 RESULT    Finished 2026-12-23. 0 High, 0 Medium, 20 Low, 19 Info.
-          Done: C7-01, C6-01, C2-01, C2-04, C2-05, C4-02, C5-10. The rest is open.
+          Done: C7-01, C6-01, C1-01, C2-01, C2-02, C2-04, C2-05, C3-01, C3-02, C4-02, C5-10. The
+          rest is open.
           No input data caused a memory error or a trap with default options (C5-10 needs an
           option value of 256 or more). No wrong decode was accepted from ordinary input.
 
@@ -37,8 +38,8 @@ C1-01  Low  [experiment] [recheck: reproduced]
             uses the length after false.
   Expected: Contract gap; SSFBase64Decode had the same defect fixed (KEY-03).
   Fix:      Set it to 0 on every false return, and say so in ssfhex.md.
-
   Done:     2026-12-23. SSFHexBytesToBin sets the length to 0 on every false return (user's choice).
+
 C1-02  Info  [experiment] [recheck: reproduced]
   Where:    ssfhex.c:43, SSFHexBinToByte
   What:     hcase is not checked: SSF_HEX_CASE_MAX gives lower case. SSFHexBinToBytes traps on it.
@@ -93,9 +94,9 @@ C2-02  Low  [experiment] [recheck: code read, output seen]
             returns 0 and leaves "1." with no terminator. No library caller.
   Expected: The other formatters leave the buffer alone on failure; the page names no difference.
   Fix:      Terminate at strOut[0] on failure, or check the fit before writing.
+  Done:     2026-12-23. SSFDecOctetsToStr leaves an empty string when it returns 0 (user's choice).
 
 C2-03  Low (contract)  [experiment] [recheck: reproduced]
-  Done:     2026-12-23. SSFDecOctetsToStr leaves an empty string when it returns 0 (user's choice).
   Where:    ssfdec.c:710, SSFDecStrToOctets
   What:     sep '\0' makes it read past the end of the string (ASan heap overflow). sep comes from
             the caller, not from data. No library caller.
@@ -140,15 +141,17 @@ C3-01  Low  [experiment] [recheck: code read, output seen]  same class as JSN-7
             string reads old contents, possibly past the end.
   Expected: ssfini.md:26: generators "keep the buffer NUL terminated".
   Fix:      Terminate at *iniLenInOut on entry.
+  Done:     2026-12-23. SSFINIGObjPrint terminates on entry (user's choice), so also when it fails;
+            with no room for the NUL it returns false.
 
 C3-02  Low  [experiment] [recheck: code read]
   Where:    ssfini.c:435-450, SSFINIGetBoolValue
-  Done:     2026-12-23. SSFINIGObjPrint terminates on entry (user's choice), so also when it fails;
-            with no room for the NUL it returns false.
   What:     A bad value of up to 5 characters ("maybe") clears *valueOut; a longer one or an absent
             name leaves it. A caller that presets a default keeps it only sometimes.
   Expected: Not stated in the page; SSFINIGetIntValue leaves its output alone.
   Fix:      Write only on a match, and say so.
+  Done:     2026-12-23. SSFINIGetBoolValue writes its output only when it returns true (user's
+            choice).
 
 C3-03  Low  [experiment on the function; the 404 by reading] [recheck: code read]  outside _codec
   Where:    ssfhttpd.c, _SSFHTTPDStaticPath

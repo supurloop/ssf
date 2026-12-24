@@ -432,21 +432,27 @@ bool SSFINIGetBoolValue(SSFCStrIn_t ini, SSFCStrIn_t section, SSFCStrIn_t name, 
         lcvp++;
     }
 
-    /* Assume value matches a true string */
-    *valueOut = true;
-    if (SSFStrCmp(lcv, sizeof(lcv), "1", sizeof("1"))) return true;
-    if (SSFStrCmp(lcv, sizeof(lcv), "yes", sizeof("yes"))) return true;
-    if (SSFStrCmp(lcv, sizeof(lcv), "true", sizeof("true"))) return true;
-    if (SSFStrCmp(lcv, sizeof(lcv), "on", sizeof("on"))) return true;
-
-    /* Assume value matches a false string */
-    *valueOut = false;
-    if (SSFStrCmp(lcv, sizeof(lcv), "0", sizeof("0"))) return true;
-    if (SSFStrCmp(lcv, sizeof(lcv), "no", sizeof("no"))) return true;
-    if (SSFStrCmp(lcv, sizeof(lcv), "false", sizeof("false"))) return true;
-    if (SSFStrCmp(lcv, sizeof(lcv), "off", sizeof("off"))) return true;
-
-    /* Was not a valid boolean string */
+    /* Is it a true word? */
+    if ((SSFStrCmp(lcv, sizeof(lcv), "1", sizeof("1"))) ||
+        (SSFStrCmp(lcv, sizeof(lcv), "yes", sizeof("yes"))) ||
+        (SSFStrCmp(lcv, sizeof(lcv), "true", sizeof("true"))) ||
+        (SSFStrCmp(lcv, sizeof(lcv), "on", sizeof("on"))))
+    {
+        /* Yes */
+        *valueOut = true;
+        return true;
+    }
+    /* No, is it a false word? */
+    if ((SSFStrCmp(lcv, sizeof(lcv), "0", sizeof("0"))) ||
+        (SSFStrCmp(lcv, sizeof(lcv), "no", sizeof("no"))) ||
+        (SSFStrCmp(lcv, sizeof(lcv), "false", sizeof("false"))) ||
+        (SSFStrCmp(lcv, sizeof(lcv), "off", sizeof("off"))))
+    {
+        /* Yes */
+        *valueOut = false;
+        return true;
+    }
+    /* No, not a boolean; the output keeps the caller's default */
     return false;
 }
 
@@ -945,17 +951,17 @@ bool SSFINIGObjPrint(SSFGObj_t *gobj, SSFCStrOut_t iniOut, size_t iniSize, size_
     SSF_REQUIRE((boolType > SSF_INI_BOOL_MIN) && (boolType < SSF_INI_BOOL_MAX));
     SSF_REQUIRE((lineEnding > SSF_INI_LINE_ENDING_MIN) && (lineEnding < SSF_INI_LINE_ENDING_MAX));
 
+    /* Is there no room for the NUL? */
+    if (*iniLenInOut >= iniSize) return false;
+    /* No, terminate here, as a tree with nothing to print adds no line that would */
+    iniOut[*iniLenInOut] = 0;
+
     /* Root must be an object */
     if (SSFGObjGetType(gobj) != SSF_OBJ_TYPE_OBJECT) return false;
 
     /* First pass: print global (non-OBJECT) children as name=value */
     item = SSF_LL_HEAD(&(gobj->children));
     while (item != NULL)
-    /* Is there no room for the NUL? */
-    if (*iniLenInOut >= iniSize) return false;
-    /* No, terminate here, as a tree with nothing to print adds no line that would */
-    iniOut[*iniLenInOut] = 0;
-
     {
         child = (SSFGObj_t *)item;
         if (SSFGObjGetType(child) != SSF_OBJ_TYPE_OBJECT)

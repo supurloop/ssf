@@ -220,7 +220,8 @@ bool SSFINIGetBoolValue(SSFCStrIn_t ini, SSFCStrIn_t section, SSFCStrIn_t name, 
 | `index` | in | `uint8_t` | Occurrence, 0-based |
 | `valueOut` | out | `bool *` | Value. Non-`NULL`. |
 
-**Returns:** `false` if not found or not a [boolean word](#notes).
+**Returns:** `false` if not found or not a [boolean word](#notes). `*valueOut` is then unchanged, so it
+can hold a default.
 
 <!-- doccheck: body -->
 ```c

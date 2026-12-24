@@ -520,6 +520,35 @@ static void _SSFINIUTPrintNul(void)
 #endif /* SSF_INI_GOBJ_ENABLE */
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests that GetBoolValue writes its output only when it returns true, so a default stays. */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFINIUTBoolDefault(void)
+{
+    static const struct { const char *ini; bool ret; bool val; } cases[] =
+    {
+        { "a=maybe", false, false }, { "a=2", false, false }, { "a=", false, false },
+        { "a=tru", false, false }, { "a=offf", false, false }, { "a=enabled", false, false },
+        { "b=1", false, false }, { "", false, false },
+        { "a=1", true, true }, { "a=Yes", true, true }, { "a=TRUE", true, true },
+        { "a=on", true, true }, { "a=0", true, false }, { "a=NO", true, false },
+        { "a=False", true, false }, { "a=off", true, false }
+    };
+    bool preset;
+    bool val;
+    size_t i;
+
+    /* Each case runs with both defaults */
+    for (i = 0; i < (2u * (sizeof(cases) / sizeof(cases[0]))); i++)
+    {
+        preset = ((i & 1u) != 0u);
+        val = preset;
+        SSF_ASSERT(SSFINIGetBoolValue(cases[i / 2u].ini, NULL, "a", 0, &val) ==
+                   cases[i / 2u].ret);
+        SSF_ASSERT(val == ((cases[i / 2u].ret) ? cases[i / 2u].val : preset));
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Performs unit test on INI parser/generator external interface.                                */
 /* --------------------------------------------------------------------------------------------- */
 void SSFINIUnitTest(void)
@@ -536,6 +565,7 @@ void SSFINIUnitTest(void)
 
     _SSFINIUTOneLine();
     _SSFINIUTIntEnd();
+    _SSFINIUTBoolDefault();
 
     /* Test Parser */
     SSF_ASSERT_TEST(SSFINIIsSectionPresent(NULL, NULL));
@@ -1053,6 +1083,7 @@ void SSFINIUnitTest(void)
 
 #if SSF_INI_GOBJ_ENABLE == 1
     _SSFINIUTSectionClash();
+    _SSFINIUTPrintNul();
 
     /* Test SSFINIGObjCreate */
     SSF_ASSERT_TEST(SSFINIGObjCreate(NULL, NULL, 8));
@@ -1083,7 +1114,6 @@ void SSFINIUnitTest(void)
         SSF_GPATH_SET_KEY(path[0], "name");
         SSF_ASSERT(SSFGObjFindPath(g, path, &parent, &child));
         SSF_ASSERT(SSFGObjGetType(child) == SSF_OBJ_TYPE_STR);
-    _SSFINIUTPrintNul();
         SSF_ASSERT(SSFGObjGetString(child, outStr, sizeof(outStr)));
         SSF_ASSERT(strcmp(outStr, "value") == 0);
         SSFGObjDeInit(&g);

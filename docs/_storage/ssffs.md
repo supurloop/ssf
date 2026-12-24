@@ -117,9 +117,12 @@ encryption; no heap.
   where it needs a 1 the program does not touch the cell: it reads back good and the call returns
   `true`, but if the bit reads 0 later that change is lost, and the file reads its older version,
   or a removed one is back (`OK` or `OLDER_VERSION`).
-- **Cut retirement:** Mount takes no new records into a sector whose retirement mark was cut
-  halfway, and uses the copies made elsewhere, so nothing depends on how the mark reads at a
-  later Mount. The sector's free space counts again once reclaim has erased it.
+- **Cut retirement:** reclaim retires a sector with two marks before it erases it. If just one
+  reads programmed, Mount takes no new records into the sector and uses the copies made elsewhere,
+  so nothing depends on how the other reads at a later Mount. The sector's free space counts again
+  once reclaim has erased it. Known limit: if two cuts, one in each mark, leave both weak and both
+  read erased at a Mount, the sector is used again; changes stored in it then are lost if both
+  read programmed later.
 - **Cut sector header:** an empty sector whose header program was cut with one copy whole is
   not used until it is erased (Mount counts it in `needsEraseSectors`). Known limit: if that
   is the volume's only header (in practice on 2 sectors) and its whole copy then fails before

@@ -169,7 +169,7 @@ typedef struct
 
 /* SSFFSSector_t marks */
 #define SSF_FS_MARK_PROVEN (0x01u)           /* Every slot verified at Mount, or written since */
-#define SSF_FS_MARK_RETIRING (0x02u)         /* Obsolete unit 0 programmed at Mount, unit 1 not */
+#define SSF_FS_MARK_RETIRING (0x02u)         /* One obsolete unit programmed at Mount */
 #define SSF_FS_MARK_SOURCE (0x04u)           /* Excluded as an unreadable source: records count */
 
 /* Location of one extent: sector index and slot index within it */

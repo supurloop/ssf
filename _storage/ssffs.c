@@ -717,16 +717,23 @@ static bool _SSFFSIsObsolete(SSFFSVol_t *vol, uint16_t i)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if obsolete unit 0 of sector i, not retired, reads as programmed.                */
+/* Returns true if either obsolete unit of sector i, not retired, reads as programmed. Not only  */
+/* unit 0: a cut can leave it weak, reading programmed when unit 1 is and erased now (F4-06).    */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSIsRetiring(SSFFSVol_t *vol, uint16_t i)
 {
     uint8_t unit[SSF_FS_PROGRAM_UNIT];
+    uint8_t c;
 
     SSF_REQUIRE(i < SSF_FS_MAX_SECTORS);
 
-    return (_SSFFSRead(vol, SSF_FS_SECTOR_OFFSET(i) + SSF_FS_OBSOLETE_OFFSET(0), unit,
-                       sizeof(unit)) == false) || (_SSFFSIsErased(unit, sizeof(unit)) == false);
+    for (c = 0; c < 2u; c++)
+    {
+        if ((_SSFFSRead(vol, SSF_FS_SECTOR_OFFSET(i) + SSF_FS_OBSOLETE_OFFSET(c), unit,
+                        sizeof(unit)) == false) ||
+            (_SSFFSIsErased(unit, sizeof(unit)) == false)) return true;
+    }
+    return false;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1529,7 +1536,7 @@ static SSF_NOINLINE SSFFSOutcome_t _SSFFSMountSectors(SSFFSVol_t *vol, const uin
         /* Is it empty with a cut header? It is erased and gets both copies before it is used */
         if (_SSFFSIsHeaderCut(vol, i)) continue;
         sec->state = SSF_FS_SECTOR_DATA;
-        /* Was its retirement cut? Obsolete unit 1 may read programmed at a later Mount (FS-37) */
+        /* Was its retirement cut? Its erased unit may read programmed at a later Mount (FS-37) */
         if (_SSFFSIsRetiring(vol, i)) sec->marks = SSF_FS_MARK_RETIRING;
     }
 
@@ -1628,7 +1635,7 @@ static void _SSFFSMountGap(SSFFSVol_t *vol, uint16_t i, uint16_t k, bool isPlace
 
     sec = &vol->sector[i];
     isRetiring = ((sec->marks & SSF_FS_MARK_RETIRING) != 0);
-    /* Was its retirement cut, or did unit 0 decay, and does it hold nothing? */
+    /* Was its retirement cut, or did a unit decay, and does it hold nothing? */
     if (isRetiring && (k == 0))
     {
         /* Yes, it is erased before it is used */
@@ -5854,15 +5861,17 @@ bool _SSFFSCheckForTest(SSFFSVol_t *vol)
         }
         if (sec->state != SSF_FS_SECTOR_DATA) continue;
 
-        /* Header of this volume in both copies; obsolete unit 1 unused (reclaim may use unit 0) */
+        /* Header of this volume in both copies; obsolete unit 1 unused (reclaim may use unit 0), */
+        /* unless Mount saw a cut retirement                                                      */
         if ((_SSFFSReadAnyHeader(vol->ctx, vol, i, &hdr, NULL) == false) ||
             (hdr.version != SSF_FS_FORMAT_VERSION) ||
             (hdr.generation != vol->generation) || (hdr.sectorIndex != i) ||
             (hdr.sectorCount != vol->sectorCount) || (hdr.maxFileSize != vol->maxFileSize) ||
             (((hdr.flags & SSF_FS_HEADER_FLAG_ENCRYPTED) != 0) != vol->encrypted)) return false;
         if (_SSFFSCheckHeaderCopies(vol, i) == false) return false;
-        if (_SSFFSCheckErased(vol, base + SSF_FS_OBSOLETE_OFFSET(1), SSF_FS_PROGRAM_UNIT) == false)
-        { return false; }
+        if (((sec->marks & SSF_FS_MARK_RETIRING) == 0) &&
+            (_SSFFSCheckErased(vol, base + SSF_FS_OBSOLETE_OFFSET(1), SSF_FS_PROGRAM_UNIT) ==
+             false)) return false;
 
         /* Slots: a valid one's status unit erased; data below the previous slot's, gaps erased */
         end = SSF_FS_SLOT_OFFSET(i, sec->slotCount) - base;

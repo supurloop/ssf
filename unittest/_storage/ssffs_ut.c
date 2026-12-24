@@ -2792,6 +2792,7 @@ static void _SSFFSUTZeroLive(void)
 }
 
 #define SSF_FS_UT_OUTAGE_LASTING (0xfffffffful)
+#define SSF_FS_UT_OUTAGE_SHORT (40u)     /* Reads: one that ends within a call is shorter */
 #define SSF_FS_UT_WEAK_BYTE (24u)      /* Slot byte the weak bit is in: the name's first */
 #define SSF_FS_UT_WEAK_MASK (0x02u)    /* A 0 bit of 'a' (0x61) */
 
@@ -2925,16 +2926,20 @@ static uint16_t _SSFFSUTLostRecord(SSFFSVol_t *vol, uint8_t how)
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests that a WriteFile or Remove answered with nothing to write holds when a record lost */
 /* at Mount reads whole later (F4-02): the first such call after a Mount voids it, once, and     */
-/* answers DEVICE while the flash does not answer.                                               */
+/* answers DEVICE while the flash does not answer. An outage may end within the call: it is      */
+/* acknowledged only if the record is void.                                                      */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSUTSettleLost(void)
 {
     SSFFSVol_t vol;
     SSFFSOutcome_t outcome;
     uint64_t writes;
+    uint32_t reads;
+    uint32_t refused;
     uint16_t k;
     uint8_t how;
     uint8_t n;
+    bool isOk;
 
     for (how = 0; how < 3u; how++)
     {
@@ -2975,6 +2980,27 @@ static void _SSFFSUTSettleLost(void)
         if (how != 2u) _SSFFSUTCheckRead(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK);
         else _SSFFSUTCheckAbsent(&vol, "a");
         SSFFSUnmount(&vol);
+    }
+
+    for (how = 0; how < 6u; how++)
+    {
+        for (reads = 1, refused = 0; reads < SSF_FS_UT_OUTAGE_SHORT; reads++)
+        {
+            k = _SSFFSUTLostRecord(&vol, (uint8_t)(how % 3u));
+            writes = _SSFFSUTWrites();
+            SSFFSSimReadOutageAt(&_ssfFSUTSim, 0, reads);
+            isOk = (how < 3u) ? SSFFSWriteFile(&vol, "a", _SSFFSUTPattern(100, 1), 100, &outcome) :
+                                SSFFSRemove(&vol, "a", &outcome);
+            SSFFSSimReadOutageAt(&_ssfFSUTSim, 0, 0);
+            if (isOk) _SSFFSUTCheckStatus(0, k, 0x00u);
+            else
+            {
+                SSF_ASSERT((outcome == SSF_FS_OUTCOME_DEVICE) && (_SSFFSUTWrites() == writes));
+                refused++;
+            }
+            SSFFSUnmount(&vol);
+        }
+        SSF_ASSERT((refused > 0) && (refused < (SSF_FS_UT_OUTAGE_SHORT - 1u)));
     }
 }
 
@@ -8041,7 +8067,8 @@ static void _SSFFSUTVoidCut(void)
 /* Unit tests that reclaim writes a deletion record's missing copy again (F4-05), so one decayed */
 /* bit does not bring the file back. Case 0: the copy's program is cut; 1: it fails, and the     */
 /* Remove is OK; 2 and 3: the first or second copy has decayed at Mount. Flash that does not     */
-/* answer stops it, and once done it reads and writes nothing more.                              */
+/* answer stops it, and once done it reads and writes nothing more. Two good copies are not      */
+/* written again, also if an outage ends within the call.                                        */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSUTMendTomb(void)
 {
@@ -8051,6 +8078,7 @@ static void _SSFFSUTMendTomb(void)
     SSFFSOutcome_t outcome;
     SSFFSLoc_t loc;
     uint64_t writes;
+    uint32_t reads;
     uint8_t how;
     uint8_t c;
     bool more;
@@ -8114,6 +8142,22 @@ static void _SSFFSUTMendTomb(void)
             SSFFSUnmount(&vol);
             _SSFFSUTSlotPtr(loc.sector, (uint16_t)(loc.slot + c))[9] ^= 0x01u;
         }
+    }
+
+    for (reads = 1; reads < SSF_FS_UT_OUTAGE_SHORT; reads++)
+    {
+        _SSFFSUTFresh(&vol, SSF_FS_UT_SECTORS);
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "x", 60, 1, SSF_FS_OUTCOME_OK));
+        SSF_ASSERT(SSFFSRemove(&vol, "x", &outcome) && (outcome == SSF_FS_OUTCOME_OK));
+        SSFFSUnmount(&vol);
+        _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
+        writes = _SSFFSUTWrites();
+        SSFFSSimReadOutageAt(&_ssfFSUTSim, 0, reads);
+        if (SSFFSReclaim(&vol, &more, &outcome)) SSF_ASSERT(outcome == SSF_FS_OUTCOME_UNCHANGED);
+        else SSF_ASSERT(outcome == SSF_FS_OUTCOME_DEVICE);
+        SSFFSSimReadOutageAt(&_ssfFSUTSim, 0, 0);
+        SSF_ASSERT(_SSFFSUTWrites() == writes);
+        SSFFSUnmount(&vol);
     }
 }
 
@@ -8387,10 +8431,10 @@ static void _SSFFSUTRetireCutCheck(SSFFSVol_t *vol, const uint8_t *seeds)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns the sector with obsolete unit 0 programmed and unit 1 erased, SSF_FS_UT_SECTORS if    */
-/* none.                                                                                         */
+/* Returns the sector with obsolete unit c erased and the other one programmed,                  */
+/* SSF_FS_UT_SECTORS if none.                                                                    */
 /* --------------------------------------------------------------------------------------------- */
-static uint16_t _SSFFSUTRetireCutSector(uint16_t sectorCount)
+static uint16_t _SSFFSUTRetireCutSector(uint16_t sectorCount, uint8_t c)
 {
     const uint8_t *base;
     uint16_t i;
@@ -8398,8 +8442,8 @@ static uint16_t _SSFFSUTRetireCutSector(uint16_t sectorCount)
     for (i = 0; i < sectorCount; i++)
     {
         base = &_ssfFSUTMem[(size_t)i * SSF_FS_SECTOR_SIZE];
-        if (_SSFFSUTAllEqual(&base[SSF_FS_OBSOLETE_OFFSET(0)], SSF_FS_PROGRAM_UNIT, 0) &&
-            _SSFFSUTAllEqual(&base[SSF_FS_OBSOLETE_OFFSET(1)], SSF_FS_PROGRAM_UNIT, 0xffu))
+        if (_SSFFSUTAllEqual(&base[SSF_FS_OBSOLETE_OFFSET(1u - c)], SSF_FS_PROGRAM_UNIT, 0) &&
+            _SSFFSUTAllEqual(&base[SSF_FS_OBSOLETE_OFFSET(c)], SSF_FS_PROGRAM_UNIT, 0xffu))
         { return i; }
     }
     return SSF_FS_UT_SECTORS;
@@ -8408,6 +8452,7 @@ static uint16_t _SSFFSUTRetireCutSector(uint16_t sectorCount)
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests a sector whose retirement was cut in obsolete unit 1 (FS-37): Mount reads the unit */
 /* erased; after each later write or reclaim, a Mount that reads it programmed finds every file. */
+/* The same for unit 0, cut first and still weak once unit 1 is programmed (F4-06).              */
 /* Then a decayed bit in unit 0 of each sector of a 2-sector volume: nothing is lost, and the    */
 /* volume takes writes without end.                                                              */
 /* --------------------------------------------------------------------------------------------- */
@@ -8424,12 +8469,14 @@ static void _SSFFSUTRetireCut(void)
     uint8_t g;
     uint8_t n;
     uint8_t how;
+    uint8_t weak;
     uint8_t isPumped;
 
     /* how 0: reclaim retires a full sector; 1: a large write's reclaim retires one with room */
-    for (g = 0; g < 4u; g++)
+    for (g = 0; g < 8u; g++)
     {
-        how = (uint8_t)(g / 2u);
+        weak = (uint8_t)(1u - (g / 4u));
+        how = (uint8_t)((g / 2u) % 2u);
         isPumped = (uint8_t)(g % 2u);
         found = 0;
         flips = 0;
@@ -8466,7 +8513,15 @@ static void _SSFFSUTRetireCut(void)
             SSFFSUnmount(&vol);
             if (_ssfFSUTSim.isPoweredOff == false) break;
             SSFFSSimPowerOn(&_ssfFSUTSim);
-            v = _SSFFSUTRetireCutSector(SSF_FS_UT_FEW_SECTORS);
+            /* Unit 0 weak: both are programmed, and unit 0 reads erased at the next Mount */
+            for (v = 0; (weak == 0) && (v < SSF_FS_UT_FEW_SECTORS); v++)
+            {
+                if (_SSFFSUTAllEqual(&_ssfFSUTMem[((size_t)v * SSF_FS_SECTOR_SIZE) +
+                                                  SSF_FS_OBSOLETE_OFFSET(0)],
+                                     2u * SSF_FS_PROGRAM_UNIT, 0))
+                { _SSFFSUTObsoleteUnit(v, 0, false); }
+            }
+            v = _SSFFSUTRetireCutSector(SSF_FS_UT_FEW_SECTORS, weak);
             if (v == SSF_FS_UT_SECTORS) continue;
             found++;
             memset(seeds, 0, sizeof(seeds));
@@ -8475,13 +8530,13 @@ static void _SSFFSUTRetireCut(void)
             for (n = 1; n <= 40u; n++)
             {
                 /* The unit reads programmed for one Mount, as a marginal bit can */
-                if (_SSFFSUTRetireCutSector(SSF_FS_UT_FEW_SECTORS) == v)
+                if (_SSFFSUTRetireCutSector(SSF_FS_UT_FEW_SECTORS, weak) == v)
                 {
-                    _SSFFSUTObsoleteUnit(v, 1, true);
+                    _SSFFSUTObsoleteUnit(v, weak, true);
                     _SSFFSUTRemountRaw(&other, SSF_FS_UT_FEW_SECTORS);
                     _SSFFSUTRetireCutCheck(&other, seeds);
                     SSFFSUnmount(&other);
-                    _SSFFSUTObsoleteUnit(v, 1, false);
+                    _SSFFSUTObsoleteUnit(v, weak, false);
                     flips++;
                 }
                 _SSFFSUTRetireCutCheck(&vol, seeds);

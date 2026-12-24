@@ -257,7 +257,8 @@ AR05 [D] Marginal records never win
        and is lost later, also once reclaim has erased the older version (decision 23). An
        acknowledged change written over a weak bit in erased space, as AR01 says (decision 24).
        More than two records lost at one Mount: the rest are voided only if they still read lost at
-       the first change.
+       the first change. Both retirement marks of a sector cut, by two cuts, weak, and erased at one
+       Mount: changes stored there after it are lost if both read programmed later (decision 25).
      Refuted by: an older content or removed file returned outside the limits.
 
 AR06 [D] Damaged content is detected
@@ -628,6 +629,7 @@ LR19 [D] Newest record
      Under: F02, F04.
      Limits: records after a damaged record header in an older sector are unreachable. A bad record
        at the head's end, or right before one there, cannot be told from a torn one: passed over.
+       So is one damaged by a cut erase of the oldest sector, done past a bad one (F7-03).
      Refuted by: an older record given with no sign that a newer one existed.
 
 LR20 [D] Service records do not hide data
@@ -927,6 +929,11 @@ DECISIONS (the owner's)
     marginal. Not chosen: leaving the simulator as it was; no writes after a Mount into sectors in
     use until reclaimed (erases and space at each boot that writes, and not a complete fix).
     Changes AR01, AR05, LR01. Finding F1-03 of wip/fs_full_audit.txt.
+25  2026-12-24  ssffs: a sector counts as half retired if either of its two marks reads programmed, not
+    only the first. Both marks weak, from two cuts, is accepted as a limit and documented. Not
+    chosen: a third mark, all three needed to retire (a format change, a program unit a sector and a
+    program a reclaim; it had no loss in either case); documenting only. Changes AR05. Finding F4-06
+    of wip/fs_full_audit.txt.
 
 =====================================================================================================
 OUT OF SCOPE

@@ -44,7 +44,7 @@ SUMMARY
     ssfcfg          F3-01                                     example       F9-04
     tools           F1-01 F1-02 F1-03
 
-  The owner's decision is still needed on: F4-06 (F1-03, F2-12, F6-03 and F7-03 decided 2026-12-24).
+  No decision of the owner is open (F1-03, F2-12, F4-06, F6-03 and F7-03 decided 2026-12-24).
 
   Entries that wip/fs_fsr_assurance_audit.txt calls MET and these findings refute: C03 C08 AR05 AR08 AR11
   AR12 AR14 AR19 AS06 AS10 LR02 LR05 LR10 LR12 LR14 LR15 LR19 LS04 LS08. That file is not changed.
@@ -450,6 +450,17 @@ F4-06  Medium  [experiment, p1 8] [recheck: reproduced, probe read]  new
             later both read programmed and the sector, with its files, is ignored: x, y, z NOT_FOUND.
   Needs:    Two cuts, and both marks blank, then programmed. Unlikely, more so at PU 16.
   Fix:      Not settled.
+  FIXED     2026-12-24, the user's choice, but for a limit (decision 25). Found on the way: one weak bit was
+            enough, as Mount looked only at mark 0. Cut weak, it reads programmed at the next reclaim, which
+            then programs mark 1; blank at the Mount after a second cut, the sector was used again. Now either
+            mark closes the sector. Histories with both cuts and the weak bits forced, lost before and after:
+            mark 0 weak, 13 of 3,324 and 0 at PU 1, 17 of 3,227 and 0 at PU 16; both weak, 18 and 10, 22 and
+            10: that is the limit, in ssffs.md and AR05. Test: _SSFFSUTRetireCut; mutant
+            ssffs_AR05_retire_unit0. Probe: /var/tmp/ssf-f406.
+            Found while testing: mutants ssffs_AR05_settle_silent and ssffs_AR08_mend_silent had survived since
+            the fix of F8-01, which stops the same calls later; both tests now also sweep outages that end within
+            the call. fsrfuzz wanted FROM_LAST to give a record that a cut erase past a bad sector had damaged
+            (ssffsr c2, seed 9123, mode 2; F7-03): the tester's error, corrected; LR19 names the case.
 
 F4-07  Medium  [experiment, p1 4] [recheck: reproduced, code read]  new. Volumes without encryption
   Where:    ssffs.c:1677-1693, the walk goes on past a slot whose data place is unknown

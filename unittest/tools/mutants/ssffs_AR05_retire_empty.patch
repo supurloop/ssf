@@ -7,7 +7,7 @@ Caught-by: unit
 @@ -1549,7 +1549,7 @@ static void _SSFFSMountGap(SSFFSVol_
      sec = &vol->sector[i];
      isRetiring = ((sec->marks & SSF_FS_MARK_RETIRING) != 0);
-     /* Was its retirement cut, or did unit 0 decay, and does it hold nothing? */
+     /* Was its retirement cut, or did a unit decay, and does it hold nothing? */
 -    if (isRetiring && (k == 0))
 +    if (false)
      {

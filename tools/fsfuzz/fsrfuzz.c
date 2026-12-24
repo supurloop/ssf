@@ -524,11 +524,19 @@ static void Verify(bool atMount)
             g_cur[c] = v;
             CHECK(v <= st.endOffset, "cursor past the end");
         }
-        /* FROM_LAST: the newest record, else END */
+        /* FROM_LAST: the newest record, else END. One that a cut erase past a bad sector damaged, */
+        /* which ReadAll() did not get either, may be passed over for the newest that reads        */
+        m = g_nrec - 1;
+        while ((m >= g_first) && Aged(m) && (g_recs[m].seen == false)) m--;
         RCInit(&rc, SSF_FSR_FROM_LAST, 0);
-        rc.known = (g_nrec > g_first) ? g_recs[g_nrec - 1].off : st.endOffset;
+        rc.known = (m >= g_first) ? g_recs[m].off : st.endOffset;
+        rc.gap = (m != (g_nrec - 1));
         oc = StepRead(&rc, &g, false);
-        if (g_nrec > g_first)
+        if (m != (g_nrec - 1))
+        { CHECK(((oc == SSF_FSR_OUTCOME_OK) && (g.midx == m)) || (oc == SSF_FSR_OUTCOME_CORRUPT) ||
+                (oc == SSF_FSR_OUTCOME_AUTH_FAIL) || ((oc == SSF_FSR_OUTCOME_END) && (m < g_first)),
+                "FROM_LAST past a damaged record gave %s", OC(oc)); }
+        else if (g_nrec > g_first)
         { CHECK((oc == SSF_FSR_OUTCOME_OK) && (g.midx == g_nrec - 1),
                 "FROM_LAST gave %s, model's newest is offset %llu", OC(oc),
                 (unsigned long long)g_recs[g_nrec - 1].off); }

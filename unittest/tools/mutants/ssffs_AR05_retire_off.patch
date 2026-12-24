@@ -7,7 +7,7 @@ Caught-by: unit
 @@ -1486,7 +1486,7 @@ static SSF_NOINLINE SSFFSOutcome_t _SSFF
          if (_SSFFSIsHeaderCut(vol, i)) continue;
          sec->state = SSF_FS_SECTOR_DATA;
-         /* Was its retirement cut? Obsolete unit 1 may read programmed at a later Mount (FS-37) */
+         /* Was its retirement cut? Its erased unit may read programmed at a later Mount (FS-37) */
 -        if (_SSFFSIsRetiring(vol, i)) sec->marks = SSF_FS_MARK_RETIRING;
 +        
      }

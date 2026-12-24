@@ -1,0 +1,15 @@
+Control: Mount notes a cut retirement by obsolete unit 0 only (F4-06 not fixed).
+Entry: AR05
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -727,7 +727,7 @@
+ 
+     SSF_REQUIRE(i < SSF_FS_MAX_SECTORS);
+ 
+-    for (c = 0; c < 2u; c++)
++    for (c = 0; c < 1u; c++)
+     {
+         if ((_SSFFSRead(vol, SSF_FS_SECTOR_OFFSET(i) + SSF_FS_OBSOLETE_OFFSET(c), unit,
+                         sizeof(unit)) == false) ||

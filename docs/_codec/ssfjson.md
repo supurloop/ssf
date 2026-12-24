@@ -848,7 +848,9 @@ Validates `jsStr` and builds a heap [gobj](ssfgobj.md) tree from it; free it wit
 | `{ ... }` | `SSF_OBJ_TYPE_OBJECT` with labeled children |
 | `[ ... ]` | `SSF_OBJ_TYPE_ARRAY` with ordered children |
 
-Strings and keys are unescaped as for [`SSFJsonGetString()`](#ssfjsongetstring).
+Strings and keys are unescaped as for [`SSFJsonGetString()`](#ssfjsongetstring). A number may have
+any length; one too large for a `double` becomes infinity, which
+[`SSFJsonGObjPrint()`](#ssfjsongobjprint) refuses.
 
 **Depth:** a value may sit inside as many containers as the parser accepts
 (`SSF_JSON_CONFIG_MAX_IN_DEPTH`), and inside at most `SSF_GOBJ_CONFIG_MAX_IN_DEPTH - 1`

@@ -1236,15 +1236,6 @@ static void _SSFJsonUTRefactorPins(void)
             }
         }
 
-        /* A number one digit longer than the string limit is refused (an exact-size buffer read */
-        /* under ASan)                                                                           */
-        js[0] = '[';
-        memset(&js[1], '1', SSF_JSON_GOBJ_CONFIG_MAX_STR_SIZE + 1u);
-        js[SSF_JSON_GOBJ_CONFIG_MAX_STR_SIZE + 2u] = ']';
-        js[SSF_JSON_GOBJ_CONFIG_MAX_STR_SIZE + 3u] = 0;
-        SSF_ASSERT(SSFJsonGObjCreate(js, &g, 4u) == false);
-        _SSF_JSON_UT_GOBJ_BALANCED();
-
         /* Arrays nested to the depth limit around a scalar are valid JSON and become a tree     */
         /* when the tree's own depth limit leaves room for the scalar's level                    */
         n = SSF_JSON_CONFIG_MAX_IN_DEPTH;
@@ -1263,6 +1254,83 @@ static void _SSFJsonUTRefactorPins(void)
     }
 #endif /* SSF_JSON_GOBJ_ENABLE */
 }
+
+#if SSF_JSON_GOBJ_ENABLE == 1
+/* --------------------------------------------------------------------------------------------- */
+/* A number of any length becomes a tree node: only strings and keys have a length limit.        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFJsonUTGObjLongNumber(void)
+{
+    static const char *starts[] = { "", "-", "0.", "-0.", "1e-0" };
+    static const char *ends[] = { "]", " ]", ",2.5]", "\t,\"e\"]" };
+    static char js[(SSF_JSON_GOBJ_CONFIG_MAX_STR_SIZE * 2u) + 32u];
+    SSFGObj_t *g = NULL;
+    SSFGObj_t *item;
+    size_t len;
+    size_t n;
+    size_t i;
+    int64_t i64 = 0;
+
+    /* What follows an integer does not make it a float */
+    SSF_ASSERT(SSFJsonGObjCreate("[7,\"e.E\"]", &g, 4u));
+    item = (SSFGObj_t *)SSF_LL_HEAD(&(g->children));
+    SSF_ASSERT(SSFGObjGetInt(item, &i64));
+    SSF_ASSERT(i64 == 7);
+    SSFGObjDeInit(&g);
+
+    /* Lengths around the string limit and at twice it, with each start and each end */
+    for (i = 0; i < ((sizeof(starts) / sizeof(starts[0])) * 4u * 4u); i++)
+    {
+        static const size_t lens[] = { SSF_JSON_GOBJ_CONFIG_MAX_STR_SIZE - 1u,
+                                       SSF_JSON_GOBJ_CONFIG_MAX_STR_SIZE,
+                                       SSF_JSON_GOBJ_CONFIG_MAX_STR_SIZE + 1u,
+                                       SSF_JSON_GOBJ_CONFIG_MAX_STR_SIZE * 2u };
+
+        len = lens[i % 4u];
+        js[0] = '[';
+        strcpy(&js[1], starts[i / 16u]);
+        n = strlen(js);
+        /* An exponent is padded with zeros, so that it stays in range */
+        memset(&js[n], (i >= 64u) ? '0' : '1', (len + 1u) - n);
+        js[len] = '1';
+        strcpy(&js[len + 1u], ends[(i / 4u) % 4u]);
+        SSF_ASSERT(SSFJsonIsValid(js));
+#if SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE == 1
+        {
+            double d = 0;
+
+            SSF_ASSERT(SSFJsonGObjCreate(js, &g, 4u));
+            item = (SSFGObj_t *)SSF_LL_HEAD(&(g->children));
+            SSF_ASSERT(SSFGObjGetFloat(item, &d));
+            SSF_ASSERT(d == strtod(&js[1], NULL));
+            SSFGObjDeInit(&g);
+        }
+#else
+        /* None is a 64-bit integer */
+        SSF_ASSERT(SSFJsonGObjCreate(js, &g, 4u) == false);
+#endif /* SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE */
+        _SSF_JSON_UT_GOBJ_BALANCED();
+    }
+
+#if (SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE == 1) && (SSF_JSON_CONFIG_ENABLE_FLOAT_GEN == 1)
+    /* A tree's own output is read back: 1e300 prints as 308 characters */
+    {
+        double d = 0;
+
+        SSF_ASSERT(SSFJsonGObjCreate("[1e300]", &g, 1u));
+        SSF_ASSERT(SSFJsonGObjPrint(g, js, sizeof(js), &len));
+        SSF_ASSERT(len == 310u);
+        SSFGObjDeInit(&g);
+        SSF_ASSERT(SSFJsonGObjCreate(js, &g, 1u));
+        item = (SSFGObj_t *)SSF_LL_HEAD(&(g->children));
+        SSF_ASSERT(SSFGObjGetFloat(item, &d));
+        SSF_ASSERT(d == 1e300);
+        SSFGObjDeInit(&g);
+        _SSF_JSON_UT_GOBJ_BALANCED();
+    }
+#endif /* SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE */
+}
+#endif /* SSF_JSON_GOBJ_ENABLE */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Base64 strings: any character may be escaped (RFC 8259 s7); a failed call leaves no output.   */
@@ -1367,6 +1435,9 @@ void SSFJsonUnitTest(void)
     _SSFJsonUTControls();
     _SSFJsonUTIntLimits();
     _SSFJsonUTRefactorPins();
+#if SSF_JSON_GOBJ_ENABLE == 1
+    _SSFJsonUTGObjLongNumber();
+#endif /* SSF_JSON_GOBJ_ENABLE */
     _SSFJsonUTBase64Escapes();
     _SSFJsonUTTrailing();
     _SSFJsonUTNumberPrefix();

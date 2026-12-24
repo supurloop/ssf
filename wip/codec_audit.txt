@@ -188,6 +188,8 @@ C4-01  Low  [experiment] [recheck: code read, output seen]
             output: 1e300 prints as 310 characters and is then refused.
   Expected: The page limits only "a key or string". RFC 8259 s9 allows limits: a contract gap.
   Fix:      Parse the number in place, as the getters do, or document the limit.
+  Done:     2026-12-24. Parsed in place (user's choice). With FLOAT_PARSE 0, the default, such
+            numbers are still refused: none is a 64-bit integer.
 
 C4-02  Low  [experiment] [recheck: headers read, output seen]
   Where:    ssfgobj_opt.h:13, ssfubjson_opt.h:13; ssfgpath.h, SSFGPathIsValid

@@ -1393,31 +1393,26 @@ static bool _SSFJsonGObjMember(SSFCStrIn_t jsStr, size_t *indexInOut, SSFGObj_t 
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Sets gobj to the number at jsStr[start..end], copied into buf; returns true on success.       */
+/* Sets gobj to the number at jsStr[start..end], parsed in place; returns true on success.       */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFJsonGObjNumber(SSFCStrIn_t jsStr, size_t start, size_t end, SSFGObj_t *gobj,
-                               char *buf, size_t bufSize)
+static bool _SSFJsonGObjNumber(SSFCStrIn_t jsStr, size_t start, size_t end, SSFGObj_t *gobj)
 {
-    size_t numLen = (end - start) + 1;
+    size_t i = start;
     int64_t intVal;
     uint64_t uintVal;
 
     SSF_REQUIRE(jsStr != NULL);
+    SSF_REQUIRE(start <= end);
     SSF_REQUIRE(gobj != NULL);
-    SSF_REQUIRE(buf != NULL);
-    SSF_REQUIRE(bufSize > 0);
 
-    if (numLen > (bufSize - 1)) return false;
-    /* Copy number to null-terminated buffer */
-    memcpy(buf, &jsStr[start], numLen);
-    buf[numLen] = 0;
+    while ((i <= end) && (jsStr[i] != '.') && (jsStr[i] != 'e') && (jsStr[i] != 'E')) i++;
 
     /* Is it an integer (no decimal point or exponent)? */
-    if (strpbrk(buf, ".eE") == NULL)
+    if (i > end)
     {
         /* Yes, try signed first, then unsigned */
-        if (SSFDecStrToInt(buf, &intVal)) return SSFGObjSetInt(gobj, intVal);
-        if (SSFDecStrToUInt(buf, &uintVal)) return SSFGObjSetUInt(gobj, uintVal);
+        if (SSFDecStrToInt(&jsStr[start], &intVal)) return SSFGObjSetInt(gobj, intVal);
+        if (SSFDecStrToUInt(&jsStr[start], &uintVal)) return SSFGObjSetUInt(gobj, uintVal);
     }
 
 #if SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE == 1
@@ -1425,8 +1420,8 @@ static bool _SSFJsonGObjNumber(SSFCStrIn_t jsStr, size_t start, size_t end, SSFG
         char *endptr;
         double dval;
 
-        dval = strtod(buf, &endptr);
-        if (endptr == &buf[numLen]) return SSFGObjSetFloat(gobj, dval);
+        dval = strtod(&jsStr[start], &endptr);
+        if (endptr == &jsStr[end + 1u]) return SSFGObjSetFloat(gobj, dval);
     }
 #endif /* SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE */
     return false;
@@ -1461,7 +1456,7 @@ static bool _SSFJsonGObjScalar(SSFCStrIn_t jsStr, size_t *indexInOut, SSFGObj_t 
     if (_SSFJsonNumber(jsStr, &i, &start, &end))
     {
         *indexInOut = i;
-        return _SSFJsonGObjNumber(jsStr, start, end, gobj, strBuf, sizeof(strBuf));
+        return _SSFJsonGObjNumber(jsStr, start, end, gobj);
     }
 
     /* true */

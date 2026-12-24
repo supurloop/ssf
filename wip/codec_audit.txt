@@ -309,6 +309,8 @@ C5-09  Info  [experiment]
   What:     Six bytes cost 255 loop steps, and each getter parses again: a 2 KB message takes
             about 58 times as long as a plain one. Bounded because counts stop at 255.
   Fix:      Advance by the count.
+  Done:     2026-12-24. Only the element asked for, else the last, is parsed (user's choice): the
+            2 KB message went from about 200 us to 5 us on a PC.
 
 C5-10  Info  [experiment] [recheck: reproduced]  the UBJSON half of C4-02, and worse
   Where:    ssfubjson_opt.h:13

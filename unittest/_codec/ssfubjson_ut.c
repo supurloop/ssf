@@ -440,6 +440,67 @@ static void _SSFUBJsonUTLimits(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Tests counted arrays of a type with no payload: every index is found, and none past the end.  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFUBJsonUTNoPayloadArrays(void)
+{
+    static const struct { uint8_t marker; SSFUBJsonType_t type; } types[] = {
+        { 'Z', SSF_UBJSON_TYPE_NULL }, { 'T', SSF_UBJSON_TYPE_TRUE }, { 'F', SSF_UBJSON_TYPE_FALSE }
+    };
+    static const uint8_t counts[] = { 0u, 1u, 2u, 255u };
+    /* The second array is the middle of three elements, so what follows it must be found too */
+    uint8_t one[] = { '[', '$', 0u, '#', 'U', 0u };
+    uint8_t nested[] = { '[', 'i', 7u, '[', '$', 0u, '#', 'U', 0u, 'i', 9u, ']' };
+    SSFGPath_t path[SSF_UBJSON_CONFIG_MAX_IN_DEPTH + 1];
+    size_t outer;
+    size_t index;
+    size_t i;
+    size_t j;
+    int8_t i8 = 0;
+
+    for (i = 0; i < (sizeof(types) / sizeof(types[0])); i++)
+    {
+        for (j = 0; j < sizeof(counts); j++)
+        {
+            one[2] = types[i].marker;
+            one[5] = counts[j];
+            nested[5] = types[i].marker;
+            nested[8] = counts[j];
+            SSF_ASSERT(SSFUBJsonIsValid(one, sizeof(one)));
+            SSF_ASSERT(SSFUBJsonIsValid(one, sizeof(one) - 1u) == false);
+            SSF_ASSERT(SSFUBJsonIsValid(nested, sizeof(nested)));
+            SSF_ASSERT(SSFUBJsonIsValid(nested, sizeof(nested) - 1u) == false);
+            for (index = 0; index < 258u; index++)
+            {
+                const SSFUBJsonType_t want = (index < counts[j]) ? types[i].type :
+                                                                   SSF_UBJSON_TYPE_ERROR;
+
+                memset(path, 0, sizeof(path));
+                SSF_GPATH_SET_INDEX(path[0], &index);
+                SSF_ASSERT(SSFUBJsonGetType(one, sizeof(one), path) == want);
+                outer = 1u;
+                SSF_GPATH_SET_INDEX(path[0], &outer);
+                SSF_GPATH_SET_INDEX(path[1], &index);
+                SSF_ASSERT(SSFUBJsonGetType(nested, sizeof(nested), path) == want);
+            }
+            /* A path that goes on past an element finds nothing */
+            index = 0;
+            memset(path, 0, sizeof(path));
+            SSF_GPATH_SET_INDEX(path[0], &index);
+            SSF_GPATH_SET_INDEX(path[1], &index);
+            SSF_ASSERT(SSFUBJsonGetType(one, sizeof(one), path) == SSF_UBJSON_TYPE_ERROR);
+
+            memset(path, 0, sizeof(path));
+            SSF_GPATH_SET_INDEX(path[0], &outer);
+            SSF_ASSERT(SSFUBJsonGetType(nested, sizeof(nested), path) == SSF_UBJSON_TYPE_ARRAY);
+            outer = 2u;
+            SSF_ASSERT(SSFUBJsonGetInt8(nested, sizeof(nested), path, &i8));
+            SSF_ASSERT(i8 == 9);
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* ssfubjson unit test.                                                                          */
 /* --------------------------------------------------------------------------------------------- */
 void SSFUBJsonUnitTest(void)
@@ -2303,5 +2364,6 @@ void SSFUBJsonUnitTest(void)
     _SSFUBJsonUTFullBuffer();
     _SSFUBJsonUTArrays();
     _SSFUBJsonUTLimits();
+    _SSFUBJsonUTNoPayloadArrays();
 }
 

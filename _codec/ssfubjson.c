@@ -332,6 +332,14 @@ static bool _SSFUBJsonArray(const uint8_t *js, size_t jsLen, size_t *indexInOut,
         pindex = *(pathOpt[depth].u.index);
     }
 
+    /* Are there elements of a type with no payload? */
+    if ((len != 0) && ((t == UBJ_TYPE_NULL) || (t == UBJ_TYPE_TRUE) || (t == UBJ_TYPE_FALSE)))
+    {
+        /* Yes, all are alike: parse just the one at the path index, else the last */
+        curIndex = (pindex < len) ? pindex : (len - 1u);
+        len = 1u;
+    }
+
     done = _SSFUBJsonArrayDone(js, jsLen, indexInOut, len);
     while (!done)
     {

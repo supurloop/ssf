@@ -2512,6 +2512,60 @@ static void _SSFFSUTDecayedData(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests that reclaim keeps the previous version of a decayed file while its destination is */
+/* still being erased (case 1), as it does once the erase is done (case 0) (F5-03). Sector 0 is  */
+/* full of old records of "a", which makes "a" the first file moved: a copy ends the erase.      */
+/* Sector 1 holds the last two versions of "a", and the others are full, so a write moves what   */
+/* is live in sector 1 to sector 0.                                                              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTErasingFallback(void)
+{
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    char name[SSF_FS_NAME_MAX_LEN + 1];
+    /* As many 1 byte records as a sector holds */
+    const uint32_t slots = (SSF_FS_SECTOR_SIZE - SSF_FS_HEADER_REGION) /
+                           (SSF_FS_SLOT_REGION + SSF_FS_PROGRAM_UNIT);
+    uint32_t seq;
+    uint16_t j;
+    uint8_t busy;
+
+    for (busy = 0; busy < 2u; busy++)
+    {
+        _SSFFSUTFormatted();
+        for (seq = 1; seq <= slots; seq++) _SSFFSUTAddFile(0, "a", seq, 1);
+        for (j = 2; j < SSF_FS_UT_SECTORS; j++)
+        {
+            _SSFFSUTName(name, 'f', j);
+            _SSFFSUTAddFile(j, name, seq++, 3700);
+        }
+        _SSFFSUTAddFile(1, "g", seq++, 2400);
+        _SSFFSUTAddFile(1, "g", seq++, 700);
+        _SSFFSUTAddFile(1, "a", seq++, 40);
+        _SSFFSUTAddFile(1, "a", seq++, 41);
+        SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+        SSF_ASSERT((_SSFFSUTEntry(&vol, "a")->flags & SSF_FS_ENTRY_HAS_PREVIOUS) != 0);
+        _SSFFSUTCorruptData(1, 3);
+
+        SSFFSSimSetEraseBusy(&_ssfFSUTSim, (busy != 0u) ? 1000000ul : 0ul);
+        SSF_ASSERT(SSFFSReclaim(&vol, NULL, &outcome) && (outcome == SSF_FS_OUTCOME_OK));
+        SSF_ASSERT((vol.sector[0].state == SSF_FS_SECTOR_ERASING) == (busy != 0u));
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "new", 2000, 3, SSF_FS_OUTCOME_OK));
+        SSFFSSimSetEraseBusy(&_ssfFSUTSim, 0);
+
+        SSF_ASSERT(_SSFFSUTEntry(&vol, "a") != NULL);
+        SSF_ASSERT(_SSFFSUTEntry(&vol, "a")->current.ext[0].sector == 0u);
+        _SSFFSUTCheckSize(&vol, "a", 40, SSF_FS_OUTCOME_OLDER_VERSION);
+        _SSFFSUTCheckLive(&vol);
+        _SSFFSUTRemount(&vol);
+        _SSFFSUTCheckSize(&vol, "a", 40, SSF_FS_OUTCOME_OK);
+        _SSFFSUTCheckSize(&vol, "g", 700, SSF_FS_OUTCOME_OK);
+        _SSFFSUTCheckRead(&vol, "new", 2000, 3, SSF_FS_OUTCOME_OK);
+        SSFFSUnmount(&vol);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Asserts an image-built nameStr (byte j = fill + j) reads back len bytes OK.                   */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSUTCheckImageFile(SSFFSVol_t *vol, const char *nameStr, size_t len, uint8_t fill)
@@ -12813,6 +12867,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTUnderstatedLive();
     _SSFFSUTDecayedLive();
     _SSFFSUTDecayedData();
+    _SSFFSUTErasingFallback();
     _SSFFSUTDecayedSource();
     _SSFFSUTZeroLive();
     _SSFFSUTSequenceAfterLost();

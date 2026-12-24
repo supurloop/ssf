@@ -1,0 +1,17 @@
+Control: a previous version is dropped as not fitting while its destination is being erased (F5-03).
+Entry: AR10
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -3946,9 +3946,7 @@ static bool _SSFFSFitsWithRest(SSFFSVol_
+         if (_SSFFSReadSlot(vol, v, ver->ext[x].slot, &slot) == false) return false;
+         bytes += SSF_FS_SLOT_REGION + SSF_FS_ROUND_UP_PU((uint32_t)slot.length);
+     }
+-    /* A sector being erased keeps its slot count, but will be empty (F5-03) */
+-    return ((int32_t)bytes <= (_SSFFSIsEmpty(&vol->sector[dest]) ? (int32_t)SSF_FS_SECTOR_CAP :
+-                               _SSFFSRoom(&vol->sector[dest])));
++    return ((int32_t)bytes <= _SSFFSRoom(&vol->sector[dest]));
+ }
+ 
+ /* --------------------------------------------------------------------------------------------- */

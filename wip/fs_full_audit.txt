@@ -507,6 +507,10 @@ F5-03  Medium  [experiment, p1 1] [recheck: reproduced, code read]  new
             version of a decayed file is dropped: NOT_FOUND where a blocking erase gives OLDER_VERSION.
   Needs:    One decayed bit in the newest version, and an erase in flight.
   Fix:      Count a sector being erased as having no slots.
+  FIXED     2026-12-24. As above: _SSFFSFitsWithRest takes an empty or erasing destination at its full
+            capacity, as the write plan does. p1 1 (1,024-byte sectors): 40 of 10,075 states before (the
+            probe stops at 40), 0 of 10,850 after, at PU 16 40 of 3,671 and 0 of 6,487.
+            Test: _SSFFSUTErasingFallback; mutant ssffs_AR10_erasing.
 
 F5-04  Medium  [experiment, pp 3] [recheck: reproduced, code read]  new; akin to FS-24
   Where:    ssffs.c:4705 _SSFFSClaimEntry

@@ -3946,7 +3946,9 @@ static bool _SSFFSFitsWithRest(SSFFSVol_t *vol, const SSFFSVersion_t *ver, uint1
         if (_SSFFSReadSlot(vol, v, ver->ext[x].slot, &slot) == false) return false;
         bytes += SSF_FS_SLOT_REGION + SSF_FS_ROUND_UP_PU((uint32_t)slot.length);
     }
-    return ((int32_t)bytes <= _SSFFSRoom(&vol->sector[dest]));
+    /* A sector being erased keeps its slot count, but will be empty (F5-03) */
+    return ((int32_t)bytes <= (_SSFFSIsEmpty(&vol->sector[dest]) ? (int32_t)SSF_FS_SECTOR_CAP :
+                               _SSFFSRoom(&vol->sector[dest])));
 }
 
 /* --------------------------------------------------------------------------------------------- */

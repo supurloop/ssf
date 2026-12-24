@@ -285,6 +285,16 @@ behavior either side hits on adversarial input also surfaces as an abort.
   waiting or failed (never connected: no client Finished can be forged) with its inner
   transport closed and its permit returned on failure, and `close()` leaves it idle and the
   listener with no attached child.
+- `fuzz_tlv` — the [`ssftlv`](../../../docs/_codec/ssftlv.md) codec against a reader written
+  from its page. Byte 0 modulo 4 is the instance, byte 1 the value buffer size, the rest an
+  encoded buffer. `SSFTLVFind` and `SSFTLVGet` must give what the reference gives; `SSFTLVPut`
+  must succeed exactly when the item fits, and every item written is read back. `run.sh` runs it
+  in both field modes, for the time given each.
+- `fuzz_ini` — the [`ssfini`](../../../docs/_codec/ssfini.md) parser against a reader written
+  from its page. Byte 0 holds the index, the scope and the value buffer size; then a section, a
+  name and the INI text, each ended by a NUL. The presence, string and boolean lookups must
+  agree with the reference, and an integer made of digits with `strtoll`. What
+  `SSFINIGObjPrint` writes must be read back and print the same.
 - `fuzz_ssffs` and `fuzz_ssffsr` — the [`ssffs`](../../../docs/_storage/ssffs.md) file system
   and the [`ssffsr`](../../../docs/_storage/ssffsr.md) record log on hostile and damaged flash
   images (spec C03 and C04 in `wip/fs_fsr_assurance_spec.txt`). Byte 0 modulo 3 picks the
@@ -477,12 +487,23 @@ inputs, ssffsr 601,535 and 587,063, 0 aborts (peak RSS 451 MB). Replaying those 
 reaches 83% of ssffs.c's lines and 94% of ssffsr.c's. Most of the rest are the unit-test hooks,
 Format's failure paths (the harness formats only at start-up) and rare decay recovery.
 
+`fuzz_tlv` and `fuzz_ini` (2026-12-24; x86-64 Linux, the host's clang, no container): 50 s each,
+4,309,541 inputs in the variable field mode, 8,136,784 in the fixed one and 751,284 for ssfini,
+0 aborts. Nine deliberate breaks in scratch copies (ssftlv: a value one byte past the data or
+the caller's buffer, a missing length field, a Put that wants or allows a byte too many; ssfini:
+no length limit, the wrong line end when both kinds are present, whitespace kept in a section or
+a name) each abort within 2,800 inputs.
+
 ## Seed corpus
 
 `unittest/tools/fuzz/seed_ssffs/` and `unittest/tools/fuzz/seed_ssffsr/` hold `m<mode>_i<image>`:
 per image a raw input, three CRC-fixed patches, and a history with a torn cut and one kind of
 damage. `seed_ssffs/m2_i0_torn` leaves a slot torn by the cut, so the CRC controls are caught on
 the seeds at once rather than when the fuzzer finds one.
+
+`unittest/tools/fuzz/seed_tlv/` holds items with fields of one, two and four bytes, a repeated
+tag and a value cut short; `unittest/tools/fuzz/seed_ini/` each line kind, both line ends, a
+section without its `]`, and texts of exactly the longest length and one more.
 
 `unittest/tools/fuzz/seed_aes_ctr/`, `unittest/tools/fuzz/seed_ecdsa_verify/`,
 `unittest/tools/fuzz/seed_utf8/`, `unittest/tools/fuzz/seed_awsprov/`, `unittest/tools/fuzz/seed_uri/`,

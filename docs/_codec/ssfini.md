@@ -31,9 +31,10 @@ bounded buffer. Optional conversion to and from an [`ssfgobj`](ssfgobj.md) tree.
   - Lines end at `\n`, `\r` or NUL. Whitespace is space or tab; leading whitespace is skipped.
   - `;` or `#` starts a comment line.
   - `[name]`: whitespace after `[` is skipped; the name ends at `]` or whitespace; the rest of the
-    line is ignored.
-  - `name=value`: the name ends at whitespace or `=`; whitespace after `=` is skipped; the value
-    ends at whitespace or end of line and may be empty. So values cannot contain whitespace.
+    line is ignored. Without a `]` the line is not a section: `[abc=5` is the name `[abc`.
+  - `name=value`: the name ends at whitespace or `=`; the rest up to `=` is ignored, so
+    `foo bar=5` sets `foo`; whitespace after `=` is skipped; the value ends at whitespace or end
+    of line and may be empty. So values cannot contain whitespace.
   - Names and sections are case-sensitive. Booleans, case-insensitive: `1`/`yes`/`true`/`on`,
     `0`/`no`/`false`/`off`.
 

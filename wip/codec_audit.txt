@@ -3,9 +3,10 @@ Started 2026-12-23. Source: dc666f0b, frozen. Read-only: no library, test or doc
 One reviewer at a time; every finding is rechecked before it is listed. IDs are fixed once given.
 
 RESULT    Finished 2026-12-23. 0 High, 0 Medium, 20 Low, 19 Info.
-          Done: C1-01, C1-04, C1-05, C2-01, C2-02, C2-03, C2-04, C2-05, C2-07, C3-01,
-          C3-02, C3-04, C4-01, C4-02, C4-03, C4-04, C4-05, C5-01, C5-02, C5-03, C5-04,
-          C5-08, C5-10, C6-01, C6-02, C6-04, C7-01, C7-02, C7-03. The rest is open.
+          Done: C1-01, C1-02, C1-03, C1-04, C1-05, C2-01, C2-02, C2-03, C2-04, C2-05,
+          C2-06, C2-07, C3-01, C3-02, C3-04, C3-05, C4-01, C4-02, C4-03, C4-04, C4-05,
+          C5-01, C5-02, C5-03, C5-04, C5-08, C5-09, C5-10, C6-01, C6-02, C6-03, C6-04,
+          C7-01, C7-02, C7-03. The rest is open.
           No input data caused a memory error or a trap with default options (C5-10 needs an
           option value of 256 or more). No wrong decode was accepted from ordinary input.
 
@@ -181,7 +182,10 @@ C3-05  Info  [experiment]
             GetIntValue does not say that values outside int64, or with 20 or more digits counting
             leading zeros, return false. ssfini and ssftlv have no fuzz harness.
   Done:     In part, 2026-12-24: the page is corrected. The limits are int64 and 31 characters;
-            20 or more digits are read since C2-01. The fuzz harnesses are still missing.
+            20 or more digits are read since C2-01. Then fuzz_tlv and fuzz_ini were added (user's
+            choice): no fault in 12.4 million and 0.75 million inputs; all nine planted faults
+            were caught. The page now says that a "[" line without "]" is not a section, and
+            that text between a name and "=" is ignored.
 
 Right: ssfuri agrees with a model written from the RFC 3986 grammar on 3.5 million strings and
 600,000 resolutions, and on all 42 examples of 5.4. ssfini agrees with its page on 1.46 million

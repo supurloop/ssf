@@ -31,7 +31,8 @@
 # state), and the flash file system and record log (ssffs, ssffsr: raw, CRC-forged and
 # accidentally damaged images through every call; an access outside the volume or memory, or on
 # a damaged image any SSF assertion or a call past 2 s, aborts; on a crafted one assertions and
-# time-outs are allowed and counted).
+# time-outs are allowed and counted), and the TLV codec and INI parser (tlv, in both of its field
+# modes, and ini: each against a reader written from the module's page).
 # Each harness compares SSF against OpenSSL on the same input; any divergence
 # (one accepts, the other rejects, or outputs differ) aborts. ASan + UBSan also
 # instrument both sides, so memory bugs and UB on adversarial inputs surface.
@@ -39,7 +40,7 @@
 # Usage:  unittest/tools/fuzz/run.sh [<harness>] [<seconds>]
 #         <harness> ∈ aes_ctr | ecdsa_verify | utf8 | awsprov | uri | httphdr | httpc | httpd |
 #                     sntpc | mqttpkt | mqttc | mldsa | slhdsa | mlkem | lms | asn1 | x509 |
-#                     cms | tlsd | ssffs | ssffsr | all
+#                     cms | tlsd | ssffs | ssffsr | tlv | ini | all
 #                     (default: all)
 #         <seconds> — wall-clock budget per harness  (default: 60)
 #         run.sh controls [<seconds>]: each patch in tools/fuzz/controls/ breaks one check in a
@@ -71,10 +72,10 @@ if [ "$harness" != "all" ] && [ "$harness" != "aes_ctr" ] && [ "$harness" != "ec
    [ "$harness" != "slhdsa" ] && [ "$harness" != "mlkem" ] && [ "$harness" != "lms" ] &&
    [ "$harness" != "asn1" ] && [ "$harness" != "x509" ] && [ "$harness" != "cms" ] &&
    [ "$harness" != "tlsd" ] && [ "$harness" != "ssffs" ] && [ "$harness" != "ssffsr" ] &&
-   [ "$harness" != "controls" ]; then
+   [ "$harness" != "tlv" ] && [ "$harness" != "ini" ] && [ "$harness" != "controls" ]; then
     echo "usage: $0 [aes_ctr | ecdsa_verify | utf8 | awsprov | uri | httphdr | httpc | httpd |" \
          "sntpc | mqttpkt | mqttc | mldsa | slhdsa | mlkem | lms | asn1 | x509 | cms | tlsd |" \
-         "ssffs | ssffsr | controls | all]" \
+         "ssffs | ssffsr | tlv | ini | controls | all]" \
          "[seconds]" >&2
     exit 64
 fi
@@ -88,7 +89,8 @@ mkdir -p build/fuzz/aes_ctr build/fuzz/ecdsa_verify build/fuzz/utf8 build/fuzz/a
          build/fuzz/httpc build/fuzz/httpd build/fuzz/sntpc build/fuzz/mqttpkt build/fuzz/mqttc \
          build/fuzz/mldsa \
          build/fuzz/slhdsa build/fuzz/mlkem build/fuzz/lms build/fuzz/asn1 build/fuzz/x509 \
-         build/fuzz/cms build/fuzz/tlsd build/fuzz/ssffs build/fuzz/ssffsr
+         build/fuzz/cms build/fuzz/tlsd build/fuzz/ssffs build/fuzz/ssffsr build/fuzz/tlv \
+         build/fuzz/ini
 mkdir -p tools/fuzz/seed_aes_ctr tools/fuzz/seed_ecdsa_verify tools/fuzz/seed_utf8
 
 # Fully qualified, so podman needn't ask which registry "gcc" means; FUZZ_IMAGE overrides
@@ -242,6 +244,15 @@ fi
 if [ "$harness" = "all" ] || [ "$harness" = "tlsd" ]; then
     # Seeds are committed in tools/fuzz/seed_tlsd/ (a 1-byte control header, then the records)
     run_one tlsd
+fi
+if [ "$harness" = "all" ] || [ "$harness" = "tlv" ]; then
+    # Seeds are committed in tools/fuzz/seed_tlv/ (instance, buffer size, then the encoded items)
+    run_one tlv
+    run_one tlv "-DSSF_TLV_ENABLE_FIXED_MODE=1u"
+fi
+if [ "$harness" = "all" ] || [ "$harness" = "ini" ]; then
+    # Seeds are committed in tools/fuzz/seed_ini/ (a flag byte, section, name, then the INI text)
+    run_one ini
 fi
 # ssffs and ssffsr: SSF assertions and the simulator's port calls are wrapped by the harness
 fs_wrap="-Wl,--wrap=SSFPortAssert,--wrap=SSFFSSimRead,--wrap=SSFFSSimProgram"

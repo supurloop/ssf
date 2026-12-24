@@ -55,8 +55,8 @@ ssfmqttc ──► ssfnetws ──► ssfnetsock                  ws://host:8080
 - **Protocol errors** fail the connection with `ERROR`: text frames, reserved opcodes or RSV
   bits, masked server frames, bad control frames or fragmentation, a 64-bit length with the top
   bit set, a Close code an endpoint may not send (RFC 6455 7.4), or a Close reason that is not
-  UTF-8. Payload already received is returned first. A best-effort Close 1002 (1007 for a bad
-  reason) is sent; inner-transport and handshake failures send nothing.
+  UTF-8. Payload already received is returned first. A best-effort Close 1002 (1003 for a text
+  message, 1007 for a bad reason) is sent; inner-transport and handshake failures send nothing.
 - **Ending.** `shutdown()` flushes, sends Close 1000 and shuts down the inner transport; `recv()`
   still works until the server's Close. `close()` tries the same Close once, closes the inner
   transport and wipes the buffers. For a clean end (RFC 6455 5.5.1) call `shutdown()`, then
@@ -194,6 +194,11 @@ SSFNetWSState_t SSFNetWSGetState(const SSFNetWSSession_t *ws);
 
 - **No HTTP proxy, redirects or auth challenges.** A 3xx or 401 fails the open; send
   credentials up front in `fieldsOpt`.
+- **Left to the caller:** one connection being opened at a time per server address (RFC 6455 4.1),
+  back-off between attempts (7.2.3; `ssfmqttc` does this), and TLS below when `fieldsOpt` carries a
+  Bearer token or password. A field given twice in `fieldsOpt` is sent twice.
+- **The server's Close code is not reported,** and a bare TCP end also returns `CLOSED`; only
+  `SSFNetWSGetState()` tells them apart.
 - **The subprotocol is fixed at `mqtt`.**
 - **A Close echo carries only the code,** not the reason (RFC 6455 5.5.1 allows this).
 - **Keep calling `recv()`** rather than waiting for socket readability: frame bytes can stay

@@ -55,6 +55,7 @@
 #define SSF_NETWS_FIELD_PREFIX       "sec-websocket-"
 #define SSF_NETWS_CLOSE_NORMAL       (1000u)
 #define SSF_NETWS_CLOSE_PROTOCOL     (1002u)
+#define SSF_NETWS_CLOSE_UNSUPPORTED  (1003u)
 #define SSF_NETWS_CLOSE_INVALID_DATA (1007u)
 #define SSF_NETWS_RECV_MAX_READS     (8u)   /* Inner reads per recv() that yield no payload */
 #define SSF_NETWS_MAX_INTERIM        (8u)   /* 1xx heads skipped before the 101 */
@@ -612,7 +613,8 @@ static SSFNetIOResult_t _SSFNetWSRxProtocolFail(SSFNetWSSession_t *ws, uint16_t 
     uint8_t codeBytes[2];
 
     SSF_REQUIRE(ws != NULL);
-    SSF_REQUIRE((code == SSF_NETWS_CLOSE_PROTOCOL) || (code == SSF_NETWS_CLOSE_INVALID_DATA));
+    SSF_REQUIRE((code == SSF_NETWS_CLOSE_PROTOCOL) || (code == SSF_NETWS_CLOSE_UNSUPPORTED) ||
+                (code == SSF_NETWS_CLOSE_INVALID_DATA));
     SSF_REQUIRE(gotOut != NULL);
 
     codeBytes[0] = (uint8_t)(code >> 8);
@@ -850,7 +852,15 @@ static SSFNetIOResult_t _SSFNetWSRecv(SSFNetTransport_t *t, uint8_t *bufOut, siz
             bool isDone;
 
             if (_SSFNetWSRxHeaderByte(ws, ws->hsBuf[ws->hsPos++], &isDone) == false)
-            { return _SSFNetWSRxProtocolFail(ws, SSF_NETWS_CLOSE_PROTOCOL, got, gotOut); }
+            {
+                /* No, is it a new text message, valid but not taken here (RFC 6455 7.4.1)? */
+                bool isText = (ws->rxHdrLen == 1u) && (ws->isInMessage == false) &&
+                              ((ws->rxHdr[0] & (SSF_NETWS_RSV_MASK | SSF_NETWS_OPCODE_MASK)) ==
+                               SSF_NETWS_OP_TEXT);
+
+                return _SSFNetWSRxProtocolFail(ws, isText ? SSF_NETWS_CLOSE_UNSUPPORTED :
+                                               SSF_NETWS_CLOSE_PROTOCOL, got, gotOut);
+            }
             if (isDone == false) continue;
             ws->rxIsPayload = true;
         }

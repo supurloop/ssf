@@ -1411,8 +1411,10 @@ static void _SSFNetWSUTScenarioRecvRefused(void)
             _SSFNetWSUTExpectFailed();
             _SSFNetWSUTEnd();
             SSF_ASSERT(_SSFNetWSUTClientFrame(&pos, _utOut, sizeof(_utOut), &len, mask) ==
-                       SSF_NETWS_UT_OP_CLOSE);                  /* Close 1002, nothing else */
-            SSF_ASSERT((len == 2u) && (_utOut[0] == 0x03u) && (_utOut[1] == 0xEAu));
+                       SSF_NETWS_UT_OP_CLOSE);                  /* One Close, nothing else */
+            /* A text message gets 1003, unsupported data; inside another message it is 1002 */
+            SSF_ASSERT((len == 2u) && (_utOut[0] == 0x03u) &&
+                       (_utOut[1] == (((v == 4u) || (v == 15u)) ? 0xEBu : 0xEAu)));
             SSF_ASSERT(pos == _utMock.txLen);
         }
         else
@@ -1423,6 +1425,56 @@ static void _SSFNetWSUTScenarioRecvRefused(void)
             _SSFNetWSUTEnd();
         }
     }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Tests the RFC 6455 5.7 example frames a server can send.                                      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNetWSUTScenarioRFCFrames(void)
+{
+    static const uint8_t text[] = { 0x81u, 0x05u, 0x48u, 0x65u, 0x6Cu, 0x6Cu, 0x6Fu };
+    static const uint8_t frag[] = { 0x01u, 0x03u, 0x48u, 0x65u, 0x6Cu,
+                                    0x80u, 0x02u, 0x6Cu, 0x6Fu };
+    static const uint8_t ping[] = { 0x89u, 0x05u, 0x48u, 0x65u, 0x6Cu, 0x6Cu, 0x6Fu };
+    static const uint8_t bin256[] = { 0x82u, 0x7Eu, 0x01u, 0x00u };
+    static const uint8_t bin64K[] = { 0x82u, 0x7Fu, 0, 0, 0, 0, 0, 0x01u, 0, 0 };
+    SSFNetIOResult_t r;
+    uint8_t mask[4];
+    size_t pos;
+    size_t len;
+    uint32_t i;
+
+    /* The text messages, whole and fragmented, are refused with 1003 */
+    for (i = 0; i < 2u; i++)
+    {
+        _SSFNetWSUTGoOpen();
+        _SSFNetWSUTInject((i == 0) ? text : frag, (i == 0) ? sizeof(text) : sizeof(frag));
+        SSF_ASSERT((_SSFNetWSUTRead(5, 5, &r) == 0) && (r == SSF_NET_IO_ERROR));
+        _SSFNetWSUTExpectFailed();
+        _SSFNetWSUTEnd();
+        pos = 0;
+        SSF_ASSERT(_SSFNetWSUTClientFrame(&pos, _utOut, sizeof(_utOut), &len, mask) ==
+                   SSF_NETWS_UT_OP_CLOSE);
+        SSF_ASSERT((len == 2u) && (_utOut[0] == 0x03u) && (_utOut[1] == 0xEBu));
+    }
+
+    /* The Ping is answered with a Pong of the same body; both binary messages arrive whole */
+    _SSFNetWSUTGoOpen();
+    _SSFNetWSUTInject(ping, sizeof(ping));
+    SSF_ASSERT(_SSFNetWSUTRead(1, 1, &r) == 0);
+    pos = 0;
+    SSF_ASSERT(_SSFNetWSUTClientFrame(&pos, _utOut, sizeof(_utOut), &len, mask) ==
+               SSF_NETWS_UT_OP_PONG);
+    SSF_ASSERT((len == 5u) && (memcmp(_utOut, "Hello", 5) == 0));
+    _SSFNetWSUTInject(bin256, sizeof(bin256));
+    _SSFNetWSUTInject(_utPayload, 256);
+    SSF_ASSERT(_SSFNetWSUTRead(256, 1000, &r) == 256u);
+    SSF_ASSERT(memcmp(_utOut, _utPayload, 256) == 0);
+    _SSFNetWSUTInject(bin64K, sizeof(bin64K));
+    _SSFNetWSUTInject(_utPayload, 65536u);
+    SSF_ASSERT(_SSFNetWSUTRead(65536u, 1000, &r) == 65536u);
+    SSF_ASSERT(memcmp(_utOut, _utPayload, 65536u) == 0);
+    _SSFNetWSUTEnd();
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1867,6 +1919,7 @@ void SSFNetWSUnitTest(void)
     _SSFNetWSUTScenarioSend();
     _SSFNetWSUTScenarioRecv();
     _SSFNetWSUTScenarioRecvRefused();
+    _SSFNetWSUTScenarioRFCFrames();
     _SSFNetWSUTScenarioPingPong();
     _SSFNetWSUTScenarioClose();
     _SSFNetWSUTScenarioCloseReason();

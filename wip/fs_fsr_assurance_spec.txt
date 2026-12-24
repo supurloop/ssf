@@ -248,11 +248,10 @@ AR05 [D] Marginal records never win
        acknowledged write, and never brings back a removed file. The same for a sector whose
        retirement mark was cut.
      Under: F02 with F07.
-     Limits: a write or remove that failed DEVICE before its record reached flash, whose retry is
-       then cut in its record, with a marginal bit: the next acknowledged write of that name may
-       be lost, a read giving the version before it (OLDER_VERSION), or NOT_FOUND if the retry was
-       a remove. A cut record whose voiding by reclaim is cut as well, with marginal bits: it may
-       bring a removed file back.
+     Limits: a cut record whose voiding (by the first WriteFile or Remove after a Mount, or by
+       reclaim) is cut or fails as well, with marginal bits: it may win or bring a removed file
+       back. A cut record that reads wholly erased at Mount and whole later, every bit marginal at
+       once: no read tells it from free space.
      Refuted by: an older content or removed file returned outside the limits.
 
 AR06 [D] Damaged content is detected
@@ -337,6 +336,8 @@ AR15 [D] Unchanged write costs nothing
      Shall: writing the stored content again makes no program or erase and returns UNCHANGED,
        unless the file is in fallback; then it is written.
      Under: F01, F04.
+     Limits: the first WriteFile or Remove after a Mount that found lost records voids those not
+       void yet, one program unit each, whatever it returns (AR05).
      Refuted by: flash activity with UNCHANGED; UNCHANGED for a file that reads OLDER_VERSION.
 
 AR16 [D] Listing is stable
@@ -873,6 +874,12 @@ DECISIONS (the owner's)
     whole, and documents the loss when it is not. Not chosen: a resume table in each sector for torn
     headers too (a format change, for a supply that fails at every write); documenting only. Changes
     LR02, LR19. Finding F9-03 of wip/fs_full_audit.txt.
+20  2026-12-23  The first WriteFile or Remove after a Mount voids the lost records on flash before it
+    is answered, UNCHANGED and NOT_FOUND included; Remove of an absent name also voids a version of
+    it whose data failed. Not chosen: a sequence gap alone (no bound holds once lost records are
+    erased, and a call that writes nothing has no sequence); voiding the next free slot of each
+    sector too, against a record that reads wholly erased (it costs a slot per sector at each such
+    boot). Changes AR05, AR15. Finding F4-02 of wip/fs_full_audit.txt.
 
 =====================================================================================================
 OUT OF SCOPE

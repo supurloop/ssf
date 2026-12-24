@@ -89,7 +89,7 @@ typedef enum
 {
     SSF_FS_OUTCOME_MIN = -1,
     SSF_FS_OUTCOME_OK,
-    SSF_FS_OUTCOME_UNCHANGED,          /* WriteFile data equals stored file; no flash activity */
+    SSF_FS_OUTCOME_UNCHANGED,          /* WriteFile data equals stored file; not written again */
     SSF_FS_OUTCOME_OLDER_VERSION,      /* Newest version unreadable; previous version returned */
     SSF_FS_OUTCOME_NOT_FOUND,
     SSF_FS_OUTCOME_FULL,
@@ -223,6 +223,7 @@ typedef struct
     uint16_t sectorCount;
     uint16_t activeSector;
     bool encrypted;
+    bool isLostOwed;                   /* Mount found lost slots; void them before a change */
     bool isReleaseOwed;                /* An erase finished mid-write; release its tombstones */
     uint8_t readGuard;                 /* SSF_FS_GUARD_*: is a failed read the flash or a unit? */
     SSFFSEntry_t entry[SSF_FS_MAX_FILES];

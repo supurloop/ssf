@@ -1,0 +1,15 @@
+Control: Remove does not void the slots Mount found lost first.
+Entry: AR05 AR11
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -5197,7 +5197,7 @@ static bool _SSFFSRemoveBody(SSFFSVol_t
+     SSF_REQUIRE(nameStr != NULL);
+ 
+     /* Can a record cut before the last Mount not be ruled out? Nothing is acknowledged */
+-    if (_SSFFSSettleLost(vol) == false)
++    if (false)
+     {
+         _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_DEVICE);
+         return false;

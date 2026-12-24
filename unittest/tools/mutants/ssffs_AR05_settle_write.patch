@@ -1,0 +1,15 @@
+Control: WriteFile does not void the slots Mount found lost first.
+Entry: AR05
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -4859,7 +4859,7 @@ static bool _SSFFSWriteFileBody(SSFFSVol
+ #endif
+ 
+     /* Can a record cut before the last Mount not be ruled out? Nothing is acknowledged */
+-    if (_SSFFSSettleLost(vol) == false)
++    if (false)
+     {
+         _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_DEVICE);
+         return false;

@@ -645,6 +645,7 @@ static void _SSFFSUTFormatDBC(void)
 static bool _SSFFSUTMount(SSFFSVol_t *vol, uint16_t sectorCount, SSFFSOutcome_t *outcome);
 static void _SSFFSUTRestoreN(SSFFSVol_t *vol, uint16_t sectorCount);
 static void _SSFFSUTCheckAbsent(SSFFSVol_t *vol, const char *nameStr);
+static uint64_t _SSFFSUTWrites(void);
 static bool _SSFFSUTWrite(SSFFSVol_t *vol, const char *nameStr, size_t len, uint8_t seed,
                           SSFFSOutcome_t expect);
 static void _SSFFSUTCheckRead(SSFFSVol_t *vol, const char *nameStr, size_t len, uint8_t seed,
@@ -2678,6 +2679,7 @@ static void _SSFFSUTZeroLive(void)
     }
 }
 
+#define SSF_FS_UT_OUTAGE_LASTING (0xfffffffful)
 #define SSF_FS_UT_WEAK_BYTE (24u)      /* Slot byte the weak bit is in: the name's first */
 #define SSF_FS_UT_WEAK_MASK (0x02u)    /* A 0 bit of 'a' (0x61) */
 
@@ -2729,11 +2731,10 @@ static void _SSFFSUTSequenceAfterLost(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Unit tests the limit AR05 (a): a write or remove that fails DEVICE before its record reaches  */
-/* flash still uses a sequence, so its retry's record is one higher than Mount allows for a lost */
-/* slot. That retry cut one bit short (a weak bit) ties with the next acknowledged write, which  */
-/* is lost when the bit later reads 0: a retried write leaves the version before (OLDER_VERSION), */
-/* a retried remove leaves the file removed. Case 0: the retry is a write; case 1: a remove.     */
+/* Unit tests a lost slot whose sequence is higher than Mount allows for (F4-02): a write or     */
+/* remove that fails DEVICE before its record reaches flash still uses a sequence. Its retry,    */
+/* cut one bit short (a weak bit), ties with the next acknowledged write, which must stay when   */
+/* the bit later reads 0. Case 0: the retry is a write; case 1: a remove.                        */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSUTDeviceRetryCut(void)
 {
@@ -2769,11 +2770,160 @@ static void _SSFFSUTDeviceRetryCut(void)
         SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 300, 7, SSF_FS_OUTCOME_OK));
         SSFFSUnmount(&vol);
 
-        /* The weak bit reads 0: the acknowledged write is lost */
+        /* The weak bit reads 0: the write voided the slot first, so it does not count */
         _SSFFSUTWeakBit(0, 1, false);
         SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
-        if (how == 0u) _SSFFSUTCheckRead(&vol, "a", 100, 1, SSF_FS_OUTCOME_OLDER_VERSION);
+        _SSFFSUTCheckRead(&vol, "a", 300, 7, SSF_FS_OUTCOME_OK);
+        SSFFSUnmount(&vol);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Asserts every byte of the status unit of slot k of sector i is val.                           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTCheckStatus(uint16_t i, uint16_t k, uint8_t val)
+{
+    const uint8_t *status = _SSFFSUTSlotPtr(i, k) + SSF_FS_SLOT_PROG_SIZE;
+    uint16_t b;
+
+    for (b = 0; b < SSF_FS_PROGRAM_UNIT; b++) SSF_ASSERT(status[b] == val);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Leaves "a" with version 1 (100 bytes, seed 1) in slot 0 of sector 0 and a cut record of it in */
+/* slot 1 with a weak bit, lost at the Mount done here: how 0 a write, 1 a remove. how 2: the    */
+/* cut write in slot 0 is all there is of "a".                                                   */
+/* --------------------------------------------------------------------------------------------- */
+static uint16_t _SSFFSUTLostRecord(SSFFSVol_t *vol, uint8_t how)
+{
+    uint16_t k = (how == 2u) ? 0u : 1u;
+
+    _SSFFSUTFresh(vol, SSF_FS_UT_SECTORS);
+    if (how != 2u) SSF_ASSERT(_SSFFSUTWrite(vol, "a", 100, 1, SSF_FS_OUTCOME_OK));
+    if (how != 1u) SSF_ASSERT(_SSFFSUTWrite(vol, "a", 200, 2, SSF_FS_OUTCOME_OK));
+    else SSF_ASSERT(SSFFSRemove(vol, "a", NULL));
+    SSFFSUnmount(vol);
+    if (how == 1u) memset(_SSFFSUTSlotPtr(0, 2), 0xff, SSF_FS_SLOT_REGION);
+    _SSFFSUTWeakBit(0, k, true);
+    _SSFFSUTRemountRaw(vol, SSF_FS_UT_SECTORS);
+    _SSFFSUTCheckStatus(0, k, 0xffu);
+    return k;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that a WriteFile or Remove answered with nothing to write holds when a record lost */
+/* at Mount reads whole later (F4-02): the first such call after a Mount voids it, once, and     */
+/* answers DEVICE while the flash does not answer.                                               */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTSettleLost(void)
+{
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    uint64_t writes;
+    uint16_t k;
+    uint8_t how;
+    uint8_t n;
+
+    for (how = 0; how < 3u; how++)
+    {
+        k = _SSFFSUTLostRecord(&vol, how);
+
+        /* Flash that does not answer: nothing is acknowledged or written */
+        for (n = 0; n < 2u; n++)
+        {
+            writes = _SSFFSUTWrites();
+            SSFFSSimReadOutageAt(&_ssfFSUTSim, 0, SSF_FS_UT_OUTAGE_LASTING);
+            if (n == 0u) SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 100, 1, SSF_FS_OUTCOME_DEVICE) ==
+                                    false);
+            else SSF_ASSERT((SSFFSRemove(&vol, "a", &outcome) == false) &&
+                            (outcome == SSF_FS_OUTCOME_DEVICE));
+            SSFFSSimReadOutageAt(&_ssfFSUTSim, 0, 0);
+            SSF_ASSERT(_SSFFSUTWrites() == writes);
+            _SSFFSUTCheckStatus(0, k, 0xffu);
+        }
+
+        /* The call with nothing to write is made twice, the second after a Mount: only the */
+        /* first writes, the void                                                           */
+        for (n = 0; n < 2u; n++)
+        {
+            writes = _SSFFSUTWrites();
+            if (how != 2u) SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 100, 1, SSF_FS_OUTCOME_UNCHANGED));
+            else SSF_ASSERT(SSFFSRemove(&vol, "a", &outcome) &&
+                            (outcome == SSF_FS_OUTCOME_NOT_FOUND));
+            SSF_ASSERT((_SSFFSUTWrites() != writes) == (n == 0u));
+            _SSFFSUTCheckStatus(0, k, 0x00u);
+            SSFFSUnmount(&vol);
+            _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
+        }
+        SSFFSUnmount(&vol);
+
+        /* The weak bit reads 0: the answer still holds */
+        _SSFFSUTWeakBit(0, k, false);
+        _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
+        if (how != 2u) _SSFFSUTCheckRead(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK);
         else _SSFFSUTCheckAbsent(&vol, "a");
+        SSFFSUnmount(&vol);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a Remove of a name whose only version was cut in its data (F4-02): NOT_FOUND voids */
+/* its record, so the file is not there when the data reads whole later. Case 0: the name has no */
+/* other record; case 1: it has a deletion record, still needed; case 2: the status unit cannot  */
+/* be programmed, so the answer is FULL.                                                         */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTRemoveCutData(void)
+{
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    SSFFSLoc_t loc;
+    uint64_t writes;
+    uint32_t dataAt;
+    uint8_t how;
+
+    for (how = 0; how < 3u; how++)
+    {
+        _SSFFSUTFresh(&vol, SSF_FS_UT_SECTORS);
+        if (how == 1u)
+        {
+            SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK));
+            SSF_ASSERT(SSFFSRemove(&vol, "a", NULL));
+        }
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 200, 2, SSF_FS_OUTCOME_OK));
+        loc = _SSFFSUTEntry(&vol, "a")->current.ext[0];
+        dataAt = _SSFFSUTDataAt(&vol, "a");
+        SSFFSUnmount(&vol);
+        _SSFFSUTWeakCell(dataAt + 3u);
+        if (how == 2u) (_SSFFSUTSlotPtr(loc.sector, loc.slot) + SSF_FS_SLOT_PROG_SIZE)[0] = 0xfeu;
+        _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
+        _SSFFSUTCheckAbsent(&vol, "a");
+
+        if (how == 2u)
+        {
+            writes = _SSFFSUTWrites();
+            SSF_ASSERT((SSFFSRemove(&vol, "a", &outcome) == false) &&
+                       (outcome == SSF_FS_OUTCOME_FULL));
+            SSF_ASSERT(_SSFFSUTWrites() == writes);
+            SSFFSUnmount(&vol);
+            continue;
+        }
+
+        /* The first Remove voids the record, the second has nothing to do */
+        SSF_ASSERT(SSFFSRemove(&vol, "a", &outcome) && (outcome == SSF_FS_OUTCOME_NOT_FOUND));
+        _SSFFSUTCheckStatus(loc.sector, loc.slot, 0x00u);
+        SSF_ASSERT(_SSFFSCheckForTest(&vol));
+        writes = _SSFFSUTWrites();
+        SSF_ASSERT(SSFFSRemove(&vol, "a", &outcome) && (outcome == SSF_FS_OUTCOME_NOT_FOUND));
+        SSF_ASSERT(_SSFFSUTWrites() == writes);
+
+        /* The data reads whole: the file stays away, and its name can be used */
+        SSFFSUnmount(&vol);
+        _SSFFSUTWeakCell(dataAt + 3u);
+        _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
+        _SSFFSUTCheckAbsent(&vol, "a");
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 50, 3, SSF_FS_OUTCOME_OK));
+        _SSFFSUTRemount(&vol);
+        _SSFFSUTCheckRead(&vol, "a", 50, 3, SSF_FS_OUTCOME_OK);
         SSFFSUnmount(&vol);
     }
 }
@@ -5688,21 +5838,46 @@ static void _SSFFSUTExcludedCopy(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns the number of slots, of the first 4 of each sector, that are programmed but do not    */
+/* decode; with isOpen only those whose status unit is erased, else makes each read erased.      */
+/* --------------------------------------------------------------------------------------------- */
+static uint8_t _SSFFSUTCutSlots(bool isOpen)
+{
+    SSFFSSlot_t slot;
+    uint8_t *ptr;
+    uint32_t at;
+    uint16_t i;
+    uint16_t k;
+    uint8_t count = 0;
+
+    for (i = 0; i < SSF_FS_UT_SECTORS; i++)
+    {
+        for (k = 0; k < 4u; k++)
+        {
+            ptr = _SSFFSUTSlotPtr(i, k);
+            for (at = 0; (at < SSF_FS_SLOT_PROG_SIZE) && (ptr[at] == 0xffu); at++) ;
+            if ((at == SSF_FS_SLOT_PROG_SIZE) ||
+                _SSFFSSlotDecodeForTest(ptr, SSF_FS_SLOT_SIZE, &slot)) continue;
+            if (isOpen && (ptr[SSF_FS_SLOT_PROG_SIZE] != 0xffu)) continue;
+            if (isOpen == false) memset(ptr, 0xff, SSF_FS_SLOT_REGION);
+            count++;
+        }
+    }
+    return count;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests that a write or remove made after 1 to 3 cuts in a row, each in its slot program,  */
-/* holds when the cut slots later read erased (FS-48), plain and encrypted.                      */
+/* holds when the cut slots later read erased (FS-48), plain and encrypted. That needs the voids */
+/* of the cut slots (F4-02) to have failed.                                                      */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSUTCutSlotRun(void)
 {
     const uint8_t *keyOpt = _ssfFSUTKeyOpt;
     uint8_t entropy[SSF_PRNG_ENTROPY_SIZE];
     SSFFSVol_t vol;
-    SSFFSSlot_t slot;
     SSFFSOutcome_t outcome;
-    uint8_t *ptr;
-    uint32_t at;
     uint32_t runs = 0;
-    uint16_t i;
-    uint16_t k;
     uint8_t c;
     uint8_t cuts;
     uint8_t n;
@@ -5724,8 +5899,9 @@ static void _SSFFSUTCutSlotRun(void)
         SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 40, 1, SSF_FS_OUTCOME_OK));
         for (n = 0; n < cuts; n++)
         {
-            /* A few bits of the slot are programmed, then the power fails */
-            SSFFSSimCutAt(&_ssfFSUTSim, 0, SSF_FS_SIM_CUT_SPARSE);
+            /* A few bits of the slot are programmed, then the power fails; the void of a slot */
+            /* cut before comes first                                                          */
+            SSFFSSimCutAt(&_ssfFSUTSim, _SSFFSUTCutSlots(true), SSF_FS_SIM_CUT_SPARSE);
             if (isRemove) SSF_ASSERT(SSFFSRemove(&vol, "a", &outcome) == false);
             else SSF_ASSERT(SSFFSWriteFile(&vol, "a", _SSFFSUTPattern(40, 2), 40,
                                            &outcome) == false);
@@ -5738,19 +5914,7 @@ static void _SSFFSUTCutSlotRun(void)
         else SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 40, 2, SSF_FS_OUTCOME_OK));
         SSFFSUnmount(&vol);
         /* The bits come back: every slot that was cut reads erased */
-        erased = 0;
-        for (i = 0; i < SSF_FS_UT_SECTORS; i++)
-        {
-            for (k = 0; k < 4u; k++)
-            {
-                ptr = _SSFFSUTSlotPtr(i, k);
-                for (at = 0; (at < SSF_FS_SLOT_PROG_SIZE) && (ptr[at] == 0xffu); at++) ;
-                if ((at == SSF_FS_SLOT_PROG_SIZE) ||
-                    _SSFFSSlotDecodeForTest(ptr, SSF_FS_SLOT_SIZE, &slot)) continue;
-                memset(ptr, 0xff, SSF_FS_SLOT_PROG_SIZE);
-                erased++;
-            }
-        }
+        erased = _SSFFSUTCutSlots(false);
         SSF_ASSERT(erased <= cuts);
         if (erased > 1u) runs++;
         _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
@@ -6916,7 +7080,6 @@ static void _SSFFSUTNoAnswer(void)
 }
 
 #define SSF_FS_UT_OUTAGE_SECTORS (5u)
-#define SSF_FS_UT_OUTAGE_LASTING (0xfffffffful)
 #define SSF_FS_UT_OUTAGE_PROBES (2u * SSF_FS_UT_OUTAGE_SECTORS)   /* Both header copies of each */
 static const uint32_t _ssfFSUTOutages[] = { 1u, 2u, 4u, SSF_FS_UT_OUTAGE_PROBES,
                                             SSF_FS_UT_OUTAGE_PROBES + 1u, 40u,
@@ -7086,6 +7249,7 @@ static void _SSFFSUTNextSector(SSFFSVol_t *vol, uint16_t i)
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests that a removed file stays removed (audit FS-32): the slot of a cut write reads bad */
 /* until every deletion record is erased, with and without Mounts on the way, then reads whole.  */
+/* The first change after the Mount failed to void it (F4-02), so reclaim has to.                */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSUTVoidWeak(bool isRemount)
 {
@@ -7113,6 +7277,9 @@ static void _SSFFSUTVoidWeak(bool isRemount)
     _SSFFSUTNextSector(&vol, loc.sector);
     SSF_ASSERT(SSFFSRemove(&vol, "x", NULL));
     SSF_ASSERT(_SSFFSUTTombsOf("x") > 0);
+    _SSFFSUTCheckStatus(loc.sector, loc.slot, 0x00u);
+    memset(_SSFFSUTSlotPtr(loc.sector, loc.slot) + SSF_FS_SLOT_PROG_SIZE, 0xff,
+           SSF_FS_PROGRAM_UNIT);
 
     for (g = 0; _SSFFSUTTombsOf("x") > 0; g++)
     {
@@ -7142,6 +7309,8 @@ static void _SSFFSUTVoidWeak(bool isRemount)
     for (r = 0; ; r++)
     {
         _SSFFSUTRestoreN(&vol, SSF_FS_UT_OUTAGE_SECTORS);
+        /* The first change's void comes before the outage, and fails */
+        SSF_ASSERT(SSFFSRemove(&vol, "none", NULL));
         memset(_SSFFSUTSlotPtr(loc.sector, loc.slot) + SSF_FS_SLOT_PROG_SIZE, 0xff,
                SSF_FS_PROGRAM_UNIT);
         SSFFSSimResetCounters(&_ssfFSUTSim);
@@ -7177,7 +7346,7 @@ static void _SSFFSUTVoidWeak(bool isRemount)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Unit tests the limit AR05 (b): a reclaim cut while it voids a cut slot, leaving 2 bits of the */
+/* Unit tests the limit in AR05: a call cut while it voids a cut slot, leaving 2 bits of the     */
 /* void, one marginal. Each later Mount reads the slot void, so no reclaim voids it again and    */
 /* the deletion record is erased; the marginal bit then reads 1 and the removed file is back.    */
 /* --------------------------------------------------------------------------------------------- */
@@ -7205,9 +7374,10 @@ static void _SSFFSUTVoidCut(void)
     SSF_ASSERT(SSFFSRemove(&vol, "x", NULL));
     SSFFSUnmount(&vol);
 
-    /* The cut void: 2 bits of the slot's status unit cleared */
+    /* The cut void: 2 bits of the slot's status unit cleared, not all as the Remove did */
     status = _SSFFSUTSlotPtr(loc.sector, loc.slot) + SSF_FS_SLOT_PROG_SIZE;
-    SSF_ASSERT((status[0] == 0xffu) && (status[SSF_FS_PROGRAM_UNIT - 1u] == 0xffu));
+    _SSFFSUTCheckStatus(loc.sector, loc.slot, 0x00u);
+    memset(status, 0xff, SSF_FS_PROGRAM_UNIT);
     status[0] = 0xfcu;
     _SSFFSUTRemountRaw(&vol, SSF_FS_UT_OUTAGE_SECTORS);
 
@@ -12322,6 +12492,8 @@ void SSFFSUnitTest(void)
     _SSFFSUTZeroLive();
     _SSFFSUTSequenceAfterLost();
     _SSFFSUTDeviceRetryCut();
+    _SSFFSUTSettleLost();
+    _SSFFSUTRemoveCutData();
     _SSFFSUTFormatCutFull();
     _SSFFSUTSequenceObsolete();
     _SSFFSUTTombUntilErased();

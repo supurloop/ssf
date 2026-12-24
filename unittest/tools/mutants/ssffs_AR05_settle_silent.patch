@@ -1,0 +1,15 @@
+Control: WriteFile and Remove go on if the flash does not answer while lost slots are voided.
+Entry: AR05
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -3660,7 +3660,7 @@ static bool _SSFFSSettleLost(SSFFSVol_t
+     SSF_REQUIRE(vol != NULL);
+ 
+     if (vol->isLostOwed && _SSFFSVoidLost(vol, SSF_FS_NO_SECTOR)) vol->isLostOwed = false;
+-    return (vol->isLostOwed == false);
++    return true;
+ }
+ 
+ /* --------------------------------------------------------------------------------------------- */

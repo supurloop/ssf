@@ -1,0 +1,15 @@
+Control: Remove of a name whose only version failed its check leaves that version's records.
+Entry: AR11
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -5207,7 +5207,7 @@ static bool _SSFFSRemoveBody(SSFFSVol_t
+     /* Is the file missing? */
+     if ((f < 0) || ((vol->entry[f].flags & SSF_FS_ENTRY_HAS_CURRENT) == 0))
+     {
+-        result = _SSFFSRemoveMissing(vol, nameStr, f);
++        result = SSF_FS_OUTCOME_NOT_FOUND;
+         _SSFFSSetOutcome(outcomeOutOpt, result);
+         return (result == SSF_FS_OUTCOME_NOT_FOUND);
+     }

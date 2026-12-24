@@ -35,7 +35,7 @@ SUMMARY
     F2-11  ssfnand  a weak page the upper volume trusts dies after a reclaim: both copies lost    FIXED
     F4-01  ssffs    one misread slot at Mount; later acknowledged writes lost, 2 or 3 sectors    FIXED
     F4-03  ssffs    a cut slot and one decayed bit hide the later files of the sector           FIXED
-    F4-02  ssffs    a cut record beats a later acknowledged write                       (no fix settled)
+    F4-02  ssffs    a cut record beats a later acknowledged write                       FIXED
 
   Medium, by theme
     ssffs data      F4-04 F4-05 F4-06 F4-07 F5-02 F5-03       ssffs calls   F5-01 (trap) F5-04 F5-05
@@ -358,6 +358,15 @@ F4-02  High  [experiment, p1 7 and 1] [recheck: reproduced, probe read]  new; th
             and later programmed, which is unlikely.
   Fix:      Not settled. A constant gap did not work for the reviewer. Void lost slots and the next free
             slot before the first write after a Mount, or a bound not taken from the count.
+  FIXED     2026-12-23. The first WriteFile or Remove after a Mount voids the lost slots before it answers
+            (_SSFFSSettleLost), also with UNCHANGED or NOT_FOUND, which had let one cut and one weak bit
+            undo them; Remove of an absent name voids a version whose data failed (_SSFFSRemoveMissing).
+            p1 7 fixed at PU 1 and 16. Random histories, 14 cuts each, 12,000 per case, bad before and
+            after: weak bits 2,005 and 0 at PU 16, 3,610 and 0 at PU 1; also in cut voids 3,390 and 0 at
+            PU 16, 3,631 and 1 at PU 1 (the limit of a cut void).
+            Limit: p1 1, a record that reads wholly erased and later whole; documented (decision 20).
+            Tests: _SSFFSUTSettleLost, _SSFFSUTRemoveCutData, _SSFFSUTDeviceRetryCut; mutants
+            ssffs_AR05_settle_write, _settle_silent, AR05_AR11_settle_remove, AR11_missing, _missing_flag.
 
 F4-03  High  [experiment, p1 10] [recheck: reproduced at PU 1 and 16, code read]  new
   Where:    ssffs.c:1509-1516 _SSFFSPlaceLost; 1678, the end of the slot walk

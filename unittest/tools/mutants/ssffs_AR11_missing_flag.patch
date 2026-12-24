@@ -1,0 +1,15 @@
+Control: Remove leaves such a version if the name still has a deletion record.
+Entry: AR11
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -5168,7 +5168,7 @@ static SSFFSOutcome_t _SSFFSRemoveMissin
+     if (f < 0) return SSF_FS_OUTCOME_NOT_FOUND;
+     ent = &vol->entry[f];
+     /* Did no version of it fail? Nothing to do, no flash activity */
+-    if ((ent->flags & (SSF_FS_ENTRY_SUSPECT | SSF_FS_ENTRY_OLDER_VERSION)) == 0)
++    if ((ent->flags & SSF_FS_ENTRY_SUSPECT) == 0)
+     { return SSF_FS_OUTCOME_NOT_FOUND; }
+     result = _SSFFSVoidName(vol, f);
+     if (result != SSF_FS_OUTCOME_OK) return result;

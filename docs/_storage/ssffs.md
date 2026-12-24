@@ -33,7 +33,8 @@ encryption; no heap.
   `OLDER_VERSION`; rewrite the file then. Not on authentication failure
   ([Encryption](#encryption)).
 - **Unchanged writes:** writing identical data does no program or erase (`UNCHANGED`), so
-  settings can be written unconditionally.
+  settings can be written unconditionally. One exception: the first write or remove after a cut
+  may mark the cut records void (Weak bits, below).
 - **Mount reads only**, so mounting after a cut is safe. Damaged files never fail Mount; they
   show up when read.
 - **Bit decay** damages at most one file. Headers and deletion records are stored twice, so one
@@ -85,18 +86,19 @@ encryption; no heap.
   removes are complete when they return. An erase a call started may still be running;
   Unmount does not wait for it, and Mount recovers a cut one like any interrupted reclaim.
 - **Weak bits after a cut:** a record cut in its program may read as lost at one Mount and
-  whole at a later one. Mount gives later records sequences above any it could hold, so an
-  acknowledged write never loses to it. A sector that ends in two or more lost records takes no
+  whole at a later one. The first `WriteFile` or `Remove` after a Mount therefore voids each such
+  record on flash, one program unit each, once, before it is answered, `UNCHANGED` and
+  `NOT_FOUND` included; so an acknowledged result never loses to it. `Remove` of a file that is
+  absent because its data failed the check voids that version too. A sector that ends in two or more lost records takes no
   new ones until reclaim has erased it, or Mount might not find them once the lost ones read
   erased. A sector whose retirement mark was cut can likewise
   come back, so a deletion record is kept, with the removed file's index entry, until every
-  older record of that file is erased. Before a reclaim retires a sector, each record elsewhere
-  that does not read is voided on flash, so it cannot bring a removed file back later. Known
-  limits: power lost during that voiding can leave it incomplete, and the record may then still
-  come back (two cuts and a marginal bit); and a write or remove that failed (`DEVICE`)
-  before its record reached flash, then a retry cut in its record, can cost the next
-  acknowledged write of that name: a read then gives the version before it (`OLDER_VERSION`),
-  or `NOT_FOUND` if the retry was a remove (a device failure, a cut and a marginal bit at once).
+  older record of that file is erased. A reclaim also voids each record elsewhere that does not
+  read before it retires a sector. Known limits: power lost during that voiding, or a failed
+  program in it, can leave it incomplete, and the record may then still come back (two cuts and
+  marginal bits); and a cut record that reads wholly erased at Mount cannot be told from free
+  space, so if all its bits read programmed later it can still win over later changes of that
+  name, or be programmed over (every bit of the record marginal at once).
 - **Cut retirement:** Mount takes no new records into a sector whose retirement mark was cut
   halfway, and uses the copies made elsewhere, so nothing depends on how the mark reads at a
   later Mount. The sector's free space counts again once reclaim has erased it.
@@ -115,7 +117,7 @@ encryption; no heap.
   | Outcome | Returned by | Meaning |
   |---------|-------------|---------|
   | `OK` | all | Done |
-  | `UNCHANGED` | `WriteFile`, `Reclaim` (true) | Data already stored / nothing reclaimed; no flash activity |
+  | `UNCHANGED` | `WriteFile`, `Reclaim` (true) | Data already stored / nothing reclaimed; no flash activity, except that a `WriteFile` may void cut records |
   | `OLDER_VERSION` | `ReadFile`, `Size` (true) | Newest version unreadable; previous one used. `Size` reports it once a `ReadFile` or Mount has found the damage. Until the file is written or removed; a later Mount reports `OK` once reclaim has erased the lost version's records. |
   | `NOT_FOUND` | `ReadFile`, `Size`, `ListNext` (false); `Remove` (true) | No such file (`ListNext`: no more files) |
   | `FULL` | `WriteFile`, `Remove` (false) | No space even after reclaim. `Remove` only when a cut, device failure or decay left a record of the file partly marked void (one bit cleared, or its mark unreadable), until reclaim moves that record; Mount does not clear it, and with no erased sector to spare reclaim may not move it until other files are removed or rewritten. Other files' removes are not affected. After an erase failure, until the next Mount: see `DEVICE`. |
@@ -519,7 +521,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 17.6–20.0 KB | — | 1.1–2.9 KB | — |
+| 17.9–20.3 KB | — | 1.1–2.9 KB | — |
 
 - Low end: no encryption, 4 sectors, 8 files. High end: encryption, 32 sectors, 32 files.
   Encryption adds about 2.3 KB here plus its dependencies.
@@ -781,8 +783,8 @@ void in place, which uses no space and keeps the reserve sector empty.
 | `nameStr` | in | `const char *` | Valid file name |
 | `outcomeOutOpt` | out | `SSFFSOutcome_t *` | Outcome. May be `NULL`. |
 
-**Returns:** `true` (`OK`, or `NOT_FOUND` with nothing written); `false` with `FULL` or
-`DEVICE`, and the file is still there.
+**Returns:** `true` (`OK`, or `NOT_FOUND` with no deletion record written); `false` with `FULL` or
+`DEVICE`, and the file is still there, or a damaged version of it that may read whole later.
 
 <!-- doccheck: include ssffs.h -->
 ```c

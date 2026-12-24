@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1608,7 +1608,7 @@ static SSF_NOINLINE void _SSFFSMountLayo
+@@ -1761,7 +1761,7 @@ static SSF_NOINLINE void _SSFFSMountLayo
      }
      /* A lost slot may decode at a later Mount: each may hold a sequence above the newest (FS-9) */
      vol->nextSequence = (topSeq < (SSF_FS_SEQ_CEILING - 1u - (uint64_t)lostSlots)) ?
 -                        (topSeq + 1u + (uint64_t)lostSlots) : SSF_FS_SEQ_CEILING;
 +                        (topSeq + 1u) : SSF_FS_SEQ_CEILING;
+     /* It may hold one higher still if lost slots are gone since, so a change voids it (F4-02) */
+     vol->isLostOwed = (lostSlots != 0u);
  }
- 
- /* --------------------------------------------------------------------------------------------- */

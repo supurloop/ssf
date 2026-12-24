@@ -1762,6 +1762,8 @@ static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
     /* A lost slot may decode at a later Mount: each may hold a sequence above the newest (FS-9) */
     vol->nextSequence = (topSeq < (SSF_FS_SEQ_CEILING - 1u - (uint64_t)lostSlots)) ?
                         (topSeq + 1u + (uint64_t)lostSlots) : SSF_FS_SEQ_CEILING;
+    /* It may hold one higher still if lost slots are gone since, so a change voids it (F4-02) */
+    vol->isLostOwed = (lostSlots != 0u);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3609,9 +3611,9 @@ static SSFFSOutcome_t _SSFFSFinishIdle(SSFFSVol_t *vol)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Voids every slot outside sector v that does not decode, before v is marked obsolete and its   */
-/* deletion records stop counting: such a slot may read whole later, and a removed file would be */
-/* back (FS-32).                                                                                 */
+/* Voids every slot outside sector v that does not decode: such a slot may read whole later.     */
+/* Done before v is marked obsolete and its deletion records stop counting, or a removed file    */
+/* would be back (FS-32), and before the first change after a Mount (_SSFFSSettleLost).          */
 /* Returns false if the flash does not answer: a slot not read must not be voided.               */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSVoidLost(SSFFSVol_t *vol, uint16_t v)
@@ -3646,6 +3648,19 @@ static bool _SSFFSVoidLost(SSFFSVol_t *vol, uint16_t v)
     isAnswering = (vol->readGuard != SSF_FS_GUARD_SILENT);
     vol->readGuard = SSF_FS_GUARD_OFF;
     return isAnswering;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Voids the slots the last Mount found lost, before the first WriteFile or Remove after it is   */
+/* answered: one that read whole later could win over the acknowledged result, also over one     */
+/* that writes nothing (F4-02). Returns false if the flash does not answer.                      */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSSettleLost(SSFFSVol_t *vol)
+{
+    SSF_REQUIRE(vol != NULL);
+
+    if (vol->isLostOwed && _SSFFSVoidLost(vol, SSF_FS_NO_SECTOR)) vol->isLostOwed = false;
+    return (vol->isLostOwed == false);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -4843,6 +4858,13 @@ static bool _SSFFSWriteFileBody(SSFFSVol_t *vol, const char *nameStr, const uint
     }
 #endif
 
+    /* Can a record cut before the last Mount not be ruled out? Nothing is acknowledged */
+    if (_SSFFSSettleLost(vol) == false)
+    {
+        _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_DEVICE);
+        return false;
+    }
+
     /* Is the data identical to the stored file? Checked before space; no flash activity */
     f = _SSFFSFind(vol, nameStr);
     if ((f >= 0) && _SSFFSIsSame(vol, &vol->entry[f], data, dataLen, tagOpt))
@@ -5130,6 +5152,33 @@ static SSFFSOutcome_t _SSFFSVoidName(SSFFSVol_t *vol, int16_t f)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Answers a Remove of nameStr, which has no current version; f is its entry or -1. A version of */
+/* it whose data failed the check at Mount may read whole later, so its records are voided first */
+/* (F4-02). Returns NOT_FOUND, or FULL or DEVICE if they cannot be.                              */
+/* --------------------------------------------------------------------------------------------- */
+static SSFFSOutcome_t _SSFFSRemoveMissing(SSFFSVol_t *vol, const char *nameStr, int16_t f)
+{
+    SSFFSEntry_t *ent;
+    SSFFSOutcome_t result;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(nameStr != NULL);
+
+    if (f < 0) f = _SSFFSFindSuspect(vol, nameStr);
+    if (f < 0) return SSF_FS_OUTCOME_NOT_FOUND;
+    ent = &vol->entry[f];
+    /* Did no version of it fail? Nothing to do, no flash activity */
+    if ((ent->flags & (SSF_FS_ENTRY_SUSPECT | SSF_FS_ENTRY_OLDER_VERSION)) == 0)
+    { return SSF_FS_OUTCOME_NOT_FOUND; }
+    result = _SSFFSVoidName(vol, f);
+    if (result != SSF_FS_OUTCOME_OK) return result;
+    /* A suspect entry only kept the name; any other still holds the name's deletion record */
+    if (ent->flags & SSF_FS_ENTRY_SUSPECT) memset(ent, 0, sizeof(SSFFSEntry_t));
+    else ent->flags &= (uint8_t)((~SSF_FS_ENTRY_OLDER_VERSION) & 0xFFu);
+    return SSF_FS_OUTCOME_NOT_FOUND;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if the file no longer exists, else false with the reason in *outcomeOutOpt.      */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSRemoveBody(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_t *outcomeOutOpt)
@@ -5147,12 +5196,20 @@ static bool _SSFFSRemoveBody(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(nameStr != NULL);
 
+    /* Can a record cut before the last Mount not be ruled out? Nothing is acknowledged */
+    if (_SSFFSSettleLost(vol) == false)
+    {
+        _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_DEVICE);
+        return false;
+    }
+
     f = _SSFFSFind(vol, nameStr);
-    /* Is the file missing? Nothing to do, no flash activity */
+    /* Is the file missing? */
     if ((f < 0) || ((vol->entry[f].flags & SSF_FS_ENTRY_HAS_CURRENT) == 0))
     {
-        _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_NOT_FOUND);
-        return true;
+        result = _SSFFSRemoveMissing(vol, nameStr, f);
+        _SSFFSSetOutcome(outcomeOutOpt, result);
+        return (result == SSF_FS_OUTCOME_NOT_FOUND);
     }
     ent = &vol->entry[f];
 

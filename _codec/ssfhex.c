@@ -48,6 +48,7 @@ bool SSFHexBinToByte(uint8_t bin, char *hexOut, size_t hexSize, SSFHexCase_t hca
     uint8_t up;
 
     SSF_REQUIRE(hexOut != NULL);
+    SSF_REQUIRE((hcase > SSF_HEX_CASE_MIN) && (hcase < SSF_HEX_CASE_MAX));
     if (hexSize < 2) return false;
 
     un = bin >> 4;

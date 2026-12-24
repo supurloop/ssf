@@ -175,6 +175,8 @@ void SSFHexUnitTest(void)
 
     /* SSFHexBinToByte direct tests */
     SSF_ASSERT_TEST(SSFHexBinToByte(0x00, NULL, 3, SSF_HEX_CASE_UPPER));
+    SSF_ASSERT_TEST(SSFHexBinToByte(0x00, hexout, 3, SSF_HEX_CASE_MIN));
+    SSF_ASSERT_TEST(SSFHexBinToByte(0x00, hexout, 3, SSF_HEX_CASE_MAX));
     SSF_ASSERT(SSFHexBinToByte(0xAB, hexout, 0, SSF_HEX_CASE_UPPER) == false);
     SSF_ASSERT(SSFHexBinToByte(0xAB, hexout, 1, SSF_HEX_CASE_UPPER) == false);
     /* outSize=2: writes 2 hex chars, no null terminator */

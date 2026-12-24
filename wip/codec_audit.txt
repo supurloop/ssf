@@ -45,6 +45,7 @@ C1-02  Info  [experiment] [recheck: reproduced]
   Where:    ssfhex.c:43, SSFHexBinToByte
   What:     hcase is not checked: SSF_HEX_CASE_MAX gives lower case. SSFHexBinToBytes traps on it.
   Fix:      The same SSF_REQUIRE.
+  Done:     2026-12-24. As above.
 
 C1-03  Info  [reading] [recheck: code read]
   Where:    ssfhex.c:143

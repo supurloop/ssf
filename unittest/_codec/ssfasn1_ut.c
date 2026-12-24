@@ -1300,7 +1300,7 @@ void SSFASN1UnitTest(void)
         uint32_t valLen;
         uint32_t written;
         uint16_t tag;
-        size_t i;
+        volatile size_t i;                      /* Survives the longjmp of a trap */
 
         cur.buf = der; cur.bufLen = sizeof(der);
         for (i = 0; i < 2u; i++)
@@ -1348,7 +1348,7 @@ void SSFASN1UnitTest(void)
         const uint8_t *body;
         uint32_t bodyLen;
         uint32_t written;
-        size_t i;
+        volatile size_t i;                      /* Survives the longjmp of a trap */
 
         for (i = 0; i < (sizeof(oids) / sizeof(oids[0])); i++)
         {

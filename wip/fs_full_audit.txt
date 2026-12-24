@@ -672,7 +672,7 @@ F6-10  Low, raised to Medium as F7-01  [experiment, p1 13] [recheck: reproduced,
   Rule:     LR12
   What:     An Append gives DEVICE though its record landed. Reset sees an empty log, gives UNCHANGED and
             writes nothing. After the next Mount the record is there.
-  Fix:      Not empty while the head is closed.
+  Fix:      Not empty while the head is closed. FIXED with F7-01.
 
 F6-11  Info  [reading and experiment] [recheck: (a) by arithmetic]  new. Doc
   What:     (a) ssffsr.md:282 says a 32-byte event takes 56 bytes encrypted; :267 gives 64. (b) :66 omits
@@ -697,6 +697,9 @@ F7-01  Medium  [experiment, p1 1] [recheck: reproduced]  same as F6-10, found in
             gets CORRUPT from before the Reset.
   Fix:      isEmpty also needs isHeadClosed == false: 9,000 histories clean in a copy.
   Test:     fsrfuzz expects UNCHANGED from the same RAM condition as the code, so it cannot see it.
+  FIXED     2026-12-24. As above. Reset opens a sector if the head is closed, by a failed Append or a tear Mount
+            found; the next Reset is UNCHANGED. Test: _SSFFSRUTResetFailedAppend; mutant ssffsr_LR12_closed.
+            fsrfuzz now takes no failed Append from before a Reset as good after it, and fails on the old code.
 
 F7-02  Medium  [experiment, p1 11 and 12] [recheck: reproduced, code read]  new
   Where:    _storage/ssffsr.c:2573 _SSFFSRReadRecordBody, 1704 _SSFFSRReaderSkipSector (damageAt)

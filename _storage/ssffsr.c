@@ -2252,8 +2252,9 @@ static bool _SSFFSRResetBody(SSFFSRVol_t *vol, SSFFSROutcome_t *outcomeOutOpt)
 
     SSF_REQUIRE(vol != NULL);
 
-    /* Empty: nothing to drop and every cursor already at the end */
-    isEmpty = (vol->startOffset == vol->endOffset);
+    /* Empty: nothing to drop, every cursor already at the end, and no failed Append or tear in */
+    /* the head: its record may have landed, whole or in part, and be read later (F7-01)        */
+    isEmpty = (vol->startOffset == vol->endOffset) && (vol->isHeadClosed == false);
     for (c = 0; c < SSF_FSR_CURSOR_SLOTS; c++)
     {
         cursors[c] = _SSFFSRNextStart(vol);

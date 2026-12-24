@@ -695,7 +695,8 @@ mass erase; old records stay until the ring erases them). Readers behind the new
 | `vol` | in | `SSFFSRVol_t *` | Mounted volume |
 | `outcomeOutOpt` | out | `SSFFSROutcome_t *` | Outcome. May be `NULL`. |
 
-**Returns:** `true` with `OK` or `UNCHANGED` (already empty); `false` with `DEVICE` or `MISMATCH`.
+**Returns:** `true` with `OK` or `UNCHANGED` (already empty, and no failed `Append` may have left a
+record); `false` with `DEVICE` or `MISMATCH`.
 
 <!-- doccheck: include ssffsr.h -->
 ```c

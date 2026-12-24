@@ -1,0 +1,15 @@
+Control: Reset takes a log as empty though a failed Append may have landed in its head (F7-01).
+Entry: LR12
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2256,7 +2256,7 @@ static bool _SSFFSRResetBody(SSFFSRVol_t
+ 
+     /* Empty: nothing to drop, every cursor already at the end, and no failed Append or tear in */
+     /* the head: its record may have landed, whole or in part, and be read later (F7-01)        */
+-    isEmpty = (vol->startOffset == vol->endOffset) && (vol->isHeadClosed == false);
++    isEmpty = (vol->startOffset == vol->endOffset);
+     for (c = 0; c < SSF_FSR_CURSOR_SLOTS; c++)
+     {
+         cursors[c] = _SSFFSRNextStart(vol);

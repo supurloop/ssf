@@ -2243,6 +2243,89 @@ static void _SSFFSRUTReset(void)
     _SSFFSRUTSimDeInit();
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that a Reset of a log that looks empty after a failed Append leaves nothing of     */
+/* that Append, which may have landed whole or in part, for a reader or the next Mount (F7-01).  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTResetFailedAppend(void)
+{
+    SSFFSRVol_t vol;
+    SSFFSRReader_t reader;
+    SSFFSROutcome_t outcome;
+    uint8_t buf[1];
+    size_t len;
+    uint32_t op;
+    uint32_t landed = 0;
+    uint32_t torn = 0;
+    uint8_t pass;
+    uint8_t late;
+
+    /* pass bit 0: the log was emptied by a Reset, not new; bit 1: a Mount after the failure */
+    for (pass = 0; pass < 4u; pass++)
+    {
+        for (late = 0; late < 2u; late++)
+        {
+            /* Fail each program of the Append in turn, with and without effect */
+            for (op = 0; op < 8u; op++)
+            {
+                _SSFFSRUTFreshVolume(&vol);
+                if ((pass & 1u) != 0)
+                {
+                    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(30u), true);
+                    SSF_ASSERT(SSFFSRReset(&vol, NULL));
+                }
+                SSFFSSimFailKindAt(&_ssfFSRUTSim, op, (late != 0) ? SSF_FS_SIM_FAIL_LATE :
+                                                                    SSF_FS_SIM_FAIL_CLEAN);
+                if (SSFFSRAppend(&vol, (const uint8_t *)"secret-old", SSF_FSR_UT_LEN(10u),
+                                 &outcome))
+                {
+                    /* Fewer programs than op: all were failed in turn */
+                    SSFFSRUnmount(&vol);
+                    break;
+                }
+                SSF_ASSERT(outcome == SSF_FSR_OUTCOME_DEVICE);
+                SSF_ASSERT((vol.startOffset == vol.endOffset) && vol.isHeadClosed);
+                if ((pass & 2u) != 0)
+                {
+                    SSFFSRUnmount(&vol);
+                    SSF_ASSERT(_SSFFSRUTMountKeyed(&vol, NULL));
+                    if (vol.startOffset != vol.endOffset) landed++;
+                    else if (vol.isHeadClosed) torn++;
+                }
+
+                /* The log is empty to a reader and to the next Mount */
+                SSF_ASSERT(SSFFSRReset(&vol, &outcome));
+                SSF_ASSERT((outcome == SSF_FSR_OUTCOME_OK) ||
+                           (((pass & 2u) != 0) && (outcome == SSF_FSR_OUTCOME_UNCHANGED)));
+                SSF_ASSERT((vol.startOffset == vol.endOffset) && (vol.isHeadClosed == false));
+                SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+                SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &len,
+                                            &outcome) == false);
+                SSF_ASSERT(outcome == SSF_FSR_OUTCOME_END);
+                _SSFFSRUTCheckSameAsMount(&vol);
+
+                /* Again: UNCHANGED, and the log goes on */
+                SSF_ASSERT(SSFFSRReset(&vol, &outcome));
+                SSF_ASSERT(outcome == SSF_FSR_OUTCOME_UNCHANGED);
+                _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(20u), true);
+                _SSFFSRUTCheckSameAsMount(&vol);
+                SSF_ASSERT(_SSFFSRUTWalk(&vol) == 1u);
+                SSFFSRUnmount(&vol);
+            }
+            SSF_ASSERT((op > 0) && (op < 8u));
+        }
+    }
+
+    /* Some Appends landed, and some left a torn record if one takes several programs */
+    SSF_ASSERT(landed > 0);
+#if SSF_FSR_PROGRAM_UNIT == 1
+    SSF_ASSERT(torn > 0);
+#else
+    (void)torn;
+#endif
+    _SSFFSRUTSimDeInit();
+}
+
 /* The reader model: every data record appended, in order (section 17.3)                         */
 #define SSF_FSR_UT_MODEL_MAX (4096u)
 typedef struct
@@ -8648,6 +8731,7 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTAppend();
     _SSFFSRUTAppendFail();
     _SSFFSRUTReset();
+    _SSFFSRUTResetFailedAppend();
     _SSFFSRUTReadModel();
     _ssfFSRUTBusy = 2u;
     _SSFFSRUTReadModel();   /* With erases busy, pump calls and idle devices (FS-V05) */

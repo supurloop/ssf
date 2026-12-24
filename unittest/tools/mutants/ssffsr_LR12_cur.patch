@@ -5,7 +5,7 @@ Caught-by: unit
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
 @@ -2136,7 +2136,7 @@ static bool _SSFFSRResetBody(SSFFSRVol_t
-     isEmpty = (vol->startOffset == vol->endOffset);
+     isEmpty = (vol->startOffset == vol->endOffset) && (vol->isHeadClosed == false);
      for (c = 0; c < SSF_FSR_CURSOR_SLOTS; c++)
      {
 -        cursors[c] = _SSFFSRNextStart(vol);

@@ -915,8 +915,8 @@ static void OpService(void)
 
 static void OpReset(void)
 {
-    SSFFSROutcome_t oc = SSF_FSR_OUTCOME_MAX; SSFFSRStat_t st; bool ok, fired; int c; bool wasEmpty;
-    uint64_t floor;
+    SSFFSROutcome_t oc = SSF_FSR_OUTCOME_MAX; SSFFSRStat_t st; bool ok, fired; int c;
+    bool wasEmpty, wasClosed = g_vol.isHeadClosed; uint64_t floor;
 
     SSFFSRStat(&g_vol, &st);
     floor = st.endOffset;
@@ -934,7 +934,10 @@ static void OpReset(void)
     {
         SSFFSRStat(&g_vol, &st);
         CHECK((oc == SSF_FSR_OUTCOME_OK) || (oc == SSF_FSR_OUTCOME_UNCHANGED), "Reset true %s", OC(oc));
-        CHECK((oc == SSF_FSR_OUTCOME_UNCHANGED) == wasEmpty, "Reset %s but wasEmpty %d", OC(oc), wasEmpty);
+        CHECK((oc == SSF_FSR_OUTCOME_UNCHANGED) ? wasEmpty : (!wasEmpty || wasClosed),
+              "Reset %s but wasEmpty %d wasClosed %d", OC(oc), wasEmpty, wasClosed);
+        /* no failed append from before it may be read after it (F7-01) */
+        if (Strict()) g_npApp = 0;
         CHECK(st.startOffset == st.endOffset, "Reset left records");
         CHECK(st.endOffset >= floor, "Reset moved the end back");
         TrackHead();

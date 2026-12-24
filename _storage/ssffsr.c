@@ -207,10 +207,8 @@ static bool _SSFFSRIsRecHdrValid(const SSFFSRRecHdr_t *rec)
     /* Is it a data record? */
     if (rec->type == SSF_FSR_REC_TYPE_DATA)
     {
-        /* Yes, a length from 1 to SSF_FSR_MAX_RECORD and no consumer */
-#if SSF_FSR_MAX_RECORD < 65535ul
-        if (rec->length > SSF_FSR_MAX_RECORD) return false;
-#endif /* At 65535 every u16 length fits (and the test would warn as always false) */
+        /* Yes, no consumer and any length: a build with a larger SSF_FSR_MAX_RECORD may have */
+        /* written it (F6-01). Callers check that the record fits its sector                  */
         return (rec->length > 0) && (rec->consumer == 0);
     }
     /* Is it a service record? */
@@ -2688,7 +2686,19 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
         /* Is it a data record too big for bufOut? */
         if ((isService == false) && (bufSize < rec.length))
         {
-            /* Yes, report its length; a pending retry is kept */
+#if SSF_FSR_MAX_RECORD < 65535ul   /* Else no record is longer */
+            /* Is it longer than this build's maximum, which bufOut could hold? */
+            if ((rec.length > SSF_FSR_MAX_RECORD) && (bufSize >= SSF_FSR_MAX_RECORD))
+            {
+                /* Yes, pass it, or a reader with a buffer for any record would be stuck (F6-01) */
+                reader->offset += size;
+                reader->pos += size;
+                memset(bufOut, 0, bufSize);
+                _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_CORRUPT);
+                return false;
+            }
+#endif
+            /* No, report its length; a pending retry is kept */
             reader->isReadFailed = isRetry;
             *recordLenOut = rec.length;
             _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_BUF_TOO_SMALL);

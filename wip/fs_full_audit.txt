@@ -604,6 +604,10 @@ F6-01  Medium  [experiment, p1 12 with pm100] [recheck: reproduced, code and doc
             in the same case.
   Needs:    A firmware update that lowers the option.
   Fix:      Take any length that fits the sector and give BUF_TOO_SMALL; or document it.
+  FIXED     2026-12-24. Any length that fits is taken. Only that record is passed as CORRUPT, if the buffer
+            holds SSF_FSR_MAX_RECORD bytes but not it: with BUF_TOO_SMALL alone a reader would be stuck, and
+            the doc's dump example loop. Test: _SSFFSRUTLongerRecord; mutants ssffsr_LR03_longrec, _nopass,
+            _querypass.
 
 F6-02  Medium  [experiment, p1 1] [recheck: reproduced, rule and code read]  new
   Where:    ssffsr.c:817 _SSFFSRScanHead; ssffsr.md:253

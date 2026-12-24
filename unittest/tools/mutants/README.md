@@ -14,7 +14,7 @@ C04).
 ## Running
 
 ```sh
-unittest/tools/mutants/run.sh                 # all 265, about 4 minutes on 24 CPUs
+unittest/tools/mutants/run.sh                 # all 268, about 4 minutes on 24 CPUs
 unittest/tools/mutants/run.sh 'ssffsr_LR14'   # those whose name matches a regex
 ```
 
@@ -68,7 +68,7 @@ survives is a missing test: write the test, show it failing on the mutant, then 
 
 ## By entry
 
-265 mutants cover 74 of the 76 entries. The unit tests catch 238; the tools catch 18 more. The
+268 mutants cover 74 of the 76 entries. The unit tests catch 241; the tools catch 18 more. The
 last column names the mutants that survive the unit tests; the sections after the table say
 why.
 
@@ -121,7 +121,7 @@ why.
 | AS10 | Records and headers are authentic | 19 | 18 | `ssffs_AS10_k_live_unchecked` |
 | LR01 | Durability | 4 | 4 |  |
 | LR02 | Atomic append | 6 | 6 |  |
-| LR03 | Records read back exactly, in order | 1 | 1 |  |
+| LR03 | Records read back exactly, in order | 4 | 4 |  |
 | LR04 | Failed append | 1 | 1 |  |
 | LR05 | Offsets only increase | 3 | 3 |  |
 | LR06 | Bounded, oldest-first loss in the ring | 2 | 2 |  |

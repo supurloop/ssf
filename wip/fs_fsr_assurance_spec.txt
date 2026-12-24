@@ -495,6 +495,8 @@ LR03 [D] Records read back exactly, in order
      Shall: ReadRecord returns each retained record with its exact bytes and length, oldest first,
        once per pass, skipping none without LOST, CORRUPT, AUTH_FAIL or END to show for it.
      Under: F02, F03.
+     Limits: a record longer than SSF_FSR_MAX_RECORD, from a build with a larger one, reads as
+       CORRUPT though good if the buffer holds SSF_FSR_MAX_RECORD bytes but not the record.
      Refuted by: altered bytes, a changed order, or a missing record with no outcome for the gap.
 
 LR04 [D] Failed append

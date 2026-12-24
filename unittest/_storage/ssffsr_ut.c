@@ -259,11 +259,11 @@ static void _SSFFSRUTRecHdrCodec(void)
         buf[i / 8u] ^= (uint8_t)(1u << (i % 8u));
     }
 
-    /* CRC-correct but invalid fields are rejected */
+    /* CRC-correct but invalid fields are rejected; a length over the maximum is not (F6-01) */
     SSF_ASSERT(_SSFFSRUTRawRecHdr(1, SSF_FSR_REC_TYPE_DATA, 0));
     SSF_ASSERT(_SSFFSRUTRawRecHdr(0, SSF_FSR_REC_TYPE_DATA, 0) == false);
-#if SSF_FSR_MAX_RECORD < 65535ul   /* At 65535 every u16 length is valid */
-    SSF_ASSERT(_SSFFSRUTRawRecHdr(SSF_FSR_MAX_RECORD + 1u, SSF_FSR_REC_TYPE_DATA, 0) == false);
+#if SSF_FSR_MAX_RECORD < 65535ul   /* At 65535 there is no longer one */
+    SSF_ASSERT(_SSFFSRUTRawRecHdr(SSF_FSR_MAX_RECORD + 1u, SSF_FSR_REC_TYPE_DATA, 0));
 #endif
     SSF_ASSERT(_SSFFSRUTRawRecHdr(1, SSF_FSR_REC_TYPE_DATA, 1) == false);
     SSF_ASSERT(_SSFFSRUTRawRecHdr(1, 0x00u, 0) == false);
@@ -1289,6 +1289,90 @@ static void _SSFFSRUTMountTorn(void)
     SSF_ASSERT(vol.isHeadClosed == false);
     SSFFSRUnmount(&vol);
     _SSFFSRUTSimDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a log with a record longer than SSF_FSR_MAX_RECORD, from a build with a larger one */
+/* (F6-01): what follows it in its sector stays, and only a buffer of the maximum passes it.     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTLongerRecord(void)
+{
+#if SSF_FSR_MAX_RECORD < 65535ul
+    static uint8_t rec[SSF_FSR_RECORD_SIZE(SSF_FSR_MAX_RECORD + 1u, SSF_FSR_REC_CRC_SIZE)];
+    static uint8_t buf[SSF_FSR_MAX_RECORD + 1u];
+    const uint32_t longLen = SSF_FSR_MAX_RECORD + 1u;
+    const uint32_t need = (3u * SSF_FSR_RECORD_SIZE(SSF_FSR_SERVICE_LEN, SSF_FSR_REC_CRC_SIZE)) +
+                          (uint32_t)sizeof(rec);
+    const uint32_t shortLen = SSF_FSR_UT_LEN(4u);
+    SSFFSRVol_t vol;
+    SSFFSRReader_t reader;
+    SSFFSROutcome_t outcome;
+    SSFFSRRecHdr_t hdr;
+    uint64_t at;
+    uint32_t p1;
+    uint32_t p2;
+    uint32_t pos;
+    size_t sizes[3];
+    size_t len;
+    uint8_t i;
+
+    /* Is there no room for it with two short records and a service record? */
+    if (need > (SSF_FSR_SECTOR_SIZE - SSF_FSR_RECORD_AREA)) return;
+
+    /* A short record, the longer one, a service record and a short one, all in the head */
+    _SSFFSRUTSimInit();
+    SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, NULL));
+    p1 = _SSFFSRUTPutDataRec(0, SSF_FSR_RECORD_AREA, 4u, 0x71u);
+    memset(rec, 0x72, sizeof(rec));
+    memset(&hdr, 0, sizeof(hdr));
+    hdr.length = (uint16_t)longLen;
+    hdr.type = SSF_FSR_REC_TYPE_DATA;
+    _SSFFSRRecHdrEncodeForTest(&hdr, rec, SSF_FSR_REC_HDR_SIZE);
+    SSF_PUTU32LE(&rec[SSF_FSR_REC_HDR_SIZE + longLen],
+                 SSFCRC32(rec, SSF_FSR_REC_HDR_SIZE + longLen, SSF_CRC32_INITIAL));
+    SSF_ASSERT(SSFFSSimProgram(&_ssfFSRUTSim, p1, rec, sizeof(rec)));
+    p2 = p1 + (uint32_t)sizeof(rec);
+    pos = _SSFFSRUTPutServiceRec(0, p2, 0, p1 - SSF_FSR_RECORD_AREA, false);
+    pos = _SSFFSRUTPutDataRec(0, pos, 4u, 0x73u);
+
+    /* Mount walks past it: the cursor after it counts and the head stays open */
+    SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+    SSF_ASSERT((vol.isHeadClosed == false) && (vol.headPos == pos));
+    SSF_ASSERT(SSFFSRServiceTell(&vol, 0) == (p1 - SSF_FSR_RECORD_AREA));
+
+    /* A length query or a buffer under the maximum gives its length and stays before it */
+    SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_SERVICE, 0);
+    at = SSFFSRTell(&reader);
+    sizes[0] = 0;
+    sizes[1] = SSF_FSR_MAX_RECORD - 1u;
+    sizes[2] = 0;
+    for (i = 0; i < 3u; i++)
+    {
+        SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, buf, sizes[i], &len, &outcome) == false);
+        SSF_ASSERT((outcome == SSF_FSR_OUTCOME_BUF_TOO_SMALL) && (len == longLen));
+        SSF_ASSERT(SSFFSRTell(&reader) == at);
+    }
+
+    /* A buffer for any record of this build passes it, and only it */
+    memset(buf, 0x5a, sizeof(buf));
+    SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, buf, SSF_FSR_MAX_RECORD, &len, &outcome) == false);
+    SSF_ASSERT((outcome == SSF_FSR_OUTCOME_CORRUPT) && (len == 0));
+    for (len = 0; len < SSF_FSR_MAX_RECORD; len++) SSF_ASSERT(buf[len] == 0);
+    SSF_ASSERT(buf[SSF_FSR_MAX_RECORD] == 0x5au);
+    SSF_ASSERT(SSFFSRTell(&reader) == (at + sizeof(rec)));
+    SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, buf, SSF_FSR_MAX_RECORD, &len, &outcome));
+    SSF_ASSERT((len == shortLen) && (buf[0] == 0x73u));
+    SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, buf, SSF_FSR_MAX_RECORD, &len, &outcome) == false);
+    SSF_ASSERT(outcome == SSF_FSR_OUTCOME_END);
+
+    /* A larger buffer gets it */
+    SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_SERVICE, 0);
+    SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &len, &outcome));
+    SSF_ASSERT((outcome == SSF_FSR_OUTCOME_OK) && (len == longLen));
+    for (len = 0; len < longLen; len++) SSF_ASSERT(buf[len] == 0x72u);
+    SSFFSRUnmount(&vol);
+    _SSFFSRUTSimDeInit();
+#endif
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -8554,6 +8638,7 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTFormatRestart();
     _SSFFSRUTMount();
     _SSFFSRUTMountTorn();
+    _SSFFSRUTLongerRecord();
     _SSFFSRUTMountService();
     _SSFFSRUTMountServiceRead();
     _SSFFSRUTMountOffsets();

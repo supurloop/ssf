@@ -153,6 +153,15 @@ typedef enum
     FSPCT_ERASE_NEXT,                  /* ERASE_START also erases the next sector */
     FSPCT_BUSY_STUCK,                  /* IS_BUSY always true */
     FSPCT_READ_BLANK,                  /* READ returns 0xFF for one programmed byte */
+    FSPCT_READ_IDLE_BUS,               /* READ during an erase returns 0xFF */
+    FSPCT_READ_WAIT_SAME,              /* So does one of any sector but the one being erased */
+    FSPCT_READ_ROUND,                  /* READ rounds its offset down to 4 */
+    FSPCT_READ_SHORT,                  /* READ gives 256 bytes at most */
+    FSPCT_READ_OVER,                   /* READ rounds its length up to 4 */
+    FSPCT_SPLIT_ONCE,                  /* PROGRAM splits at the first page boundary only */
+    FSPCT_DEVICE_UNIT,                 /* The device programs units of 32 bytes, once */
+    FSPCT_ERASE_ABORT,                 /* PROGRAM during an erase leaves half of it undone */
+    FSPCT_PROGRAM_WAIT_SAME,           /* PROGRAM during an erase of another sector is lost */
     FSPCT_MAX
 } FSPCTMode_t;
 
@@ -161,6 +170,7 @@ typedef enum
 static SSFFSSim_t _fspctSim;
 static uint8_t _fspctMem[FSPC_TEST_SECTORS * SSF_FSPC_SECTOR_SIZE];
 static FSPCTMode_t _fspctMode;
+static uint8_t _fspctUsed[sizeof(_fspctMem) / 32u];    /* Units of 32 bytes programmed */
 
 /* Finishes an erase in flight, as a port's wait does                                            */
 static void _FSPCTWait(void)
@@ -171,7 +181,19 @@ static void _FSPCTWait(void)
 static bool _FSPCTRead(void *ctx, uint32_t offset, uint8_t *buf, size_t len)
 {
     uint32_t at = SSF_FSPC_SECTOR_SIZE + 2u;   /* Port offset the READ_BLANK control spoils */
+    bool isSame = ((offset / SSF_FSPC_SECTOR_SIZE) ==
+                   (_fspctSim.busyOffset / SSF_FSPC_SECTOR_SIZE));
 
+    if (_fspctSim.isErasing && ((_fspctMode == FSPCT_READ_IDLE_BUS) ||
+                                ((_fspctMode == FSPCT_READ_WAIT_SAME) && (isSame == false))))
+    {
+        memset(buf, 0xff, len);
+        return true;
+    }
+    if (_fspctMode == FSPCT_READ_ROUND) offset -= offset % 4u;
+    if (_fspctMode == FSPCT_READ_SHORT) len = SSF_MIN(len, 256u);
+    if (_fspctMode == FSPCT_READ_OVER)
+    { len = SSF_MIN((len + 3u) & ~(size_t)3u, sizeof(_fspctMem) - offset); }
     if ((_fspctMode == FSPCT_READ_NO_WAIT) && _fspctSim.isErasing)
     {
         memcpy(buf, &_fspctSim.mem[offset], len);
@@ -188,8 +210,26 @@ static bool _FSPCTProgram(void *ctx, uint32_t offset, const uint8_t *data, size_
     size_t first = (offset / FSPC_TEST_PAGE) * FSPC_TEST_PAGE;
     size_t page;
     size_t j;
+    uint32_t erasing = _fspctSim.busyOffset;
 
     if (_fspctMode == FSPCT_NONE) return SSFFSSimProgram(ctx, offset, data, len);
+    if (_fspctSim.isErasing && (_fspctMode == FSPCT_PROGRAM_WAIT_SAME) &&
+        ((offset / SSF_FSPC_SECTOR_SIZE) != (_fspctSim.busyOffset / SSF_FSPC_SECTOR_SIZE)))
+    { return true; }
+    if (_fspctSim.isErasing && (_fspctMode == FSPCT_ERASE_ABORT))
+    {
+        _FSPCTWait();
+        memset(&_fspctSim.mem[erasing + (SSF_FSPC_SECTOR_SIZE / 2u)], 0,
+               SSF_FSPC_SECTOR_SIZE / 2u);
+    }
+    if (_fspctMode == FSPCT_DEVICE_UNIT)
+    {
+        for (j = offset / 32u; j <= ((offset + len - 1u) / 32u); j++)
+        {
+            if (_fspctUsed[j] != 0) return false;
+            _fspctUsed[j] = 1u;
+        }
+    }
     /* A faulty port writes the memory itself, past the simulator's checks */
     if ((_fspctMode != FSPCT_PROGRAM_NO_WAIT) || (_fspctSim.isErasing == false)) _FSPCTWait();
     for (j = 0; j < len; j++)
@@ -198,6 +238,9 @@ static bool _FSPCTProgram(void *ctx, uint32_t offset, const uint8_t *data, size_
         page = ((offset + j) / FSPC_TEST_PAGE) * FSPC_TEST_PAGE;
         if ((_fspctMode == FSPCT_PAGE_WRAP) && (page > first))
         { _fspctSim.mem[first + ((offset + j) - page)] &= data[j]; }
+        /* One that splits once wraps at the second */
+        else if ((_fspctMode == FSPCT_SPLIT_ONCE) && (page > (first + FSPC_TEST_PAGE)))
+        { _fspctSim.mem[first + FSPC_TEST_PAGE + ((offset + j) - page)] &= data[j]; }
         else _fspctSim.mem[offset + j] &= data[j];
     }
     if ((_fspctMode == FSPCT_PROGRAM_EXTRA) && ((offset + len) < sizeof(_fspctMem)))
@@ -208,6 +251,7 @@ static bool _FSPCTProgram(void *ctx, uint32_t offset, const uint8_t *data, size_
 static bool _FSPCTEraseStart(void *ctx, uint32_t offset)
 {
     if (SSFFSSimEraseStart(ctx, offset) == false) return false;
+    memset(&_fspctUsed[offset / 32u], 0, SSF_FSPC_SECTOR_SIZE / 32u);
     if ((_fspctMode == FSPCT_ERASE_NEXT) && ((offset + SSF_FSPC_SECTOR_SIZE) < sizeof(_fspctMem)))
     { memset(&_fspctSim.mem[offset + SSF_FSPC_SECTOR_SIZE], 0xff, SSF_FSPC_SECTOR_SIZE); }
     return true;
@@ -231,6 +275,7 @@ static void _FSPCTRun(const char *what, FSPCTMode_t mode, uint32_t busy, uint32_
     SSFFSSimInit(&_fspctSim, _fspctMem, sizeof(_fspctMem), FSPC_TEST_SECTORS, SSF_FSPC_SECTOR_SIZE,
                  SSF_FSPC_PROGRAM_UNIT, NULL);
     SSFFSSimSetEraseBusy(&_fspctSim, busy);
+    memset(_fspctUsed, 0, sizeof(_fspctUsed));
     _fspctMode = mode;
     isOK = SSFFSPortCheck(&_fspctSim, 1u, page, FSPC_TEST_POLLS, &r);
     _fspctMode = FSPCT_NONE;
@@ -260,6 +305,28 @@ static void _FSPCTRunAll(void)
     _FSPCTRun("control: busy stuck", FSPCT_BUSY_STUCK, 5u, FSPC_TEST_PAGE, SSF_FSPC_IDLE_BUSY);
     _FSPCTRun("control: one byte read blank", FSPCT_READ_BLANK, 5u, FSPC_TEST_PAGE,
               SSF_FSPC_MISMATCH);
+    _FSPCTRun("control: read of an idle bus", FSPCT_READ_IDLE_BUS, 5u, FSPC_TEST_PAGE,
+              SSF_FSPC_READ_NO_WAIT);
+    _FSPCTRun("control: read waits for one sector", FSPCT_READ_WAIT_SAME, 5u, FSPC_TEST_PAGE,
+              SSF_FSPC_READ_NO_WAIT);
+    _FSPCTRun("control: read rounds its offset", FSPCT_READ_ROUND, 5u, FSPC_TEST_PAGE,
+              SSF_FSPC_MISMATCH);
+    _FSPCTRun("control: read past its buffer", FSPCT_READ_OVER, 5u, FSPC_TEST_PAGE,
+              SSF_FSPC_READ_OVERRUN);
+    /* Seen only by a call longer than 256 bytes, or over two pages */
+    if (SSF_FSPC_BUF_SIZE > (2u * FSPC_TEST_PAGE))
+    {
+        _FSPCTRun("control: long read cut short", FSPCT_READ_SHORT, 5u, FSPC_TEST_PAGE,
+                  SSF_FSPC_NOT_BLANK);
+        _FSPCTRun("control: program split once", FSPCT_SPLIT_ONCE, 5u, FSPC_TEST_PAGE,
+                  SSF_FSPC_MISMATCH);
+    }
+    _FSPCTRun("control: larger device unit", FSPCT_DEVICE_UNIT, 5u, FSPC_TEST_PAGE,
+              SSF_FSPC_PROGRAM);
+    _FSPCTRun("control: program aborts the erase", FSPCT_ERASE_ABORT, 5u, FSPC_TEST_PAGE,
+              SSF_FSPC_NOT_BLANK);
+    _FSPCTRun("control: program waits for one", FSPCT_PROGRAM_WAIT_SAME, 5u, FSPC_TEST_PAGE,
+              SSF_FSPC_PROGRAM_NO_WAIT);
 }
 #endif /* FSPC_TEST_NAND */
 

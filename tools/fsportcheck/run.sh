@@ -2,8 +2,10 @@
 # Host test of the port check (fsportcheck.c, spec T14). The check passes on ports that keep the
 # contract: ssffssim erasing at once and erasing in flight, and ssfnand over ssfnandsim. It fails
 # on each control: a port wrapper around ssffssim with one fault (a read or a program that does not
-# wait for an erase, a program that wraps at a page boundary or writes past its range, an erase
-# that also erases the next sector, a busy flag that stays set, a byte read back blank).
+# wait for an erase, or only for one sector's; a program that wraps at a page boundary, splits at
+# the first only, writes past its range or aborts an erase; a read that rounds its offset, is cut
+# short or writes past its buffer; a device unit larger than the program unit; an erase that also
+# erases the next sector, a busy flag that stays set, a byte read back blank).
 #
 # Configurations: the SSF_FS_PORT_ macros at program unit 1 and 16; the SSF_FSR_PORT_ macros at
 # ssffsr's defaults and at program unit 16 with 4 KB sectors; ssfnand at program unit 1 and 16.

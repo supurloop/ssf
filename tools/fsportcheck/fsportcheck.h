@@ -63,8 +63,9 @@ typedef enum
     SSF_FSPC_NOT_BLANK,                /* A byte not 0xFF after an erase */
     SSF_FSPC_MISMATCH,                 /* Programmed bytes read back different */
     SSF_FSPC_DISTURBED,                /* A byte outside a program or erase changed */
-    SSF_FSPC_READ_NO_WAIT,             /* A read during an erase returned bytes from before it */
+    SSF_FSPC_READ_NO_WAIT,             /* A read during an erase returned wrong bytes */
     SSF_FSPC_PROGRAM_NO_WAIT,          /* A program during an erase did not survive it */
+    SSF_FSPC_READ_OVERRUN,             /* READ wrote outside its buffer */
     SSF_FSPC_MAX
 } SSFFSPortCheckFail_t;
 

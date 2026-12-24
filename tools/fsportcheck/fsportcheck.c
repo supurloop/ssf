@@ -66,9 +66,15 @@
 #define SSF_FSPC_IS_BUSY(ctx) SSF_FS_PORT_IS_BUSY(ctx)
 #endif
 
-/* Bytes read or programmed per port call; a multiple of the program unit                        */
+/* Most bytes read or programmed per port call; a multiple of the program unit that divides the  */
+/* sector. More than two device pages, or a program split wrongly at the second is not seen      */
 #ifndef SSF_FSPC_BUF_SIZE
+#if ((SSF_FSPC_FOR_FSR == 1) && (SSF_FSR_SECTOR_SIZE < 1024)) || \
+    ((SSF_FSPC_FOR_FSR == 0) && (SSF_FS_SECTOR_SIZE < 1024))
 #define SSF_FSPC_BUF_SIZE (256u)
+#else
+#define SSF_FSPC_BUF_SIZE (1024u)
+#endif
 #endif
 #if ((SSF_FSPC_BUF_SIZE % 16u) != 0) || (SSF_FSPC_BUF_SIZE < 32u)
 #error SSF_FSPC_BUF_SIZE must be a multiple of 16, at least 32.
@@ -83,6 +89,9 @@
 #define SSF_FSPC_FILL_PROGRAM (4u)
 #define SSF_FSPC_LATE (5u)
 
+#define SSF_FSPC_GUARD (8u)            /* Bytes on each side of the read buffer no READ may write */
+#define SSF_FSPC_GUARD_BYTE (0xa7u)
+
 typedef struct
 {
     void *ctx;
@@ -91,7 +100,8 @@ typedef struct
     uint32_t run;                      /* Length of a run across a page boundary */
     uint32_t pollMax;
     SSFFSPortCheckResult_t *result;
-    uint8_t buf[SSF_FSPC_BUF_SIZE];
+    uint8_t raw[SSF_FSPC_BUF_SIZE + (2u * SSF_FSPC_GUARD)];
+    uint8_t *buf;                      /* In raw, after the guard */
     uint8_t data[SSF_FSPC_BUF_SIZE];
 } SSFFSPortCheck_t;
 
@@ -236,9 +246,47 @@ static bool _SSFFSPortCheckRuns(SSFFSPortCheck_t *pc)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Reads scratch sector k and checks every byte against what it should hold: blank (pass 0),     */
-/* the pattern of pass, or (isRuns) the runs step. fail is the outcome for a wrong byte that     */
-/* should be programmed; a wrong byte that should be blank gives notBlank. Reads the first       */
+/* Reads len bytes at byte at of scratch sector k and checks each against what it should hold:   */
+/* blank (pass 0), the pattern of pass, or (isRuns) the runs step. fail is the outcome for a     */
+/* wrong byte that should be programmed; one that should be blank gives notBlank. A byte READ    */
+/* leaves alone, or one it writes outside buf, fails too. Returns false on a failure.            */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSPortCheckRead(SSFFSPortCheck_t *pc, uint8_t k, uint8_t pass, bool isRuns,
+                                uint32_t at, uint32_t len, SSFFSPortCheckFail_t fail,
+                                SSFFSPortCheckFail_t notBlank)
+{
+    uint32_t offset;
+    uint32_t j;
+    uint8_t want;
+    bool isSet;
+
+    SSF_REQUIRE(pc != NULL);
+    SSF_REQUIRE(len <= SSF_FSPC_BUF_SIZE);
+
+    offset = _SSFFSPortCheckAt(pc, k, at);
+    memset(pc->raw, SSF_FSPC_GUARD_BYTE, sizeof(pc->raw));
+    /* Bytes READ does not write are wrong, whatever is wanted */
+    for (j = 0; j < len; j++)
+    { pc->buf[j] = (uint8_t)~((pass != 0) ? _SSFFSPortCheckPattern(pass, offset + j) : 0xffu); }
+    if (SSF_FSPC_READ(pc->ctx, offset, pc->buf, len) == false)
+    { return _SSFFSPortCheckFail(pc, SSF_FSPC_READ, offset); }
+    for (j = 0; j < len; j++)
+    {
+        isSet = (pass != 0) && ((isRuns == false) || _SSFFSPortCheckIsRun(pc, at + j));
+        want = isSet ? _SSFFSPortCheckPattern(pass, offset + j) : 0xffu;
+        if (pc->buf[j] != want)
+        { return _SSFFSPortCheckFail(pc, isSet ? fail : notBlank, offset + j); }
+    }
+    for (j = 0; j < SSF_FSPC_GUARD; j++)
+    {
+        if ((pc->raw[j] != SSF_FSPC_GUARD_BYTE) || (pc->buf[len + j] != SSF_FSPC_GUARD_BYTE))
+        { return _SSFFSPortCheckFail(pc, SSF_FSPC_READ_OVERRUN, offset); }
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks scratch sector k from byte at to its end, as _SSFFSPortCheckRead does; its first       */
 /* SSF_FSPC_BUF_SIZE bytes only if isHead. Returns false on a failure.                           */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSPortCheckVerify(SSFFSPortCheck_t *pc, uint8_t k, uint8_t pass, bool isRuns,
@@ -247,30 +295,52 @@ static bool _SSFFSPortCheckVerify(SSFFSPortCheck_t *pc, uint8_t k, uint8_t pass,
 {
     uint32_t end = isHead ? (uint32_t)SSF_FSPC_BUF_SIZE : SSF_FSPC_SECTOR_SIZE;
     uint32_t at;
-    uint32_t n;
-    uint32_t j;
-    uint8_t want;
-    bool isSet;
 
     SSF_REQUIRE(pc != NULL);
 
-    for (at = 0; at < end; at += n)
+    for (at = 0; at < end; at += SSF_FSPC_BUF_SIZE)
     {
-        n = SSF_MIN(end - at, (uint32_t)SSF_FSPC_BUF_SIZE);
-        if (SSF_FSPC_READ(pc->ctx, _SSFFSPortCheckAt(pc, k, at), pc->buf, n) == false)
-        { return _SSFFSPortCheckFail(pc, SSF_FSPC_READ, _SSFFSPortCheckAt(pc, k, at)); }
-        for (j = 0; j < n; j++)
-        {
-            isSet = (pass != 0) && ((isRuns == false) || _SSFFSPortCheckIsRun(pc, at + j));
-            want = isSet ? _SSFFSPortCheckPattern(pass, _SSFFSPortCheckAt(pc, k, at + j)) : 0xffu;
-            if (pc->buf[j] != want)
-            {
-                return _SSFFSPortCheckFail(pc, isSet ? fail : notBlank,
-                                           _SSFFSPortCheckAt(pc, k, at + j));
-            }
-        }
+        if (_SSFFSPortCheckRead(pc, k, pass, isRuns, at, SSF_FSPC_BUF_SIZE, fail, notBlank) ==
+            false) return false;
     }
     return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks scratch sector k holds what a program of its first SSF_FSPC_BUF_SIZE bytes during an   */
+/* erase of the middle sector leaves, and is blank after them. Returns false on a failure.       */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSPortCheckLate(SSFFSPortCheck_t *pc, uint8_t k)
+{
+    uint32_t at;
+
+    SSF_REQUIRE(pc != NULL);
+
+    if (_SSFFSPortCheckVerify(pc, k, SSF_FSPC_LATE, false, true, SSF_FSPC_PROGRAM_NO_WAIT,
+                              SSF_FSPC_PROGRAM_NO_WAIT) == false) return false;
+    for (at = SSF_FSPC_BUF_SIZE; at < SSF_FSPC_SECTOR_SIZE; at += SSF_FSPC_BUF_SIZE)
+    {
+        if (_SSFFSPortCheckRead(pc, k, 0, false, at, SSF_FSPC_BUF_SIZE, SSF_FSPC_NOT_BLANK,
+                                SSF_FSPC_NOT_BLANK) == false) return false;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Fills the blank middle sector with pattern pass: its first two program units in a call each,  */
+/* as two records side by side are written, then the rest. Returns false on a failure.           */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSPortCheckFill(SSFFSPortCheck_t *pc, uint8_t pass)
+{
+    uint32_t offset = _SSFFSPortCheckAt(pc, 1u, 0);
+
+    return _SSFFSPortCheckProgram(pc, pass, offset, SSF_FSPC_PROGRAM_UNIT) &&
+           _SSFFSPortCheckProgram(pc, pass, offset + SSF_FSPC_PROGRAM_UNIT,
+                                  SSF_FSPC_PROGRAM_UNIT) &&
+           _SSFFSPortCheckProgram(pc, pass, offset + (2u * SSF_FSPC_PROGRAM_UNIT),
+                                  SSF_FSPC_SECTOR_SIZE - (2u * SSF_FSPC_PROGRAM_UNIT)) &&
+           _SSFFSPortCheckVerify(pc, 1u, pass, false, false, SSF_FSPC_MISMATCH,
+                                 SSF_FSPC_MISMATCH);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -285,30 +355,23 @@ static bool _SSFFSPortCheckNeighbours(SSFFSPortCheck_t *pc)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Reads small and odd pieces of blank scratch sector 0. Returns false on a failure.             */
+/* Reads small and odd pieces of scratch sector 0, blank (pass 0) or holding pattern pass.       */
+/* Returns false on a failure.                                                                   */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSPortCheckOddReads(SSFFSPortCheck_t *pc)
+static bool _SSFFSPortCheckOddReads(SSFFSPortCheck_t *pc, uint8_t pass)
 {
     static const uint32_t ats[] = { 1u, 5u, (SSF_FSPC_SECTOR_SIZE / 2u) + 3u,
                                     SSF_FSPC_SECTOR_SIZE - 7u, SSF_FSPC_SECTOR_SIZE - 1u };
     static const uint8_t lens[] = { 1u, 7u, 13u, 7u, 1u };
-    uint32_t offset;
+    SSFFSPortCheckFail_t fail = (pass == 0) ? SSF_FSPC_NOT_BLANK : SSF_FSPC_MISMATCH;
     uint8_t i;
-    uint8_t j;
 
     SSF_REQUIRE(pc != NULL);
 
     for (i = 0; i < (uint8_t)(sizeof(lens) / sizeof(lens[0])); i++)
     {
-        offset = _SSFFSPortCheckAt(pc, 0, ats[i]);
-        memset(pc->buf, 0, lens[i]);
-        if (SSF_FSPC_READ(pc->ctx, offset, pc->buf, lens[i]) == false)
-        { return _SSFFSPortCheckFail(pc, SSF_FSPC_READ, offset); }
-        for (j = 0; j < lens[i]; j++)
-        {
-            if (pc->buf[j] != 0xffu)
-            { return _SSFFSPortCheckFail(pc, SSF_FSPC_NOT_BLANK, offset + j); }
-        }
+        if (_SSFFSPortCheckRead(pc, 0, pass, false, ats[i], lens[i], fail, fail) == false)
+        { return false; }
     }
     return true;
 }
@@ -333,6 +396,7 @@ bool SSFFSPortCheck(void *ctx, uint16_t firstSector, uint32_t pageSize, uint32_t
 
     memset(&pc, 0, sizeof(pc));
     pc.ctx = ctx;
+    pc.buf = &pc.raw[SSF_FSPC_GUARD];
     pc.base = (uint32_t)firstSector * SSF_FSPC_SECTOR_SIZE;
     pc.pageSize = pageSize;
     pc.run = (pageSize == 0) ? (uint32_t)SSF_FSPC_BUF_SIZE :
@@ -353,7 +417,7 @@ bool SSFFSPortCheck(void *ctx, uint16_t firstSector, uint32_t pageSize, uint32_t
             (_SSFFSPortCheckVerify(&pc, k, 0, false, false, SSF_FSPC_NOT_BLANK,
                                    SSF_FSPC_NOT_BLANK) == false)) return false;
     }
-    if (_SSFFSPortCheckOddReads(&pc) == false) return false;
+    if (_SSFFSPortCheckOddReads(&pc, 0) == false) return false;
 
     /* K3: the neighbours hold a sentinel from here on */
     for (k = 0; k < SSF_FSPC_SECTORS; k += 2u)
@@ -363,6 +427,9 @@ bool SSFFSPortCheck(void *ctx, uint16_t firstSector, uint32_t pageSize, uint32_t
             (_SSFFSPortCheckVerify(&pc, k, SSF_FSPC_SENTINEL, false, false, SSF_FSPC_MISMATCH,
                                    SSF_FSPC_MISMATCH) == false)) return false;
     }
+
+    /* Small odd pieces of programmed bytes too: a READ that rounds its offset shows only there */
+    if (_SSFFSPortCheckOddReads(&pc, SSF_FSPC_SENTINEL) == false) return false;
 
     /* K2: program units and runs across page boundaries read back, nothing else changed */
     if ((_SSFFSPortCheckRuns(&pc) == false) ||
@@ -376,26 +443,40 @@ bool SSFFSPortCheck(void *ctx, uint16_t firstSector, uint32_t pageSize, uint32_t
                                SSF_FSPC_NOT_BLANK) == false) ||
         (_SSFFSPortCheckNeighbours(&pc) == false)) return false;
 
-    /* K4: a read at once after ERASE_START waits for the erase */
-    if ((_SSFFSPortCheckProgram(&pc, SSF_FSPC_FILL_READ, _SSFFSPortCheckAt(&pc, 1u, 0),
-                                SSF_FSPC_SECTOR_SIZE) == false) ||
-        (_SSFFSPortCheckErase(&pc, 1u, false) == false) ||
-        (_SSFFSPortCheckVerify(&pc, 1u, 0, false, true, SSF_FSPC_READ_NO_WAIT,
-                               SSF_FSPC_READ_NO_WAIT) == false) ||
-        (_SSFFSPortCheckWait(&pc, _SSFFSPortCheckAt(&pc, 1u, 0)) == false) ||
-        (_SSFFSPortCheckVerify(&pc, 1u, 0, false, false, SSF_FSPC_NOT_BLANK,
-                               SSF_FSPC_NOT_BLANK) == false)) return false;
+    /* K4: a read at once after ERASE_START waits for the erase: of the sector being erased, then */
+    /* of another, as most reads of the module are                                               */
+    for (k = 0; k < 2u; k++)
+    {
+        if ((_SSFFSPortCheckFill(&pc, SSF_FSPC_FILL_READ) == false) ||
+            (_SSFFSPortCheckErase(&pc, 1u, false) == false) ||
+            (_SSFFSPortCheckVerify(&pc, (k == 0) ? 1u : 0u, (k == 0) ? 0u : SSF_FSPC_SENTINEL,
+                                   false, true, SSF_FSPC_READ_NO_WAIT,
+                                   SSF_FSPC_READ_NO_WAIT) == false) ||
+            (_SSFFSPortCheckWait(&pc, _SSFFSPortCheckAt(&pc, 1u, 0)) == false) ||
+            (_SSFFSPortCheckVerify(&pc, 1u, 0, false, false, SSF_FSPC_NOT_BLANK,
+                                   SSF_FSPC_NOT_BLANK) == false)) return false;
+    }
 
-    /* K4: a program at once after ERASE_START waits for the erase, and survives it */
-    if ((_SSFFSPortCheckProgram(&pc, SSF_FSPC_FILL_PROGRAM, _SSFFSPortCheckAt(&pc, 1u, 0),
-                                SSF_FSPC_SECTOR_SIZE) == false) ||
+    /* K4: a program at once after ERASE_START waits for the erase, survives it, leaves it whole */
+    if ((_SSFFSPortCheckFill(&pc, SSF_FSPC_FILL_PROGRAM) == false) ||
         (_SSFFSPortCheckErase(&pc, 1u, false) == false) ||
         (_SSFFSPortCheckProgram(&pc, SSF_FSPC_LATE, _SSFFSPortCheckAt(&pc, 1u, 0),
                                 SSF_FSPC_BUF_SIZE) == false) ||
         (_SSFFSPortCheckWait(&pc, _SSFFSPortCheckAt(&pc, 1u, 0)) == false) ||
-        (_SSFFSPortCheckVerify(&pc, 1u, SSF_FSPC_LATE, false, true, SSF_FSPC_PROGRAM_NO_WAIT,
-                               SSF_FSPC_PROGRAM_NO_WAIT) == false) ||
+        (_SSFFSPortCheckLate(&pc, 1u) == false) ||
         (_SSFFSPortCheckNeighbours(&pc) == false)) return false;
+
+    /* K4: so does a program of another sector */
+    if ((_SSFFSPortCheckErase(&pc, 2u, true) == false) ||
+        (_SSFFSPortCheckErase(&pc, 1u, true) == false) ||
+        (_SSFFSPortCheckFill(&pc, SSF_FSPC_FILL_PROGRAM) == false) ||
+        (_SSFFSPortCheckErase(&pc, 1u, false) == false) ||
+        (_SSFFSPortCheckProgram(&pc, SSF_FSPC_LATE, _SSFFSPortCheckAt(&pc, 2u, 0),
+                                SSF_FSPC_BUF_SIZE) == false) ||
+        (_SSFFSPortCheckWait(&pc, _SSFFSPortCheckAt(&pc, 1u, 0)) == false) ||
+        (_SSFFSPortCheckLate(&pc, 2u) == false) ||
+        (_SSFFSPortCheckVerify(&pc, 1u, 0, false, false, SSF_FSPC_NOT_BLANK,
+                               SSF_FSPC_NOT_BLANK) == false)) return false;
 
     /* Left erased; no erase in flight */
     for (k = 0; k < SSF_FSPC_SECTORS; k++)

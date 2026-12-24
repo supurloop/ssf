@@ -168,8 +168,10 @@ already holds exactly that, to save flash wear.
 | `dataId` | in | `dataId_t` | Block ID, `< SSF_CFG_MAX_SECTORS` |
 | `dataVersion` | in | `dataVersion_t` | Version. `>= 0`. |
 
-**Returns:** `true` if written; `false` if unchanged (nothing written). Invalid arguments trap
-via `SSF_REQUIRE`.
+**Returns:** `true` if the erase and writes were made; `false` if unchanged (nothing written).
+Invalid arguments trap via `SSF_REQUIRE`. The port macros report no failure, so `true` does not
+prove that the data is stored: check with [`SSFCfgRead()`](#ssfcfgread), or call again, which
+returns `false` once it is. After a failed erase or write the old data may be gone too.
 
 **Example:**
 

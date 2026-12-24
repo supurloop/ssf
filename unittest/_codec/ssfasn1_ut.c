@@ -1280,6 +1280,39 @@ void SSFASN1UnitTest(void)
         SSF_ASSERT(written == 0u);
     }
 
+    /* ---- Universal tag 0 is no DER element, primitive or constructed; other classes' is ---- */
+    {
+        static const uint8_t valid[] = { 0x40u, 0x60u, 0x80u, 0xA0u, 0xC0u, 0xE0u };
+        static const uint8_t body[1] = { 0x05u };
+        uint8_t der[3] = { 0x00u, 0x01u, 0x05u };
+        SSFASN1Cursor_t cur;
+        SSFASN1Cursor_t nxt;
+        const uint8_t *val;
+        uint32_t valLen;
+        uint32_t written;
+        uint16_t tag;
+        size_t i;
+
+        cur.buf = der; cur.bufLen = sizeof(der);
+        for (i = 0; i < 2u; i++)
+        {
+            der[0] = (uint8_t)(i * 0x20u);
+            SSF_ASSERT(SSFASN1DecGetTLV(&cur, &tag, &val, &valLen, &nxt) == false);
+            SSF_ASSERT(SSFASN1DecPeekTag(&cur, &tag) == false);
+            SSF_ASSERT_TEST(SSFASN1EncWrap(buf, sizeof(buf), der[0], body, sizeof(body),
+                                           &written));
+            SSF_ASSERT_TEST(SSFASN1EncTagLen(buf, sizeof(buf), der[0], sizeof(body), &written));
+        }
+        for (i = 0; i < sizeof(valid); i++)
+        {
+            der[0] = valid[i];
+            SSF_ASSERT(SSFASN1DecGetTLV(&cur, &tag, &val, &valLen, &nxt));
+            SSF_ASSERT((tag == valid[i]) && (valLen == 1u) && (nxt.bufLen == 0u));
+            SSF_ASSERT(SSFASN1EncWrap(buf, sizeof(buf), tag, body, sizeof(body), &written));
+            SSF_ASSERT((written == sizeof(der)) && (memcmp(buf, der, sizeof(der)) == 0));
+        }
+    }
+
     /* ---- OID and string bodies the decoder refuses trap, measuring or not ---- */
     {
         static const struct { uint8_t oid[4]; uint32_t len; bool isValid; } oids[] = {

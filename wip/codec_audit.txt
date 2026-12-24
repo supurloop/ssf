@@ -355,6 +355,7 @@ C6-03  Info  [experiment] [recheck: code read]
   Where:    ssfasn1.c:54, 100
   What:     Tag 0x00 is refused but 0x20 (universal 0, constructed) is accepted and written. No
             typed decoder takes it, so it has no practical effect.
+  Done:     2026-12-24. 0x20 is refused too (user's choice).
 
 C6-04  Info  [experiment] [recheck: reproduced]
   Where:    ssfpkey.md:157

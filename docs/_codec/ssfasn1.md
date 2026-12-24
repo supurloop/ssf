@@ -210,7 +210,8 @@ Reads the TLV at `cursor`, whatever its tag.
 | `valueLenOut` | out | `uint32_t *` | Value length. Non-`NULL`. |
 | `nextOut` | out | `SSFASN1Cursor_t *` | Cursor past the element. Non-`NULL`. |
 
-**Returns:** `true` on success; `false` on an empty cursor or malformed DER, including tag `0x00`.
+**Returns:** `true` on success; `false` on an empty cursor or malformed DER, including tags `0x00`
+and `0x20`.
 
 <a id="ssfasn1decopenconstructed"></a>
 ```c

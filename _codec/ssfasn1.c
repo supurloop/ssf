@@ -50,8 +50,8 @@ static bool _SSFASN1IsEncodableTag(uint16_t tag)
         /* Yes, its one extension byte must hold a number the single-byte form cannot */
         return ((ext >= 31u) && (ext <= 127u));
     }
-    /* No, a single-byte tag other than 0 (end-of-contents) with nothing above it */
-    return ((ext == 0u) && (tag != 0u));
+    /* No, a single-byte tag other than universal 0 (end-of-contents) with nothing above it */
+    return ((ext == 0u) && ((tag & 0xDFu) != 0u));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -109,8 +109,8 @@ static uint32_t _SSFASN1ParseTL(const uint8_t *buf, uint32_t bufLen, uint16_t *t
         /* Is there no length byte after the two-byte tag? */
         if (pos >= bufLen) return 0;
     }
-    /* Is it tag 0, end-of-contents, which exists only in BER indefinite form? */
-    if (tag == 0x0000u)
+    /* Is it universal tag 0, end-of-contents, which exists only in BER indefinite form? */
+    if ((tag & 0xDFu) == 0u)
     {
         /* Yes, not a DER element */
         return 0;

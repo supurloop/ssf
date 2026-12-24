@@ -576,7 +576,7 @@ if (SSFASN1DecGetTime(&inner, &notBefore, &next))
 bool SSFASN1DecGetDate(const SSFASN1Cursor_t *cursor, uint64_t *unixSecOut,
                        SSFASN1Cursor_t *nextOut);
 ```
-Decodes DATE (universal 31), `YYYY-MM-DD`.
+Decodes DATE (universal 31), `YYYYMMDD`: DER leaves out the hyphens (X.690 8.26.2.2).
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -592,7 +592,8 @@ outside 1970–2199.
 bool SSFASN1DecGetDateTime(const SSFASN1Cursor_t *cursor, uint64_t *unixSecOut,
                            SSFASN1Cursor_t *nextOut);
 ```
-Decodes DATE-TIME (universal 33), `YYYY-MM-DDTHH:MM:SS` UTC.
+Decodes DATE-TIME (universal 33), `YYYYMMDDHHMMSS`, taken as UTC: DER leaves out the hyphens,
+colons and `T` (X.690 8.26.4.2).
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -825,7 +826,7 @@ Writes `YYYYMMDDHHMMSSZ`.
 bool SSFASN1EncDate(uint8_t *derOutOpt, uint32_t derSize, uint64_t unixSec,
                     uint32_t *derLenOut);
 ```
-Writes DATE (universal 31) as `YYYY-MM-DD`; the time of day is dropped.
+Writes DATE (universal 31) as `YYYYMMDD`; the time of day is dropped.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -841,7 +842,7 @@ Writes DATE (universal 31) as `YYYY-MM-DD`; the time of day is dropped.
 bool SSFASN1EncDateTime(uint8_t *derOutOpt, uint32_t derSize, uint64_t unixSec,
                         uint32_t *derLenOut);
 ```
-Writes DATE-TIME (universal 33) as `YYYY-MM-DDTHH:MM:SS`.
+Writes DATE-TIME (universal 33) as `YYYYMMDDHHMMSS`, in UTC.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

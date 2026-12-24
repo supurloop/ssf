@@ -1401,11 +1401,9 @@ void SSFASN1UnitTest(void)
         uint64_t decoded;
 
         SSF_ASSERT(SSFASN1EncDate(buf, sizeof(buf), unixSec, &len) == true);
-        /* DER: tag 0x1F 0x1F (2), length 0x0A (1), "2024-06-15" (10) = 13 bytes */
-        SSF_ASSERT(len == 13u);
-        SSF_ASSERT((buf[0] == 0x1Fu) && (buf[1] == 0x1Fu));
-        SSF_ASSERT(buf[2] == 0x0Au);
-        SSF_ASSERT(memcmp(&buf[3], "2024-06-15", 10) == 0);
+        /* X.690 8.26.2.2: the value notation "2024-06-15" without its hyphens */
+        SSF_ASSERT(len == 11u);
+        SSF_ASSERT(memcmp(buf, "\x1F\x1F\x08" "20240615", 11) == 0);
 
         cursor.buf = buf; cursor.bufLen = len;
         SSF_ASSERT(SSFASN1DecGetDate(&cursor, &decoded, &next) == true);
@@ -1436,39 +1434,64 @@ void SSFASN1UnitTest(void)
         SSF_ASSERT(decoded == unixSec);
     }
 
-    /* ---- DATE #4: non-leap Feb 29 rejected on decode ---- */
+    /* ---- DATE #4: fixed encodings, not made by this encoder ---- */
     {
-        /* Hand-craft: tag 0x1F 0x1F, len 0x0A, "2023-02-29" */
-        static const uint8_t bad[] = {
-            0x1Fu, 0x1Fu, 0x0Au,
-            '2','0','2','3','-','0','2','-','2','9'
+        static const struct
+        {
+            const char *der;
+            bool ok;
+            uint64_t unixSec;
+        } t[] =
+        {
+            { "\x1F\x1F\x08" "19700101", true, 0ull },
+            { "\x1F\x1F\x08" "20240229", true, 1709164800ull },
+            { "\x1F\x1F\x08" "21991231", true, 7258032000ull },
+            { "\x1F\x1F\x08" "20230229", false, 0ull },      /* Not a leap year */
+            { "\x1F\x1F\x08" "19691231", false, 0ull },      /* Before 1970 */
+            { "\x1F\x1F\x08" "22000101", false, 0ull },      /* After 2199 */
+            { "\x1F\x1F\x08" "20240015", false, 0ull },
+            { "\x1F\x1F\x08" "20241315", false, 0ull },
+            { "\x1F\x1F\x08" "20240600", false, 0ull },
+            { "\x1F\x1F\x08" "20240631", false, 0ull },
+            { "\x1F\x1F\x07" "2024061", false, 0ull },       /* Too short */
+            { "\x1F\x1F\x09" "202406150", false, 0ull },     /* Too long */
+            { "\x1F\x1F\x0A" "2024-06-15", false, 0ull },    /* The value notation, not DER */
+            { "\x1F\x1F\x08" "2024-6-1", false, 0ull },
+            { "\x1F\x1F\x0E" "20240615120000", false, 0ull } /* DATE-TIME contents */
         };
         uint64_t decoded;
-        cursor.buf = bad; cursor.bufLen = sizeof(bad);
-        SSF_ASSERT(SSFASN1DecGetDate(&cursor, &decoded, &next) == false);
+        uint32_t i;
+
+        for (i = 0; i < (sizeof(t) / sizeof(t[0])); i++)
+        {
+            cursor.buf = (const uint8_t *)t[i].der;
+            cursor.bufLen = (uint32_t)strlen(t[i].der);
+            SSF_ASSERT(SSFASN1DecGetDate(&cursor, &decoded, &next) == t[i].ok);
+            if (!t[i].ok) continue;
+            SSF_ASSERT(decoded == t[i].unixSec);
+            SSF_ASSERT(SSFASN1DecIsEmpty(&next) == true);
+            SSF_ASSERT(SSFASN1EncDate(buf, sizeof(buf), decoded, &len) == true);
+            SSF_ASSERT((len == cursor.bufLen) && (memcmp(buf, t[i].der, len) == 0));
+        }
     }
 
-    /* ---- DATE #5: wrong content length rejected ---- */
+    /* ---- DATE #5: anything but a digit is rejected, at every position ---- */
     {
-        /* "2024-06-1" (9 chars, short by one) */
-        static const uint8_t bad[] = {
-            0x1Fu, 0x1Fu, 0x09u,
-            '2','0','2','4','-','0','6','-','1'
-        };
+        static const uint8_t bad[] = { '/', ':', '-', ' ', 'T', 0x00u, 0xB0u };
         uint64_t decoded;
-        cursor.buf = bad; cursor.bufLen = sizeof(bad);
-        SSF_ASSERT(SSFASN1DecGetDate(&cursor, &decoded, &next) == false);
-    }
+        uint32_t i;
+        uint32_t k;
 
-    /* ---- DATE #6: missing dash separator rejected ---- */
-    {
-        static const uint8_t bad[] = {
-            0x1Fu, 0x1Fu, 0x0Au,
-            '2','0','2','4','/','0','6','-','1','5'
-        };
-        uint64_t decoded;
-        cursor.buf = bad; cursor.bufLen = sizeof(bad);
-        SSF_ASSERT(SSFASN1DecGetDate(&cursor, &decoded, &next) == false);
+        for (i = 0; i < 8u; i++)
+        {
+            for (k = 0; k < sizeof(bad); k++)
+            {
+                memcpy(buf, "\x1F\x1F\x08" "20240615", 11);
+                buf[3u + i] = bad[k];
+                cursor.buf = buf; cursor.bufLen = 11u;
+                SSF_ASSERT(SSFASN1DecGetDate(&cursor, &decoded, &next) == false);
+            }
+        }
     }
 
     /* ---- DATE-TIME #1: round-trip 2024-06-15T12:00:00 (Unix 1718452800) ---- */
@@ -1477,37 +1500,72 @@ void SSFASN1UnitTest(void)
         uint64_t decoded;
 
         SSF_ASSERT(SSFASN1EncDateTime(buf, sizeof(buf), unixSec, &len) == true);
-        /* DER: tag 0x1F 0x21, length 0x13 (19), then "2024-06-15T12:00:00" */
-        SSF_ASSERT(len == 22u);
-        SSF_ASSERT((buf[0] == 0x1Fu) && (buf[1] == 0x21u));
-        SSF_ASSERT(buf[2] == 0x13u);
-        SSF_ASSERT(memcmp(&buf[3], "2024-06-15T12:00:00", 19) == 0);
+        /* X.690 8.26.4.2: "2024-06-15T12:00:00" without its hyphens, colons and T */
+        SSF_ASSERT(len == 17u);
+        SSF_ASSERT(memcmp(buf, "\x1F\x21\x0E" "20240615120000", 17) == 0);
 
         cursor.buf = buf; cursor.bufLen = len;
         SSF_ASSERT(SSFASN1DecGetDateTime(&cursor, &decoded, &next) == true);
         SSF_ASSERT(decoded == unixSec);
     }
 
-    /* ---- DATE-TIME #2: wrong 'T' separator rejected ---- */
+    /* ---- DATE-TIME #2: fixed encodings, not made by this encoder ---- */
     {
-        static const uint8_t bad[] = {
-            0x1Fu, 0x21u, 0x13u,
-            '2','0','2','4','-','0','6','-','1','5',' ','1','2',':','0','0',':','0','0'
+        static const struct
+        {
+            const char *der;
+            bool ok;
+            uint64_t unixSec;
+        } t[] =
+        {
+            { "\x1F\x21\x0E" "19700101000000", true, 0ull },
+            { "\x1F\x21\x0E" "20240229010203", true, 1709168523ull },
+            { "\x1F\x21\x0E" "21991231235959", true, 7258118399ull },
+            { "\x1F\x21\x0E" "19691231235959", false, 0ull },    /* Before 1970 */
+            { "\x1F\x21\x0E" "22000101000000", false, 0ull },    /* After 2199 */
+            { "\x1F\x21\x0E" "20240001000000", false, 0ull },
+            { "\x1F\x21\x0E" "20240600000000", false, 0ull },
+            { "\x1F\x21\x0E" "20240615240000", false, 0ull },
+            { "\x1F\x21\x0E" "20240615126000", false, 0ull },
+            { "\x1F\x21\x0E" "20240615120060", false, 0ull },
+            { "\x1F\x21\x0D" "2024061512000", false, 0ull },     /* Too short */
+            { "\x1F\x21\x0F" "20240615120000Z", false, 0ull },   /* GeneralizedTime contents */
+            { "\x1F\x21\x13" "2024-06-15T12:00:00", false, 0ull }, /* Value notation, not DER */
+            { "\x1F\x21\x08" "20240615", false, 0ull }           /* DATE contents */
         };
         uint64_t decoded;
-        cursor.buf = bad; cursor.bufLen = sizeof(bad);
-        SSF_ASSERT(SSFASN1DecGetDateTime(&cursor, &decoded, &next) == false);
+        uint32_t i;
+
+        for (i = 0; i < (sizeof(t) / sizeof(t[0])); i++)
+        {
+            cursor.buf = (const uint8_t *)t[i].der;
+            cursor.bufLen = (uint32_t)strlen(t[i].der);
+            SSF_ASSERT(SSFASN1DecGetDateTime(&cursor, &decoded, &next) == t[i].ok);
+            if (!t[i].ok) continue;
+            SSF_ASSERT(decoded == t[i].unixSec);
+            SSF_ASSERT(SSFASN1DecIsEmpty(&next) == true);
+            SSF_ASSERT(SSFASN1EncDateTime(buf, sizeof(buf), decoded, &len) == true);
+            SSF_ASSERT((len == cursor.bufLen) && (memcmp(buf, t[i].der, len) == 0));
+        }
     }
 
-    /* ---- DATE-TIME #3: invalid hour rejected ---- */
+    /* ---- DATE-TIME #3: anything but a digit is rejected, at every position ---- */
     {
-        static const uint8_t bad[] = {
-            0x1Fu, 0x21u, 0x13u,
-            '2','0','2','4','-','0','6','-','1','5','T','2','4',':','0','0',':','0','0'
-        };
+        static const uint8_t bad[] = { '/', ':', '-', ' ', 'T', 0x00u, 0xB0u };
         uint64_t decoded;
-        cursor.buf = bad; cursor.bufLen = sizeof(bad);
-        SSF_ASSERT(SSFASN1DecGetDateTime(&cursor, &decoded, &next) == false);
+        uint32_t i;
+        uint32_t k;
+
+        for (i = 0; i < 14u; i++)
+        {
+            for (k = 0; k < sizeof(bad); k++)
+            {
+                memcpy(buf, "\x1F\x21\x0E" "20240615120000", 17);
+                buf[3u + i] = bad[k];
+                cursor.buf = buf; cursor.bufLen = 17u;
+                SSF_ASSERT(SSFASN1DecGetDateTime(&cursor, &decoded, &next) == false);
+            }
+        }
     }
 
     /* ---- DATE-TIME #4: DATE decoder rejects DATE-TIME tag and vice versa ---- */
@@ -1966,89 +2024,6 @@ void SSFASN1UnitTest(void)
             SSF_ASSERT(SSFASN1DecGetTime(&cur, &u64, &next) == false);
         }
 
-        /* _SSFASN1ParseYMD branches via DecGetDate, the 0x1F1F TL written by the encoder */
-        {
-            uint8_t der[64];
-            uint32_t hdrLen;
-            uint64_t decoded;
-            uint8_t payload[10];
-
-            /* line 532: year hi non-digit. "X024-06-15" */
-            memcpy(payload, "X024-06-15", 10);
-            SSF_ASSERT(SSFASN1EncTagLen(der, sizeof(der), SSF_ASN1_TAG_DATE, 10u, &hdrLen) == true);
-            memcpy(&der[hdrLen], payload, 10);
-            cur.buf = der; cur.bufLen = hdrLen + 10u;
-            SSF_ASSERT(SSFASN1DecGetDate(&cur, &decoded, &next) == false);
-
-            /* line 533: year lo non-digit. */
-            memcpy(payload, "20X4-06-15", 10);
-            SSF_ASSERT(SSFASN1EncTagLen(der, sizeof(der), SSF_ASN1_TAG_DATE, 10u, &hdrLen) == true);
-            memcpy(&der[hdrLen], payload, 10);
-            cur.buf = der; cur.bufLen = hdrLen + 10u;
-            SSF_ASSERT(SSFASN1DecGetDate(&cur, &decoded, &next) == false);
-
-            /* line 535: month non-digit. */
-            memcpy(payload, "2024-X6-15", 10);
-            SSF_ASSERT(SSFASN1EncTagLen(der, sizeof(der), SSF_ASN1_TAG_DATE, 10u, &hdrLen) == true);
-            memcpy(&der[hdrLen], payload, 10);
-            cur.buf = der; cur.bufLen = hdrLen + 10u;
-            SSF_ASSERT(SSFASN1DecGetDate(&cur, &decoded, &next) == false);
-
-            /* line 536: missing dash at offset 7 (tested in existing block; harmless to repeat). */
-            memcpy(payload, "2024-06X15", 10);
-            SSF_ASSERT(SSFASN1EncTagLen(der, sizeof(der), SSF_ASN1_TAG_DATE, 10u, &hdrLen) == true);
-            memcpy(&der[hdrLen], payload, 10);
-            cur.buf = der; cur.bufLen = hdrLen + 10u;
-            SSF_ASSERT(SSFASN1DecGetDate(&cur, &decoded, &next) == false);
-
-            /* line 537: day non-digit. */
-            memcpy(payload, "2024-06-X5", 10);
-            SSF_ASSERT(SSFASN1EncTagLen(der, sizeof(der), SSF_ASN1_TAG_DATE, 10u, &hdrLen) == true);
-            memcpy(&der[hdrLen], payload, 10);
-            cur.buf = der; cur.bufLen = hdrLen + 10u;
-            SSF_ASSERT(SSFASN1DecGetDate(&cur, &decoded, &next) == false);
-        }
-
-        /* lines 553-556: _SSFASN1YMDHMSToUnix range checks via DecGetDateTime. */
-        {
-            uint8_t der[64];
-            uint32_t hdrLen;
-            uint64_t decoded;
-            uint8_t payload[19];
-
-            /* line 553: year out of range (1969). */
-            memcpy(payload, "1969-01-01T00:00:00", 19);
-            SSF_ASSERT(SSFASN1EncTagLen(der, sizeof(der), SSF_ASN1_TAG_DATE_TIME, 19u, &hdrLen)
-                       == true);
-            memcpy(&der[hdrLen], payload, 19);
-            cur.buf = der; cur.bufLen = hdrLen + 19u;
-            SSF_ASSERT(SSFASN1DecGetDateTime(&cur, &decoded, &next) == false);
-
-            /* line 554: month == 0. */
-            memcpy(payload, "2024-00-01T00:00:00", 19);
-            SSF_ASSERT(SSFASN1EncTagLen(der, sizeof(der), SSF_ASN1_TAG_DATE_TIME, 19u, &hdrLen)
-                       == true);
-            memcpy(&der[hdrLen], payload, 19);
-            cur.buf = der; cur.bufLen = hdrLen + 19u;
-            SSF_ASSERT(SSFASN1DecGetDateTime(&cur, &decoded, &next) == false);
-
-            /* line 555: day == 0. */
-            memcpy(payload, "2024-06-00T00:00:00", 19);
-            SSF_ASSERT(SSFASN1EncTagLen(der, sizeof(der), SSF_ASN1_TAG_DATE_TIME, 19u, &hdrLen)
-                       == true);
-            memcpy(&der[hdrLen], payload, 19);
-            cur.buf = der; cur.bufLen = hdrLen + 19u;
-            SSF_ASSERT(SSFASN1DecGetDateTime(&cur, &decoded, &next) == false);
-
-            /* line 556: minute > 59 (and second > 59 covered together via OR short-circuit). */
-            memcpy(payload, "2024-06-15T12:60:00", 19);
-            SSF_ASSERT(SSFASN1EncTagLen(der, sizeof(der), SSF_ASN1_TAG_DATE_TIME, 19u, &hdrLen)
-                       == true);
-            memcpy(&der[hdrLen], payload, 19);
-            cur.buf = der; cur.bufLen = hdrLen + 19u;
-            SSF_ASSERT(SSFASN1DecGetDateTime(&cur, &decoded, &next) == false);
-        }
-
         /* line 584: DecGetDate TLV fail. */
         {
             uint64_t decoded;
@@ -2063,30 +2038,6 @@ void SSFASN1UnitTest(void)
             uint8_t bad[1] = { 0x1Fu };
             cur.buf = bad; cur.bufLen = 1u;
             SSF_ASSERT(SSFASN1DecGetDateTime(&cur, &decoded, &next) == false);
-        }
-        /* lines 616-620: DateTime hour / colon / minute / colon / second non-digit / wrong sep. */
-        {
-            uint8_t der[64];
-            uint32_t hdrLen;
-            uint64_t decoded;
-            uint8_t payload[19];
-            const char *bad_payloads[] = {
-                "2024-06-15TX2:00:00",   /* hour non-digit (line 616) */
-                "2024-06-15T12X00:00",   /* missing first colon (line 617) */
-                "2024-06-15T12:X0:00",   /* minute non-digit (line 618) */
-                "2024-06-15T12:00X00",   /* missing second colon (line 619) */
-                "2024-06-15T12:00:X0"    /* second non-digit (line 620) */
-            };
-            size_t i;
-            for (i = 0; i < (sizeof(bad_payloads) / sizeof(bad_payloads[0])); i++)
-            {
-                memcpy(payload, bad_payloads[i], 19);
-                SSF_ASSERT(SSFASN1EncTagLen(der, sizeof(der), SSF_ASN1_TAG_DATE_TIME, 19u, &hdrLen)
-                           == true);
-                memcpy(&der[hdrLen], payload, 19);
-                cur.buf = der; cur.bufLen = hdrLen + 19u;
-                SSF_ASSERT(SSFASN1DecGetDateTime(&cur, &decoded, &next) == false);
-            }
         }
 
         /* Encoder side ------------------------------------------------------------------------ */

@@ -135,10 +135,10 @@ bool SSFASN1DecGetString(const SSFASN1Cursor_t *cursor, const uint8_t **strOut,
 #define SSF_ASN1_TIME_FAR_FUTURE        (7258118400ull) /* 2200-01-01T00:00:00Z */
 bool SSFASN1DecGetTime(const SSFASN1Cursor_t *cursor, uint64_t *unixSecOut,
                        SSFASN1Cursor_t *nextOut);
-/* DATE: decodes a "YYYY-MM-DD" payload. Returns Unix seconds for 00:00:00 UTC of that date.     */
+/* DATE: decodes a "YYYYMMDD" payload. Returns Unix seconds for 00:00:00 UTC of that date.       */
 bool SSFASN1DecGetDate(const SSFASN1Cursor_t *cursor, uint64_t *unixSecOut,
                        SSFASN1Cursor_t *nextOut);
-/* DATE-TIME: decodes a "YYYY-MM-DDTHH:MM:SS" payload (UTC). Returns Unix seconds.               */
+/* DATE-TIME: decodes a "YYYYMMDDHHMMSS" payload (UTC). Returns Unix seconds.                    */
 bool SSFASN1DecGetDateTime(const SSFASN1Cursor_t *cursor, uint64_t *unixSecOut,
                            SSFASN1Cursor_t *nextOut);
 
@@ -171,10 +171,10 @@ bool SSFASN1EncUTCTime(uint8_t *derOutOpt, uint32_t derSize, uint64_t unixSec,
                        uint32_t *derLenOut);
 bool SSFASN1EncGeneralizedTime(uint8_t *derOutOpt, uint32_t derSize, uint64_t unixSec,
                                uint32_t *derLenOut);
-/* DATE: encodes unixSec as "YYYY-MM-DD" under [UNIVERSAL 31], truncated to midnight UTC.        */
+/* DATE: encodes unixSec as "YYYYMMDD" under [UNIVERSAL 31], truncated to midnight UTC.          */
 bool SSFASN1EncDate(uint8_t *derOutOpt, uint32_t derSize, uint64_t unixSec,
                     uint32_t *derLenOut);
-/* DATE-TIME: encodes unixSec as "YYYY-MM-DDTHH:MM:SS" (UTC) under tag [UNIVERSAL 33].           */
+/* DATE-TIME: encodes unixSec as "YYYYMMDDHHMMSS" (UTC) under tag [UNIVERSAL 33].                */
 bool SSFASN1EncDateTime(uint8_t *derOutOpt, uint32_t derSize, uint64_t unixSec,
                         uint32_t *derLenOut);
 bool SSFASN1EncWrap(uint8_t *derOutOpt, uint32_t derSize, uint16_t tag, const uint8_t *content,

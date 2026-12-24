@@ -863,7 +863,7 @@ bool SSFASN1DecGetTime(const SSFASN1Cursor_t *cursor, uint64_t *unixSecOut,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true and the "YYYY-MM-DD" digits at p in *year, *month, *day, else false.             */
+/* Returns true and the "YYYYMMDD" digits at p in *year, *month, *day, else false.               */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFASN1ParseYMD(const uint8_t *p, uint32_t *yearOut, uint32_t *monthOut,
                              uint32_t *dayOut)
@@ -876,13 +876,10 @@ static bool _SSFASN1ParseYMD(const uint8_t *p, uint32_t *yearOut, uint32_t *mont
     SSF_REQUIRE(monthOut != NULL);
     SSF_REQUIRE(dayOut != NULL);
 
-    /* "YYYY-MM-DD" layout: digits at [0-3], [5-6], [8-9]; dashes at [4] and [7] */
     if (!_SSFASN1Parse2Digit(&p[0], &yHi)) return false;
     if (!_SSFASN1Parse2Digit(&p[2], &yLo)) return false;
-    if (p[4] != (uint8_t)'-') return false;
-    if (!_SSFASN1Parse2Digit(&p[5], monthOut)) return false;
-    if (p[7] != (uint8_t)'-') return false;
-    if (!_SSFASN1Parse2Digit(&p[8], dayOut)) return false;
+    if (!_SSFASN1Parse2Digit(&p[4], monthOut)) return false;
+    if (!_SSFASN1Parse2Digit(&p[6], dayOut)) return false;
     *yearOut = (yHi * 100u) + yLo;
     return true;
 }
@@ -905,7 +902,7 @@ bool SSFASN1DecGetDate(const SSFASN1Cursor_t *cursor, uint64_t *unixSecOut,
 
     if (!SSFASN1DecGetTLV(cursor, &tag, &value, &valueLen, &after)) return false;
     if (tag != SSF_ASN1_TAG_DATE) return false;
-    if (valueLen != 10u) return false; /* "YYYY-MM-DD" */
+    if (valueLen != 8u) return false; /* YYYYMMDD (X.690 8.26.2.2) */
     if (!_SSFASN1ParseYMD(value, &year, &month, &day)) return false;
 
     if (!_SSFASN1YMDHMSToUnix(year, month, day, 0u, 0u, 0u, unixSecOut)) return false;
@@ -934,15 +931,12 @@ bool SSFASN1DecGetDateTime(const SSFASN1Cursor_t *cursor, uint64_t *unixSecOut,
 
     if (!SSFASN1DecGetTLV(cursor, &tag, &value, &valueLen, &after)) return false;
     if (tag != SSF_ASN1_TAG_DATE_TIME) return false;
-    if (valueLen != 19u) return false; /* "YYYY-MM-DDTHH:MM:SS" */
+    if (valueLen != 14u) return false; /* YYYYMMDDHHMMSS (X.690 8.26.4.2) */
 
     if (!_SSFASN1ParseYMD(value, &year, &month, &day)) return false;
-    if (value[10] != (uint8_t)'T') return false;
-    if (!_SSFASN1Parse2Digit(&value[11], &hour)) return false;
-    if (value[13] != (uint8_t)':') return false;
-    if (!_SSFASN1Parse2Digit(&value[14], &minute)) return false;
-    if (value[16] != (uint8_t)':') return false;
-    if (!_SSFASN1Parse2Digit(&value[17], &second)) return false;
+    if (!_SSFASN1Parse2Digit(&value[8], &hour)) return false;
+    if (!_SSFASN1Parse2Digit(&value[10], &minute)) return false;
+    if (!_SSFASN1Parse2Digit(&value[12], &second)) return false;
 
     if (!_SSFASN1YMDHMSToUnix(year, month, day, hour, minute, second, unixSecOut)) return false;
     *nextOut = after; /* Advance only on success */
@@ -1354,7 +1348,7 @@ static bool _SSFASN1EncTimeFmt(uint8_t *derOutOpt, uint32_t derSize, uint64_t un
                                const char *fmtStr, uint32_t yearMax, uint16_t tag,
                                uint32_t *derLenOut)
 {
-    uint8_t timeStr[19];
+    uint8_t timeStr[15];
     SSFDTimeStruct_t ts;
     uint32_t year;
     uint32_t n = 0;
@@ -1440,8 +1434,8 @@ bool SSFASN1EncDate(uint8_t *derOutOpt, uint32_t derSize, uint64_t unixSec, uint
 {
     SSF_REQUIRE(derLenOut != NULL);
 
-    /* YYYY-MM-DD, wrapped in multi-byte tag [UNIVERSAL 31] */
-    return _SSFASN1EncTimeFmt(derOutOpt, derSize, unixSec, "Y-M-D", 9999u, SSF_ASN1_TAG_DATE,
+    /* YYYYMMDD (X.690 8.26.2.2), wrapped in multi-byte tag [UNIVERSAL 31] */
+    return _SSFASN1EncTimeFmt(derOutOpt, derSize, unixSec, "YMD", 9999u, SSF_ASN1_TAG_DATE,
                               derLenOut);
 }
 
@@ -1451,8 +1445,8 @@ bool SSFASN1EncDateTime(uint8_t *derOutOpt, uint32_t derSize, uint64_t unixSec,
 {
     SSF_REQUIRE(derLenOut != NULL);
 
-    /* YYYY-MM-DDTHH:MM:SS, wrapped in multi-byte tag [UNIVERSAL 33] */
-    return _SSFASN1EncTimeFmt(derOutOpt, derSize, unixSec, "Y-M-DTh:m:s", 9999u,
+    /* YYYYMMDDHHMMSS (X.690 8.26.4.2), wrapped in multi-byte tag [UNIVERSAL 33] */
+    return _SSFASN1EncTimeFmt(derOutOpt, derSize, unixSec, "YMDhms", 9999u,
                               SSF_ASN1_TAG_DATE_TIME, derLenOut);
 }
 

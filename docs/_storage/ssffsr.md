@@ -116,7 +116,7 @@ encryption. No heap.
   | `END` | `ReadRecord` (false) | No record yet; no record was passed. |
   | `BUF_TOO_SMALL` | `ReadRecord` (false) | Nothing copied and the record not passed; `*recordLen` is the record's length. |
   | `LOST` | `ReadRecord` (false) | The reader's record was dropped (ring or `Reset`); the reader moved to the oldest record. |
-  | `CORRUPT` | `ReadRecord` (false) | A record or the rest of a sector failed its checks and was skipped; the buffer is zeroed. |
+  | `CORRUPT` | `ReadRecord` (false) | A record or the rest of a sector failed its checks, or a record is longer than `SSF_FSR_MAX_RECORD` and `bufOut`, and was skipped; the buffer is zeroed. |
   | `AUTH_FAIL` | `ReadRecord` (false) | An encrypted record failed authentication and was skipped; the buffer is zeroed. |
   | `DEVICE` | `Format`, `Mount`, `Append`, `Reset`, `Service`, `Task`, `ReadRecord` (false) | A program or erase failed (read-back verify included): try again. `Mount`, `Format`: the flash is not answering; nothing written: try again, never format on it. `Append`: the record is not confirmed; it may still appear after a remount. `Task`: the spare did not read back erased; the next sector open erases it again. `ReadRecord`: a read failed; the record was not passed. |
   | `NOT_FORMATTED` | `Mount` (false) | No valid sector header. |
@@ -496,7 +496,7 @@ Mount with `MISMATCH`.
 |--------|---------|-------------|
 | `SSF_FSR_SECTOR_SIZE` | `65536` | Erase sector size, 512 to 16777216, a multiple of the program unit |
 | `SSF_FSR_PROGRAM_UNIT` | `1` | Program unit: 1, 2, 4, 8 or 16 |
-| `SSF_FSR_MAX_RECORD` | `4096` | Largest record, 1 to 65535; must fit a sector with overhead. Sizes no RAM in the module. |
+| `SSF_FSR_MAX_RECORD` | `4096` | Largest record to append, 1 to 65535; must fit a sector with overhead. Sizes no RAM in the module. May change on an existing volume: see [`SSFFSRReadRecord()`](#ssffsrreadrecord) for records longer than a lowered one. |
 | `SSF_FSR_WORK_BUF_SIZE` | `64` | Stack work buffer, a multiple of the program unit; larger is faster |
 | `SSF_FSR_MAX_CONSUMERS` | `1` | Service cursors, 1 to 4; changing it needs no Format |
 | `SSF_FSR_ENABLE_ENCRYPTION` | `0` | `1` adds [encryption](#encryption) and its dependencies, about 1.5 KB here |
@@ -810,12 +810,16 @@ Service records are never returned, but each one passed is checked like a data r
 query too): one that fails is `CORRUPT` (`AUTH_FAIL` encrypted) with `bufOut` untouched, so
 service records written over data records cannot hide them.
 
+A record longer than `SSF_FSR_MAX_RECORD`, written before a firmware update lowered it, is read
+like any other if `bufOut` can hold it. If not, it is `CORRUPT` and passed when `bufSize` is
+`SSF_FSR_MAX_RECORD` or more, though it may be good; with less it is `BUF_TOO_SMALL`.
+
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `vol` | in | `SSFFSRVol_t *` | The reader's mounted volume |
 | `reader` | in-out | `SSFFSRReader_t *` | Reader of this mount |
 | `bufOut` | out | `uint8_t *` | Record. `NULL` only with `bufSize` 0. |
-| `bufSize` | in | `size_t` | Size of `bufOut`; `SSF_FSR_MAX_RECORD` fits any record |
+| `bufSize` | in | `size_t` | Size of `bufOut`; `SSF_FSR_MAX_RECORD` fits any record this build appends |
 | `recordLenOut` | out | `size_t *` | Record length on `OK` and `BUF_TOO_SMALL`, else 0. Non-`NULL`. |
 | `outcomeOutOpt` | out | `SSFFSROutcome_t *` | Outcome. May be `NULL`. |
 

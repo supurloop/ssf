@@ -30,8 +30,8 @@ ChaCha20-Poly1305 AEAD (RFC 8439 §2.8): authenticated encryption with associate
   writes nothing. `NULL` pointers, `ptSize < ctLen` and wrong key, nonce or tag lengths are
   caller bugs and trap.
 - Only the IETF 96-bit nonce (`iv`) is supported.
-- The 16-byte tag is separate from the ciphertext, and only full tags are verified; truncate,
-  or append the tag to the ciphertext, at the protocol layer.
+- The 16-byte tag is separate from the ciphertext; append it at the protocol layer if needed.
+  Do not truncate it: RFC 8439 §4 forbids that, and only full tags are verified.
 - AAD (`auth`) is authenticated, not encrypted; both sides must pass the same bytes.
 - In-place operation (`ct == pt`) is supported.
 

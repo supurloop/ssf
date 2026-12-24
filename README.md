@@ -211,9 +211,9 @@ Encoding and decoding interfaces for common data formats, all with strict buffer
 
 | Module | Description | Flash | Static RAM | Peak Stack | Heap | Reentrant |
 |--------|-------------|-------|------------|------------|------|-----------|
-| [ASN.1 DER](docs/_codec/ssfasn1.md) | ASN.1 DER encoder/decoder (zero-copy decode + measure-then-write encode; X.509 / PKCS#1 / SEC 1 wire formats) | 4.9 KB | — | 200–220 B | — | Yes |
-| [X.509](docs/_codec/ssfx509.md) | X.509 v3 certificate parser (zero-copy), generator, PKCS#10 CSR generator, and RFC 5280 chain verifier (ECDSA / RSA / Ed25519 / HSS-LMS / ML-DSA / SLH-DSA, name constraints, hostname matching), public key files | 16.3–17.2 KB | — | 5.8–10.0 KB | — | Yes⁵⁹ |
-| [PEM](docs/_codec/ssfpem.md) | RFC 7468 PEM block decoder and encoder (multi-block buffers, strict Base64, OpenSSL line layout, output wiped on failure) | 1.2 KB | — | 150 B | — | Yes |
+| [ASN.1 DER](docs/_codec/ssfasn1.md) | ASN.1 DER encoder/decoder (zero-copy decode + measure-then-write encode; X.509 / PKCS#1 / SEC 1 wire formats) | 5.0 KB | — | 200–220 B | — | Yes |
+| [X.509](docs/_codec/ssfx509.md) | X.509 v3 certificate parser (zero-copy), generator, PKCS#10 CSR generator, and RFC 5280 chain verifier (ECDSA / RSA / Ed25519 / HSS-LMS / ML-DSA / SLH-DSA, name constraints, hostname matching), public key files | 18.1–19.1 KB | — | 5.8–10.0 KB | — | Yes⁵⁹ |
+| [PEM](docs/_codec/ssfpem.md) | RFC 7468 PEM block decoder and encoder (multi-block buffers, strict Base64, OpenSSL line layout, output wiped on failure) | 1.3 KB | — | 150 B | — | Yes |
 | [Private Key](docs/_codec/ssfpkey.md) | Private key codec: PKCS#8 / SEC 1 / PKCS#1 in PEM or DER (RSA, P-256, P-384, Ed25519; ML-DSA decode only), validated, public key checked; EC key from a raw scalar, ML-DSA key from its seed; encoder writes the OpenSSL layouts | 3.5–4.3 KB | — | 4.6–8.5 KB | — | Yes |
 | [Base64](docs/_codec/ssfbase64.md) | Base64 encoder/decoder | 760 B | — | 76 B | — | Yes |
 | [Base64URL](docs/_codec/ssfbase64url.md) | RFC 4648 §5 URL-safe Base64 encoder/decoder (unpadded output, strict decode; JWT convention) | 500–510 B | — | 400 B–1.1 KB | — | Yes |
@@ -221,7 +221,7 @@ Encoding and decoding interfaces for common data formats, all with strict buffer
 | [JSON](docs/_codec/ssfjson.md) | JSON parser/generator with path-based field access | 4.2–6.2 KB | — | 1.1–3.6 KB | [Yes](docs/_codec/ssfjson.md#resources) | Yes |
 | [TLV](docs/_codec/ssftlv.md) | Type-Length-Value encoder/decoder | 420–900 B | — | 32–40 B | — | Yes |
 | [INI](docs/_codec/ssfini.md) | INI file parser/generator | 2.0–2.8 KB | — | 220 B–1.1 KB | [Yes](docs/_codec/ssfini.md#resources) | Yes |
-| [UBJSON](docs/_codec/ssfubjson.md) | Universal Binary JSON parser/generator | 4.7 KB | — | 1.4 KB | — | Yes |
+| [UBJSON](docs/_codec/ssfubjson.md) | Universal Binary JSON parser/generator | 4.4 KB | — | 1.4 KB | — | Yes |
 | [Decimal](docs/_codec/ssfdec.md) | Integer-to-decimal string converter | 1.8 KB | — | 170 B | — | Yes |
 | [Safe Strings](docs/_codec/ssfstr.md) | Safe C string interface replacing crash-prone standard functions | 830 B | — | 48 B | — | Yes |
 | [UTF-8](docs/_codec/ssfutf8.md) | Strict RFC 3629 UTF-8 validator, decoder and encoder; UTF-16 surrogate pair joining | 550 B | — | 56 B | — | Yes |
@@ -281,9 +281,9 @@ Cryptographic primitives for hashing, encryption, and random number generation.
 | [ECDSA / ECDH](docs/_crypto/ssfecdsa.md) | ECDSA signatures (RFC 6979 deterministic) + ECDH over NIST P-256 / P-384 | 1.8–3.8 KB | — | 3.6–8.3 KB | — | Yes |
 | [X25519](docs/_crypto/ssfx25519.md) | X25519 key agreement over Curve25519 (RFC 7748) — constant-time, no ssfbn dependency | 2.0 KB | — | 860 B–1.5 KB | — | Yes |
 | [Ed25519](docs/_crypto/ssfed25519.md) | Ed25519 signatures (RFC 8032 pure mode) — deterministic; uses SHA-512 from ssfsha2 | 4.5 KB | — | 2.6 KB | — | Yes |
-| [RSA](docs/_crypto/ssfrsa.md) | RSA-2048/3072/4096 signatures (PKCS#1 v1.5 and PSS) + key generation; PKCS#1 DER key format | 3.5–6.8 KB | — | 4.8–13 KB | — | Yes |
-| [CMS](docs/_crypto/ssfcms.md) | RFC 5652 CMS SignedData verifier (zero-copy parse; detached file signatures verified by digest or streamed; ECDSA / RSA / Ed25519 / HSS-LMS (RFC 9708) / ML-DSA (RFC 9882) / SLH-DSA (RFC 9814); SHAKE256 / SHAKE128 digests; RFC 6211 algorithm protection) | 6.6–6.8 KB | — | 6.1–10.3 KB | — | Yes⁶¹ |
-| [TLS 1.3](docs/_crypto/ssftls.md) | TLS 1.3 core building blocks (key schedule, transcript hash, record layer); not a full TLS stack | 1.9 KB | — | 2.5 KB | — | Yes |
+| [RSA](docs/_crypto/ssfrsa.md) | RSA-2048/3072/4096 signatures (PKCS#1 v1.5 and PSS) + key generation; PKCS#1 DER key format | 3.7–7.4 KB | — | 4.8–13 KB | — | Yes |
+| [CMS](docs/_crypto/ssfcms.md) | RFC 5652 CMS SignedData verifier (zero-copy parse; detached file signatures verified by digest or streamed; ECDSA / RSA / Ed25519 / HSS-LMS (RFC 9708) / ML-DSA (RFC 9882) / SLH-DSA (RFC 9814); SHAKE256 / SHAKE128 digests; RFC 6211 algorithm protection) | 6.7–6.9 KB | — | 6.1–10.3 KB | — | Yes⁶¹ |
+| [TLS 1.3](docs/_crypto/ssftls.md) | TLS 1.3 core building blocks (key schedule, transcript hash, record layer); not a full TLS stack | 2.0 KB | — | 2.5 KB | — | Yes |
 | [PRNG](docs/_crypto/ssfprng.md) | Cryptographically capable pseudo-random number generator | 360–390 B | — | 510–530 B | — | Yes |
 
 ⁶¹ The only static state is the trace callback, its user pointer, and an internal adapter pointer installed by `SSFCMSSetTraceCtx` (three pointers, compiled out when `SSF_TLS_CONFIG_ENABLE_TRACE` is `0`). Parsing and verification hold all state in caller-supplied structures and on the stack.
@@ -298,13 +298,13 @@ Non-blocking network protocol clients, an HTTP server, and the byte stream trans
 | [TCP/UDP Transport](_net/README.md#ssfnetsock-tcp-and-udp-transport) | Plaintext TCP or UDP over BSD sockets or Winsock, with non-blocking name resolution | n/a | n/a | n/a | — | No⁶⁵ |
 | [TLS 1.3 Client](_net/README.md#ssftlsc-tls-13-client) | TLS 1.3 client transport (RFC 8446) over another transport; server and optional client certificates, ML-DSA included | 10.0–11.4 KB | — | 5.9–17.4 KB | — | Yes |
 | [TLS 1.3 Server](docs/_net/ssftlsd.md) | TLS 1.3 server (RFC 8446) as a listener over another listener: HTTPS with the HTTP server; ALPN, optional client certificates, ML-DSA and hybrid groups included | 9.3–10.3 KB | — | 7.6–17.3 KB | — | Yes |
-| [TLS Record](docs/_net/ssftlsrec.md) | TLS 1.3 record connection shared by the client and server: records, alerts, KeyUpdate, close_notify, certificate checks, trust store | 6.0–6.3 KB | — | 4.4–7.7 KB | — | Yes |
-| [WebSocket](docs/_net/ssfnetws.md) | WebSocket client transport (RFC 6455): ws:// over TCP, wss:// over TLS | 3.6–3.7 KB | — | 770 B–2.2 KB | — | Yes |
-| [HTTP Header](docs/_net/ssfhttphdr.md) | HTTP/1.1 request head builder, strict response head parser (RFC 9112), body framing checks and chunked codec | 4.5 KB | — | 230 B | — | Yes |
+| [TLS Record](docs/_net/ssftlsrec.md) | TLS 1.3 record connection shared by the client and server: records, alerts, KeyUpdate, close_notify, certificate checks, trust store | 6.3–6.6 KB | — | 4.4–7.7 KB | — | Yes |
+| [WebSocket](docs/_net/ssfnetws.md) | WebSocket client transport (RFC 6455): ws:// over TCP, wss:// over TLS | 3.7 KB | — | 770 B–2.2 KB | — | Yes |
+| [HTTP Header](docs/_net/ssfhttphdr.md) | HTTP/1.1 request head builder, strict response head parser (RFC 9112), body framing checks and chunked codec | 7.1 KB | — | 230 B | — | Yes |
 | [HTTP Client](docs/_net/ssfhttpc.md) | HTTP/1.1 client: several connections, plaintext, TLS or mutual TLS; keep-alive, retry, streamed bodies | 8.5–8.8 KB | 340 B–21 KB | 1.1–4.6 KB | [Yes](docs/_net/ssfhttpc.md#resources) | No⁶⁴ |
-| [HTTP Server](docs/_net/ssfhttpd.md) | HTTP/1.1 server for browser (AJAX) apps: several listeners and connections, routes, streamed bodies, Server-Sent Events, CORS, static files | 11.0–16.0 KB | 2.1 KB–8.1 MB | 760 B–1.1 KB | — | No⁷³ |
+| [HTTP Server](docs/_net/ssfhttpd.md) | HTTP/1.1 server for browser (AJAX) apps: several listeners and connections, routes, streamed bodies, Server-Sent Events, CORS, static files | 11.5–16.4 KB | 2.1 KB–8.1 MB | 760 B–1.1 KB | — | No⁷³ |
 | [MQTT Packet](docs/_net/ssfmqttc.md#resources) | MQTT 3.1.1 control packet framing, encoding and decoding | 2.8 KB | — | 170 B | — | Yes |
-| [MQTT Client](docs/_net/ssfmqttc.md) | MQTT 3.1.1 client, QoS 0 and 1, single connection | 8.2 KB | 380 B | 480–510 B | [Yes](docs/_net/ssfmqttc.md#resources) | No⁶⁴ |
+| [MQTT Client](docs/_net/ssfmqttc.md) | MQTT 3.1.1 client, QoS 0 and 1, single connection | 8.3 KB | 380 B | 480–510 B | [Yes](docs/_net/ssfmqttc.md#resources) | No⁶⁴ |
 | [SNTP Client](docs/_net/ssfsntpc.md) | SNTPv4 client (RFC 5905) over UDP: up to 3 servers, failover, retry backoff, Kiss-o'-Death | 4.0–4.1 KB | 350 B–1.1 KB | 740–750 B | — | No⁶⁴ |
 | [AWS Fleet Provisioning](docs/_net/ssfawsprov.md) | AWS IoT Core Fleet Provisioning over MQTT (CreateCertificateFromCsr, RegisterThing) | 8.7–8.9 KB | 32 B | 3.7–9.0 KB | — | No⁶⁴ |
 

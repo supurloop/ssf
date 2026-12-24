@@ -23,7 +23,7 @@ derives a fresh key per message.
 - **Never use a key for two messages.** Two tags under one key reveal `r` and allow forgery. For
   a reusable key use [`ssfhmac`](ssfhmac.md).
 - **Verify with [`SSFPoly1305Verify()`](#ssfpoly1305verify), not `Mac` + `memcmp()`**, to avoid a
-  timing leak. For a truncated tag, compare with [`SSFCryptCTMemEq()`](ssfcrypt.md).
+  timing leak. Do not truncate the tag: RFC 8439 §4 forbids it.
 - The key is the raw 32 bytes `r || s`; the module clamps `r`.
 - **Context lifecycle:** zero it before the first `Begin` (`SSFPoly1305Context_t ctx = {0};`).
   `End` wipes it, so it can be reused with `Begin` directly. To abandon a MAC without a tag,

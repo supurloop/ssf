@@ -24,6 +24,8 @@ protocol mandate, prefer [`ssfaesgcm`](ssfaesgcm.md) or
 
 - **Never reuse a `(key, nonce)` pair**; reuse leaks plaintext and allows forgery. A counter
   padded to `nonceLen` works.
+- **Key lifetime:** at most 2^61 AES block operations per key (RFC 3610 §2.6), about two per
+  16 bytes of message; the module does not count.
 - **On a `false` decrypt, discard the message.** `pt[0..ctLen-1]` is zeroed on a tag mismatch.
 - **Tag length** is 4–16 bytes, even. A forgery succeeds with probability `2^-(8·tagLen)`; use
   16 unless the protocol says otherwise.

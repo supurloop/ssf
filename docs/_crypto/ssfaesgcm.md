@@ -26,6 +26,9 @@ plaintext it computes a tag over the AAD alone (GMAC).
   that need its branch-free form.
 - **Never reuse an IV with the same key**; it breaks both confidentiality and authenticity. Use
   12-byte IVs (the fast path), e.g. an 8-byte device EUI-64 plus a 4-byte frame counter.
+- **Key lifetime:** with random IVs, or any IV that is not 12 bytes, encrypt at most 2^32
+  messages per key (SP 800-38D §8.3), all devices that share the key together; the module does
+  not count.
 - Tags of 4 or 8 bytes are for protocols that mandate them (SP 800-38D Appendix C); prefer 16.
 - Decrypt checks the tag before writing any plaintext; on failure it zeroes `pt[0..ctLen-1]`
   and returns `false`, as in every SSF AEAD.

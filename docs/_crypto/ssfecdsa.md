@@ -31,8 +31,8 @@ ECDSA signatures (FIPS 186-5) with deterministic RFC 6979 nonces, and ECDH key a
   break everything.
 - **Signing needs no RNG** and is deterministic (RFC 6979): the same key and hash give the same
   signature. The nonce HMAC uses the digest's own hash, chosen from `hashLen` (20, 32, 48, 64 →
-  SHA-1, -256, -384, -512); other lengths use the curve's hash, which is still safe but does not
-  match RFC 6979's vectors.
+  SHA-1, -256, -384, -512); other lengths use the curve's hash. A SHA-3 or SHA-512/256 digest
+  therefore gets a SHA-2 HMAC: still safe, but the signature differs from RFC 6979's.
 - **Fault attacks:** with deterministic nonces, one faulty signature plus a correct one of the
   same hash reveals the private key. If an attacker can glitch the device and it may sign a hash
   twice, set [`SSF_ECDSA_CONFIG_VERIFY_AFTER_SIGN`](#configuration) `1`, or pass selected

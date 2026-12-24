@@ -23,6 +23,8 @@ selectors, SHA-3 included when enabled there.
 
 - Use Extract + Expand (or [`SSFHKDF()`](#ssfhkdf)) for a raw shared secret such as an ECDH
   output; use Expand alone only on a uniformly random PRK of at least `HashLen` bytes.
+- `ikm` must hold the full entropy the keys need: HKDF cannot add any (RFC 5869 §4), so keys from
+  a password or serial number can be guessed offline.
 - `ikm` is secret; `salt` is public, ideally random (omitted means `HashLen` zero bytes,
   RFC 5869 §2.2); `info` is public context that separates keys derived from one PRK.
 - `okmLen` is at most `255 × HashLen` ([`HashLen`](ssfhmac.md#hashes) is the MAC size); more

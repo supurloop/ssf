@@ -589,7 +589,7 @@ leaves part of the old volume, and Format again completes.
 |-----------|-----------|------|-------------|
 | `ctxOpt` | in | `void *` | Port context; with `ssffssim`, an `SSFFSSim_t *` of the build's geometry |
 | `sectorCount` | in | `uint16_t` | `>= SSF_FSR_MIN_SECTORS`; at most 4 GB in all |
-| `keyOpt` | in | `const uint8_t *` | `NULL`, or the `SSF_FSR_KEY_SIZE`-byte key |
+| `keyOpt` | in | `const uint8_t *` | `NULL`, or the `SSF_FSR_KEY_SIZE`-byte key: uniformly random (RFC 5116 §2.1), never a password or serial number, which can be guessed offline from the volume |
 | `keyLen` | in | `size_t` | `0` or `SSF_FSR_KEY_SIZE` |
 | `saltOpt` | in | `const uint8_t *` | `NULL` with no key, else `SSF_FSR_SALT_SIZE` [random bytes](#encryption) |
 | `outcomeOutOpt` | out | `SSFFSROutcome_t *` | Outcome. May be `NULL`. |

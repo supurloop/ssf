@@ -181,28 +181,47 @@ static bool _SSFUBJsonMarker(const uint8_t *js, size_t jsLen, size_t *indexInOut
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if a length field (an int8 or uint8 value) is read into *lenOut, else false.     */
+/* Returns true if a length field (any integer type, 0 to the limit) is read, else false.        */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFUBJsonLenField(const uint8_t *js, size_t jsLen, size_t *indexInOut,
                                size_t *lenOut)
 {
+    SSFUBJsonType_t type;
+    size_t size;
+    size_t len = 0;
     uint8_t t;
 
     SSF_REQUIRE(js != NULL);
     SSF_REQUIRE(indexInOut != NULL);
     SSF_REQUIRE(lenOut != NULL);
 
-    if (!_SSFUBJsonMarker(js, jsLen, indexInOut, 0, &t)) return false;
-    /* Is the length anything but an 8-bit integer? A string marker must not recurse here */
-    if ((t != UBJ_TYPE_INT8) && (t != UBJ_TYPE_UINT8))
+    /* Is the type marker missing? */
+    if (*indexInOut >= jsLen) return false;
+    t = js[*indexInOut];
+    (*indexInOut)++;
+    /* Is it anything but an integer's? A no-op may not come before a length either */
+    if ((t != UBJ_TYPE_INT8) && (t != UBJ_TYPE_UINT8) && (t != UBJ_TYPE_INT16) &&
+        (t != UBJ_TYPE_INT32) && (t != UBJ_TYPE_INT64))
     {
-        /* Yes, 16, 32 and 64-bit lengths and other types are not allowed */
+        /* Yes, invalid */
         return false;
     }
-    /* Is the length byte missing? */
-    if (*indexInOut >= jsLen) return false;
-    *lenOut = js[*indexInOut];
-    (*indexInOut)++;
+    /* No, are its bytes missing? */
+    SSF_ASSERT(_SSFUBJsonFixedType(t, &type, &size));
+    if (size > (jsLen - *indexInOut)) return false;
+    /* No, is it negative? */
+    if ((t != UBJ_TYPE_UINT8) && (js[*indexInOut] > 0x7Fu)) return false;
+
+    /* No, read it, most significant byte first */
+    while (size > 0u)
+    {
+        len = (len << 8) | js[*indexInOut];
+        /* Is it over the limit? Checked at each byte, so len cannot overflow */
+        if (len > SSF_UBJSON_CONFIG_MAX_IN_LEN) return false;
+        (*indexInOut)++;
+        size--;
+    }
+    *lenOut = len;
     return true;
 }
 
@@ -860,31 +879,18 @@ bool SSFUBJsonGetByteArrayPtr(uint8_t *js, size_t jsLen, const SSFGPath_t *path,
     if (!_SSFUBJsonMessage(js, jsLen, &index, &start, &end, path, 0, &jt))
     {return false; }
     if (jt != SSF_UBJSON_TYPE_ARRAY) return false;
-    /* Is the array too short for the [$T#TL header? */
-    if ((end - start) < 6) return false;
-    if (js[start] != UBJ_TYPE_ARRAY_OPEN) return false;
-    start++;
-    if (js[start] != UBJ_TYPE_ARRAY_OPT) return false;
-    start++;
+    /* Is it not a typed array? If it is, the parse found a type, a '#' and a count after '$' */
+    if (js[start + 1u] != UBJ_TYPE_ARRAY_OPT) return false;
     /* Is the element type neither int8 nor uint8? */
-    if ((js[start] != UBJ_TYPE_INT8) && (js[start] != UBJ_TYPE_UINT8))
+    if ((js[start + 2u] != UBJ_TYPE_INT8) && (js[start + 2u] != UBJ_TYPE_UINT8))
     {
         /* Yes, not a byte array */
         return false;
     }
-    start++;
-    if (js[start] != UBJ_TYPE_ARRAY_NUM) return false;
-    start++;
-    /* Is the count type neither int8 nor uint8? */
-    if ((js[start] != UBJ_TYPE_INT8) && (js[start] != UBJ_TYPE_UINT8))
-    {
-        /* Yes, not supported */
-        return false;
-    }
-    start++;
-    *binLenOut = js[start];
-    start++;
-    *binOut = &js[start];
+    /* The bytes follow the count, which follows "[$T#" */
+    index = start + 4u;
+    if (!_SSFUBJsonLenField(js, jsLen, &index, binLenOut)) return false;
+    *binOut = &js[index];
     return true;
 }
 

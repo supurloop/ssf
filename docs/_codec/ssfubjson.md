@@ -29,9 +29,11 @@ generator, which writes a message through one printer callback per object or arr
 - UBJSON is binary: track message length (`end` after generating, `jsLen` when parsing).
 - **Generating:** functions take the write offset `start` and return the new one in `*end`.
   Inside a callback advance with `&start`, and set `*end = start` before returning `true`.
-- **Limits:** strings, member names and counted arrays (`#`) hold at most 255 bytes or elements;
-  other arrays have no element limit; optimized arrays only of integer types; no optimized
-  objects; no NUL in member names.
+- **Limits:** the generator writes strings, member names and counted arrays (`#`) of at most 255
+  bytes or elements; the parser takes a length or count of any integer type, up to
+  [`SSF_UBJSON_CONFIG_MAX_IN_LEN`](#opt-max-in-len) even for elements without data (`Z`, `T`,
+  `F`); other arrays have no element limit; the generator's optimized arrays are only of integer
+  types; no optimized objects; no NUL in member names.
 
 <a id="configuration"></a>
 

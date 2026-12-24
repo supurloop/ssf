@@ -501,6 +501,135 @@ static void _SSFUBJsonUTNoPayloadArrays(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Writes a length of the type at marker to js; returns the bytes written.                       */
+/* --------------------------------------------------------------------------------------------- */
+static size_t _SSFUBJsonUTPutLen(uint8_t *js, uint8_t marker, uint32_t len)
+{
+    size_t size = 1u;
+    size_t i;
+
+    if (marker == 'I') size = 2u;
+    if (marker == 'l') size = 4u;
+    if (marker == 'L') size = 8u;
+    memset(js, 0, size + 1u);
+    js[0] = marker;
+    for (i = 0; (i < size) && (i < sizeof(len)); i++) js[size - i] = (uint8_t)(len >> (8u * i));
+    return size + 1u;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Tests string, name and count lengths: every integer type, no negative, no no-op before them.  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFUBJsonUTLengths(void)
+{
+    static const struct { uint8_t marker; uint32_t max; } types[] = {
+        { 'i', 127u }, { 'U', 255u }, { 'I', 1000u }, { 'l', 1000u }, { 'L', 1000u }
+    };
+    static const uint32_t lens[] = { 0u, 1u, 127u, 128u, 255u, 256u, 1000u };
+    static uint8_t js[SSF_UBJSON_CONFIG_MAX_IN_LEN];
+    static uint8_t bad[SSF_UBJSON_CONFIG_MAX_IN_LEN];
+    static char str[1001];
+    SSFGPath_t path[SSF_UBJSON_CONFIG_MAX_IN_DEPTH + 1];
+    uint8_t *bin;
+    size_t binLen;
+    size_t strLen;
+    size_t lenAt;
+    size_t dataAt;
+    size_t n;
+    size_t i;
+    size_t j;
+
+    for (i = 0; i < (sizeof(types) / sizeof(types[0])); i++)
+    {
+        for (j = 0; (j < (sizeof(lens) / sizeof(lens[0]))) && (lens[j] <= types[i].max); j++)
+        {
+            /* {"a":"zz..."}, both lengths of this type */
+            n = 0;
+            js[n++] = '{';
+            n += _SSFUBJsonUTPutLen(&js[n], types[i].marker, 1u);
+            js[n++] = 'a';
+            js[n++] = 'S';
+            n += _SSFUBJsonUTPutLen(&js[n], types[i].marker, lens[j]);
+            memset(&js[n], 'z', lens[j]);
+            n += lens[j];
+            js[n++] = '}';
+            memset(path, 0, sizeof(path));
+            SSF_GPATH_SET_KEY(path[0], "a");
+            SSF_ASSERT(SSFUBJsonIsValid(js, n));
+            SSF_ASSERT(SSFUBJsonIsValid(js, n - 1u) == false);
+            SSF_ASSERT(SSFUBJsonGetString(js, n, path, str, (size_t)lens[j] + 1u, &strLen));
+            SSF_ASSERT((strLen == lens[j]) && (strlen(str) == strLen));
+
+            /* [$U#<count>, at the top level and as an element */
+            n = 0;
+            js[n++] = '[';
+            js[n++] = '[';
+            js[n++] = '$';
+            js[n++] = 'U';
+            js[n++] = '#';
+            lenAt = n;
+            n += _SSFUBJsonUTPutLen(&js[n], types[i].marker, lens[j]);
+            dataAt = n;
+            memset(&js[n], 7, lens[j]);
+            n += lens[j];
+            memset(path, 0, sizeof(path));
+            SSF_ASSERT(SSFUBJsonGetByteArrayPtr(&js[1], n - 1u, path, &bin, &binLen));
+            SSF_ASSERT((binLen == lens[j]) && (bin == &js[dataAt]));
+            js[n++] = ']';
+            strLen = 0;
+            SSF_GPATH_SET_INDEX(path[0], &strLen);
+            SSF_ASSERT(SSFUBJsonGetByteArrayPtr(js, n, path, &bin, &binLen));
+            SSF_ASSERT((binLen == lens[j]) && (bin == &js[dataAt]));
+
+            /* A no-op before the count is malformed */
+            memcpy(bad, js, lenAt);
+            bad[lenAt] = 'N';
+            memcpy(&bad[lenAt + 1u], &js[lenAt], n - lenAt);
+            SSF_ASSERT(SSFUBJsonIsValid(bad, n + 1u) == false);
+
+            /* So is a negative one, though the data an unsigned count asks for is there */
+            if (types[i].marker != 'U')
+            {
+                js[lenAt + 1u] |= 0x80u;
+                memset(&js[n - 1u], 7, 200u);
+                js[lenAt + 1u + 128u + lens[j] + 1u] = ']';
+                SSF_ASSERT(SSFUBJsonIsValid(js, n) == false);
+                SSF_ASSERT(SSFUBJsonIsValid(js, lenAt + 1u + 128u + lens[j] + 2u) == false);
+            }
+        }
+    }
+
+    /* Nor may no-ops come before a string's or a name's length */
+    {
+        static const uint8_t noopStr[] = { '[', 'S', 'N', 'i', 1u, 'a', ']' };
+        static const uint8_t noopName[] = { '{', 'N', 'i', 1u, 'a', 'Z', '}' };
+        static const uint8_t noopCut[] = { '[', 'S', 'N' };
+        static const uint8_t floatLen[] = { '[', 'S', 'd', 0u, 0u, 0u, 0u, ']' };
+        static const uint8_t cutLen[] = { '[', 'S', 'l', 0u, 0u, 0u };
+
+        SSF_ASSERT(SSFUBJsonIsValid((uint8_t *)noopStr, sizeof(noopStr)) == false);
+        SSF_ASSERT(SSFUBJsonIsValid((uint8_t *)noopCut, sizeof(noopCut)) == false);
+        SSF_ASSERT(SSFUBJsonIsValid((uint8_t *)floatLen, sizeof(floatLen)) == false);
+        SSF_ASSERT(SSFUBJsonIsValid((uint8_t *)cutLen, sizeof(cutLen)) == false);
+        /* Before a member they are allowed */
+        SSF_ASSERT(SSFUBJsonIsValid((uint8_t *)noopName, sizeof(noopName)));
+    }
+
+    /* A count needs no data when the type has none, so only the limit bounds it */
+    for (i = 2u; i < (sizeof(types) / sizeof(types[0])); i++)
+    {
+        memcpy(js, "[$Z#", 4u);
+        n = 4u + _SSFUBJsonUTPutLen(&js[4], types[i].marker, SSF_UBJSON_CONFIG_MAX_IN_LEN);
+        SSF_ASSERT(SSFUBJsonIsValid(js, n));
+        n = 4u + _SSFUBJsonUTPutLen(&js[4], types[i].marker, SSF_UBJSON_CONFIG_MAX_IN_LEN + 1u);
+        SSF_ASSERT(SSFUBJsonIsValid(js, n) == false);
+        memset(&js[5], 0xFF, n - 5u);
+        js[5] = 0x7Fu;
+        SSF_ASSERT(SSFUBJsonIsValid(js, n) == false);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* ssfubjson unit test.                                                                          */
 /* --------------------------------------------------------------------------------------------- */
 void SSFUBJsonUnitTest(void)
@@ -2365,5 +2494,6 @@ void SSFUBJsonUnitTest(void)
     _SSFUBJsonUTArrays();
     _SSFUBJsonUTLimits();
     _SSFUBJsonUTNoPayloadArrays();
+    _SSFUBJsonUTLengths();
 }
 

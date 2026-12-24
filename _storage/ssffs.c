@@ -3062,6 +3062,23 @@ static bool _SSFFSWriteExtent(SSFFSVol_t *vol, uint16_t i, SSFFSSlot_t *slotInOu
 
     /* Does the record not fit? A relocation sized from understated liveBytes may not fit */
     if (_SSFFSRoom(sec) < (int32_t)(SSF_FS_SLOT_REGION + padded)) return false;
+    /* Is the next slot not blank, as decay or a forger may leave it past where Mount looks? A   */
+    /* record there would be void, or a forged one would count as proven (F8-01, F8-02)          */
+    if ((_SSFFSIsSlotErased(vol, i, sec->slotCount) == false) &&
+        (_SSFFSIsSlotErased(vol, i, sec->slotCount) == false))
+    {
+        /* Yes, or it does not read. Nothing goes there. Does the flash answer? */
+        if (_SSFFSIsAnswering(vol))
+        {
+            /* Yes, it counts as a lost slot, as at Mount, so the sector is not empty and reclaim */
+            /* erases it; with no room left the next try goes elsewhere                           */
+            sec->marks &= (uint8_t)((~SSF_FS_MARK_PROVEN) & 0xFFu);
+            sec->slotCount++;
+            sec->dataBottom = SSF_FS_HEADER_REGION +
+                              ((uint32_t)sec->slotCount * SSF_FS_SLOT_REGION);
+        }
+        return false;
+    }
     /* Is it a file extent? */
     if ((slotInOut->flags & SSF_FS_SLOT_FLAG_TOMBSTONE) == 0)
     {
@@ -5495,6 +5512,13 @@ static bool _SSFFSRemoveBody(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_
     }
     (void)_SSFFSFinishIdle(vol);
     result = _SSFFSMakeRoom(vol, 0, true, pieces, &n);
+    /* Did reclaim find the file's record decayed and free the entry? It is still the name's: its */
+    /* tombstone is written from the entry later (F5-01)                                          */
+    if ((ent->flags & SSF_FS_ENTRY_IN_USE) == 0)
+    {
+        memset(ent, 0, sizeof(SSFFSEntry_t));
+        memcpy(ent->name, nameStr, strlen(nameStr));
+    }
     /* Does the pair fit only in the reserve? The records are voided in place (FS-36) */
     if (result == SSF_FS_OUTCOME_FULL)
     {

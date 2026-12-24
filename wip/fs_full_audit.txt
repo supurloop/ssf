@@ -70,6 +70,8 @@ F1-01  Medium  [experiment] [recheck: reproduced, code read]  new
             that does not wait passes if the idle bus reads 0xFF, as a busy SPI NOR's does. So does one
             that waits for that sector only. ssffs then read a file as CORRUPT at op 49.
   Fix:      Read a neighbour sector right after ERASE_START and expect its pattern. Both as controls.
+  FIXED     2026-12-24. A read of another sector right after ERASE_START, a program of another sector, and both of the
+            sector being erased. New controls. The audit's broken ports are all caught.
 
 F1-02  Medium  [experiment] [recheck: reproduced, code read]  new
   Where:    fsportcheck.c:71 (256-byte calls), :211, :290 (odd reads on blank flash only)
@@ -80,6 +82,9 @@ F1-02  Medium  [experiment] [recheck: reproduced, code read]  new
             PROGRAM that aborts an erase, an IS_BUSY that is always false.
   Fix:      Odd reads on the pattern with guard bytes; one call over two pages; two adjacent units in
             two calls; verify the whole sector after the last K4. List what stays unseen.
+  FIXED     2026-12-24. Odd reads on programmed bytes with guard bytes, calls of 1,024 bytes, two units side by side in
+            two calls, whole sectors verified after an erase. Controls for each. Still not seen, now in
+            ssffs.md: an IS_BUSY always false, offsets that wrap outside the scratch sectors.
 
 F1-03  Medium (reviewer: Low)  [experiment on a changed simulator; physics by argument]
        [recheck: reproduced]  new. NEEDS A DECISION
@@ -200,6 +205,9 @@ F2-04  Medium  [experiment] [recheck: reproduced, code and doc read]  new; as NA
   What:     One failed port read in a log read-back retires a good block for good. Eight of them on a
             16-block device with 8 sectors: every erase and program then fails. Only Format recovers it.
   Fix:      If isPortFailed, set SUSPECT and return false without retiring.
+  FIXED     2026-12-24. A read-back that fails at the port moves the sector to a new block and retires none; a second
+            one in the same call returns false. This audit's tester with port outages, 2,000 histories: 164
+            bad before, 0 after. Test: _SSFNANDUTOutage, with a new simulator hook, SSFNANDSimReadFailAt.
 
 F2-05  Low  [experiment] [recheck: reproduced]  new
   Where:    ssfnand.md:350 "All data is lost"; ssfnand.c Format
@@ -292,6 +300,7 @@ F3-01  Medium  [experiment] [recheck: code and doc read]  new
   Needs:    One failed erase or program.
   Fix:      Least: document it, with SSFCfgRead as the check (a repeated Write that returns false also
             means stored). Better: read back in Write, but its bool has no value for failure.
+  FIXED     2026-12-24. Documented in SSFCfgWrite's Returns, with how to check. No code change.
 
 F3-02  Low  [experiment] [recheck: reproduced, doc read]  new
   Where:    ssfcfg.md:51-58, Port macros
@@ -495,6 +504,8 @@ F5-01  Medium  [experiment, p2 6] [recheck: reproduced, code read]  new
   Needs:    A name removed and written again, its slot decayed, then Remove (8 of 11,346 states); for the
             trap, both deletion records decayed as well.
   Fix:      Write the name into the entry before :5183, as WriteFile does.
+  FIXED     2026-12-24. Remove puts the name back in the entry. The audit's probe: 0 of 77,988 states. Test:
+            _SSFFSUTRemoveDropped; mutant ssffs_C03_noname.
 
 F5-02  Medium  [experiment, p1 2] [recheck: reproduced, code read]  new; akin to FS-32
   Where:    ssffs.c:3603, _SSFFSVoidLost skips a record that reads whole
@@ -793,6 +804,12 @@ F8-01  Medium  [experiment, t3.py] [recheck: reproduced, code read]  new. Same r
   Needs:    An attacker who writes the flash (F09), a flash that refuses to program a unit that is not
             blank, and a full index.
   Fix:      Check that the free gap is blank before the sector counts as verified.
+  FIXED     2026-12-24. A slot is read before it is used (one short read a record; Mount reads no more than before). If it
+            is not blank, or never reads, the call gives DEVICE, the slot counts as lost and the sector takes
+            no more until reclaim erases it, and a retry goes elsewhere. The forged file no longer shows.
+            Data left in the gap (F4-08) is still not looked for. Test: _SSFFSUTSlotNotBlank; mutants
+            ssffs_AR01_slotblank, ssffs_AR01_slotclose, ssffs_C10_slotcount. fsfuzz caught two faults in
+            the first version of this fix, a slot 0 and an unreadable one failing every later write.
 
 F8-02  Medium  [experiment, t15.py] [recheck: reproduced]  new. Same root as F4-08
   Where:    ssffs.c:2968, the status unit is not read before a slot is used
@@ -801,6 +818,7 @@ F8-02  Medium  [experiment, t15.py] [recheck: reproduced]  new. Same root as F4-
             from the start: WriteFile gives OK, ReadFile CORRUPT, and after a Mount the file is not there.
   Needs:    Two decayed bits (F05), or an attacker. AR01 claims neither; still, a success that is not one.
   Fix:      As F8-01, or want a blank status unit first.
+  FIXED     2026-12-24. With F8-01: the write gives DEVICE, not OK, and a retry works.
 
 F8-03  Medium  [experiment, ds.sh] [recheck: reproduced; clean at the default size]  new
   Where:    _opt/ssffs_opt.h:60, _opt/ssffsr_opt.h:63, 2304 bytes whatever the buffer size
@@ -808,6 +826,8 @@ F8-03  Medium  [experiment, ds.sh] [recheck: reproduced; clean at the default si
   What:     With SSF_FS_WORK_BUF_SIZE or SSF_FSR_WORK_BUF_SIZE of 384 or more, AES state, and at 1,024
             round keys, stay on the stack below the part that is wiped. The default of 64 is clean.
   Fix:      Add a multiple of the work buffer to the default (6,144 was clean at 1,024), or document it.
+  FIXED     2026-12-24. The default adds 4 bytes for each byte of work buffer over 64; at 64 it is 2304 as before. The
+            deadstack scan is clean at 384, 512 and 1,024 (gcc M4F and x86-64, clang x86-64).
 
 F8-04  Low  [experiment, t7.py] [recheck: reproduced, doc read]  new
   Where:    ssffsr.md:309 and 324; LS02, whose limit names "a whole image" only
@@ -887,6 +907,7 @@ F9-04  Medium  [experiment, ex/e1] [recheck: reproduced]  new
   Where:    ssffs.md:180, example AppCfgSetBaud
   What:     Any failed ReadFile, DEVICE too, starts from defaults and writes them over a good file.
   Fix:      Return false on DEVICE.
+  FIXED     2026-12-24. The example returns false on DEVICE.
 
 F9-05  Low  [experiment] [recheck: code read]  new
   Where:    tools/fsfuzz/fsfuzz.c:152 strstr(gIgnore, code); run.sh:143

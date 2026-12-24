@@ -1,0 +1,17 @@
+Control: A sector whose next slot is not blank keeps its room, so every try fails there (F8-02).
+Entry: AR01
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -3072,10 +3072,6 @@
+         {
+             /* Yes, it counts as a lost slot, as at Mount, so the sector is not empty and reclaim */
+             /* erases it; with no room left the next try goes elsewhere                           */
+-            sec->marks &= (uint8_t)((~SSF_FS_MARK_PROVEN) & 0xFFu);
+-            sec->slotCount++;
+-            sec->dataBottom = SSF_FS_HEADER_REGION +
+-                              ((uint32_t)sec->slotCount * SSF_FS_SLOT_REGION);
+         }
+         return false;
+     }

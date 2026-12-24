@@ -1,0 +1,15 @@
+Control: A slot is used without a check that it is blank (F8-01, F8-02).
+Entry: AR01
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -3064,7 +3064,7 @@
+     if (_SSFFSRoom(sec) < (int32_t)(SSF_FS_SLOT_REGION + padded)) return false;
+     /* Is the next slot not blank, as decay or a forger may leave it past where Mount looks? A   */
+     /* record there would be void, or a forged one would count as proven (F8-01, F8-02)          */
+-    if ((_SSFFSIsSlotErased(vol, i, sec->slotCount) == false) &&
++    if (false && (_SSFFSIsSlotErased(vol, i, sec->slotCount) == false) &&
+         (_SSFFSIsSlotErased(vol, i, sec->slotCount) == false))
+     {
+         /* Yes, or it does not read. Nothing goes there. Does the flash answer? */

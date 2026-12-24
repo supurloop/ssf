@@ -55,9 +55,11 @@ extern "C" {
 #endif
 
 /* Bytes of dead stack an encrypted volume's calls zero before they return, 0 to not zero any: */
-/* compilers spill key words that no wipe in the source can name (FS-38). A multiple of 8.     */
+/* compilers spill key words that no wipe in the source can name (FS-38). A multiple of 8. It   */
+/* grows with the work buffer, which lies above the frames that hold them (F8-03).             */
 #ifndef SSF_FS_STACK_WIPE_SIZE
-#define SSF_FS_STACK_WIPE_SIZE      (2304u)
+#define SSF_FS_STACK_WIPE_SIZE \
+    (2304u + ((SSF_FS_WORK_BUF_SIZE > 64u) ? (((SSF_FS_WORK_BUF_SIZE - 63u) / 2u) * 8u) : 0u))
 #endif
 
 /* 1 to run the decay unit test on every bit of its volume (slow), else 0 */

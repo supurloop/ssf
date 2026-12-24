@@ -427,12 +427,8 @@ example in `_opt/ssffsr_opt.h`):
 - `SSF_FSR_SECTOR_SIZE` must be the erase size, and `SSF_FSR_PROGRAM_UNIT` the smallest program
   unit or a multiple up to 16.
 - **Check the port on the part** before first use: `tools/fsportcheck` (see `fsportcheck.h`;
-  build it with `SSF_FSPC_FOR_FSR` 1) runs on three scratch sectors, which it erases, and catches
-  a `READ` or `PROGRAM` that does not wait for an erase, a program that wraps at a page boundary
-  or changes bytes outside its range, an erase that reaches another sector, and an `IS_BUSY` that
-  stays set. It cannot see stale data returned as success, transient errors the port does not
-  retry, or ECC handling: those need fault injection on the part. A pass covers the paths it ran,
-  not the port.
+  build it with `SSF_FSPC_FOR_FSR` 1) runs on three scratch sectors, which it erases. What it
+  catches and what it cannot see is as [for ssffs](ssffs.md#notes).
 - **On SLC NAND:** use [`ssfnand`](ssfnand.md) as the port. Each sector is a virtual sector of
   the layer, so `SSF_FSR_SECTOR_SIZE` need not match the NAND block; options for NAND are in its
   [NAND profile](ssfnand.md#ex-profile).
@@ -521,7 +517,7 @@ Mount with `MISMATCH`.
 | `SSF_FSR_WORK_BUF_SIZE` | `64` | Stack work buffer, a multiple of the program unit; larger is faster |
 | `SSF_FSR_MAX_CONSUMERS` | `1` | Service cursors, 1 to 4; changing it needs no Format |
 | `SSF_FSR_ENABLE_ENCRYPTION` | `0` | `1` adds [encryption](#encryption) and its dependencies, about 1.5 KB here |
-| `SSF_FSR_STACK_WIPE_SIZE` | `2304` | Dead stack zeroed at the end of calls that use a key, a multiple of 8 up to 65536; `0` turns it off (see [Resources](#resources)) |
+| `SSF_FSR_STACK_WIPE_SIZE` | `2304`, plus 4 for each byte of `SSF_FSR_WORK_BUF_SIZE` over 64 | Dead stack zeroed at the end of calls that use a key, a multiple of 8 up to 65536; `0` turns it off (see [Resources](#resources)) |
 | `SSF_FSR_ENABLE_STORAGE_SIM` | `1` | `1`: [`ssffssim`](ssffssim.md) is the port; `0`: the [`SSF_FSR_PORT_*` macros](#porting) |
 | `SSF_FSR_EXHAUSTIVE_UNIT_TEST` | `0` | Unit test: decay test on every bit (slow) |
 | `SSF_FSR_ENDURANCE_TEST` | `0` | Unit test: endurance test and wear report (slow) |
@@ -544,7 +540,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
   recursion or a VLA.
 - **Stack wipe** (`SSF_FSR_STACK_WIPE_SIZE`, encrypted volumes only): as
   [for ssffs](ssffs.md#resources). It does not raise the module's peak, but every call that uses
-  a key then needs at least about 2.4 KB.
+  a key then needs at least about 2.4 KB, more with a larger work buffer.
 - `SSFFSRVol_t` is 152 bytes (296 encrypted, plus a mutex with thread support), `SSFFSRReader_t`
   64. A reader that takes any record needs an `SSF_FSR_MAX_RECORD`-byte buffer.
 

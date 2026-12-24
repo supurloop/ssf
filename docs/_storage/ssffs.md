@@ -121,6 +121,9 @@ encryption; no heap.
   is the volume's only header (in practice on 2 sectors) and its whole copy then fails before
   the next write or reclaim, Mount returns `NOT_FORMATTED`, or takes the volume before the last
   Format if a sector still holds its header; the volume held no files.
+- **Damaged free space:** a record is written only where its slot reads blank. If decay or an
+  attacker left bytes there, that call returns `DEVICE`, once: call it again, and the record goes
+  to another sector. Reclaim erases the first.
 - **Damaged and crafted flash:** a cut, decay, a bad read or a port failure never makes a call
   trap, hang or reset; it comes back as an outcome. Flash written by an attacker never makes a
   call read or write outside the volume object, its stack, the caller's buffers or the volume's
@@ -198,9 +201,12 @@ bool AppCfgSetBaud(SSFFSVol_t *vol, uint32_t baud)
     AppCfg_t cfg;
     size_t len = 0;
     SSFFSOutcome_t outcome;
+    bool isRead;
 
-    if ((SSFFSReadFile(vol, "app.cfg", (uint8_t *)&cfg, sizeof(cfg), &len, &outcome) == false) ||
-        (len != sizeof(cfg)))
+    isRead = SSFFSReadFile(vol, "app.cfg", (uint8_t *)&cfg, sizeof(cfg), &len, &outcome);
+    /* A flash that did not answer may still hold a good file: do not write over it */
+    if ((isRead == false) && (outcome == SSF_FS_OUTCOME_DEVICE)) return false;
+    if ((isRead == false) || (len != sizeof(cfg)))
     {
         /* Missing, damaged or from another firmware version: start from defaults */
         cfg.baud = 115200u;
@@ -428,8 +434,12 @@ example in `_opt/ssffs_opt.h`):
   device's program unit (or a multiple, up to 16).
 - **Check the port on the part** before first use: `tools/fsportcheck` (see `fsportcheck.h`)
   runs on three scratch sectors, which it erases, and catches a `READ` or `PROGRAM` that does not
-  wait for an erase, a program that wraps at a page boundary or changes bytes outside its range, an
-  erase that reaches another sector, and an `IS_BUSY` that stays set. It cannot see stale data
+  wait for an erase of its own or another sector, a program that wraps at a page boundary, changes
+  bytes outside its range or aborts an erase, a read that rounds its offset, is cut short or writes
+  past its buffer, a device program unit larger than the option, an erase that reaches another
+  sector, and an `IS_BUSY` that stays set. `SSF_FSPC_BUF_SIZE` (1,024) must be over two device
+  pages to see a program split wrongly at the second page. It cannot see an `IS_BUSY` that is always
+  `false`, offsets that wrap outside its sectors (check the volume's last three too), stale data
   returned as success, transient errors the port does not retry, or ECC handling: those need fault
   injection on the part. A pass covers the paths it ran, not the port.
 - **On SLC NAND:** use [`ssfnand`](ssfnand.md) as the port. Each sector is a virtual sector of
@@ -521,7 +531,7 @@ so the formatting build can still read every file.
 | `SSF_FS_MIN_EXTENT` | `256` | Smallest file piece started in a partly used sector |
 | `SSF_FS_WORK_BUF_SIZE` | `64` | Stack work buffer, a multiple of the program unit; larger is faster |
 | `SSF_FS_ENABLE_ENCRYPTION` | `0` | `1` compiles in [encryption](#encryption) (`1` in the unit-test build) |
-| `SSF_FS_STACK_WIPE_SIZE` | `2304` | Dead stack zeroed at the end of calls that use a key, a multiple of 8 up to 65536; `0` turns it off (see [Resources](#resources)) |
+| `SSF_FS_STACK_WIPE_SIZE` | `2304`, plus 4 for each byte of `SSF_FS_WORK_BUF_SIZE` over 64 | Dead stack zeroed at the end of calls that use a key, a multiple of 8 up to 65536; `0` turns it off (see [Resources](#resources)) |
 | `SSF_FS_ENABLE_STORAGE_SIM` | `1` | `1` uses [`ssffssim`](ssffssim.md) as the port; `0` the [`SSF_FS_PORT_*` macros](#porting) |
 | `SSF_FS_SIM_MAX_UNREADABLE` | `8` | `ssffssim` only: units it can mark unreadable at once |
 | `SSF_FS_EXHAUSTIVE_UNIT_TEST` | `0` | Unit test only: `1` runs the decay test on every bit (slow) |
@@ -535,7 +545,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 18.9–21.3 KB | — | 1.1–2.9 KB | — |
+| 19.1–21.5 KB | — | 1.1–2.9 KB | — |
 
 - Low end: no encryption, 4 sectors, 8 files. High end: encryption, 32 sectors, 32 files.
   Encryption adds about 2.3 KB here plus its dependencies.
@@ -545,7 +555,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 - **Stack wipe** (`SSF_FS_STACK_WIPE_SIZE`, encrypted volumes only): the default covers gcc and
   clang `-O0` to `-Os` on Cortex-M0+, M3, M4F and M33 and x86-64, and XC32 v4.45 `-O0` to `-O2`;
   1792 did not. It does not raise the module's peak, which Mount sets, but every call that uses a
-  key then needs at least about 2.4 KB. Cost: about 3,600 instructions a call on Cortex-M4 and 100
+  key then needs at least about 2.4 KB, more with a larger work buffer (6.1 KB at 1,024). Cost: about 3,600 instructions a call on Cortex-M4 and 100
   bytes of flash. For another compiler or core, run `tools/deadstack/run.sh` with it.
 - `SSFFSVol_t` is caller-owned: about 52 + 96 x `SSF_FS_MAX_FILES` + 16 x `SSF_FS_MAX_SECTORS`
   bytes with default sizes, plus 120 with encryption and a mutex with thread support (880 B to

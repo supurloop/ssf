@@ -1,0 +1,15 @@
+Control: Remove leaves the entry of a file that reclaim dropped without its name (F5-01).
+Entry: C03
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -5514,7 +5514,7 @@
+     result = _SSFFSMakeRoom(vol, 0, true, pieces, &n);
+     /* Did reclaim find the file's record decayed and free the entry? It is still the name's: its */
+     /* tombstone is written from the entry later (F5-01)                                          */
+-    if ((ent->flags & SSF_FS_ENTRY_IN_USE) == 0)
++    if ((ent->flags & SSF_FS_ENTRY_IN_USE) == 0xffu)
+     {
+         memset(ent, 0, sizeof(SSFFSEntry_t));
+         memcpy(ent->name, nameStr, strlen(nameStr));

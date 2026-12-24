@@ -104,7 +104,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 3.5–6.8 KB | — | 4.8–13 KB | — |
+| 3.7–7.4 KB | — | 4.8–13 KB | — |
 
 - **Flash:** low end is PKCS#1 v1.5 at 2048 only, no key generation.
 - **Peak Stack:** signing at the largest enabled size: RSA-2048 4.8 KB, RSA-4096 9.1 KB (13 KB
@@ -257,7 +257,8 @@ bool SSFRSAPrivKeyIsValid(const uint8_t *privKeyDer, size_t privKeyDerLen);
 ```
 
 Checks a private key as [`SSFRSAPubKeyIsValid()`](#ssfrsapubkeyisvalid) does, and that
-`n = p·q`, `dp`, `dq` and `qInv` (reduced, below `p`) are consistent; `p` and `q` may be in
+`1 < d < n`, and `n = p·q`, `dp`, `dq` and `qInv` (reduced, below `p`) are consistent; `p` and `q`
+may be in
 either order. Its arithmetic is constant-time; timing shows which test failed and the DER field
 lengths. It does not test `p` and `q` for primality or for the FIPS 186-5 distance and
 `d` bounds; use the [post-condition helpers](#fips-helpers) for those.

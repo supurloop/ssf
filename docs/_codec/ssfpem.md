@@ -26,15 +26,17 @@ Decodes and encodes RFC 7468 ("PEM") blocks (`-----BEGIN <label>-----`, Base64,
   before a key).
 - **Decoder accepts:** any text before, between and after blocks; LF, CR or CRLF; a
   `-----BEGIN ` only at the start of the input, of a line, or at `*posInOut` (not indented),
-  one UTF-8 byte order mark before it being skipped; whitespace anywhere in the Base64, and no
+  one UTF-8 byte order mark before it being skipped; whitespace (space, HT, LF, VT, FF, CR)
+  anywhere in the Base64, and no
   line breaks at all, so a block flattened onto one line (as in an environment variable or JSON
   value) decodes. After the END's dashes: blanks, then a line end, the end of input, or the next
   `-----BEGIN `.
 - **Skipped without an error:** a block that is indented or commented out, being text.
 - **Decoder refuses (`SSF_PEM_ERR`):** a missing or mismatched END label; non-Base64 text,
   including RFC 1421 headers such as `Proc-Type: 4,ENCRYPTED` (legacy encrypted keys); an
-  incomplete group; data after padding; non-canonical padding; an empty, over-long or
-  non-printable label; a block cut off by `pemLen`.
+  incomplete group; data after padding; non-canonical padding; an empty or over-long label, or
+  one outside RFC 7468 §3 (printable ASCII, each space or `-` alone between two other
+  characters); a block cut off by `pemLen`.
 - **On decode failure** all `derSize` output bytes are zeroed (a block may hold a private key)
   and `*posInOut` is unchanged.
 - **The encoder** writes OpenSSL's layout: BEGIN line, Base64 in 64-character lines, END line,
@@ -59,7 +61,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 1.2 KB | — | 150 B | — |
+| 1.3 KB | — | 150 B | — |
 
 <a id="api-summary"></a>
 

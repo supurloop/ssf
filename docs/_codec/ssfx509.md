@@ -43,7 +43,8 @@ generation needs `ssfx509.c`. `ssfx509_int.h` is private to them.
   Appendix A bound, counted in bytes (CN, O, OU 64; ST, L 128; C exactly 2); a `dNSName` over 253
   octets or with a character that is not printable ASCII, a space included; a key identifier over
   64 octets; a serial number over 20 octets, counting the zero octet DER adds when the top bit is
-  set (clear that bit in a random 20-byte serial); a time after `9999-12-31T23:59:59Z`; an
+  set (clear that bit in a random 20-byte serial); a time after 2199, but
+  `SSF_ASN1_TIME_FAR_FUTURE`, which is written as `99991231235959Z` (no expiration); an
   `issuerRaw` that is not exactly one `SEQUENCE`; or a Name value that is not well-formed UTF-8
   ([`SSFUTF8IsValid()`](ssfutf8.md#ssfutf8isvalid)). Device data such as a serial number is
   therefore a data error to report, not a value to pass through. Values are `UTF8String`, except
@@ -56,7 +57,8 @@ generation needs `ssfx509.c`. `ssfx509_int.h` is private to them.
   attribute keeps the last. The string type is not kept: a
   `BMPString` (UTF-16) or `UniversalString` (UTF-32) value comes back as its raw bytes, which a
   caller cannot tell from UTF-8. `raw` / `rawLen` keep the whole Name, and the verifier compares
-  names byte for byte on it.
+  names byte for byte on it, not by RFC 5280 §7.1's rules (case, spaces and string type
+  ignored): a CA must repeat its subject exactly as the issuer, as §4.1.2.4 already asks.
 - **Subject Alternative Names.** Their number is not limited. They are read from the DER with
   [`SSFX509SANNext()`](#ssfx509sannext), which returns any type with its tag in `type`. Only
   `dNSName` and IPv4 `iPAddress` are used for hostname matching and Name Constraints.
@@ -85,14 +87,15 @@ generation needs `ssfx509.c`. `ssfx509_int.h` is private to them.
   it excludes nothing, and as a permitted one it rejects every `dNSName` SAN. OpenSSL does the
   same. Issue CAs with the plain form, `example.com`.
 - **Not implemented:** revocation (CRL / OCSP), certificate policies and policy mappings,
-  inhibit-anyPolicy, unique IDs (skipped), `otherName` / `rfc822Name` / URI and IPv6 SANs, IPv6
-  Name Constraints, and Public Suffix List checks on wildcards.
+  inhibit-anyPolicy, `noRevAvail` (RFC 9608; kept as an unknown extension, its place in a
+  certificate not checked), unique IDs (skipped), `otherName` / `rfc822Name` / URI and IPv6
+  SANs, IPv6 Name Constraints, and Public Suffix List checks on wildcards.
 - **Server authentication by default.** [`SSFX509VerifyChain()`](#ssfx509verifychain) needs a
   hostname and, if the leaf has EKU, `serverAuth`; use
   [`SSFX509VerifyChainPurpose()`](#ssfx509verifychainpurpose) for other purposes,
   including client certificates (`SSF_X509_PURPOSE_CLIENT_AUTH`).
-- **Time.** `UTCTime` and `GeneralizedTime` decode to Unix seconds, floor 1970. Any time after
-  2199, including `99991231235959Z`, is `SSF_ASN1_TIME_FAR_FUTURE`
+- **Time.** `UTCTime` and `GeneralizedTime` decode to Unix seconds. A time before 1970 becomes
+  `0`. Any time after 2199, including `99991231235959Z`, is `SSF_ASN1_TIME_FAR_FUTURE`
   ([`ssfasn1`](ssfasn1.md#ssfasn1decgettime)), stored as `2200-01-01`: in practice such a
   `notAfter` never expires and such a `notBefore` is never valid.
 
@@ -108,8 +111,8 @@ generation needs `ssfx509.c`. `ssfx509_int.h` is private to them.
   so `derLen` must be exact, and inside every closed structure), a serial number not 1–20
   non-negative bytes (zero is allowed), a nonzero unused-bit count in a key or signature, a
   malformed `critical`, `cA`, `pathLenConstraint`, AKID `keyIdentifier` or curve OID, a SAN that
-  is not a GeneralName `[0]`..`[8]`, and Name Constraints that are not well-formed (no fail-closed
-  default exists for them).
+  is not a GeneralName `[0]`..`[8]`, an empty issuer, a CA with an empty subject, and Name
+  Constraints that are not well-formed (no fail-closed default exists for them).
 - **It is lenient about content.** Unknown extensions and SAN types are kept uninterpreted and
   left to the verifier. A recognized extension (Basic Constraints, Key Usage, Extended Key Usage,
   SAN, SKID, AKID) whose body has the wrong structure fails the parse if it is critical, since
@@ -119,9 +122,11 @@ generation needs `ssfx509.c`. `ssfx509_int.h` is private to them.
   NUL-containing `dNSName` is skipped, and `pathLenConstraint` above 127 is clamped to 127.
 - **Also accepted, though not DER or RFC 5280:** unique identifiers in a v1 certificate, repeated
   or in either order; an explicit `BOOLEAN FALSE` for `critical` or `cA`; an empty Extensions,
-  SAN or RDN `SET`; a Key Usage with no bits; `pathLenConstraint` without `cA`; `UTCTime` or
-  `GeneralizedTime` for any year; `notBefore` after `notAfter` (no time is then valid, so
-  verification fails). All of it is inside the signed TBS, so only the issuer can produce it.
+  SAN or RDN `SET`; an RDN `SET` out of DER order; an empty Name value; an empty subject without a
+  critical SAN; a Key Usage with no bits or with trailing zero bits;
+  `pathLenConstraint` without `cA`; `UTCTime` or `GeneralizedTime` for any year;
+  `notBefore` after `notAfter` (no time is then valid, so verification fails). All of it is inside
+  the signed TBS, so only the issuer can produce it.
 - **Signature algorithms must agree.** The verifier rejects a certificate whose TBS and outer
   AlgorithmIdentifiers (OID or parameters) differ, and a signature whose algorithm does not fit
   the key: ECDSA needs `id-ecPublicKey`, RSA PKCS#1 v1.5 `rsaEncryption`, RSA-PSS `rsaEncryption`
@@ -215,7 +220,9 @@ generation needs `ssfx509.c`. `ssfx509_int.h` is private to them.
   8. For server authentication, the hostname matches a leaf SAN.
 - **Hostname matching** (RFC 6125 §6.4.3) is case-insensitive and exact against each `dNSName`.
   A leading `*.` wildcard matches one non-empty label, and only when the rest has an interior dot
-  (`*.example.com` matches `www.example.com`; `*.com` matches nothing). A dotted-decimal IPv4
+  (`*.example.com` matches `www.example.com`; `*.com` matches nothing). A hostname with a `*` or a
+  byte of 0x80 or more matches nothing: give an internationalized name as A-labels
+  (`xn--...`, RFC 9525 §6.3). A dotted-decimal IPv4
   hostname matches only 4-byte `iPAddress` SANs (RFC 9525 §6.3). A leading-zero octet, any other
   all-digits-and-dots string, a `:`, or a trailing dot matches nothing; nor does a `dNSName`
   with a trailing dot, nor a hostname with one (write it without). A hostname over 253
@@ -276,7 +283,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 16.3–17.2 KB | — | 5.8–10.0 KB | — |
+| 18.1–19.1 KB | — | 5.8–10.0 KB | — |
 
 - **Peak Stack:** two parsed certificates (sized by the extension and Name Constraints
   limits) plus the signature check, which follows the largest RSA size and P-384. Min: P-256,
@@ -984,7 +991,7 @@ candidate), else `ERR_SIGNATURE`, else `ERR_KEY_ID_MISMATCH`, else `ERR_UNKNOWN_
 | `ERR_SIG_ALG_MISMATCH` | the certificate | Its TBS and outer signature algorithm (OID or parameters) differ. |
 | `ERR_NOT_YET_VALID` | the certificate | `nowUnixSec` is before its notBefore. |
 | `ERR_EXPIRED` | the certificate | `nowUnixSec` is after its notAfter. |
-| `ERR_SIGNATURE` | the certificate whose issuer was sought | Certificates were sent under its issuer's name with agreeing key identifiers, but no key verifies its signature. |
+| `ERR_SIGNATURE` | the certificate whose issuer was sought | Certificates were sent under its issuer's name with agreeing key identifiers, but no key verifies its signature; or no issuer was found and the signature uses MD2, MD5 or SHA-1. |
 | `ERR_KEY_ID_MISMATCH` | the certificate whose issuer was sought | Certificates were sent under its issuer's name, but none has an SKID matching its AKID. |
 | `ERR_UNKNOWN_CA` | the top of the path | No trust anchor issued it, and no certificate sent names its issuer. |
 | `ERR_NOT_CA` | the intermediate, or `chainLen` | It lacks Basic Constraints with cA TRUE; `chainLen` means a v3 trust anchor that signed the top of the path. |

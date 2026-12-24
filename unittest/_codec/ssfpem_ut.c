@@ -222,6 +222,28 @@ static bool _UTDecoderAcceptsLabel(const char *labelStr)
             (SSFPEMLabelIs(label, labelLen, labelStr)));
 }
 
+/* True if labelStr is a label of RFC 7468 Sec. 3 that is neither empty nor too long. */
+static bool _UTLabelIsRFC7468(const char *labelStr)
+{
+    size_t n;
+    size_t i;
+
+    SSF_REQUIRE(labelStr != NULL);
+
+    n = strlen(labelStr);
+    if ((n == 0u) || (n > SSF_PEM_MAX_LABEL_LEN)) return false;
+    for (i = 0; i < n; i++)
+    {
+        bool isSep = ((labelStr[i] == ' ') || (labelStr[i] == '-'));
+
+        if ((labelStr[i] < 0x20) || (labelStr[i] > 0x7E)) return false;
+        /* Is it a separator that is not between two label characters? */
+        if ((isSep) && ((i == 0u) || (i == (n - 1u)) || (labelStr[i - 1u] == ' ') ||
+                        (labelStr[i - 1u] == '-'))) return false;
+    }
+    return true;
+}
+
 /* The encoder accepts labelStr exactly when the decoder does; an accepted one round trips. */
 static void _UTLabelMatchesDecoder(const char *labelStr)
 {
@@ -232,6 +254,8 @@ static void _UTLabelMatchesDecoder(const char *labelStr)
     SSF_REQUIRE(labelStr != NULL);
     SSF_REQUIRE(strlen(labelStr) <= (SSF_PEM_MAX_LABEL_LEN + 8u));
 
+    /* R6-05: both follow the RFC 7468 grammar */
+    SSF_ASSERT(_UTDecoderAcceptsLabel(labelStr) == _UTLabelIsRFC7468(labelStr));
     /* Does the decoder accept this label? */
     if (_UTDecoderAcceptsLabel(labelStr))
     {
@@ -491,7 +515,7 @@ void SSFPEMUnitTest(void)
     {
         const char *t = "Subject: test key\r\nnot base64 here!\r\n"
                         "-----BEGIN MULTI WORD LABEL-----\r\n"
-                        "AA EC\r\n Aw\tQF\r\nBgc=\r\n"
+                        "AA EC\r\n Aw\tQF\r\nB\vgc\f=\r\n"
                         "-----END MULTI WORD LABEL-----\r\ntrailer";
         pos = 0;
         SSF_ASSERT(_UTDecode(t, &pos, &label, &labelLen, der, sizeof(der), &derLen) ==

@@ -67,7 +67,14 @@ static bool _SSFX509HostnameMatch(const char *hostnameStr, const uint8_t *sanVal
     }
     hostLen = (uint32_t)hostLenSz;
 
-    /* Does the hostname or the SAN end in "." (absolute form, refused: one name, one spelling)? */
+    /* Does the hostname hold a character no host name has, a "*" or a U-label (RFC 9525 6.3)? */
+    for (b = 0; b < hostLen; b++)
+    {
+        /* Yes, it matches nothing, not even a SAN with the same bytes */
+        if ((hostnameStr[b] == '*') || (((uint8_t)hostnameStr[b]) >= 0x80u)) return false;
+    }
+
+    /* No, does the hostname or the SAN end in "." (absolute form, refused: one spelling)? */
     if (((hostLen != 0u) && (hostnameStr[hostLen - 1u] == '.')) ||
         ((sanValLen != 0u) && (sanVal[sanValLen - 1u] == (uint8_t)'.')))
     {
@@ -681,6 +688,29 @@ static bool _SSFX509ParsePathCert(const uint8_t **chainDer, const uint32_t *chai
     return true;
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if cert is signed with MD2, MD5 or SHA-1 (RSA PKCS#1 v1.5, or ECDSA), else false. */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFX509IsWeakSig(const SSFX509Cert_t *cert)
+{
+    static const uint8_t rsa[] = { 0x2Au, 0x86u, 0x48u, 0x86u, 0xF7u, 0x0Du, 0x01u, 0x01u };
+    static const uint8_t ecdsaSha1[] = { 0x2Au, 0x86u, 0x48u, 0xCEu, 0x3Du, 0x04u, 0x01u };
+    const uint8_t *oid;
+
+    SSF_REQUIRE(cert != NULL);
+    SSF_REQUIRE(cert->sigAlgOidRaw != NULL);
+    oid = cert->sigAlgOidRaw;
+
+    /* Is it pkcs-1 2 (MD2), 4 (MD5) or 5 (SHA-1)? */
+    if ((cert->sigAlgOidRawLen == (sizeof(rsa) + 1u)) && (memcmp(oid, rsa, sizeof(rsa)) == 0))
+    {
+        /* Yes, or another pkcs-1 algorithm */
+        return ((oid[sizeof(rsa)] == 2u) || (oid[sizeof(rsa)] == 4u) || (oid[sizeof(rsa)] == 5u));
+    }
+    return ((cert->sigAlgOidRawLen == sizeof(ecdsaSha1)) &&
+            (memcmp(oid, ecdsaSha1, sizeof(ecdsaSha1)) == 0));
+}
+
 /* A chain being verified: the certificates sent, the path built from them, two parse slots */
 typedef struct
 {
@@ -716,7 +746,8 @@ static uint8_t _SSFX509FindIssuer(_SSFX509Chain_t *ch, uint8_t cur, const bool *
     subj = ch->subj;
     iss = ch->iss;
 
-    bestOut->code = SSF_X509_VERIFY_ERR_UNKNOWN_CA;
+    bestOut->code = _SSFX509IsWeakSig(subj) ? SSF_X509_VERIFY_ERR_SIGNATURE :
+                                              SSF_X509_VERIFY_ERR_UNKNOWN_CA;
     bestOut->certIdx = cur;
     /* Did an anchor sign cur but cannot issue (certIdx chainLen names an anchor)? */
     if (refused != SSF_X509_VERIFY_OK)

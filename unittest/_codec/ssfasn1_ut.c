@@ -1100,15 +1100,35 @@ void SSFASN1UnitTest(void)
         SSF_ASSERT(decoded == 0ull);
     }
 
-    /* ---- Time range #2: UTCTime YY=69 (1969) rejected -- ssfdtime range starts at 1970 ---- */
+    /* ---- Time range #2, R7-04: a valid time before 1970 decodes to 0, invalid refused ---- */
     {
-        static const uint8_t bad[] = {
-            SSF_ASN1_TAG_UTC_TIME, 0x0Du,
-            '6','9','0','1','0','1','0','0','0','0','0','0','Z'
+        static const char *const goodOld[] = {
+            "\x17\x0D" "500101000000Z", "\x17\x0D" "690101000000Z", "\x17\x0D" "691231235959Z",
+            "\x18\x0F" "19691231235959Z", "\x18\x0F" "19680229120000Z",
+            "\x18\x0F" "00010101000000Z"
+        };
+        static const char *const badOld[] = {
+            "\x17\x0D" "690229000000Z", "\x17\x0D" "501301000000Z", "\x17\x0D" "500100000000Z",
+            "\x17\x0D" "500101240000Z", "\x17\x0D" "500101006000Z", "\x17\x0D" "500101000060Z",
+            "\x18\x0F" "19000229000000Z", "\x18\x0F" "19690001000000Z"
         };
         uint64_t decoded;
-        cursor.buf = bad; cursor.bufLen = sizeof(bad);
-        SSF_ASSERT(SSFASN1DecGetTime(&cursor, &decoded, &next) == false);
+        uint32_t i;
+
+        for (i = 0; i < (uint32_t)(sizeof(goodOld) / sizeof(goodOld[0])); i++)
+        {
+            cursor.buf = (const uint8_t *)goodOld[i];
+            cursor.bufLen = (uint32_t)strlen(goodOld[i]);
+            decoded = 1u;
+            SSF_ASSERT(SSFASN1DecGetTime(&cursor, &decoded, &next) == true);
+            SSF_ASSERT((decoded == 0u) && (next.bufLen == 0u));
+        }
+        for (i = 0; i < (uint32_t)(sizeof(badOld) / sizeof(badOld[0])); i++)
+        {
+            cursor.buf = (const uint8_t *)badOld[i];
+            cursor.bufLen = (uint32_t)strlen(badOld[i]);
+            SSF_ASSERT(SSFASN1DecGetTime(&cursor, &decoded, &next) == false);
+        }
     }
 
     /* ---- Time range #3: GeneralizedTime 2199-12-31 23:59:59 accepted (upper bound) ---- */
@@ -1156,17 +1176,6 @@ void SSFASN1UnitTest(void)
             cursor.bufLen = sizeof(der);
             SSF_ASSERT(SSFASN1DecGetTime(&cursor, &decoded, &next) == false);
         }
-    }
-
-    /* ---- Time range #5: GeneralizedTime 1969 rejected ---- */
-    {
-        static const uint8_t bad[] = {
-            SSF_ASN1_TAG_GENERALIZED_TIME, 0x0Fu,
-            '1','9','6','9','1','2','3','1','2','3','5','9','5','9','Z'
-        };
-        uint64_t decoded;
-        cursor.buf = bad; cursor.bufLen = sizeof(bad);
-        SSF_ASSERT(SSFASN1DecGetTime(&cursor, &decoded, &next) == false);
     }
 
     /* ---- Time range #6: UTCTime 2050-01-01 (YY=50 would decode as 1950) must fail ---- */
@@ -2038,14 +2047,6 @@ void SSFASN1UnitTest(void)
                 0x18u, 0x0Fu, '2','0','2','4','0','6','1','5','1','2','3','4','X','6','Z'
             };
             cur.buf = badSec; cur.bufLen = 17u;
-            SSF_ASSERT(SSFASN1DecGetTime(&cur, &u64, &next) == false);
-        }
-        /* line 501: year out of range (e.g. 1969 -- below SSFDTIME_EPOCH_YEAR_MIN). */
-        {
-            uint8_t oldYear[17] = {
-                0x18u, 0x0Fu, '1','9','6','9','0','1','0','1','0','0','0','0','0','0','Z'
-            };
-            cur.buf = oldYear; cur.bufLen = 17u;
             SSF_ASSERT(SSFASN1DecGetTime(&cur, &u64, &next) == false);
         }
         /* line 502: month == 0. */

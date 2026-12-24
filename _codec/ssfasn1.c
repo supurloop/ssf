@@ -745,16 +745,16 @@ static bool _SSFASN1YMDHMSToUnix(uint32_t year, uint32_t month, uint32_t day, ui
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if a time after the ssfdtime range is a valid Gregorian UTC time, else false.    */
+/* Returns true if a time outside the ssfdtime range is a valid Gregorian UTC time, else false.  */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFASN1IsValidFarFutureTime(uint32_t year, uint32_t month, uint32_t day,
-                                         uint32_t hour, uint32_t minute, uint32_t second)
+static bool _SSFASN1IsValidTime(uint32_t year, uint32_t month, uint32_t day, uint32_t hour,
+                                uint32_t minute, uint32_t second)
 {
     static const uint8_t daysInMonth[12] = { 31u, 28u, 31u, 30u, 31u, 30u, 31u, 31u, 30u, 31u,
                                              30u, 31u };
     uint32_t dim;
 
-    SSF_REQUIRE(year > SSFDTIME_EPOCH_YEAR_MAX);
+    SSF_REQUIRE((year < SSFDTIME_EPOCH_YEAR_MIN) || (year > SSFDTIME_EPOCH_YEAR_MAX));
     SSF_REQUIRE(year <= 9999u);
 
     /* Is the month out of range? */
@@ -847,12 +847,12 @@ bool SSFASN1DecGetTime(const SSFASN1Cursor_t *cursor, uint64_t *unixSecOut,
     /* Is the trailing 'Z' missing (DER X.509 profile: no offsets, no fractional seconds)? */
     if (value[pos] != (uint8_t)'Z') return false;
 
-    /* Is the year past ssfdtime's range, as RFC 5280's 99991231235959Z is? */
-    if (year > SSFDTIME_EPOCH_YEAR_MAX)
+    /* Is the year outside ssfdtime's range (UTCTime starts in 1950; RFC 5280's 99991231235959Z)? */
+    if ((year < SSFDTIME_EPOCH_YEAR_MIN) || (year > SSFDTIME_EPOCH_YEAR_MAX))
     {
-        /* Yes, validate it here and saturate to the far-future value */
-        if (!_SSFASN1IsValidFarFutureTime(year, month, day, hour, minute, second)) return false;
-        *unixSecOut = SSF_ASN1_TIME_FAR_FUTURE;
+        /* Yes, validate it here and saturate to 0 or the far-future value */
+        if (!_SSFASN1IsValidTime(year, month, day, hour, minute, second)) return false;
+        *unixSecOut = (year < SSFDTIME_EPOCH_YEAR_MIN) ? 0u : SSF_ASN1_TIME_FAR_FUTURE;
         *nextOut = after; /* Advance only on success */
         return true;
     }

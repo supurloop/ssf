@@ -693,6 +693,10 @@ static uint32_t _utSelfSign(SSFX509GenParams_t *p, uint8_t *pubKey, size_t pubKe
     return certLen;
 }
 
+/* The RDN of "CN=ca": SET { SEQUENCE { commonName OID, UTF8String "ca" } } */
+static const uint8_t _utCaRDN[] = { 0x31u, 0x0Bu, 0x30u, 0x09u, 0x06u, 0x03u, 0x55u, 0x04u, 0x03u,
+                                    0x0Cu, 0x02u, 'c', 'a' };
+
 /* --------------------------------------------------------------------------------------------- */
 /* Returns cert length of a v3 cert with numExts unknown exts, BC pathLen, INTEGER DN option.    */
 /* --------------------------------------------------------------------------------------------- */
@@ -778,8 +782,8 @@ static uint32_t _utBuildCertExts(uint32_t numExts, int32_t pathLen, bool oddDN, 
     if (!SSFASN1EncWrap(&tbsContent[pos], sizeof(tbsContent) - pos, SSF_ASN1_TAG_SEQUENCE, tmp, w,
                         &w)) return 0;
     pos += w;
-    if (!SSFASN1EncWrap(&tbsContent[pos], sizeof(tbsContent) - pos, SSF_ASN1_TAG_SEQUENCE, tmp, 0u,
-                        &w)) return 0;
+    if (!SSFASN1EncWrap(&tbsContent[pos], sizeof(tbsContent) - pos, SSF_ASN1_TAG_SEQUENCE, _utCaRDN,
+                        sizeof(_utCaRDN), &w)) return 0;
     pos += w;
     n = 0;
     if (!SSFASN1EncUTCTime(tmp, sizeof(tmp), 1700000000ull, &w)) return 0;
@@ -820,9 +824,9 @@ static uint32_t _utBuildCertExts(uint32_t numExts, int32_t pathLen, bool oddDN, 
     }
     else
     {
-        /* No, empty subject */
-        if (!SSFASN1EncWrap(&tbsContent[pos], sizeof(tbsContent) - pos, SSF_ASN1_TAG_SEQUENCE, tmp,
-                            0u, &w)) return 0;
+        /* No, the issuer's */
+        if (!SSFASN1EncWrap(&tbsContent[pos], sizeof(tbsContent) - pos, SSF_ASN1_TAG_SEQUENCE,
+                            _utCaRDN, sizeof(_utCaRDN), &w)) return 0;
     }
     pos += w;
     n = 0;
@@ -1031,8 +1035,8 @@ static bool _utBuildCertVariant(bool generalizedTime, bool uniqueIds, uint8_t *o
     if (!SSFASN1EncWrap(&tbsContent[pos], sizeof(tbsContent) - pos, SSF_ASN1_TAG_SEQUENCE, tmp, w,
                         &w)) return false;
     pos += w;
-    if (!SSFASN1EncWrap(&tbsContent[pos], sizeof(tbsContent) - pos, SSF_ASN1_TAG_SEQUENCE, tmp, 0u,
-                        &w)) return false;
+    if (!SSFASN1EncWrap(&tbsContent[pos], sizeof(tbsContent) - pos, SSF_ASN1_TAG_SEQUENCE, _utCaRDN,
+                        sizeof(_utCaRDN), &w)) return false;
     pos += w;
 
     /* Validity */
@@ -1058,8 +1062,8 @@ static bool _utBuildCertVariant(bool generalizedTime, bool uniqueIds, uint8_t *o
     if (!SSFASN1EncWrap(&tbsContent[pos], sizeof(tbsContent) - pos, SSF_ASN1_TAG_SEQUENCE, tmp, n,
                         &w)) return false;
     pos += w;
-    if (!SSFASN1EncWrap(&tbsContent[pos], sizeof(tbsContent) - pos, SSF_ASN1_TAG_SEQUENCE, tmp, 0u,
-                        &w)) return false;
+    if (!SSFASN1EncWrap(&tbsContent[pos], sizeof(tbsContent) - pos, SSF_ASN1_TAG_SEQUENCE, _utCaRDN,
+                        sizeof(_utCaRDN), &w)) return false;
     pos += w;
 
     /* SubjectPublicKeyInfo */
@@ -7522,6 +7526,11 @@ void SSFX509UnitTest(void)
         /* Negative: wildcard not in leftmost position - "foo.*.example.com" is invalid. */
         _WC_CASE("foo.*.example.com", "foo.bar.example.com", false, ERR_HOSTNAME, 0u);
 
+        /* Negative, R7-08: a "*" in the hostname matches nothing, not even the same bytes. */
+        _WC_CASE("*.example.com", "*.example.com", false, ERR_HOSTNAME, 0u);
+        _WC_CASE("foo.*.example.com", "foo.*.example.com", false, ERR_HOSTNAME, 0u);
+        _WC_CASE("*.*.example.com", "foo.*.example.com", false, ERR_HOSTNAME, 0u);
+
         /* Known limitation: "*.co.uk" matches "foo.co.uk" (no Public Suffix List) */
 
         #undef _WC_CASE
@@ -8108,6 +8117,19 @@ void SSFX509UnitTest(void)
         out[i + 4u] = 0x03u;
         SSF_ASSERT(SSFX509Parse(out, n, &parsed) == false);
 
+        /* R7-06: an empty issuer is refused, and an empty subject in a CA (RFC 5280 4.1.2.4, .6) */
+        for (i = 0; i < 4u; i++)
+        {
+            _utGenBaseParams(&p, serial, pubKey, 65u);
+            if (i == 0u) p.issuer.cn = NULL;
+            else p.subject.cn = NULL;
+            p.addBasicConstraints = (i >= 2u);
+            p.isCA = (i == 3u);
+            (void)SSFX509EncodeCert(out, sizeof(out), &p, fakeSig, sizeof(fakeSig), &n);
+            SSF_ASSERT(n != 0u);
+            SSF_ASSERT(SSFX509Parse(out, n, &parsed) == ((i == 1u) || (i == 2u)));
+        }
+
         /* An empty hostname is a contract violation, not a runtime mismatch */
         chain[0] = _utTestCertDER;
         chainLen[0] = sizeof(_utTestCertDER);
@@ -8143,6 +8165,27 @@ void SSFX509UnitTest(void)
         SSF_ASSERT((i + 3u) < n);
         SSF_ASSERT(SSFX509Parse(out, n, &parsed) == true);
         SSF_ASSERT(parsed.sanLen == 0u);
+
+        /* R7-07: a U-label matches nothing, not even the same bytes (RFC 9525 6.3) */
+        {
+            static const uint8_t sanU[] = {
+                0x30u, 0x0Au, 0x82u, 0x08u, 'b', 0xC3u, 0xBCu, '.', 't', 'e', 's', 't'
+            };
+
+            _utGenBaseParams(&p, serial, pubKey, 65u);
+            p.addRawExt = true;
+            p.rawExtOid = sanOidE;
+            p.rawExtOidLen = sizeof(sanOidE);
+            p.rawExtValue = sanU;
+            p.rawExtValueLen = sizeof(sanU);
+            n = _utSelfSign(&p, pubKey, sizeof(pubKey), out, sizeof(out));
+            SSF_ASSERT(n != 0u);
+            chain[0] = out;
+            chainLen[0] = n;
+            SSF_ASSERT(SSFX509VerifyChain(chain, chainLen, 1u, chain, chainLen, 1u,
+                                          "b\xC3\xBC.test", 1800000000ull, &_utVErr) == false);
+            _UT_VERR(ERR_HOSTNAME, 0u);
+        }
 
         /* A wildcard must match at least one character in the leftmost label */
         _utGenBaseParams(&p, serial, pubKey, 65u);
@@ -10312,6 +10355,19 @@ void SSFX509UnitTest(void)
         SSF_ASSERT(n == 0u);
         SSF_ASSERT(SSFX509EncodeCert(out, sizeof(out), &p, fakeSig, sizeof(fakeSig), &n) == false);
         SSF_ASSERT(n == 0u);
+        /* R7-05: the far-future value is written as "no expiration" (RFC 5280 4.1.2.5) */
+        p.notAfter = SSF_ASN1_TIME_FAR_FUTURE;
+        SSF_ASSERT(SSFX509EncodeCert(out, sizeof(out), &p, fakeSig, sizeof(fakeSig), &n) == true);
+        {
+            static const char noEnd[] = "\x18\x0F" "99991231235959Z";
+            uint32_t at;
+
+            SSF_ASSERT(_utFind(out, n, (const uint8_t *)noEnd, sizeof(noEnd) - 1u, &at) == true);
+        }
+        SSF_ASSERT(SSFX509Parse(out, n, &parsed) == true);
+        SSF_ASSERT(parsed.notAfter == SSF_ASN1_TIME_FAR_FUTURE);
+        p.notAfter = SSF_ASN1_TIME_FAR_FUTURE + 1u;
+        SSF_ASSERT(SSFX509EncodeTBS(NULL, 0u, &p, &n) == false);
         p.notAfter = 2524607999ull;   /* 2049-12-31T23:59:59Z, the last UTCTime second */
         SSF_ASSERT(SSFX509EncodeCert(out, sizeof(out), &p, fakeSig, sizeof(fakeSig), &n) == true);
         SSF_ASSERT(SSFX509Parse(out, n, &parsed) == true);
@@ -11128,7 +11184,37 @@ void SSFX509UnitTest(void)
         chainLen[0] = n;
         SSF_ASSERT(SSFX509VerifyChain(chain, chainLen, 1u, chain, chainLen, 1u, "x",
                                       1800000000ull, &_utVErr) == false);
-        _UT_VERR(ERR_UNKNOWN_CA, 0u);
+        _UT_VERR(ERR_SIGNATURE, 0u);
+
+        /* R11-05: MD2, MD5 and SHA-1 signatures are ERR_SIGNATURE, whether or not the issuer is */
+        /* known, so TLS answers bad_certificate (RFC 9846 4.5.1); any other one unknown         */
+        for (at = 0; at < 8u; at++)
+        {
+            static const uint8_t ecdsaSha1[] = { 0x2Au, 0x86u, 0x48u, 0xCEu, 0x3Du, 0x04u, 0x01u };
+            uint8_t rsaOid[sizeof(sha1WithRSA)];
+
+            memcpy(rsaOid, sha1WithRSA, sizeof(rsaOid));
+            rsaOid[sizeof(rsaOid) - 1u] = (uint8_t)at;
+            _utGenBaseParams(&p, serial, pubKey, 65u);
+            p.sigAlgOidRaw = (at == 7u) ? ecdsaSha1 : rsaOid;
+            p.sigAlgOidRawLen = (at == 7u) ? sizeof(ecdsaSha1) : sizeof(rsaOid);
+            p.issuer.cn = "elsewhere";
+            p.sanDNSNames = sanX;
+            n = _utSelfSign(&p, pubKey, sizeof(pubKey), out, sizeof(out));
+            SSF_ASSERT(n != 0u);
+            chainLen[0] = n;
+            {
+                const uint8_t *trust[1];
+                uint32_t trustLen[1];
+
+                trust[0] = _utTestCertDER;
+                trustLen[0] = sizeof(_utTestCertDER);
+                SSF_ASSERT(SSFX509VerifyChain(chain, chainLen, 1u, trust, trustLen, 1u, "x",
+                                              1800000000ull, &_utVErr) == false);
+            }
+            if ((at == 2u) || (at == 4u) || (at == 5u) || (at == 7u)) _UT_VERR(ERR_SIGNATURE, 0u);
+            else _UT_VERR(ERR_UNKNOWN_CA, 0u);
+        }
     }
 
     /* ---- Key and algorithm mismatches, and RSA-PSS parameter edges ---- */

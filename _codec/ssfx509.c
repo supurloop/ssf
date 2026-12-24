@@ -1457,6 +1457,7 @@ static bool _SSFX509ParseAlgId(SSFASN1Cursor_t *pos, const uint8_t **oidOut, uin
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if a Name is at *pos, recorded with its raw bytes into name, else false.         */
 /* --------------------------------------------------------------------------------------------- */
+#define _SSF_X509_EMPTY_NAME_LEN (2u) /* An empty Name is 30 00 */
 static bool _SSFX509ParseName(SSFASN1Cursor_t *pos, SSFX509Name_t *nameOut)
 {
     SSFASN1Cursor_t nameSeq;
@@ -1660,6 +1661,15 @@ bool SSFX509Parse(const uint8_t *der, uint32_t derLen, SSFX509Cert_t *certOut)
 
     /* Unique IDs, Extensions, and nothing after them */
     if (!_SSFX509ParseTBSTail(&pos, certOut)) return false;
+
+    /* Is the issuer empty, or the subject of a CA (RFC 5280 4.1.2.4, 4.1.2.6)? */
+    if ((certOut->issuer.rawLen <= _SSF_X509_EMPTY_NAME_LEN) ||
+        ((certOut->isCA) && (certOut->subject.rawLen <= _SSF_X509_EMPTY_NAME_LEN)))
+    {
+        /* Yes */
+        return false;
+    }
+    /* No */
 
     /* After TBS: signatureAlgorithm SEQUENCE (outer copy), kept to compare with the TBS copy */
     if (!_SSFX509ParseAlgId(&certInner, &certOut->outerSigAlgOidRaw,

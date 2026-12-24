@@ -145,6 +145,7 @@ static const uint8_t _SSFCMSDerNull[] = { 0x05u, 0x00u };
 /* Context tags used by SignedData and SignerInfo */
 #define _TAG_CTX0_CONSTRUCTED   ((uint16_t)0xA0u)
 #define _TAG_CTX1_CONSTRUCTED   ((uint16_t)0xA1u)
+#define _TAG_CTX3_CONSTRUCTED   ((uint16_t)0xA3u)
 #define _TAG_CTX0_PRIMITIVE     ((uint16_t)0x80u)
 
 #if SSF_TLS_CONFIG_ENABLE_TRACE == 1
@@ -754,10 +755,10 @@ static bool _SSFCMSParseSignerInfo(SSFASN1Cursor_t *posInOut, SSFCMSSignerInfo_t
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the CertificateSet at certs is read into sdInOut, else false.                 */
+/* Returns true if the CertificateSet at certs is read into sdInOut; may raise *needVerInOut.    */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFCMSParseCertificates(const SSFASN1Cursor_t *certs, SSFCMSSignedData_t *sdInOut,
-                                     bool *hasV1AttrCertOut)
+                                     uint64_t *needVerInOut)
 {
     SSFASN1Cursor_t pos;
     const uint8_t *start;
@@ -767,7 +768,7 @@ static bool _SSFCMSParseCertificates(const SSFASN1Cursor_t *certs, SSFCMSSignedD
 
     SSF_REQUIRE(certs != NULL);
     SSF_REQUIRE(sdInOut != NULL);
-    SSF_REQUIRE(hasV1AttrCertOut != NULL);
+    SSF_REQUIRE(needVerInOut != NULL);
 
     pos = *certs;
     while (!SSFASN1DecIsEmpty(&pos))
@@ -777,8 +778,11 @@ static bool _SSFCMSParseCertificates(const SSFASN1Cursor_t *certs, SSFCMSSignedD
         /* Is this CertificateChoices entry other than an X.509 certificate SEQUENCE? */
         if (tag != SSF_ASN1_TAG_SEQUENCE)
         {
-            /* Yes, skip it; a v1AttrCert [1] requires SignedData version 3 (RFC 5652 5.1) */
-            if (tag == _TAG_CTX1_CONSTRUCTED) *hasV1AttrCertOut = true;
+            /* Yes, skip it; a v1AttrCert [1] needs SignedData version 3, a v2AttrCert [2] 4 and */
+            /* any other [3] 5 (RFC 5652 5.1)                                                    */
+            if ((tag >= _TAG_CTX1_CONSTRUCTED) && (tag <= _TAG_CTX3_CONSTRUCTED) &&
+                (((uint64_t)tag - _TAG_CTX1_CONSTRUCTED + 3u) > *needVerInOut))
+            { *needVerInOut = (uint64_t)tag - _TAG_CTX1_CONSTRUCTED + 3u; }
             if (!SSFASN1DecSkip(&pos, &pos)) return false;
             continue;
         }
@@ -898,16 +902,16 @@ static bool _SSFCMSParseEncap(SSFASN1Cursor_t *sdInOut, SSFCMSSignedData_t *sdOu
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the signerInfos SET at *sdInOut is read into sdOut; v3 sets *needV3Out.       */
+/* Returns true if the signerInfos SET at *sdInOut is read into sdOut; may raise *needVerInOut.  */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFCMSParseSigners(SSFASN1Cursor_t *sdInOut, SSFCMSSignedData_t *sdOut,
-                                bool *needV3Out)
+                                uint64_t *needVerInOut)
 {
     SSFASN1Cursor_t set;
 
     SSF_REQUIRE(sdInOut != NULL);
     SSF_REQUIRE(sdOut != NULL);
-    SSF_REQUIRE(needV3Out != NULL);
+    SSF_REQUIRE(needVerInOut != NULL);
 
     /* signerInfos SET OF SignerInfo */
     if (!SSFASN1DecOpenConstructed(sdInOut, SSF_ASN1_TAG_SET, &set, sdInOut)) return false;
@@ -930,7 +934,8 @@ static bool _SSFCMSParseSigners(SSFASN1Cursor_t *sdInOut, SSFCMSSignedData_t *sd
         }
         if (sdOut->signersLen >= SSF_CMS_CONFIG_MAX_SIGNERS) return false;
         if (!_SSFCMSParseSignerInfo(&set, &sdOut->signers[sdOut->signersLen])) return false;
-        if (sdOut->signers[sdOut->signersLen].version == 3u) *needV3Out = true;
+        /* The SignedData version is at least each SignerInfo's */
+        if (version > *needVerInOut) *needVerInOut = version;
         sdOut->signersLen++;
     }
     return true;
@@ -944,7 +949,7 @@ bool SSFCMSParse(const uint8_t *der, uint32_t derLen, SSFCMSSignedData_t *sdOut)
     SSFASN1Cursor_t sd;
     SSFASN1Cursor_t set;
     uint64_t version;
-    bool needV3 = false;
+    uint64_t needVer = 1u;
     uint16_t tag;
 
     SSF_REQUIRE(der != NULL);
@@ -955,8 +960,8 @@ bool SSFCMSParse(const uint8_t *der, uint32_t derLen, SSFCMSSignedData_t *sdOut)
     if (!_SSFCMSParseOuter(der, derLen, &sd)) return false;
     if (!SSFASN1DecGetIntU64(&sd, &version, &sd)) return false;
 
-    /* Is the version other than 1 or 3 (Sec. 5.1)? Which one the content needs is checked last */
-    if ((version != 1u) && (version != 3u))
+    /* Is the version past 5 (Sec. 5.1)? Which one the content needs is checked last */
+    if (version > 5u)
     {
         /* Yes */
         return false;
@@ -971,26 +976,33 @@ bool SSFCMSParse(const uint8_t *der, uint32_t derLen, SSFCMSSignedData_t *sdOut)
     {
         /* Yes */
         if (!SSFASN1DecOpenConstructed(&sd, _TAG_CTX0_CONSTRUCTED, &set, &sd)) return false;
-        if (!_SSFCMSParseCertificates(&set, sdOut, &needV3)) return false;
+        if (!_SSFCMSParseCertificates(&set, sdOut, &needVer)) return false;
     }
 
     /* Is crls [1] IMPLICIT RevocationInfoChoices present? */
     if ((SSFASN1DecPeekTag(&sd, &tag)) && (tag == _TAG_CTX1_CONSTRUCTED))
     {
-        /* Yes, revocation is not implemented, so it is skipped unread */
-        if (!SSFASN1DecSkip(&sd, &sd)) return false;
+        /* Yes, revocation is not implemented, so each entry is skipped */
+        if (!SSFASN1DecOpenConstructed(&sd, _TAG_CTX1_CONSTRUCTED, &set, &sd)) return false;
+        while (!SSFASN1DecIsEmpty(&set))
+        {
+            /* An other [1] entry needs version 5 */
+            if ((SSFASN1DecPeekTag(&set, &tag)) && (tag == _TAG_CTX1_CONSTRUCTED)) needVer = 5u;
+            if (!SSFASN1DecSkip(&set, &set)) return false;
+        }
     }
 
-    if (!_SSFCMSParseSigners(&sd, sdOut, &needV3)) return false;
+    if (!_SSFCMSParseSigners(&sd, sdOut, &needVer)) return false;
     if (!SSFASN1DecIsEmpty(&sd)) return false;
 
-    /* An eContentType other than id-data needs version 3, as a v3 SignerInfo or v1AttrCert does */
-    if (!_SSFCMSSpanEquals(sdOut->eContentTypeOidRaw, sdOut->eContentTypeOidRawLen,
-                           _SSFCMSOidData, sizeof(_SSFCMSOidData))) needV3 = true;
+    /* An eContentType other than id-data needs version 3 */
+    if ((needVer < 3u) &&
+        (!_SSFCMSSpanEquals(sdOut->eContentTypeOidRaw, sdOut->eContentTypeOidRawLen,
+                            _SSFCMSOidData, sizeof(_SSFCMSOidData)))) needVer = 3u;
     /* Is the version other than the one RFC 5652 5.1 gives this content (3 if a skipped signer */
     /* may ask for it)?                                                                         */
-    if ((sdOut->version != (needV3 ? 3u : 1u)) &&
-        ((sdOut->signersSkipped == 0u) || (sdOut->version != 3u)))
+    if ((version != needVer) &&
+        ((sdOut->signersSkipped == 0u) || (version != 3u) || (needVer > 3u)))
     {
         /* Yes */
         return false;

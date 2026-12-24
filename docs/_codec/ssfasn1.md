@@ -71,7 +71,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 4.9 KB | — | 200–220 B | — |
+| 5.0 KB | — | 200–220 B | — |
 
 - No levers move these figures. The peak is in the time decoders.
 
@@ -547,7 +547,8 @@ Decodes the X.509 forms only: UTCTime `YYMMDDHHMMSSZ` (`YY` 00–49 is 20xx, 50�
 GeneralizedTime `YYYYMMDDHHMMSSZ`. GeneralizedTime is accepted for years before 2050 too, unlike
 RFC 5280 §4.1.2.5; check the tag yourself if you need that rule. A valid GeneralizedTime after
 2199-12-31T23:59:59Z (such as `99991231235959Z`, "no expiration") decodes to
-`SSF_ASN1_TIME_FAR_FUTURE`, so all such times compare equal; the encoders reject that value.
+`SSF_ASN1_TIME_FAR_FUTURE`, so all such times compare equal; the encoders reject that value. A
+valid time before 1970 decodes to `0`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -555,8 +556,8 @@ RFC 5280 §4.1.2.5; check the tag yourself if you need that rule. A valid Genera
 | `unixSecOut` | out | `uint64_t *` | Unix seconds, UTC. Non-`NULL`. |
 | `nextOut` | out | `SSFASN1Cursor_t *` | Cursor past the element. Non-`NULL`. |
 
-**Returns:** `true` on success; `false` on a wrong tag, malformed DER, any other format or a time
-before 1970.
+**Returns:** `true` on success; `false` on a wrong tag, malformed DER, any other format or an
+impossible date or time.
 
 **Example:**
 

@@ -297,7 +297,9 @@ typedef struct
     uint32_t extraDerLen[SSF_CMS_CONFIG_MAX_CERTS];
     uint8_t extraCount;
     bool taggedCertChoice;              /* add a [0]-tagged CertificateChoices entry */
-    bool crls;                          /* add an empty crls [1] */
+    bool crls;                          /* add a crls [1] of crlsRaw, empty if NULL */
+    const uint8_t *crlsRaw;
+    uint32_t crlsRawLen;
     bool useSkid;                       /* identify the signer by SKID (version 3) */
     uint8_t siVersionOverride;          /* nonzero replaces the SignerInfo version */
     uint8_t sdVersion;                  /* zero means 1 */
@@ -1024,7 +1026,8 @@ static bool _utBuildCms(const _utCmsSpec_t *s, uint8_t *out, uint32_t outSize, u
     }
     if (s->crls)
     {
-        if (!SSFASN1EncWrap(&sd[pos], sizeof(sd) - pos, 0xA1u, NULL, 0u, &w)) return false;
+        if (!SSFASN1EncWrap(&sd[pos], sizeof(sd) - pos, 0xA1u, s->crlsRaw, s->crlsRawLen,
+                            &w)) return false;
         pos += w;
     }
     n = 0;
@@ -5401,6 +5404,8 @@ void SSFCMSUnitTest(void)
             static const uint8_t entry[] = { 0xA0u, 0x02u, 0x05u, 0x00u };
             uint32_t entryAt;
             uint32_t verAt;
+            uint8_t entry2;
+            uint8_t v;
 
             SSF_ASSERT(_utFind(msg, len, entry, sizeof(entry), &entryAt) == true);
             msg[entryAt] = 0xA1u;
@@ -5411,6 +5416,78 @@ void SSFCMSUnitTest(void)
             SSF_ASSERT(SSFCMSParse(msg, len, &sd) == true);
             SSF_ASSERT((sd.version == 3u) && (sd.certsLen == 1u));
             SSF_ASSERT(_VERIFY256() == true);
+            /* R8-06: retagged [2], a v2AttrCert, it requires version 4; [3], other, 5 */
+            for (entry2 = 2u; entry2 <= 3u; entry2++)
+            {
+                msg[entryAt] = (uint8_t)(0xA0u + entry2);
+                for (v = 0; v <= 7u; v++)
+                {
+                    msg[verAt] = v;
+                    SSF_ASSERT(SSFCMSParse(msg, len, &sd) == (v == (entry2 + 2u)));
+                }
+                msg[verAt] = (uint8_t)(entry2 + 2u);
+                SSF_ASSERT(SSFCMSParse(msg, len, &sd) == true);
+                SSF_ASSERT((sd.version == (entry2 + 2u)) && (sd.certsLen == 1u));
+                SSF_ASSERT(_VERIFY256() == true);
+            }
+        }
+        /* R8-06: the highest version wins, over another content type or a skipped signer's 3 */
+        {
+            static const uint8_t entry[] = { 0xA0u, 0x02u, 0x05u, 0x00u };
+            uint32_t at;
+            uint32_t verAt;
+            uint8_t k;
+            uint8_t v;
+
+            for (k = 0; k < 2u; k++)
+            {
+                _SPEC_RESET();
+                s.taggedCertChoice = true;
+                if (k == 0u)
+                {
+                    s.eContentType = _utOidSignedData;
+                    s.eContentTypeLen = sizeof(_utOidSignedData);
+                }
+                else s.siVersionOverride = 4u;
+                _BUILD();
+                SSF_ASSERT(_utFind(msg, len, entry, sizeof(entry), &at) == true);
+                msg[at] = 0xA2u;
+                verAt = _utSdVersionAt(msg, len);
+                for (v = 0; v <= 7u; v++)
+                {
+                    msg[verAt] = v;
+                    SSF_ASSERT(SSFCMSParse(msg, len, &sd) == (v == 4u));
+                }
+            }
+        }
+        /* R8-06, R8-07: a crls entry is one whole TLV; an other [1] requires version 5 */
+        {
+            static const uint8_t crlSeq[] = { 0x30u, 0x00u, 0x30u, 0x00u };
+            static const uint8_t crlOther[] = { 0x30u, 0x00u, 0xA1u, 0x00u, 0x30u, 0x00u };
+            static const uint8_t crlCut[] = { 0x30u, 0x00u, 0x30u, 0x01u };
+            uint32_t verAt;
+            uint8_t v;
+
+            _SPEC_RESET();
+            s.crls = true;
+            s.crlsRaw = crlSeq;
+            s.crlsRawLen = sizeof(crlSeq);
+            _BUILD();
+            SSF_ASSERT(SSFCMSParse(msg, len, &sd) == true);
+            SSF_ASSERT(_VERIFY256() == true);
+            s.crlsRaw = crlCut;
+            s.crlsRawLen = sizeof(crlCut);
+            _BUILD();
+            SSF_ASSERT(SSFCMSParse(msg, len, &sd) == false);
+            s.crlsRaw = crlOther;
+            s.crlsRawLen = sizeof(crlOther);
+            _BUILD();
+            verAt = _utSdVersionAt(msg, len);
+            for (v = 0; v <= 7u; v++)
+            {
+                msg[verAt] = v;
+                SSF_ASSERT(SSFCMSParse(msg, len, &sd) == (v == 5u));
+            }
         }
 
         /* A BER constructed OCTET STRING for eContent is rejected */

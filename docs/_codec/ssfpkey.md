@@ -68,6 +68,9 @@ or PEM in OpenSSL's layouts. Public key files are decoded by
 - **Secrets:** on any failure the key (type `SSF_PKEY_TYPE_NONE`) and all output buffers are
   zeroed. On success wipe `derBuf` with `SSFCryptSecureZero()` and the key with
   [`SSFPKeyWipe()`](#ssfpkeywipe) when done.
+- **RFC details:** a v2 PKCS#8 key without its public key is accepted, though RFC 5958 §2 gives
+  it version 1, as OpenSSL does. An EC key is written into PKCS#8 without the inner `parameters`,
+  which RFC 5915 §3 requires but which only repeat the PKCS#8 algorithm (see its erratum 5008).
 - **Encoder output** matches OpenSSL (`openssl pkey`, `openssl ec`, `openssl rsa -traditional`)
   byte for byte and decodes back to the same key. EC scalars are written at full curve size,
   so output length does not depend on the key value; encoding is constant-time in the key.

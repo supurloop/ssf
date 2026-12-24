@@ -119,8 +119,8 @@ static void _Typed(const SSFASN1Cursor_t *cur, uint16_t tag, const uint8_t *tlv,
     {
         CHECK(_SameNext(&n, next));
         CHECK((tag == SSF_ASN1_TAG_UTC_TIME) || (tag == SSF_ASN1_TAG_GENERALIZED_TIME));
-        /* A time past 2199 saturates, so only earlier ones can be re-encoded */
-        if (u64 < SSF_ASN1_TIME_FAR_FUTURE)
+        /* A time before 1970 or past 2199 saturates, so only those between can be re-encoded */
+        if ((u64 > 0) && (u64 < SSF_ASN1_TIME_FAR_FUTURE))
         {
             if (tag == SSF_ASN1_TAG_UTC_TIME)
             {
@@ -132,7 +132,7 @@ static void _Typed(const SSFASN1Cursor_t *cur, uint16_t tag, const uint8_t *tlv,
                                 encLen);
             }
         }
-        else CHECK(u64 == SSF_ASN1_TIME_FAR_FUTURE);
+        else CHECK((u64 == 0) || (u64 == SSF_ASN1_TIME_FAR_FUTURE));
     }
     if (SSFASN1DecGetDate(cur, &u64, &n))
     {

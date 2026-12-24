@@ -1167,10 +1167,10 @@ bool SSFRSAPrivKeyIsValid(const uint8_t *privKeyDer, size_t privKeyDerLen)
     /* Public-side rules (n size, e bounds, e < n). */
     if (!_SSFRSAValidatePubFields(&n, &e)) goto cleanup;
 
-    /* Is d zero or one? */
-    if ((SSFBNIsZero(&d)) || (SSFBNIsOne(&d)))
+    /* Is d zero, one, or not below n (RFC 8017 3.2)? */
+    if ((SSFBNIsZero(&d)) || (SSFBNIsOne(&d)) || (SSFBNCmp(&d, &n) >= 0))
     {
-        /* Yes, d must be > 1 */
+        /* Yes, 1 < d < n must hold */
         goto cleanup;
     }
     /* No, is p one (the decoder already rejected an even p or q)? */

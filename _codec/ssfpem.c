@@ -97,11 +97,40 @@ static size_t _SSFPEMEndLineEnd(const char *pem, size_t pemLen, size_t i)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true for whitespace allowed in a PEM body.                                            */
+/* Returns true for whitespace allowed in a PEM body (RFC 7468 Sec. 3, W).                       */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFPEMIsSpace(char ch)
 {
-    return ((ch == ' ') || (ch == '\t') || (_SSFPEMIsEol(ch)));
+    return ((ch == ' ') || (ch == '\t') || (ch == '\v') || (ch == '\f') || (_SSFPEMIsEol(ch)));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if label[0..labelLen) is a label of RFC 7468 Sec. 3, not empty and not too long. */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFPEMLabelIsValid(const char *label, size_t labelLen)
+{
+    size_t i;
+    bool isPrevChar = false;
+
+    SSF_REQUIRE(label != NULL);
+
+    if (labelLen > SSF_PEM_MAX_LABEL_LEN) return false;
+    for (i = 0; i < labelLen; i++)
+    {
+        /* Is it one space or dash, which must follow another character? */
+        if ((label[i] == ' ') || (label[i] == '-'))
+        {
+            /* Yes */
+            if (!isPrevChar) return false;
+            isPrevChar = false;
+            continue;
+        }
+        /* No, is it outside printable ASCII? */
+        if ((label[i] < ' ') || (label[i] > '~')) return false;
+        isPrevChar = true;
+    }
+    /* Not empty, nor ending in a space or dash */
+    return isPrevChar;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -157,17 +186,10 @@ static bool _SSFPEMLabel(const char *pem, size_t pemLen, size_t *iInOut, size_t 
 
     label = *iInOut;
     for (i = label; (i < pemLen) && (!_SSFPEMAt(pem, pemLen, i, SSF_PEM_DASHES,
-                                                 SSF_PEM_DASHES_LEN)); i++)
-    {
-        /* Is the character outside printable ASCII? */
-        if ((pem[i] < ' ') || (pem[i] > '~')) return false;
-    }
+                                                 SSF_PEM_DASHES_LEN)); i++) {}
     *labelLenOut = i - label;
-    /* Are the closing dashes missing or is the label length out of range? */
-    if ((i == pemLen) || (*labelLenOut == 0u) || (*labelLenOut > SSF_PEM_MAX_LABEL_LEN))
-    {
-        return false;
-    }
+    /* Are the closing dashes missing, or is it not a label? */
+    if ((i == pemLen) || (!_SSFPEMLabelIsValid(&pem[label], *labelLenOut))) return false;
     *iInOut = i + SSF_PEM_DASHES_LEN;
     return true;
 }
@@ -312,46 +334,12 @@ bool SSFPEMLabelIs(const char *label, size_t labelLen, const char *cmpStr)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if labelStr is a label SSFPEMDecodeNext() accepts; sets *labelLenOut.            */
-/* --------------------------------------------------------------------------------------------- */
-static bool _SSFPEMLabelIsValid(const char *labelStr, size_t *labelLenOut)
-{
-    size_t i;
-    size_t dashes = 0;
-
-    SSF_REQUIRE(labelStr != NULL);
-    SSF_REQUIRE(labelLenOut != NULL);
-
-    for (i = 0; labelStr[i] != 0; i++)
-    {
-        uint8_t ch = (uint8_t)labelStr[i];
-
-        /* Is the label too long, or is this character outside printable ASCII? */
-        if ((i >= SSF_PEM_MAX_LABEL_LEN) || (ch < 0x20u) || (ch > 0x7Eu)) return false;
-        /* Is this character a dash? */
-        if (ch == '-')
-        {
-            /* Yes, refuse a run of five, which would read as the closing dashes */
-            dashes++;
-            if (dashes >= SSF_PEM_DASHES_LEN) return false;
-        }
-        else
-        {
-            /* No, the run of dashes ends */
-            dashes = 0;
-        }
-    }
-    *labelLenOut = i;
-    return ((i > 0u) && (dashes == 0u));
-}
-
-/* --------------------------------------------------------------------------------------------- */
 /* Encodes one PEM block; see ssfpem.h.                                                          */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFPEMEncode(const char *labelStr, const uint8_t *derOpt, size_t derLen, char *pemOutOpt,
                   size_t pemSize, size_t *pemLenOut)
 {
-    size_t labelLen = 0;
+    size_t labelLen;
     size_t need;
     size_t w;
     size_t chunk;
@@ -362,7 +350,8 @@ bool SSFPEMEncode(const char *labelStr, const uint8_t *derOpt, size_t derLen, ch
     SSF_REQUIRE(pemLenOut != NULL);
     SSF_REQUIRE((derOpt != NULL) || (derLen == 0u));
     SSF_REQUIRE(derLen <= (SIZE_MAX / 2u));
-    isValid = _SSFPEMLabelIsValid(labelStr, &labelLen);
+    labelLen = strlen(labelStr);
+    isValid = _SSFPEMLabelIsValid(labelStr, labelLen);
     SSF_REQUIRE(isValid);
     SSF_REQUIRE((pemOutOpt == NULL) || (pemSize == 0u) || (derLen == 0u) ||
                 ((((uintptr_t)pemOutOpt) + pemSize) <= ((uintptr_t)derOpt)) ||

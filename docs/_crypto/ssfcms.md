@@ -44,12 +44,17 @@ SLH-DSA (RFC 9814) signers. Zero-copy; verify only, no encoder.
   `id-Ed25519` with SHA-512 (RFC 8419); [HSS / LMS](#hss-lms); [ML-DSA](#ml-dsa);
   [SLH-DSA](#slh-dsa).
 - **Versions:** `SignerInfo` 1 with `issuerAndSerialNumber` or 3 with `subjectKeyIdentifier`;
-  `SignedData` 3 when a `SignerInfo` is version 3, `eContentType` is not `id-data` or
-  `certificates` holds a version 1 attribute certificate, else 1 (RFC 5652 §5.1; 4 and 5 are
-  not supported). A mismatch fails the parse.
-- **Not implemented:** revocation (`crls` skipped), countersignatures and timestamps in
+  `SignedData` 5 when `certificates` or `crls` holds an `other` entry, else 4 when
+  `certificates` holds a version 2 attribute certificate, else 3 when a `SignerInfo` is version
+  3, `eContentType` is not `id-data` or `certificates` holds a version 1 attribute certificate,
+  else 1 (RFC 5652 §5.1). A mismatch fails the parse.
+- **Not implemented:** revocation (`crls` entries skipped), countersignatures and timestamps in
   `unsignedAttrs` (skipped), other `CertificateChoices` (skipped), and verifying a signer
   without signed attributes from a bare digest.
+- **Not checked:** the `signing-certificate` attributes (RFC 5035 §5.4), which name the hash of
+  the signer's certificate. If a signer has two certificates for one key, any that
+  matches its issuer and serial or SKID and has a valid chain is used, whichever the attribute
+  names. If your policy needs it, compare the result's certificate with the attribute.
 - **Streaming** takes one signer per pass. Detached content without signed attributes streams
   only for HSS / LMS, ML-DSA and SLH-DSA; RSA, ECDSA and Ed25519 signers without signed
   attributes verify only attached content.
@@ -68,10 +73,13 @@ SLH-DSA (RFC 9814) signers. Zero-copy; verify only, no encoder.
   `content-type`, `message-digest`, `signing-time` or `CMSAlgorithmProtection`, or a
   `CMSAlgorithmProtection` without `signatureAlgorithm` or with `macAlgorithm` as well (RFC 6211
   allows exactly one), anything after an attribute's value `SET`, `signedAttrs` out of DER
-  order, or an empty OID returns `false`. The order of the other sets is not checked. Unknown
-  attributes are not interpreted, but each of their values must be one whole TLV; non-certificate
-  entries in `certificates` are skipped. Neither can change what the signature covers or which
-  certificates are trusted.
+  order, or an empty OID returns `false`. Unknown attributes are not interpreted, but each of
+  their values must be one whole TLV; non-certificate entries in `certificates` are skipped.
+  Neither can change what the signature covers or which chains are valid.
+- **Accepted, though not RFC 5652:** the other sets out of DER order; anything in
+  `unsignedAttrs`, which is skipped unread, `content-type` and `message-digest` included; a
+  countersignature as a signed attribute; and a `signing-time` in either time form for any year
+  (one before 1970 reads as `0`).
 - **Which verify to call:** for a detached file, parse, read the algorithm with
   [`SSFCMSGetDigestAlg()`](#ssfcmsgetdigestalg), hash the file, then
   [`SSFCMSVerifyDigest()`](#ssfcmsverifydigest); or stream it ([below](#streaming)). For
@@ -86,8 +94,9 @@ SLH-DSA (RFC 9814) signers. Zero-copy; verify only, no encoder.
 - **Verification order, per signer:** digest algorithm supported and listed in
   `digestAlgorithms` (ignored for [ML-DSA](#ml-dsa) and [SLH-DSA](#slh-dsa) without signed
   attributes); digest matches; `CMSAlgorithmProtection`, if present, equals the
-  SignerInfo's algorithms (RFC 6211); with signed attributes, `content-type` equals
-  `eContentType` and `message-digest` equals the digest (constant time), and the signature
+  SignerInfo's algorithms (RFC 6211; parameters byte for byte, absent and `NULL` alike, so a
+  default written out on one side only, which is not DER, is refused); with signed attributes,
+  `content-type` equals `eContentType` and `message-digest` equals the digest (constant time), and the signature
   covers the attributes; without them it covers the content, which must be attached `id-data`;
   the signer certificate is found by issuer and serial or SKID among the embedded certificates,
   then the anchors, and each match is tried in that order until one's chain passes
@@ -181,7 +190,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 6.6–6.8 KB | — | 6.1–10.3 KB | — |
+| 6.7–6.9 KB | — | 6.1–10.3 KB | — |
 
 - **Peak Stack:** signer chain verification, which follows the [ssfx509](../_codec/ssfx509.md#resources) limits and the largest signature algorithm enabled. One signer and certificate with P-256, RSA-2048 and ML-DSA-44 only is the low end, where ssfx509's ML-DSA check is the deepest (3.9 KB with every ML-DSA set off).
 - **Streaming context:** the caller's [`SSFCMSStreamContext_t`](#type-stream) is 400 bytes on Cortex-M with every LMS family, ML-DSA, SLH-DSA and SHA-3 enabled (408 on x86-64); it holds one hash, `ssflms`, `ssfmldsa` or `ssfslhdsa` context and the 32-byte digest of what Begin checked.

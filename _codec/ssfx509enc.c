@@ -267,12 +267,21 @@ static uint32_t _SSFX509EncOctetString(uint8_t *derOutOpt, uint32_t derSize, con
 #define _SSF_X509_GENERALIZED_TIME_FROM (2524608000ull) /* 2050-01-01T00:00:00Z */
 static uint32_t _SSFX509EncTime(uint8_t *derOutOpt, uint32_t derSize, uint64_t unixSec)
 {
+    static const uint8_t noEnd[] = { '9', '9', '9', '9', '1', '2', '3', '1', '2', '3', '5', '9',
+                                     '5', '9', 'Z' };
     uint32_t n;
 
     SSF_REQUIRE((derOutOpt != NULL) || (derSize == 0u));
 
-    /* Is it 2050 or later? */
-    if (unixSec >= _SSF_X509_GENERALIZED_TIME_FROM)
+    /* Is it "no expiration" (RFC 5280 4.1.2.5)? */
+    if (unixSec == SSF_ASN1_TIME_FAR_FUTURE)
+    {
+        /* Yes */
+        if (!SSFASN1EncWrap(derOutOpt, derSize, SSF_ASN1_TAG_GENERALIZED_TIME, noEnd,
+                            sizeof(noEnd), &n)) return 0;
+    }
+    /* No, is it 2050 or later? */
+    else if (unixSec >= _SSF_X509_GENERALIZED_TIME_FROM)
     {
         /* Yes */
         if (!SSFASN1EncGeneralizedTime(derOutOpt, derSize, unixSec, &n)) return 0;

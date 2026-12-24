@@ -1376,6 +1376,29 @@ void SSFDecUnitTest(void)
                    == false);
     }
 
+    /* ---- SSFDecOctetsToStr: an octet or separator that does not fit leaves "" ---- */
+    {
+        static const struct { uint8_t octets[3]; size_t size; const char *out; } cases[] =
+        {
+            { { 1u, 2u, 3u }, 1u, "" }, { { 1u, 2u, 3u }, 2u, "" }, { { 1u, 2u, 3u }, 3u, "" },
+            { { 1u, 2u, 3u }, 4u, "" }, { { 1u, 2u, 3u }, 5u, "" },
+            { { 1u, 2u, 3u }, 6u, "1.2.3" }, { { 100u, 1u, 1u }, 3u, "" },
+            { { 1u, 200u, 1u }, 5u, "" }, { { 1u, 2u, 255u }, 7u, "" },
+            { { 1u, 2u, 255u }, 8u, "1.2.255" }
+        };
+        char ostr[12];
+        size_t i;
+
+        for (i = 0; i < (sizeof(cases) / sizeof(cases[0])); i++)
+        {
+            memset(ostr, '#', sizeof(ostr));
+            SSF_ASSERT(SSFDecOctetsToStr(cases[i].octets, 3, '.', ostr, cases[i].size) ==
+                       strlen(cases[i].out));
+            SSF_ASSERT(memcmp(ostr, cases[i].out, strlen(cases[i].out) + 1u) == 0);
+            SSF_ASSERT(ostr[cases[i].size] == '#');
+        }
+    }
+
     /* ---- SSFDecOctetsToStr: first octet fills strSize, no room for the separator ---- */
     {
         uint8_t octets2[2] = { 1u, 2u };

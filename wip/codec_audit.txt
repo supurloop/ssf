@@ -94,6 +94,7 @@ C2-02  Low  [experiment] [recheck: code read, output seen]
   Fix:      Terminate at strOut[0] on failure, or check the fit before writing.
 
 C2-03  Low (contract)  [experiment] [recheck: reproduced]
+  Done:     2026-12-23. SSFDecOctetsToStr leaves an empty string when it returns 0 (user's choice).
   Where:    ssfdec.c:710, SSFDecStrToOctets
   What:     sep '\0' makes it read past the end of the string (ASan heap overflow). sep comes from
             the caller, not from data. No library caller.

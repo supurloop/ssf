@@ -458,14 +458,28 @@ size_t SSFDecOctetsToStr(const uint8_t *octets, uint8_t octetsLen, char sep, SSF
         /* Add separator before all octets except the first */
         if (i > 0)
         {
-            if ((totalLen + 1u) >= strSize) return 0;
+            /* Is there no room for the separator? */
+            if ((totalLen + 1u) >= strSize)
+            {
+                /* Yes, leave an empty string */
+                strOut[0] = 0;
+                return 0;
+            }
+            /* No */
             strOut[totalLen] = sep;
             totalLen++;
         }
 
         /* Convert octet to decimal string */
         len = SSFDecUIntToStr((uint64_t)octets[i], &strOut[totalLen], strSize - totalLen);
-        if (len == 0) return 0;
+        /* Did it not fit? */
+        if (len == 0)
+        {
+            /* Yes, leave an empty string; the separator replaced the last NUL */
+            strOut[0] = 0;
+            return 0;
+        }
+        /* No */
         totalLen += len;
     }
     return totalLen;

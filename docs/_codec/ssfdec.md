@@ -310,7 +310,7 @@ Writes the octets in decimal, separated by `sep`.
 | `strOut` | out | `SSFCStrOut_t` | String. Non-`NULL`. |
 | `strSize` | in | `size_t` | Size of `strOut`. `> 0`. |
 
-**Returns:** string length, or `0` if `strOut` is too small.
+**Returns:** string length, or `0` and an empty string if `strOut` is too small.
 
 <!-- doccheck: body -->
 ```c

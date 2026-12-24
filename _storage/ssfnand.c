@@ -1116,6 +1116,7 @@ static bool _SSFNANDProgramBody(SSFNAND_t *nand, uint16_t s, uint32_t within, co
     uint16_t old;
     bool isCompact = false;
     bool isMerged;
+    bool isPort = false;
 
     if (_SSFNANDFirm(nand, s) == false) return false;
     if (sec->block == SSF_NAND_NONE)
@@ -1136,14 +1137,24 @@ static bool _SSFNANDProgramBody(SSFNAND_t *nand, uint16_t s, uint32_t within, co
         if (isMerged) return true;
     }
 
-    /* Each turn that fails a page fails its block, so this ends */
+    /* Each turn that fails a page fails its block, or is the only one that failed at the port, */
+    /* so this ends                                                                             */
     while (_SSFNANDLog(nand, s, within, data, len) == false)
     {
+        /* Did the port fail to read the page back, and once before? Then give up for now */
+        if (nand->isPortFailed && isPort)
+        {
+            sec->flags |= SSF_NAND_SECTOR_SUSPECT;
+            return false;
+        }
+
         /* A failed page (ND08) retires its block (DR07), in the new commit's grown-bad map */
         /* (ND16): the sector is compacted with the program merged, so the failed page is    */
-        /* never below a later record, where the next mount would make the sector LOST       */
+        /* never below a later record, where the next mount would make the sector LOST. A    */
+        /* port failure is not the block's: it is compacted too, but not retired (F2-04)     */
         old = sec->block;
-        nand->blockState[old] = SSF_NAND_BLOCK_FAILED;
+        if (nand->isPortFailed) isPort = true;
+        else nand->blockState[old] = SSF_NAND_BLOCK_FAILED;
         if (_SSFNANDCompact(nand, s, within, data, len, &isMerged) == false)
         {
             /* The old data stands. The next program compacts, as one logged after the failed */

@@ -256,6 +256,7 @@ static void _SSFNANDSimUTArgsDBC(void)
     SSF_ASSERT_TEST(SSFNANDSimFailAt(NULL, 0, SSF_NAND_SIM_FAIL_STATUS));
     SSF_ASSERT_TEST(SSFNANDSimFailAt(&sim, 0, SSF_NAND_SIM_FAIL_MIN));
     SSF_ASSERT_TEST(SSFNANDSimFailAt(&sim, 0, SSF_NAND_SIM_FAIL_MAX));
+    SSF_ASSERT_TEST(SSFNANDSimReadFailAt(NULL, 0, 1));
     SSF_ASSERT_TEST(SSFNANDSimPowerOn(NULL));
     SSF_ASSERT_TEST(SSFNANDSimFlipBit(NULL, 0, 0, 0, 0));
     SSF_ASSERT_TEST(SSFNANDSimFlipBit(&sim, SSF_NAND_SIM_UT_BLOCKS, 0, 0, 0));
@@ -272,6 +273,35 @@ static void _SSFNANDSimUTArgsDBC(void)
     SSF_ASSERT_TEST(SSFNANDSimGetGeometry(&sim, NULL));
     SSF_ASSERT_TEST(SSFNANDSimGetCounters(NULL, &c));
     SSF_ASSERT_TEST(SSFNANDSimGetCounters(&sim, NULL));
+    SSFNANDSimDeInit(&sim);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a read outage.                                                                     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDSimUTReadFail(void)
+{
+    SSFNANDSim_t sim;
+    SSFNANDSimCounters_t c;
+    SSFNANDEcc_t ecc;
+
+    _SSFNANDSimUTInit(&sim, true);
+    _SSFNANDSimUTFill(1);
+    SSF_ASSERT(SSFNANDSimPageProgram(&sim, 0, 1, _ssfNANDSimUTData, NULL));
+
+    /* A read outage lets reads through, fails its count, and ends; the data stands */
+    SSFNANDSimReadFailAt(&sim, 1u, 2u);
+    SSF_ASSERT(SSFNANDSimPageRead(&sim, 0, 1, _ssfNANDSimUTDataOut, NULL, &ecc, NULL));
+    SSF_ASSERT(SSFNANDSimPageRead(&sim, 0, 1, _ssfNANDSimUTDataOut, NULL, &ecc, NULL) == false);
+    SSF_ASSERT(SSFNANDSimPageRead(&sim, 0, 1, _ssfNANDSimUTDataOut, NULL, &ecc, NULL) == false);
+    SSF_ASSERT(_SSFNANDSimUTRead(&sim, 0, 1, NULL) == SSF_NAND_ECC_OK);
+    SSF_ASSERT(memcmp(_ssfNANDSimUTDataOut, _ssfNANDSimUTData, sizeof(_ssfNANDSimUTData)) == 0);
+    SSFNANDSimReadFailAt(&sim, 0, 1u);
+    SSFNANDSimReadFailAt(&sim, 0, 0);
+    SSF_ASSERT(_SSFNANDSimUTRead(&sim, 0, 1, NULL) == SSF_NAND_ECC_OK);
+    /* A read that fails is not counted */
+    SSFNANDSimGetCounters(&sim, &c);
+    SSF_ASSERT(c.reads == 3u);
     SSFNANDSimDeInit(&sim);
 }
 
@@ -731,6 +761,7 @@ void SSFNANDSimUnitTest(void)
 {
     _SSFNANDSimUTInitDBC();
     _SSFNANDSimUTArgsDBC();
+    _SSFNANDSimUTReadFail();
     _SSFNANDSimUTRules();
     _SSFNANDSimUTEcc(true);
     _SSFNANDSimUTEcc(false);

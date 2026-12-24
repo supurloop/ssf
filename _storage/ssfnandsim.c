@@ -363,6 +363,18 @@ bool SSFNANDSimPageRead(void *ctx, uint16_t block, uint16_t page, uint8_t *dataO
     SSF_REQUIRE(eccOut != NULL);
 
     if (sim->isPoweredOff) return false;
+    /* Is a read outage armed? */
+    if (sim->readFailCount > 0)
+    {
+        /* Yes, has it begun? */
+        if (sim->readFailStart == 0)
+        {
+            /* Yes, this read fails */
+            sim->readFailCount--;
+            return false;
+        }
+        sim->readFailStart--;
+    }
     sim->counters.reads++;
 
     /* Count the bit errors in each codeword */
@@ -550,6 +562,19 @@ void SSFNANDSimFailAt(SSFNANDSim_t *sim, uint32_t opIndex, SSFNANDSimFail_t kind
     sim->failRemaining = opIndex;
     sim->failKind = kind;
     sim->isFailArmed = true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Makes count page reads fail at the port (they return false), after readIndex more. A count of */
+/* 0 ends an outage; any replaces the one armed.                                                 */
+/* --------------------------------------------------------------------------------------------- */
+void SSFNANDSimReadFailAt(SSFNANDSim_t *sim, uint32_t readIndex, uint32_t count)
+{
+    SSF_REQUIRE(sim != NULL);
+    SSF_REQUIRE(sim->magic == SSF_NAND_SIM_MAGIC);
+
+    sim->readFailStart = readIndex;
+    sim->readFailCount = count;
 }
 
 /* --------------------------------------------------------------------------------------------- */

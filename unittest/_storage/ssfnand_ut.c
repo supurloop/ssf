@@ -1558,7 +1558,10 @@ static uint16_t _SSFNANDUTFailedBlocks(void)
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFNANDUTOutage(void)
 {
+    uint32_t at;
+    uint32_t n;
     uint16_t op;
+    bool isOK;
 
     /* An erase: the cut is at its commit, after the taken block's erase */
     _SSFNANDUTFresh();
@@ -1590,6 +1593,27 @@ static void _SSFNANDUTOutage(void)
         SSF_ASSERT(_SSFNANDUTProgram(0, 0, SSF_NAND_UT_P0_SIZE, 3));
         _SSFNANDUTCheck();
         SSF_ASSERT(_SSFNANDUTFailedBlocks() == 0);
+    }
+
+    /* Reads fail at the port, the device else in order: a log page not read back retires no  */
+    /* block (F2-04), now or at a later mount. A short outage is ridden out; else a retry works */
+    for (n = 1u; n <= 40u; n += (n < 4u) ? 1u : 12u)
+    {
+        for (at = 0; at < 6u; at++)
+        {
+            _SSFNANDUTFresh();
+            SSF_ASSERT(_SSFNANDUTProgram(0, 0, 100, 1));
+            SSFNANDSimReadFailAt(&_ssfNANDUTSim, at, n);
+            isOK = _SSFNANDUTProgram(0, 100, 100, 2);
+            if ((at == 0) && (n == 1u)) SSF_ASSERT(isOK);
+            if ((at == 0) && (n == 40u)) SSF_ASSERT(isOK == false);
+            SSFNANDSimReadFailAt(&_ssfNANDUTSim, 0, 0);
+            SSF_ASSERT(_SSFNANDUTFailedBlocks() == 0);
+            if (isOK == false) SSF_ASSERT(_SSFNANDUTProgram(0, 100, 100, 2));
+            SSF_ASSERT(_SSFNANDUTProgram(0, 300, 100, 3));
+            _SSFNANDUTCheck();
+            SSF_ASSERT(_SSFNANDUTFailedBlocks() == 0);
+        }
     }
 }
 

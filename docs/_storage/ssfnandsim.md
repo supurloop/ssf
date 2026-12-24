@@ -56,6 +56,8 @@ factory bad blocks and worn blocks.
 - **Device failures** ([`SSFNANDSimFailAt()`](#ssfnandsimfailat)) and **worn blocks**
   ([`SSFNANDSimSetWorn()`](#ssfnandsimsetworn)): see [`SSFNANDSimFail_t`](#definitions). A
   failed program always uses its page.
+- **Read outages** ([`SSFNANDSimReadFailAt()`](#ssfnandsimreadfailat)): reads that return
+  `false`, as from a bus that does not answer.
 - **Armed faults persist:** a cut or failure nothing reaches keeps counting down through later
   ops. A cut wins over a failure on the same op, and the failure is spent.
 - **Bit errors** ([`SSFNANDSimFlipBit()`](#ssfnandsimflipbit)): up to
@@ -147,6 +149,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | [`void SSFNANDSimSetSeed(sim, seed, seedLen)`](#ssfnandsimsetseed) | Choose the torn-content sequence |
 | [`void SSFNANDSimCutAt(sim, opIndex, kind)`](#ssfnandsimcutat) | Arm a power cut |
 | [`void SSFNANDSimFailAt(sim, opIndex, kind)`](#ssfnandsimfailat) | Arm a device failure |
+| [`void SSFNANDSimReadFailAt(sim, readIndex, count)`](#ssfnandsimreadfailat) | Make page reads fail |
 | [`void SSFNANDSimPowerOn(sim)`](#ssfnandsimpoweron) | Restore power after a cut |
 | [`bool SSFNANDSimFlipBit(sim, block, page, offset, bit)`](#ssfnandsimflipbit) | Add a bit error |
 | [`void SSFNANDSimAge(sim)`](#ssfnandsimage) | Make marginal pages fail |
@@ -343,6 +346,24 @@ Arms a one-time device failure; it replaces any failure already armed. The devic
 | `sim` | in-out | `SSFNANDSim_t *` | Initialized instance |
 | `opIndex` | in | `uint32_t` | Ops to let through first; 0 fails the next op |
 | `kind` | in | `SSFNANDSimFail_t` | Failure kind ([Definitions](#definitions)) |
+
+**Returns:** nothing.
+
+<a id="ssfnandsimreadfailat"></a>
+
+### [↑](#functions) [`void SSFNANDSimReadFailAt()`](#functions)
+
+```c
+void SSFNANDSimReadFailAt(SSFNANDSim_t *sim, uint32_t readIndex, uint32_t count);
+```
+
+Arms a read outage; it replaces any already armed. Programs and erases go on as before.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `sim` | in-out | `SSFNANDSim_t *` | Initialized instance |
+| `readIndex` | in | `uint32_t` | Page reads to let through first; 0 fails the next read |
+| `count` | in | `uint32_t` | Page reads that then return `false`; 0 disarms |
 
 **Returns:** nothing.
 

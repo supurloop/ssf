@@ -64,7 +64,8 @@ no heap.
   program or read-back fails is retired. Every commit page carries the retired-block map, so
   it persists across reboots with no extra writes.
 - **Port outages:** if `SSF_NAND_PORT_READ()` returns `false` while a new block is being written,
-  the erase or program returns `false` and can be retried; the new block is not retired. If that
+  the erase or program returns `false` and can be retried; the new block is not retired. If the
+  read-back of a log page fails so, the sector moves to a new block and none is retired. If that
   read was a compaction's commit read-back, the commit may have landed: its block is erased only
   if no other is left, until a newer commit of the sector is verified, so a cut erase cannot leave
   it over lost data. An outage that makes `SSF_NAND_PORT_ERASE()` return `false` still retires
@@ -305,7 +306,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 7.7 KB | — | 504 B | — |
+| 7.8 KB | — | 504 B | — |
 
 - Peak stack excludes the port's calls; with `ssfnandsim` as the port it is 1.0 KB. An upper
   volume's peak stack adds `SSFNANDProgram()`'s. Mount's frame holds

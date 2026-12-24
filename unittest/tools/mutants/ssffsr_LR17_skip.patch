@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -1501,6 +1501,8 @@
-     if ((vol->spareState != SSF_FSR_SPARE_BLANK) && (_SSFFSREraseVerify(vol->ctx, s) == false))
+@@ -1625,6 +1625,8 @@
+     if (((passed != 0) || (vol->spareState != SSF_FSR_SPARE_BLANK)) &&
+         (_SSFFSREraseVerify(vol->ctx, s) == false))
      { return SSF_FSR_OUTCOME_DEVICE; }
-     vol->spareState = SSF_FSR_SPARE_NOT_BLANK;
 +    if (vol->isSkipNext && (_SSFFSREraseVerify(vol->ctx, s) == false))
 +    { return SSF_FSR_OUTCOME_DEVICE; }
+     vol->spareState = SSF_FSR_SPARE_NOT_BLANK;
  
      memset(&hdr, 0, sizeof(hdr));
-     hdr.version = SSF_FSR_FORMAT_VERSION;

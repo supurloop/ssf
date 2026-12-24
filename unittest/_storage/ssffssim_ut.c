@@ -580,6 +580,46 @@ static void _SSFFSSimUTReadOutage(size_t pu)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests SSFFSSimSetBadErase(): erases of that sector fail with no effect, others work, a   */
+/* cut still fires on it.                                                                        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSSimUTBadErase(size_t pu)
+{
+    SSFFSSim_t sim;
+    uint8_t data[16];
+    uint8_t b;
+    uint32_t i;
+
+    _SSFFSSimUTInit(&sim, pu);
+    memset(data, 0xa5, sizeof(data));
+    for (i = 0; i < 2u; i++)
+    { SSF_ASSERT(SSFFSSimProgram(&sim, i * SSF_FS_SIM_UT_SECTOR_SIZE, data, sizeof(data))); }
+    SSF_ASSERT(SSFFSSimSetBadErase(&sim, SSF_FS_SIM_UT_SECTOR_SIZE + 5u));
+    for (i = 0; i < 3u; i++)
+    {
+        SSF_ASSERT(SSFFSSimEraseStart(&sim, SSF_FS_SIM_UT_SECTOR_SIZE) == false);
+        SSF_ASSERT(SSFFSSimIsBusy(&sim) == false);
+        SSF_ASSERT(SSFFSSimRead(&sim, SSF_FS_SIM_UT_SECTOR_SIZE, &b, 1) && (b == 0xa5u));
+    }
+    SSF_ASSERT(SSFFSSimProgram(&sim, SSF_FS_SIM_UT_SECTOR_SIZE + 32u, data, sizeof(data)));
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 0));
+    while (SSFFSSimIsBusy(&sim)) { }
+    SSF_ASSERT(SSFFSSimRead(&sim, 0, &b, 1) && (b == 0xffu));
+
+    /* A cut on it takes the power, as on any op */
+    SSFFSSimCutAt(&sim, 0, SSF_FS_SIM_CUT_CLEAN);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, SSF_FS_SIM_UT_SECTOR_SIZE) == false);
+    SSF_ASSERT(SSFFSSimRead(&sim, 0, &b, 1) == false);
+    SSFFSSimPowerOn(&sim);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, SSF_FS_SIM_UT_SECTOR_SIZE) == false);
+
+    SSF_ASSERT_TEST(SSFFSSimSetBadErase(NULL, 0));
+    SSF_ASSERT_TEST(SSFFSSimSetBadErase(&sim, (uint32_t)sim.memSize));
+    SSFFSSimDeInit(&sim);
+    SSF_ASSERT_TEST(SSFFSSimSetBadErase(&sim, 0));
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests SSFFSSimSetMarginal(): the bit reads either way at random on each read, the stored */
 /* byte and other bits unchanged, until a program over its byte or an erase of its sector.       */
 /* --------------------------------------------------------------------------------------------- */
@@ -1050,6 +1090,7 @@ void SSFFSSimUnitTest(void)
     _SSFFSSimUTReadOutage(1);
     _SSFFSSimUTReadOutage(16);
     _SSFFSSimUTMarginal(1);
+    _SSFFSSimUTBadErase(1);
     _SSFFSSimUTMarginal(16);
     _SSFFSSimUTBusy(1);
     _SSFFSSimUTBusy(16);

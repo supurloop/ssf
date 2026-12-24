@@ -53,6 +53,8 @@ injects power cuts, device failures, bit decay and read errors.
   through later calls (`sim->isCutArmed`, `sim->isFailArmed`, `sim->isReadFaultArmed`). After a
   sweep, clear a leftover one, e.g. by arming it at `UINT32_MAX`. A cut wins over a failure on
   the same op.
+- **Bad sectors** ([`SSFFSSimSetBadErase()`](#ssffssimsetbaderase)): every erase of a marked sector
+  fails with no effect. It counts as an op, so a cut still falls on it.
 - **Decay:** a program may land on an erased byte that decayed (up to 8 tracked,
   `SSF_FS_SIM_MAX_DECAYED`).
 - **Marginal bits** ([`SSFFSSimSetMarginal()`](#ssffssimsetmarginal)): every read returns a
@@ -132,7 +134,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 |-------|------------|------------|------|
 | 3.9 KB | — | 700–710 B | — |
 
-- `SSFFSSim_t` is caller-owned: 392 bytes, plus the device memory and the optional
+- `SSFFSSim_t` is caller-owned: 400 bytes, plus the device memory and the optional
   erase-count array (4 bytes per sector).
 
 <a id="api-summary"></a>
@@ -163,6 +165,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | [`void SSFFSSimPowerOn(sim)`](#ssffssimpoweron) | Restore power after a cut |
 | [`void SSFFSSimFlipBit(sim, offset, bit)`](#ssffssimflipbit) | Invert a stored bit |
 | [`bool SSFFSSimSetUnreadable(sim, offset)`](#ssffssimsetunreadable) | Make a unit fail reads |
+| [`bool SSFFSSimSetBadErase(sim, offset)`](#ssffssimsetbaderase) | Make a sector never erase again |
 | [`bool SSFFSSimSetMarginal(sim, offset, bit)`](#ssffssimsetmarginal) | Make a bit read either way at random |
 | [`void SSFFSSimGetGeometry(sim, sectorCountOut, sectorSizeOut, programUnitOut)`](#ssffssimgetgeometry) | Read back the geometry |
 | [`void SSFFSSimGetCounters(sim, countersOut)`](#ssffssimgetcounters) | Read the op counters |
@@ -542,6 +545,26 @@ Makes reads that touch the program unit holding `offset` fail until its sector i
 
 **Returns:** `true` if the unit is (now) unreadable; `false` if `SSF_FS_SIM_MAX_UNREADABLE`
 units are already marked.
+
+<a id="ssffssimsetbaderase"></a>
+
+### [↑](#functions) [`bool SSFFSSimSetBadErase()`](#functions)
+
+```c
+bool SSFFSSimSetBadErase(SSFFSSim_t *sim, uint32_t offset);
+```
+
+Makes every erase of the sector holding `offset` return `false` with no effect, for good, as in a
+worn out sector. An erase in flight finishes. Programs and reads still work. Not an op; works while
+off; `SSFFSSimInit()` clears it.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `sim` | in-out | `SSFFSSim_t *` | Initialized instance |
+| `offset` | in | `uint32_t` | Byte offset in the device |
+
+**Returns:** `true` if the sector is (now) marked; `false` if it is not one of the first
+`SSF_FS_SIM_MAX_BAD_ERASE` (64).
 
 <a id="ssffssimsetmarginal"></a>
 

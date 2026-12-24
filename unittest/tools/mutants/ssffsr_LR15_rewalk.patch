@@ -1,0 +1,15 @@
+Control: After an open that failed past the spare, the window keeps a sector that was erased.
+Entry: LR15
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1730,7 +1730,7 @@
+     if (isAnswering && (vol->spareFails < SSF_FSR_MAX_PASSED)) vol->spareFails++;
+ 
+     /* Was a sector after the spare tried? It may have been erased: the window as Mount sees it */
+-    if (isAnswering && (passed > 0))
++    if (false)
+     {
+         _SSFFSRWalkWindow(vol, vol->head, vol->headSequence,
+                           _SSFFSRPrevSequence(vol->headSequence, vol->isHeadSkip, vol->headPassed),

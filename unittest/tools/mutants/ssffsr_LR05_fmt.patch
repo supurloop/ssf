@@ -4,10 +4,10 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -1993,9 +1993,7 @@ bool SSFFSRFormat(void *ctxOpt, uint
+@@ -2230,9 +2230,7 @@
+     hdr.programUnit = SSF_FSR_PROGRAM_UNIT;
+     hdr.sectorSize = SSF_FSR_SECTOR_SIZE;
      hdr.sectorCount = sectorCount;
-     hdr.sectorIndex = scan.head;
-     hdr.sequence = scan.maxSequence + 1u;
 -    hdr.sectorStart = scan.newStart;
 -    hdr.streamStart = scan.newStart;
 -    for (c = 0; c < SSF_FSR_CURSOR_SLOTS; c++) hdr.cursor[c] = scan.newStart;

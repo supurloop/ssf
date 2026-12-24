@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -2685,7 +2685,7 @@
+@@ -2856,7 +2856,7 @@
      *recordLenOut = 0;
  
      /* Is a failed read made again while the flash does not answer? */
 -    if (isRetry && (reader->offset >= vol->startOffset) && (reader->offset < vol->endOffset) &&
 +    if (false && (reader->offset >= vol->startOffset) && (reader->offset < vol->endOffset) &&
-         (_SSFFSRIsAnswering(vol) == false))
+         (_SSFFSRIsAnswering(vol->ctx, vol->sectorCount) == false))
      {
          /* Yes, an outage is not damage: DEVICE, and nothing is passed (F7-02) */

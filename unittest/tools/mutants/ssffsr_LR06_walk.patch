@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -1136,7 +1136,7 @@ static SSFFSROutcome_t _SSFFSRMountScan(
+@@ -1281,7 +1281,7 @@
  
      /* The window back from the head */
-     _SSFFSRWalkWindow(vol, vol->head, vol->headSequence, vol->isHeadSkip, vol->headStart,
--                      vol->streamStart, (uint16_t)(vol->sectorCount - 1u), &win);
-+                      vol->streamStart, (uint16_t)(vol->sectorCount - 2u), &win);
+     _SSFFSRWalkWindow(vol, vol->head, vol->headSequence, _SSFFSRPrevOf(&hdr), vol->headPassed,
+-                      vol->headStart, vol->streamStart, (uint16_t)(vol->sectorCount - 2u), &win);
++                      vol->headStart, vol->streamStart, (uint16_t)(vol->sectorCount - 3u), &win);
      _SSFFSRSetWindow(vol, &win);
  
      /* Head sector: end, torn tail, service records */

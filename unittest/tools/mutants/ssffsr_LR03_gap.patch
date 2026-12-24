@@ -4,11 +4,11 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -1681,7 +1681,7 @@ static SSFFSROutcome_t _SSFFSRReaderSkip
+@@ -1936,7 +1936,7 @@
+             break;
          }
-         isNext = false;
      }
--    return isNext ? SSF_FSR_OUTCOME_OK : SSF_FSR_OUTCOME_CORRUPT;
+-    return SSF_FSR_OUTCOME_CORRUPT;
 +    return SSF_FSR_OUTCOME_OK;
  }
  

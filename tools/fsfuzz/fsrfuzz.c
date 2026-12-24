@@ -43,7 +43,8 @@ static bool g_done; static bool g_failed; static bool g_inDecay; static bool g_e
 static uint64_t s_hist, s_ops, s_cuts, s_failsFired, s_mounts, s_appOk, s_appFail, s_opens, s_enc,
                 s_decay, s_verifies, s_resets, s_formats, s_svc, s_recsRead, s_pendLanded,
                 s_mountFailNF, s_mountFailKey, s_mountFailDev, s_doubleDev, s_wrongKeyChk,
-                s_corrupt, s_authfail, s_lost, s_movedNoRec, s_lastNotEnd, s_keySingle, s_corruptNoMove, s_resetLanded, s_fmtLanded, s_blastLost, s_softCur;
+                s_corrupt, s_authfail, s_lost, s_movedNoRec, s_lastNotEnd, s_keySingle, s_corruptNoMove, s_resetLanded, s_fmtLanded, s_blastLost, s_softCur,
+                s_badSect;
 
 #define TR_N 400
 static char g_tr[TR_N][200]; static long g_trc;
@@ -132,6 +133,9 @@ static bool g_pReset; static uint64_t g_pResetFloor;
 typedef struct { bool active; int key; uint64_t threshold; } PFmt;
 static PFmt g_pf;
 static int g_silentOut;
+static bool g_isBad;                      /* Sector g_badSect never erases again (F7-03) */
+static uint16_t g_badSect;
+static bool g_fmtHurt;                    /* A Format that failed may have passed one over */
 
 /* keys */
 static uint8_t g_keys[3][32]; static int g_key = -1;     /* -1 = unencrypted */
@@ -256,7 +260,17 @@ bool __wrap_SSFFSSimEraseStart(void *ctx, uint32_t offset)
 static bool Enc(void) { return g_vol.encrypted; }
 
 /* Reader context with model position */
-typedef struct { SSFFSRReader_t r; uint64_t known; int devRun; bool valid; } RC;
+typedef struct { SSFFSRReader_t r; uint64_t known; int devRun; bool valid; bool gap; } RC;
+
+/* Sector opens a record outlives: a bad sector next to open costs one more, the one after it */
+static long MaxAge(void)
+{ return (long)(g_n - 2) - ((g_isBad && (g_badSect == ((g_vol.head + 1u) % g_n))) ? 1 : 0); }
+
+/* Past a bad sector an open erases the oldest one while its records still show; cut there, they  */
+/* may be damaged. From idx, the first model record that is not one of those                     */
+static bool Aged(long i) { return (g_openCount - g_recs[i].openIdx) > MaxAge(); }
+static long SkipAged(const RC *rc, long idx)
+{ while (rc->gap && (idx < g_nrec) && Aged(idx)) idx++; return idx; }
 typedef struct { uint64_t off; long midx; uint16_t len; uint32_t pserial; } Got;
 static Got *g_got; static long g_ngot;
 static uint8_t g_buf[65536]; static SSFFSRReader_t g_rb;
@@ -264,7 +278,7 @@ static uint8_t g_buf[65536]; static SSFFSRReader_t g_rb;
 static void RCInit(RC *rc, SSFFSRFrom_t from, uint8_t c)
 {
     SSFFSRReaderInit(&g_vol, &rc->r, from, c);
-    rc->known = SSFFSRTell(&rc->r); rc->devRun = 0; rc->valid = true;
+    rc->known = SSFFSRTell(&rc->r); rc->devRun = 0; rc->valid = true; rc->gap = false;
 }
 
 /* One ReadRecord with checks. atMount: an unknown trailing record may be a pending append.  */
@@ -323,6 +337,7 @@ static SSFFSROutcome_t StepRead(RC *rc, Got *g, bool atMount)
         if (Strict())
         {
             idx = LowerBound(rc->known);
+            while (rc->gap && (idx < g_nrec) && (g_recs[idx].off < g->off) && Aged(idx)) idx++;
             if ((idx < g_nrec) && (g_recs[idx].off == g->off))
             {
                 CHECK(Match(g_recs[idx].serial, g_recs[idx].len, b, len),
@@ -365,7 +380,7 @@ static SSFFSROutcome_t StepRead(RC *rc, Got *g, bool atMount)
         CHECK(t1 >= st.endOffset, "END before the end: tell %llu end %llu",
               (unsigned long long)t1, (unsigned long long)st.endOffset);
         if (Strict())
-        { CHECK(LowerBound(rc->known) == g_nrec, "MISSING: END but model has record at offset "
+        { CHECK(SkipAged(rc, LowerBound(rc->known)) == g_nrec, "MISSING: END but model has record at offset "
                 "%llu serial %u not returned (reader known %llu)",
                 (unsigned long long)g_recs[LowerBound(rc->known)].off,
                 g_recs[LowerBound(rc->known)].serial, (unsigned long long)rc->known); }
@@ -380,6 +395,7 @@ static SSFFSROutcome_t StepRead(RC *rc, Got *g, bool atMount)
     else if ((oc == SSF_FSR_OUTCOME_CORRUPT) || (oc == SSF_FSR_OUTCOME_AUTH_FAIL))
     {
         if (oc == SSF_FSR_OUTCOME_CORRUPT) s_corrupt++; else s_authfail++;
+        rc->gap = true;
         CHECK(len == 0, "%s with len %zu", OC(oc), len);
         if (t1 == t0) s_corruptNoMove++;
         CHECK((t1 > t0) || (g_rb.sector != rc->r.sector) || (g_rb.pos != rc->r.pos), "%s did not move the reader (tell %llu): before: sector %u pos %u seq %u "
@@ -448,7 +464,7 @@ static void ClearModelToEmpty(uint64_t start)
 /* Full check of the mounted volume against the model. */
 static void Verify(bool atMount)
 {
-    SSFFSRStat_t st; long k, i; int c; RC rc; Got g; SSFFSROutcome_t oc;
+    SSFFSRStat_t st; long k, i, m; int c; RC rc; Got g; SSFFSROutcome_t oc;
 
     s_verifies++;
     SSFFSRStat(&g_vol, &st);
@@ -464,14 +480,16 @@ static void Verify(bool atMount)
         CHECK(st.startOffset >= g_prevStart, "start went backwards");
         ReadAll(SSF_FSR_FROM_OLDEST, 0, atMount);
         /* exactness: every model record at or after start, in order; at most one pending extra */
-        k = LowerBound(st.startOffset);
+        k = m = LowerBound(st.startOffset);
         for (i = 0; i < g_ngot; i++)
         {
             if (g_got[i].midx < 0) break;
-            CHECK(g_got[i].midx == k + i, "model index %ld expected %ld", g_got[i].midx, k + i);
+            while ((g_got[i].midx > m + i) && Aged(m + i)) m++;
+            CHECK(g_got[i].midx == m + i, "model index %ld expected %ld", g_got[i].midx, m + i);
         }
-        CHECK(k + i == g_nrec, "MISSING: %ld model records from offset %llu not returned",
-              g_nrec - (k + i), (unsigned long long)g_recs[k + i].off);
+        while ((m + i < g_nrec) && Aged(m + i)) m++;
+        CHECK(m + i == g_nrec, "MISSING: %ld model records from offset %llu not returned",
+              g_nrec - (m + i), (unsigned long long)g_recs[m + i].off);
         if (i < g_ngot)
         {
             CHECK(i == g_ngot - 1, "%ld unknown trailing records", g_ngot - i);
@@ -489,7 +507,7 @@ static void Verify(bool atMount)
         }
         /* retention: records in the newest n-1 sectors must not have been dropped */
         for (i = g_first; i < k; i++)
-        { CHECK((g_openCount - g_recs[i].openIdx) > (long)(g_n - 2),
+        { CHECK(g_fmtHurt || ((g_openCount - g_recs[i].openIdx) > MaxAge()),
                 "DROPPED EARLY: record offset %llu serial %u, %ld sector opens old, n %u, start %llu",
                 (unsigned long long)g_recs[i].off, g_recs[i].serial,
                 g_openCount - g_recs[i].openIdx, g_n, (unsigned long long)st.startOffset); }
@@ -542,13 +560,13 @@ static void Verify(bool atMount)
             /* between decay events: nothing the model holds may go missing */
             k = LowerBound(st.startOffset);
             for (i = g_first; i < k; i++)
-            { CHECK((g_openCount - g_recs[i].openIdx) > (long)(g_n - 2),
+            { CHECK(g_fmtHurt || ((g_openCount - g_recs[i].openIdx) > MaxAge()),
                     "DROPPED EARLY (exact): record offset %llu serial %u, %ld opens old, n %u",
                     (unsigned long long)g_recs[i].off, g_recs[i].serial,
                     g_openCount - g_recs[i].openIdx, g_n); }
             g_first = k;
             for (i = g_first; i < g_nrec; i++)
-            { CHECK(g_recs[i].seen, "MISSING (exact): record offset %llu serial %u len %u sector %u "
+            { CHECK(g_recs[i].seen || Aged(i), "MISSING (exact): record offset %llu serial %u len %u sector %u "
                     "pos %u not returned", (unsigned long long)g_recs[i].off, g_recs[i].serial,
                     g_recs[i].len, g_recs[i].sector, g_recs[i].pos); }
         }
@@ -573,7 +591,7 @@ static void CheckPresentExceptBlast(const char *when)
     long i;
     for (i = g_first; i < g_nrec; i++)
     {
-        CHECK(g_recs[i].seen || g_recs[i].lost,
+        CHECK(g_recs[i].seen || g_recs[i].lost || Aged(i),
               "DECAY BLAST: %s: record offset %llu serial %u len %u (sector %u pos %u) lost but "
               "outside the damage's documented reach", when, (unsigned long long)g_recs[i].off,
               g_recs[i].serial, g_recs[i].len, g_recs[i].sector, g_recs[i].pos);
@@ -615,7 +633,7 @@ static void Unmount(void)
 }
 static void InitDevice(void)
 {
-    memset(&g_sim, 0, sizeof(g_sim));
+    memset(&g_sim, 0, sizeof(g_sim)); g_isBad = false;
     SSFFSSimInit(&g_sim, g_mem, (size_t)MAXSECT * SS, g_n, SS, PU, NULL);
     { uint8_t sd[SSF_PRNG_ENTROPY_SIZE]; uint64_t a = Mix(g_seed + 5u); size_t i;
       for (i = 0; i < sizeof(sd); i++) sd[i] = (uint8_t)(a >> (8u * (i & 7u)));
@@ -774,6 +792,7 @@ static bool FailFired(void)
 static void CheckFailAllowed(const char *op, bool fired, SSFFSROutcome_t oc, bool isTask)
 {
     if (Off()) return;
+    if (isTask && g_isBad && (oc == SSF_FSR_OUTCOME_DEVICE)) return;   /* Its erase-ahead */
     if (g_mode == M_CLEAN) FAIL("%s failed (%s) with no fault injected", op, OC(oc));
     if (g_mode == M_FAIL)
     { CHECK(fired || (isTask && g_silentOut), "%s failed (%s) though no injected failure fired", op,
@@ -1018,7 +1037,10 @@ static void OpFormat(void)
     T("Format key %d%s -> %s%s", key, reuse ? " (same salt)" : "", OC(oc), Off() ? " [off]" : "");
     if (!ok) CheckFailAllowed("Format", fired, oc, false);
     if (Off()) s_cuts++;
+    /* Past a bad sector it erases older sectors before its header lands */
+    g_fmtHurt = g_isBad && !ok;
     MountAndVerify();
+    g_fmtHurt = false;
     if (ok && g_mounted && Strict())
     {
         SSFFSRStat_t st; SSFFSRStat(&g_vol, &st);
@@ -1199,6 +1221,8 @@ static void OpReadFaultExact(void)
 static void History(uint64_t seed, long nops)
 {
     long i; int c; uint32_t r; bool cuts = true;
+    /* One history in four loses a sector for good; drawn apart, so the others keep their runs */
+    uint64_t badDraw = Mix(seed + 0xbadul); long badAt = -1;
 
     g_seed = seed; g_rng = Mix(seed) | 1u; g_opNo = 0; g_trc = 0;
     R64(); R64();
@@ -1215,12 +1239,20 @@ static void History(uint64_t seed, long nops)
     g_mounted = false; g_cutLen = 0; memset(g_marg, 0, sizeof(g_marg));
     InitDevice();
     g_everUnenc = (g_key < 0);
+    if ((badDraw & 3u) == 0) badAt = (long)((badDraw >> 8) % (uint64_t)((nops / 2) + 1));
     T("history seed %llu n %u key %d", (unsigned long long)seed, g_n, g_key);
     FreshVolume("start");
 
     for (i = 0; i < nops; i++)
     {
         g_opNo = i + 1; s_ops++;
+        if (i == badAt)
+        {
+            uint32_t s = (uint32_t)((badDraw >> 40) % g_n);
+            (void)SSFFSSimSetBadErase(&g_sim, s * SS); g_isBad = true; s_badSect++;
+            g_badSect = (uint16_t)s;
+            T("sector %u never erases again", s);
+        }
         if (g_mode == M_CHAOS) MarginalTick();
         if (!g_mounted) { FreshVolume("not mounted"); continue; }
         r = rnd(1000);
@@ -1305,7 +1337,7 @@ int main(int argc, char **argv)
            "svc=%llu resets=%llu formats=%llu verifies=%llu recsRead=%llu pendLanded=%llu "
            "resetLanded=%llu fmtLanded=%llu encStreams=%llu decay=%llu blastLost=%llu "
            "mountFail(NF/KEY/DEV)=%llu/%llu/%llu doubleDEVICE=%llu softCur=%llu wrongKeyProbes=%llu "
-           "gaps(CORRUPT/AUTH/LOST)=%llu/%llu/%llu END/BUF_TOO_SMALL-moved=%llu F1-lastNotEnd=%llu KEY-with-one-key=%llu CORRUPT-tell-unchanged=%llu\n",
+           "gaps(CORRUPT/AUTH/LOST)=%llu/%llu/%llu END/BUF_TOO_SMALL-moved=%llu F1-lastNotEnd=%llu KEY-with-one-key=%llu CORRUPT-tell-unchanged=%llu badSectors=%llu\n",
            PU, SS, MAXREC, NCONS, (int)ENC_BUILD, (unsigned)SSF_FSR_WORK_BUF_SIZE, g_mode,
            (unsigned long long)seed, (unsigned long long)(seed + (uint64_t)done - 1u),
            (unsigned long long)s_hist, (unsigned long long)s_ops, (unsigned long long)s_cuts,
@@ -1319,6 +1351,7 @@ int main(int argc, char **argv)
            (unsigned long long)s_mountFailKey, (unsigned long long)s_mountFailDev,
            (unsigned long long)s_doubleDev, (unsigned long long)s_softCur,
            (unsigned long long)s_wrongKeyChk, (unsigned long long)s_corrupt,
-           (unsigned long long)s_authfail, (unsigned long long)s_lost, (unsigned long long)s_movedNoRec, (unsigned long long)s_lastNotEnd, (unsigned long long)s_keySingle, (unsigned long long)s_corruptNoMove);
+           (unsigned long long)s_authfail, (unsigned long long)s_lost, (unsigned long long)s_movedNoRec, (unsigned long long)s_lastNotEnd, (unsigned long long)s_keySingle, (unsigned long long)s_corruptNoMove,
+           (unsigned long long)s_badSect);
     return 0;
 }

@@ -629,6 +629,11 @@ bool SSFFSSimEraseStart(void *ctx, uint32_t offset)
 
     _SSFFSSimWait(sim);
     op = _SSFFSSimNextOp(sim);
+    /* A sector that never erases fails with no effect, unless power is cut or off */
+    if ((sector < SSF_FS_SIM_MAX_BAD_ERASE) &&
+        ((sim->badErase[sector / 8u] & (1u << (sector % 8u))) != 0) &&
+        (op != SSF_FS_SIM_OP_CUT) && (op != SSF_FS_SIM_OP_OFF))
+    { op = SSF_FS_SIM_OP_FAIL; }
     switch (op)
     {
     case SSF_FS_SIM_OP_NORMAL:
@@ -868,6 +873,24 @@ bool SSFFSSimSetUnreadable(SSFFSSim_t *sim, uint32_t offset)
     if (sim->unreadableCount >= SSF_FS_SIM_MAX_UNREADABLE) return false;
     sim->unreadable[sim->unreadableCount] = unit;
     sim->unreadableCount++;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Makes every erase of the sector that holds offset fail for good with no effect, as in a worn  */
+/* out sector; false if the sector is not one of the first SSF_FS_SIM_MAX_BAD_ERASE.             */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFFSSimSetBadErase(SSFFSSim_t *sim, uint32_t offset)
+{
+    uint32_t sector;
+
+    SSF_REQUIRE(sim != NULL);
+    SSF_REQUIRE(sim->magic == SSF_FS_SIM_MAGIC);
+    SSF_REQUIRE(offset < sim->memSize);
+
+    sector = (uint32_t)(offset / sim->sectorSize);
+    if (sector >= SSF_FS_SIM_MAX_BAD_ERASE) return false;
+    sim->badErase[sector / 8u] |= (uint8_t)(1u << (sector % 8u));
     return true;
 }
 

@@ -66,7 +66,8 @@ extern "C" {
 #define SSF_FSR_ENC_CHECK_SIZE (SSF_FSR_TAG_SIZE + SSF_FSR_REC_NONCE_SIZE)  /* Tag, record nonce */
 #define SSF_FSR_RECORD_AREA SSF_FSR_ROUND_UP_PU(SSF_FSR_HEADER_SIZE)  /* First record byte */
 #define SSF_FSR_HEADER_FLAG_ENCRYPTED (0x01u)
-#define SSF_FSR_HEADER_FLAG_SKIP (0x02u)        /* Sequence - 2 before this sector */
+#define SSF_FSR_HEADER_FLAG_SKIP (0x02u)        /* One more sequence skipped before this sector */
+#define SSF_FSR_MAX_PASSED (255u)               /* Bad sectors in a row an open passes over */
 #define SSF_FSR_REC_HDR_SIZE (8u)               /* Encoded record header, CRC included */
 #define SSF_FSR_REC_CRC_SIZE (4u)               /* Record check on unencrypted volumes */
 #define SSF_FSR_REC_TYPE_DATA (0xa5u)
@@ -137,6 +138,7 @@ typedef struct
     uint8_t version;
     uint8_t flags;
     uint8_t programUnit;
+    uint8_t passed;                    /* Bad sectors passed over right before this one */
     uint32_t sectorSize;
     uint16_t sectorCount;
     uint16_t sectorIndex;
@@ -182,6 +184,9 @@ typedef struct
     bool isLastTorn;                   /* Head's last record is torn data; it stays open */
     bool isHeadSkip;                   /* The head's header has SSF_FSR_HEADER_FLAG_SKIP */
     bool isSkipNext;                   /* The next open skips a sequence */
+    uint8_t headPassed;                /* The head's header's passed */
+    uint8_t spareFails;                /* Failed tries to open: how many sectors one may pass */
+    uint8_t spareBase;                 /* Sectors passed for good: a header program after failed */
     uint8_t spareState;                /* SSF_FSR_SPARE_*, of the sector after the head */
     uint8_t readGuard;                 /* SSF_FSR_GUARD_*: is a failed read the flash or a unit? */
     uint8_t kcv[SSF_FSR_KCV_SIZE];     /* Written to new headers; 0 when unencrypted */

@@ -554,7 +554,9 @@ LR11 [D] Format is all or nothing
      Shall: a cut in Format leaves the old volume whole or the new empty one, at any point of the
        header program too. It takes two erases whatever the size.
      Under: F02.
-     Limits: a volume whose counters cannot rise (crafted flash only) is erased in full.
+     Limits: a volume whose counters cannot rise (crafted flash only) is erased in full. A sector that
+       fails twice is passed over, which erases old sectors: only then can a cut or DEVICE leave the
+       old volume without its oldest ones (F7-03, 2026-12-24).
      Refuted by: KEY, MISMATCH or a partial log after a cut Format over a good or blank volume.
 
 LR12 [D] Reset is all or nothing
@@ -581,10 +583,16 @@ LR14 [D] One bad read is not a loss
      Refuted by: a record lost, skipped or overwritten after one bad read or in an outage; a reader
        that never moves on though a sector header reads.
 
-LR15 [D] A lasting bad unit never stops the log
+LR15 [D] A lasting bad unit or sector never stops the log
      Shall: a unit that never reads back costs at most LR10's reach; Mount, Append and reading go on.
-     Under: F02 (bad ECC after a cut), F04.
-     Refuted by: an endless DEVICE while a header reads back, or a Mount that fails while one does.
+       A sector that never erases, or never takes a header, is passed over by Append, Reset and Format
+       while two others work; readers see no gap (amended 2026-12-24, F7-03).
+     Under: F02 (bad ECC after a cut), F04, a lasting F03 in a sector.
+     Limits: bad sectors take their room from the history, and with two good ones only the newest
+       sector's records are kept. With k in a row, up to k - 1 calls give DEVICE first, after each boot
+       too. A cut while an open passes one can damage the oldest sector, which that open drops.
+     Refuted by: an endless DEVICE while a header reads back and two sectors work, or a Mount that
+       fails while one does.
 
 LR16 [D] The spare is known blank before use
      Shall: a sector is used only after it read back erased since its last erase in this mount. One
@@ -595,14 +603,15 @@ LR16 [D] The spare is known blank before use
 LR17 [D] Even wear
      Shall: sectors of a volume are erased in strict rotation; counts differ by no more than the
        extra erase after each Mount and a Reset or Format explain. At most one extra erase per boot,
-       and none without a sector open.
+       and none without a sector open. A bad sector passed over (LR15) is out of the rotation.
      Under: F01, F02.
      Refuted by: a wear spread beyond that in an endurance run.
 
 LR18 [D] Bounded work per call
      Shall: with Task run until moreWork is false, Append, Service and Reset program one record, plus
        a header on a sector open, start at most one erase and wait for none, except the first open
-       after a Mount and a spare that did not read back erased.
+       after a Mount and a spare that did not read back erased. A spare that fails is erased once
+       more in the call, then the sectors after it are tried (LR15).
      Under: F01, F03.
      Refuted by: an op count above that.
 

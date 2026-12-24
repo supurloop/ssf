@@ -1,0 +1,15 @@
+Control: An open never passes a bad sector over.
+Entry: LR15
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1724,7 +1724,7 @@
+             max = 1u;
+             continue;
+         }
+-        if (passed >= max) break;
++        break;
+         passed++;
+     }
+     if (isAnswering && (vol->spareFails < SSF_FSR_MAX_PASSED)) vol->spareFails++;

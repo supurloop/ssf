@@ -1,0 +1,16 @@
+Control: The first failure of an open is not tried again: one Append a boot never logs.
+Entry: LR15
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1721,8 +1721,7 @@
+         {
+             /* Yes, try the same sector again */
+             vol->spareFails = 1u;
+-            max = 1u;
+-            continue;
++            break;
+         }
+         if (passed >= max) break;
+         passed++;

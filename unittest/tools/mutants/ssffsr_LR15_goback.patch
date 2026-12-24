@@ -1,0 +1,14 @@
+Control: After a header that may have landed, an open goes back to a sector before it.
+Entry: LR15
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1662,7 +1662,6 @@
+         /* Yes, it may have made s Mount's head: close the old head; a retry erases s first, and */
+         /* never goes back to a sector before s, whose header would be the older one             */
+         vol->isHeadClosed = true;
+-        vol->spareBase = passed;
+         return SSF_FSR_OUTCOME_DEVICE;
+     }
+ 

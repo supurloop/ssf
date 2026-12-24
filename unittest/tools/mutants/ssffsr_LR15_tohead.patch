@@ -1,0 +1,15 @@
+Control: An open passes over sectors as far as the head.
+Entry: LR15
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1706,7 +1706,7 @@
+     if (vol->spareState == SSF_FSR_SPARE_ERASING) (void)_SSFFSRFinishErase(vol);
+ 
+     /* Never as far as the head, the only sector sure to hold the volume */
+-    max = SSF_MIN((uint16_t)(vol->sectorCount - 2u), (uint16_t)SSF_FSR_MAX_PASSED);
++    max = SSF_MIN((uint16_t)(vol->sectorCount - 1u), (uint16_t)SSF_FSR_MAX_PASSED);
+     max = SSF_MIN(max, (uint16_t)vol->spareFails);
+     passed = vol->spareBase;
+     for (;;)

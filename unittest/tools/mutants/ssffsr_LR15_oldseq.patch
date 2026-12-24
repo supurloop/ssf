@@ -1,0 +1,26 @@
+Control: A sector passed over takes no sequence, so a header that landed there is no older than the one after it.
+Entry: LR15
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -610,7 +610,9 @@
+ /* --------------------------------------------------------------------------------------------- */
+ static uint32_t _SSFFSRPrevSequence(uint32_t seq, bool isSkip, uint8_t passed)
+ {
+-    uint32_t step = (isSkip ? 2u : 1u) + passed;
++    uint32_t step = (isSkip ? 2u : 1u);
++
++    (void)passed;
+ 
+     return (seq > step) ? (seq - step) : 0;
+ }
+@@ -1610,7 +1612,7 @@
+     SSF_REQUIRE(cursors != NULL);
+ 
+     /* A sequence or start offset that cannot rise would reuse nonces: no flash activity */
+-    step = (vol->isSkipNext ? 2u : 1u) + passed;
++    step = (vol->isSkipNext ? 2u : 1u);
+     start = _SSFFSRNextStart(vol);
+     /* Can either not rise? */
+     if ((vol->headSequence > (0xfffffffful - step)) ||

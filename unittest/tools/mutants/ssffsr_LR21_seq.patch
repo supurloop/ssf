@@ -4,8 +4,8 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -1471,8 +1471,7 @@ static SSFFSROutcome_t _SSFFSROpenSector
-     step = vol->isSkipNext ? 2u : 1u;
+@@ -1613,8 +1613,7 @@
+     step = (vol->isSkipNext ? 2u : 1u) + passed;
      start = _SSFFSRNextStart(vol);
      /* Can either not rise? */
 -    if ((vol->headSequence > (0xfffffffful - step)) ||

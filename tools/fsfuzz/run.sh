@@ -17,6 +17,7 @@
 #            the name
 #   ssffsr:  1 cuts; 2 cuts and failures; 3 cuts and single decay events; 4 everything at once,
 #            and bits of a cut op that read either way on each read (safety checks only)
+#            In every mode one history in four has a sector that from some step on never erases
 #
 # Usage:  ./tools/fsfuzz/run.sh [-s SEED] [-n COUNT] [-j JOBS] [fs | fsr]
 #

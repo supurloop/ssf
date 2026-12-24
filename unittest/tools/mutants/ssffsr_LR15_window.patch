@@ -1,0 +1,15 @@
+Control: The window an open leaves ignores the sectors passed over.
+Entry: LR06 LR15
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1545,7 +1545,7 @@
+     winOut->startOffset = start;
+ 
+     /* Is it a Reset past the head's start, or is the head the spare after s? Then s alone */
+-    back = 1u + passed;
++    back = 1u;
+     if ((streamStart > vol->headStart) || (back > (n - 2u))) return;
+ 
+     /* Does the whole window stay? */

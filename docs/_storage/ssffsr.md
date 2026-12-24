@@ -37,7 +37,8 @@ encryption. No heap.
   - Append, Service and Reset program one record, plus a sector header when they open a
     sector, start at most one erase (the next spare's) and wait for none.
   - Exceptions: the first sector open after a Mount erases its spare in the call, and an
-    open whose spare did not read back erased erases it again in the call.
+    open whose spare did not read back erased erases it again in the call, then the sectors after
+    it if it is bad (Bad sectors, below).
   - Without the pump, an open may wait for the previous erase-ahead.
   - On SPI NOR with defaults a 4 KB record takes about 12 ms typical, 50 ms max; each erase
     a call waits for adds a 64 KB block erase, about 150 ms typical, 2 s max.
@@ -92,11 +93,21 @@ encryption. No heap.
   While no sector header reads, the flash is not answering: `ReadRecord` returns `DEVICE` each time
   and passes nothing, so limit the retries.
   Retry with the same reader: a new one starts over.
+- **Bad sectors:** a sector whose erase or header program fails twice in a row in one open, while
+  the flash answers, is passed over, and the log goes on in the next one. It is tried again at each
+  lap and by the first open after a boot, so a sector that fails only once is not lost. A bad sector
+  costs its room for records and, at each lap, two failed erases in the call that opens past it.
+  Readers see no gap. With several bad sectors in a row, each call passes one more: `Append` then
+  gives `DEVICE` until it is past them (try again). A cut while an open passes a bad sector can
+  leave the oldest sector partly erased: its records read `CORRUPT` until the next open drops it.
+  Two good sectors keep the log going but hold only the newest sector's records, so give a volume at
+  least one sector more than it needs. `Format` passes bad sectors over too. Only a volume whose
+  counters cannot rise (crafted flash) needs every sector to erase for `Format`.
 - **Wrong reads:** Mount reads a sector header, record header or record that fails its check once
   more, so one read that returns wrong bytes unreported hides no record and moves no cursor back.
   The blank end of the newest sector is read twice and must be blank both times: a wrong read there
   only closes that sector early. In any other call a wrong read counts as decay.
-- **Wear:** strict rotation wears a volume's sectors equally; volumes are not levelled against
+- **Wear:** strict rotation wears a volume's good sectors equally; volumes are not levelled against
   each other. The first sector open after each Mount erases the spare again (one extra erase per
   boot at most).
 - **Flash rules:** each program unit is programmed once between erases, so MCU flash with ECC and
@@ -121,7 +132,7 @@ encryption. No heap.
   | `LOST` | `ReadRecord` (false) | The reader's record was dropped (ring or `Reset`); the reader moved to the oldest record. |
   | `CORRUPT` | `ReadRecord` (false) | A record or the rest of a sector failed its checks, or a record is longer than `SSF_FSR_MAX_RECORD` and `bufOut`, and was skipped; the buffer is zeroed. |
   | `AUTH_FAIL` | `ReadRecord` (false) | An encrypted record failed authentication and was skipped; the buffer is zeroed. |
-  | `DEVICE` | `Format`, `Mount`, `Append`, `Reset`, `Service`, `Task`, `ReadRecord` (false) | A program or erase failed (read-back verify included): try again. `Mount`, `Format`: the flash is not answering; nothing written: try again, never format on it. `Append`: the record is not confirmed; it may still appear after a remount. `Task`: the spare did not read back erased; the next sector open erases it again. `ReadRecord`: a read failed; the record was not passed. |
+  | `DEVICE` | `Format`, `Mount`, `Append`, `Reset`, `Service`, `Task`, `ReadRecord` (false) | A program or erase failed (read-back verify included): try again; a bad sector is passed over. `Mount`, `Format`: the flash is not answering; nothing written: try again, never format on it. `Append`: the record is not confirmed; it may still appear after a remount. `Task`: the spare did not read back erased; the next sector open erases it again. `ReadRecord`: a read failed; the record was not passed. |
   | `NOT_FORMATTED` | `Mount` (false) | No valid sector header. |
   | `MISMATCH` | `Mount`, `Format`, `Append`, `Reset`, `Service` (false) | `Mount`: another geometry or format version, or a crafted header. `Append`, `Reset`, `Service`: counters exhausted, which honest flash never reaches; format again. `Format`: counters exhausted and the salt is already on flash; format with a new salt. |
   | `KEY` | `Mount` (false) | Key missing for an encrypted volume, wrong, or given for an unencrypted one. With the right key, the flash was altered: never mount without the key. |
@@ -530,7 +541,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 8.8–11.2 KB | — | 1.1–2.9 KB | — |
+| 9.6–12.0 KB | — | 1.1–2.9 KB | — |
 
 - **Levers:** low end without encryption and one consumer; high end with encryption and 4.
 - **Peak Stack** is ssffsr's own; add the port's program call. Without encryption the peak is
@@ -541,7 +552,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 - **Stack wipe** (`SSF_FSR_STACK_WIPE_SIZE`, encrypted volumes only): as
   [for ssffs](ssffs.md#resources). It does not raise the module's peak, but every call that uses
   a key then needs at least about 2.4 KB, more with a larger work buffer.
-- `SSFFSRVol_t` is 152 bytes (296 encrypted, plus a mutex with thread support), `SSFFSRReader_t`
+- `SSFFSRVol_t` is 152 bytes (304 encrypted, plus a mutex with thread support), `SSFFSRReader_t`
   64. A reader that takes any record needs an `SSF_FSR_MAX_RECORD`-byte buffer.
 
 <a id="api-summary"></a>
@@ -598,7 +609,9 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, siz
 
 Creates an empty volume on the device; nothing is mounted afterwards. Works on blank, foreign or
 existing volumes with two erases, whatever the size; the second waits in the port for the first.
-A cut leaves either the old volume or the new empty one. On a volume whose counters cannot rise
+A cut leaves either the old volume or the new empty one. A sector that fails twice is passed over
+for the next one, which erases old records: only then can a cut, or `DEVICE`, leave the old volume
+without its oldest sectors. On a volume whose counters cannot rise
 (crafted flash only) it erases every sector and restarts at sequence 1, offset 0; a cut then
 leaves part of the old volume, and Format again completes.
 
@@ -611,8 +624,8 @@ leaves part of the old volume, and Format again completes.
 | `saltOpt` | in | `const uint8_t *` | `NULL` with no key, else `SSF_FSR_SALT_SIZE` [random bytes](#encryption) |
 | `outcomeOutOpt` | out | `SSFFSROutcome_t *` | Outcome. May be `NULL`. |
 
-**Returns:** `true` with `OK`; `false` with `DEVICE` (format again; no sector header read back,
-nothing erased) or `MISMATCH` (keyed, counters exhausted, salt already on flash: format with a new
+**Returns:** `true` with `OK`; `false` with `DEVICE` (format again: no sector header read back and
+nothing was erased, or no sector took the new header) or `MISMATCH` (keyed, counters exhausted, salt already on flash: format with a new
 salt; a header that does not read back cannot be checked for it).
 
 <a id="ssffsrmount"></a>

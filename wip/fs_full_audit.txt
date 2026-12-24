@@ -751,6 +751,16 @@ F7-03  Medium  [experiment, p1 4] [recheck: reproduced, rule read]  new. NEEDS A
             it every Append, Reset and Format gives DEVICE for good. Old records still read. ssffs fences
             such a sector off (AR17); ssffsr does not, and the doc does not say so.
   Fix:      Skip such a sector, or declare the limit in LR15 and the doc.
+  FIXED     2026-12-24. The user chose to skip it. A sector whose erase or header program fails twice in a row
+            in one open, with the flash answering, is passed over; each call may pass one more. The next header
+            says how many were passed (byte 7, was 0) and each takes a sequence, so a header that landed there
+            is older; the walks and readers step over them. Format does the same, never over the old head. An
+            open never goes back before a sector whose header may have landed. LR11, LR15, LR17, LR18 amended.
+            Cost: about +0.8 KB of flash, +8 bytes of SSFFSRVol_t (encrypted). Found on the way and fixed in the
+            new code: a failed Format that dropped old records after one failure. Tests: _SSFFSRUTBadSector,
+            _SSFFSRUTOpenLanded; ssffssim SSFFSSimSetBadErase; fsrfuzz loses a sector in one history of four;
+            11 mutants. Limits: with two good sectors left only the newest sector's records stay; a restart of
+            exhausted counters (crafted flash) still needs every sector to erase.
 
 F7-04  Medium  [experiment, p1 5] [recheck: reproduced]  same as F6-02, found independently
   Also:     The comment at ssffsr.md:253, and ReaderInit's text, promise CORRUPT here.

@@ -615,16 +615,44 @@ static void _SSFFSRUTFormat(void)
     SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, &outcome));
     _SSFFSRUTCheckFormatted(2, 6, ss + 200u);
 
-    /* Device failure at each erase/program op */
-    for (k = 0; k < 3u; k++)
+    /* Device failure at each erase/program op: sector 3 is tried again, so a power cut then   */
+    /* leaves the old volume whole; a spare that failed to erase is left to the first open. If */
+    /* sector 3 never erases (k 3), it is passed over (F7-03)                                   */
+    for (k = 0; k < 4u; k++)
     {
+        for (i = 0; (k < 2u) && (i < 2u); i++)
+        {
+            _SSFFSRUTOldVolume();
+            memcpy(_ssfFSRUTSnap, _ssfFSRUTMem, sizeof(_ssfFSRUTSnap));
+            SSFFSSimFailAt(&_ssfFSRUTSim, k);
+            SSFFSSimCutAt(&_ssfFSRUTSim, k + 1u + i, SSF_FS_SIM_CUT_CLEAN);
+            SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, NULL) ==
+                       false);
+            SSFFSSimPowerOn(&_ssfFSRUTSim);
+            SSF_ASSERT(memcmp(_ssfFSRUTMem, _ssfFSRUTSnap, 3u * ss) == 0);
+        }
         _SSFFSRUTOldVolume();
-        SSFFSSimFailAt(&_ssfFSRUTSim, k);
+        if (k < 3u) SSFFSSimFailAt(&_ssfFSRUTSim, k);
+        else SSF_ASSERT(SSFFSSimSetBadErase(&_ssfFSRUTSim, (uint32_t)(3u * ss)));
         outcome = SSF_FSR_OUTCOME_MAX;
-        SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, &outcome) ==
-                   false);
-        SSF_ASSERT(outcome == SSF_FSR_OUTCOME_DEVICE);
+        SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, &outcome));
+        SSF_ASSERT(outcome == SSF_FSR_OUTCOME_OK);
+        if (k == 3u) _SSFFSRUTCheckFormatted(0, 9, 6000u + ss);
+        else if (k < 2u) _SSFFSRUTCheckFormatted(3, 8, 6000u + ss);
+        else SSF_ASSERT(_SSFFSRUTGetHeader(3, &hdr) && (hdr.sequence == 8u));
+        memset(&vol, 0, sizeof(vol));
+        SSF_ASSERT(SSFFSRMount(&vol, &_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, NULL));
+        SSF_ASSERT((vol.head == ((k == 3u) ? 0u : 3u)) && (vol.startOffset == vol.endOffset));
+        SSFFSRUnmount(&vol);
     }
+    /* Only the old head would erase: DEVICE, and it still holds the old volume */
+    _SSFFSRUTOldVolume();
+    memcpy(_ssfFSRUTSnap, _ssfFSRUTMem, sizeof(_ssfFSRUTSnap));
+    for (i = 0; i < SSF_FSR_UT_SECTORS; i++)
+    { if (i != 2u) SSF_ASSERT(SSFFSSimSetBadErase(&_ssfFSRUTSim, (uint32_t)(i * ss))); }
+    SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, &outcome) == false);
+    SSF_ASSERT(outcome == SSF_FSR_OUTCOME_DEVICE);
+    SSF_ASSERT(memcmp(_ssfFSRUTMem, _ssfFSRUTSnap, sizeof(_ssfFSRUTSnap)) == 0);
     _SSFFSRUTSimDeInit();
 }
 
@@ -1618,6 +1646,26 @@ static bool _SSFFSRUTIsRecordIntact(uint16_t i, uint32_t pos, uint16_t len)
            SSFCRC32(p, SSF_FSR_REC_HDR_SIZE + (size_t)len, SSF_CRC32_INITIAL);
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the window sector after i, with bad ones passed over by the header after them, and    */
+/* its header (F7-03).                                                                           */
+/* --------------------------------------------------------------------------------------------- */
+static uint16_t _SSFFSRUTNextSector(uint16_t i, SSFFSRHeader_t *hdr)
+{
+    SSFFSRHeader_t h;
+    uint16_t k;
+    uint16_t j;
+
+    SSF_ASSERT(_SSFFSRUTGetHeader(i, &h));
+    for (k = 1; k < SSF_FSR_UT_SECTORS; k++)
+    {
+        j = (uint16_t)((i + k) % SSF_FSR_UT_SECTORS);
+        if (_SSFFSRUTGetHeader(j, hdr) && (hdr->sequence > h.sequence)) break;
+    }
+    SSF_ASSERT((k < SSF_FSR_UT_SECTORS) && (hdr->passed == (k - 1u)));
+    return j;
+}
+
 static uint32_t _ssfFSRUTWalkTears;   /* Torn records among good ones the next walks must find */
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1638,18 +1686,18 @@ static uint32_t _SSFFSRUTWalk(const SSFFSRVol_t *vol)
     uint32_t tears = 0;
     uint32_t pos;
     uint32_t size;
-    uint16_t i;
+    uint16_t i = vol->oldest;
     uint16_t k;
 
     for (k = 0; k < vol->windowCount; k++)
     {
-        i = (uint16_t)((vol->oldest + k) % SSF_FSR_UT_SECTORS);
+        i = (k == 0) ? vol->oldest : _SSFFSRUTNextSector(i, &hdr);
         SSF_ASSERT(_SSFFSRUTGetHeader(i, &hdr));
         SSF_ASSERT(hdr.sectorStart == offset);
         bound = vol->endOffset;
         if ((k + 1u) < vol->windowCount)
         {
-            SSF_ASSERT(_SSFFSRUTGetHeader((uint16_t)((i + 1u) % SSF_FSR_UT_SECTORS), &next));
+            (void)_SSFFSRUTNextSector(i, &next);
             bound = next.sectorStart;
         }
         pos = SSF_FSR_RECORD_AREA;
@@ -1975,37 +2023,33 @@ static void _SSFFSRUTAppendFail(void)
         count = _SSFFSRUTWalk(&vol);
         memcpy(&before, &vol, sizeof(vol));
         SSFFSSimFailAt(&_ssfFSRUTSim, k);
-        if (k < (2u + rec10))
+        if (k < 2u)
+        {
+            /* One failed erase or header program: the same sector is tried again (F7-03) */
+            SSF_ASSERT(_SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), true) == SSF_FSR_OUTCOME_OK);
+            SSF_ASSERT((vol.head == ((before.head + 1u) % SSF_FSR_UT_SECTORS)) &&
+                       (vol.headPassed == 0) && (vol.spareFails == 0) && (vol.spareBase == 0));
+            count++;
+        }
+        else if (k < (2u + rec10))
         {
             SSF_ASSERT(_SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), false) ==
                        SSF_FSR_OUTCOME_DEVICE);
             SSF_ASSERT(vol.endOffset == before.endOffset);
             SSF_ASSERT(vol.spareState == SSF_FSR_SPARE_NOT_BLANK);
-            if (k == 0) SSF_ASSERT(memcmp(&vol, &before, sizeof(vol)) == 0);
-            else if (k == 1u)
-            {
-                /* A failed header program may have landed: the old head closes (audit R02) */
-                SSF_ASSERT(vol.isHeadClosed);
-                before.isHeadClosed = true;
-                SSF_ASSERT(memcmp(&vol, &before, sizeof(vol)) == 0);
-            }
-            else
-            {
-                /* A failed first program writes nothing here, so Mount finds the head open; */
-                /* after a later one Mount finds a torn tail. RAM closes the head either way  */
-                SSF_ASSERT((vol.head != before.head) && vol.isHeadClosed);
-                /* With bytes past the first program, Mount goes on after the record (F9-03) */
-                isOpen = (k > 3u) && _SSFFSRUTIsTornOpen(SSF_FSR_UT_LEN(10u));
-                size = isOpen ? SSF_FSR_RECORD_SIZE(SSF_FSR_UT_LEN(10u),
-                                                    SSF_FSR_REC_CRC_SIZE) : 0;
-                vol.isHeadClosed = (k > 2u) && (isOpen == false);
-                vol.headPos += size;
-                vol.endOffset += size;
-                _SSFFSRUTCheckSameAsMount(&vol);
-                vol.headPos -= size;
-                vol.endOffset -= size;
-                vol.isHeadClosed = true;
-            }
+            /* A failed first program writes nothing here, so Mount finds the head open; */
+            /* after a later one Mount finds a torn tail. RAM closes the head either way  */
+            SSF_ASSERT((vol.head != before.head) && vol.isHeadClosed);
+            /* With bytes past the first program, Mount goes on after the record (F9-03) */
+            isOpen = (k > 3u) && _SSFFSRUTIsTornOpen(SSF_FSR_UT_LEN(10u));
+            size = isOpen ? SSF_FSR_RECORD_SIZE(SSF_FSR_UT_LEN(10u), SSF_FSR_REC_CRC_SIZE) : 0;
+            vol.isHeadClosed = (k > 2u) && (isOpen == false);
+            vol.headPos += size;
+            vol.endOffset += size;
+            _SSFFSRUTCheckSameAsMount(&vol);
+            vol.headPos -= size;
+            vol.endOffset -= size;
+            vol.isHeadClosed = true;
         }
         else
         {
@@ -2116,7 +2160,6 @@ static void _SSFFSRUTAppendFail(void)
 static void _SSFFSRUTReset(void)
 {
     SSFFSRVol_t vol;
-    SSFFSRVol_t before;
     SSFFSRHeader_t hdr;
     SSFFSROutcome_t outcome;
     SSFFSSimCounters_t counters;
@@ -2189,31 +2232,17 @@ static void _SSFFSRUTReset(void)
         SSFFSRUnmount(&vol);
     }
 
-    /* Failures: erase or header program leave the stream as it was; erase-ahead does not */
-    /* fail the Reset                                                                     */
+    /* One failed erase or header program is tried again; a failed erase-ahead is left to the */
+    /* next open (F7-03)                                                                      */
     for (c = 0; c < 3u; c++)
     {
         _SSFFSRUTFreshVolume(&vol);
         _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(30u), true);
-        memcpy(&before, &vol, sizeof(vol));
         SSFFSSimFailAt(&_ssfFSRUTSim, c);
         outcome = SSF_FSR_OUTCOME_MAX;
-        SSF_ASSERT(SSFFSRReset(&vol, &outcome) == (c == 2u));
-        if (c < 2u)
-        {
-            /* A failed header program may have landed: the old head closes (audit R02); */
-            /* here nothing landed, so Mount finds it open                               */
-            SSF_ASSERT(outcome == SSF_FSR_OUTCOME_DEVICE);
-            SSF_ASSERT(vol.isHeadClosed == (c == 1u));
-            before.isHeadClosed = vol.isHeadClosed;
-            SSF_ASSERT(memcmp(&vol, &before, sizeof(vol)) == 0);
-            vol.isHeadClosed = false;
-        }
-        else
-        {
-            SSF_ASSERT((outcome == SSF_FSR_OUTCOME_OK) &&
-                       (vol.spareState == SSF_FSR_SPARE_NOT_BLANK));
-        }
+        SSF_ASSERT(SSFFSRReset(&vol, &outcome) && (outcome == SSF_FSR_OUTCOME_OK));
+        SSF_ASSERT((vol.head == 1u) && (vol.startOffset == vol.endOffset));
+        SSF_ASSERT((vol.spareState == SSF_FSR_SPARE_NOT_BLANK) == (c == 2u));
         _SSFFSRUTCheckSameAsMount(&vol);
         SSF_ASSERT(SSFFSRReset(&vol, &outcome));
         SSF_ASSERT(vol.startOffset == vol.endOffset);
@@ -3169,7 +3198,8 @@ static void _SSFFSRUTFromLastWalk(void)
         /* Audit FS FSR-3: an empty head torn (no data record anywhere), then an Append opens */
         /* the next sector past the torn rest and fails: FROM_LAST starts at the new end, END */
         isMoved = false;
-        for (k = 0; (k < 8u) && (isMoved == false); k++)
+        /* Ops 0 and 1, the erase and the header program, are tried again (F7-03) */
+        for (k = 2; (k < 8u) && (isMoved == false); k++)
         {
             _SSFFSRUTFreshVolume(&vol);
             h = vol.head;
@@ -5000,19 +5030,19 @@ static void _SSFFSRUTCutWalk(const SSFFSRVol_t *vol)
     uint64_t bound;
     uint32_t sequence = 0;
     uint32_t pos;
-    uint16_t i;
+    uint16_t i = vol->oldest;
     uint16_t k;
     uint8_t c;
 
     for (k = 0; k < vol->windowCount; k++)
     {
-        i = (uint16_t)((vol->oldest + k) % SSF_FSR_UT_SECTORS);
+        i = (k == 0) ? vol->oldest : _SSFFSRUTNextSector(i, &hdr);
         sector = &_ssfFSRUTMem[(size_t)i * SSF_FSR_SECTOR_SIZE];
         SSF_ASSERT(_SSFFSRUTGetHeader(i, &hdr));
         if (k == 0) SSF_ASSERT(hdr.sequence == vol->oldestSequence);
         else
         {
-            SSF_ASSERT(hdr.sequence == (sequence + 1u +
+            SSF_ASSERT(hdr.sequence == (sequence + 1u + hdr.passed +
                                         (((hdr.flags & SSF_FSR_HEADER_FLAG_SKIP) != 0) ? 1u : 0)));
         }
         sequence = hdr.sequence;
@@ -5024,7 +5054,7 @@ static void _SSFFSRUTCutWalk(const SSFFSRVol_t *vol)
         bound = vol->endOffset;
         if (i != vol->head)
         {
-            SSF_ASSERT(_SSFFSRUTGetHeader((uint16_t)((i + 1u) % SSF_FSR_UT_SECTORS), &next));
+            (void)_SSFFSRUTNextSector(i, &next);
             bound = next.sectorStart;
         }
         pos = SSF_FSR_RECORD_AREA;
@@ -6290,6 +6320,7 @@ static void _SSFFSRUTOpenLanded(void)
 {
     SSFFSRVol_t vol;
     uint32_t count;
+    uint32_t k;
     uint16_t s;
     uint8_t pass;
 
@@ -6309,8 +6340,14 @@ static void _SSFFSRUTOpenLanded(void)
                    SSF_FSR_RECORD_SIZE(SSF_FSR_UT_LEN(10u), SSF_FSR_REC_CRC_SIZE));
         count = _SSFFSRUTWalk(&vol);
 
-        /* The header lands; its verify read fails: DEVICE */
+        /* The header lands; its verify read fails, and neither that sector nor the one after */
+        /* it erases any more: DEVICE                                                         */
         s = (uint16_t)((vol.head + 1u) % SSF_FSR_UT_SECTORS);
+        for (k = 0; k < 2u; k++)
+        {
+            SSF_ASSERT(SSFFSSimSetBadErase(&_ssfFSRUTSim, ((s + k) % SSF_FSR_UT_SECTORS) *
+                                           (uint32_t)SSF_FSR_SECTOR_SIZE));
+        }
         SSFFSSimReadFaultAt(&_ssfFSRUTSim, (uint32_t)s * SSF_FSR_SECTOR_SIZE, 0,
                             SSF_FS_SIM_READ_FAULT_FAIL);
         SSF_ASSERT(_SSFFSRUTAppendRec(&vol, SSF_FSR_MAX_RECORD, false) ==
@@ -6324,7 +6361,15 @@ static void _SSFFSRUTOpenLanded(void)
             SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
         }
         _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), true);
-        SSF_ASSERT(vol.head == s);
+        if (pass == 0)
+        {
+            /* Passed over: the header after it is newer than the one that landed (F7-03). With */
+            /* two of four sectors left the old head is the spare, so the new one stands alone  */
+            SSF_ASSERT((vol.head == ((s + 2u) % SSF_FSR_UT_SECTORS)) && (vol.headPassed == 2u));
+            SSF_ASSERT(vol.windowCount == 1u);
+            count = 0;
+        }
+        else SSF_ASSERT(vol.head == s);
         _SSFFSRUTCheckSameAsMount(&vol);
         SSF_ASSERT(_SSFFSRUTWalk(&vol) == (count + 1u));
         SSFFSRUnmount(&vol);
@@ -6332,6 +6377,235 @@ static void _SSFFSRUTOpenLanded(void)
         SSF_ASSERT(_SSFFSRUTWalk(&vol) == (count + 1u));
         SSFFSRUnmount(&vol);
     }
+    _SSFFSRUTSimDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Reads vol from the oldest record to the end: every record reads, but for at most maxTears     */
+/* CORRUPT, each after at most one DEVICE if units do not read. Returns the number of records.   */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFFSRUTReadAll(SSFFSRVol_t *vol, uint32_t maxTears)
+{
+    static uint8_t buf[SSF_FSR_MAX_RECORD];
+    SSFFSRReader_t reader;
+    SSFFSROutcome_t outcome;
+    size_t len;
+    size_t i;
+    uint64_t at;
+    uint32_t count = 0;
+    uint32_t tears = 0;
+    uint32_t devices = 0;
+
+    SSFFSRReaderInit(vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+    for (;;)
+    {
+        if (SSFFSRReadRecord(vol, &reader, buf, sizeof(buf), &len, &outcome) == false)
+        {
+            if (outcome == SSF_FSR_OUTCOME_END) break;
+            if ((outcome == SSF_FSR_OUTCOME_DEVICE) && (_ssfFSRUTSim.unreadableCount > 0))
+            {
+                devices++;
+                SSF_ASSERT(devices <= maxTears);
+                continue;
+            }
+            SSF_ASSERT((outcome == SSF_FSR_OUTCOME_CORRUPT) ||
+                       (outcome == SSF_FSR_OUTCOME_AUTH_FAIL));
+            tears++;
+            SSF_ASSERT(tears <= maxTears);
+            continue;
+        }
+        at = SSFFSRTell(&reader) - SSF_FSR_RECORD_SIZE((uint32_t)len, _SSFFSRUTCheckSize());
+        for (i = 0; i < len; i++) SSF_ASSERT(buf[i] == _SSFFSRUTPattern(at, len, i));
+        count++;
+    }
+    SSF_ASSERT(SSFFSRTell(&reader) == vol->endOffset);
+    return count;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a log with a sector that never erases again (F7-03): every Append, Reset and       */
+/* Format still works, no reader sees a gap, Mount agrees, also after a cut at each op.          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTBadSector(void)
+{
+    SSFFSRVol_t vol;
+    SSFFSRReader_t reader;
+    SSFFSRStat_t stat;
+    SSFFSSimCut_t kind;
+    const uint8_t *keyOpt = _ssfFSRUTKeyOpt;
+    const uint32_t ss = SSF_FSR_SECTOR_SIZE;
+    const size_t len = (SSF_FSR_MAX_RECORD / 2u) + 1u;
+    static uint8_t data[SSF_FSR_MAX_RECORD];
+    uint64_t last;
+    uint32_t passes = 0;
+    uint32_t n;
+    uint32_t k;
+    uint16_t b;
+    uint8_t mode;
+    bool isFired;
+
+    for (mode = 0; mode < 4u; mode++)
+    {
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+        _ssfFSRUTKeyOpt = ((mode & 1u) == 0) ? NULL : _ssfFSRUTKey;
+#else
+        if ((mode & 1u) != 0) continue;
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
+        for (b = 0; b < SSF_FSR_UT_SECTORS; b++)
+        {
+            /* Several laps; modes 2 and 3 mount before each Append, as a log of one record a */
+            /* boot does                                                                       */
+            _SSFFSRUTFreshVolume(&vol);
+            SSF_ASSERT(SSFFSSimSetBadErase(&_ssfFSRUTSim, b * ss));
+            for (n = 0; vol.headSequence < 20u; n++)
+            {
+                SSF_ASSERT(n < 1000000ul);
+                if (mode >= 2u)
+                {
+                    SSFFSRUnmount(&vol);
+                    SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+                }
+                last = vol.endOffset;
+                k = vol.head;
+                _SSFFSRUTAppendRec(&vol, len, true);
+                if (vol.head == k) continue;
+                /* A new head: checked against Mount, the flash and a reader */
+                if (vol.headPassed != 0) passes++;
+                SSF_ASSERT(vol.head != b);
+                _SSFFSRUTCheckSameAsMount(&vol);
+                _SSFFSRUTCutWalk(&vol);
+                SSF_ASSERT(_SSFFSRUTReadAll(&vol, 0) > 0);
+                SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_LAST, 0);
+                SSF_ASSERT(SSFFSRTell(&reader) == last);
+                /* Never more free than the sectors that hold records */
+                SSFFSRStat(&vol, &stat);
+                SSF_ASSERT(stat.freeLen <= ((SSF_FSR_UT_SECTORS - 2u) * (ss - SSF_FSR_RECORD_AREA)));
+            }
+            /* Every sector but the spare, and the bad one if that is another */
+            SSF_ASSERT(vol.windowCount == (SSF_FSR_UT_SECTORS - 1u -
+                                           ((b != ((vol.head + 1u) % SSF_FSR_UT_SECTORS)) ?
+                                            1u : 0)));
+
+            /* Reset and Format */
+            SSF_ASSERT(SSFFSRReset(&vol, NULL));
+            _SSFFSRUTCheckSameAsMount(&vol);
+            SSF_ASSERT(_SSFFSRUTReadAll(&vol, 0) == 0);
+            SSFFSRUnmount(&vol);
+            for (n = 0; n < (2u * SSF_FSR_UT_SECTORS); n++)
+            {
+                SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, _ssfFSRUTKeyOpt,
+                                        (_ssfFSRUTKeyOpt == NULL) ? 0 : SSF_FSR_KEY_SIZE,
+                                        (_ssfFSRUTKeyOpt == NULL) ? NULL : _ssfFSRUTSalt, NULL));
+                SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+                SSF_ASSERT((vol.head != b) && (vol.startOffset == vol.endOffset));
+                _SSFFSRUTAppendRec(&vol, len, true);
+                SSF_ASSERT(_SSFFSRUTReadAll(&vol, 0) == 1u);
+                SSFFSRUnmount(&vol);
+            }
+        }
+    }
+    SSF_ASSERT(passes > 20u);
+
+    /* A cut at each op of an Append that passes sector 2 over */
+    for (mode = 0; mode < 2u; mode++)
+    {
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+        _ssfFSRUTKeyOpt = (mode == 0) ? NULL : _ssfFSRUTKey;
+#else
+        if (mode != 0) continue;
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
+        for (kind = SSF_FS_SIM_CUT_CLEAN; kind < SSF_FS_SIM_CUT_MAX; kind++)
+        {
+            for (k = 0, isFired = true; isFired; k++)
+            {
+                _SSFFSRUTFreshVolume(&vol);
+                SSF_ASSERT(SSFFSSimSetBadErase(&_ssfFSRUTSim, 2u * ss));
+                while ((vol.headSequence < 6u) || (vol.head != 1u))
+                { _SSFFSRUTAppendRec(&vol, len, true); }
+                _SSFFSRUTFillHead(&vol, 0);
+                last = vol.endOffset;
+                for (n = 0; n < len; n++) data[n] = _SSFFSRUTPattern(last, len, n);
+                SSFFSSimCutAt(&_ssfFSRUTSim, k, kind);
+                (void)SSFFSRAppend(&vol, data, len, NULL);
+                isFired = (_ssfFSRUTSim.isCutArmed == false);
+                SSFFSRUnmount(&vol);
+                if (isFired == false) break;
+                SSFFSSimPowerOn(&_ssfFSRUTSim);
+
+                /* The records of the old head are still there, and the log goes on */
+                SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+                SSF_ASSERT((vol.startOffset < last) && (vol.endOffset >= last));
+                SSF_ASSERT(_SSFFSRUTReadAll(&vol, (vol.endOffset > last) ? 1u : 0) > 0);
+                last = vol.endOffset;
+                while (vol.startOffset <= last) _SSFFSRUTAppendRec(&vol, len, true);
+                SSF_ASSERT(_SSFFSRUTReadAll(&vol, 0) > 0);
+                _SSFFSRUTCheckSameAsMount(&vol);
+                _SSFFSRUTCutWalk(&vol);
+                SSFFSRUnmount(&vol);
+            }
+            SSF_ASSERT(k > 3u);
+        }
+    }
+    _ssfFSRUTKeyOpt = keyOpt;
+
+    /* The header past sector 1 lands but is reported failed, then sector 1 erases again: the */
+    /* next open does not go back to it, where its header would be the older one               */
+    _SSFFSRUTFreshVolume(&vol);
+    _SSFFSRUTFillHead(&vol, 0);
+    SSFFSRUnmount(&vol);
+    SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+    SSF_ASSERT(SSFFSSimSetBadErase(&_ssfFSRUTSim, ss));
+    SSFFSSimFailKindAt(&_ssfFSRUTSim, 3u, SSF_FS_SIM_FAIL_LATE);   /* After erases 1, 1, 2 */
+    SSF_ASSERT(_SSFFSRUTAppendRec(&vol, len, false) == SSF_FSR_OUTCOME_DEVICE);
+    SSF_ASSERT((vol.head == 0) && vol.isHeadClosed && (_ssfFSRUTSim.isFailArmed == false));
+    memset(_ssfFSRUTSim.badErase, 0, sizeof(_ssfFSRUTSim.badErase));
+    _SSFFSRUTAppendRec(&vol, len, true);
+    SSF_ASSERT((vol.head == 2u) && (vol.headPassed == 1u));
+    _SSFFSRUTCheckSameAsMount(&vol);
+    SSFFSRUnmount(&vol);
+
+    /* Past sector 3 the oldest one is erased, then its header program fails: DEVICE, and the */
+    /* window no longer holds it                                                               */
+    _SSFFSRUTFreshVolume(&vol);
+    while (vol.windowCount < 3u) _SSFFSRUTAppendRec(&vol, len, true);
+    _SSFFSRUTFillHead(&vol, 0);
+    SSFFSRUnmount(&vol);
+    SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+    SSF_ASSERT((vol.head == 2u) && (vol.oldest == 0));
+    SSF_ASSERT(SSFFSSimSetBadErase(&_ssfFSRUTSim, 3u * ss));
+    SSFFSSimFailAt(&_ssfFSRUTSim, 3u);   /* After erases 3, 3, 0 */
+    SSF_ASSERT(_SSFFSRUTAppendRec(&vol, len, false) == SSF_FSR_OUTCOME_DEVICE);
+    SSF_ASSERT((vol.head == 2u) && (vol.oldest == 1u) && (vol.windowCount == 2u));
+    SSF_ASSERT(_SSFFSRUTReadAll(&vol, 0) > 0);
+    _SSFFSRUTAppendRec(&vol, len, true);
+    SSF_ASSERT((vol.head == 0) && (vol.headPassed == 1u));
+    _SSFFSRUTCheckSameAsMount(&vol);
+    SSFFSRUnmount(&vol);
+
+    /* Two bad sectors in a row: the first Append gives DEVICE and drops nothing it can keep, */
+    /* the next one passes both. With no other sector left, DEVICE, and the head still reads  */
+    _SSFFSRUTFreshVolume(&vol);
+    _SSFFSRUTFillHead(&vol, 0);
+    SSFFSRUnmount(&vol);
+    SSF_ASSERT(SSFFSSimSetBadErase(&_ssfFSRUTSim, ss) &&
+               SSFFSSimSetBadErase(&_ssfFSRUTSim, 2u * ss));
+    SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+    n = _SSFFSRUTReadAll(&vol, 0);
+    SSF_ASSERT(_SSFFSRUTAppendRec(&vol, len, false) == SSF_FSR_OUTCOME_DEVICE);
+    SSF_ASSERT((vol.head == 0) && (_SSFFSRUTReadAll(&vol, 0) == n));
+    _SSFFSRUTAppendRec(&vol, len, true);
+    SSF_ASSERT((vol.head == 3u) && (vol.headPassed == 2u) && (_SSFFSRUTReadAll(&vol, 0) == 1u));
+    _SSFFSRUTFillHead(&vol, 0);
+    SSF_ASSERT(SSFFSSimSetBadErase(&_ssfFSRUTSim, 0));
+    SSFFSRUnmount(&vol);   /* The spare, blank already, is erased again */
+    SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+    n = _SSFFSRUTReadAll(&vol, 0);
+    for (k = 0; k < 6u; k++)
+    {
+        SSF_ASSERT(_SSFFSRUTAppendRec(&vol, len, false) == SSF_FSR_OUTCOME_DEVICE);
+        SSF_ASSERT((vol.head == 3u) && (_SSFFSRUTReadAll(&vol, 0) == n));
+    }
+    SSFFSRUnmount(&vol);
     _SSFFSRUTSimDeInit();
 }
 
@@ -8912,6 +9186,7 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTMountOffsets();
     _SSFFSRUTTornGap();
     _SSFFSRUTOpenLanded();
+    _SSFFSRUTBadSector();
     _SSFFSRUTHeaderReadFail();
     _SSFFSRUTAppend();
     _SSFFSRUTAppendFail();

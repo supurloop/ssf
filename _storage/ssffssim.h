@@ -84,6 +84,9 @@ typedef enum
 /* Most read faults one instance arms at once */
 #define SSF_FS_SIM_MAX_READ_FAULTS (8u)
 
+/* Sectors SSFFSSimSetBadErase() can mark: those below this */
+#define SSF_FS_SIM_MAX_BAD_ERASE (64u)
+
 typedef struct
 {
     uint32_t offset;
@@ -133,6 +136,7 @@ typedef struct
     uint16_t decayedCount;
     uint32_t marginal[SSF_FS_SIM_MAX_MARGINAL];   /* Byte offset x 8 + bit */
     uint16_t marginalCount;
+    uint8_t badErase[SSF_FS_SIM_MAX_BAD_ERASE / 8u];   /* A set bit: that sector never erases */
     uint32_t eraseBusy;                /* Busy polls each erase start leaves in flight */
     uint32_t busyRemaining;
     uint32_t busyOffset;               /* Sector offset of the erase in flight */
@@ -165,6 +169,7 @@ void SSFFSSimReadOutageAt(SSFFSSim_t *sim, uint32_t readIndex, uint32_t count);
 void SSFFSSimPowerOn(SSFFSSim_t *sim);
 void SSFFSSimFlipBit(SSFFSSim_t *sim, uint32_t offset, uint8_t bit);
 bool SSFFSSimSetUnreadable(SSFFSSim_t *sim, uint32_t offset);
+bool SSFFSSimSetBadErase(SSFFSSim_t *sim, uint32_t offset);
 bool SSFFSSimSetMarginal(SSFFSSim_t *sim, uint32_t offset, uint8_t bit);
 void SSFFSSimGetGeometry(const SSFFSSim_t *sim, uint16_t *sectorCountOut, size_t *sectorSizeOut,
                          size_t *programUnitOut);

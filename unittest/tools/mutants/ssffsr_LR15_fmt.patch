@@ -1,0 +1,15 @@
+Control: Format never passes a bad sector over.
+Entry: LR15
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2247,7 +2247,7 @@
+     /* A first failure is tried again at once; a sector that fails again is bad, and passed over */
+     /* (F7-03), but never the old head: until the new header is on flash it holds the old        */
+     /* volume. A restart passes none, as an old header there would be the newer one              */
+-    tries = scan.isExhausted ? 1u : (scan.isAnyValid ? (sectorCount - 1u) : sectorCount);
++    tries = true ? 1u : (scan.isAnyValid ? (sectorCount - 1u) : sectorCount);
+     i = 0;
+     while ((i < tries) && (scan.maxSequence < 0xfffffffful))
+     {

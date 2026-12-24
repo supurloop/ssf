@@ -1,0 +1,15 @@
+Control: Format passes a sector over after one failure, erasing old records.
+Entry: LR11
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2261,7 +2261,7 @@
+         isDone = _SSFFSREraseVerify(ctxOpt, scan.head) &&
+                  _SSFFSRProgramVerify(ctxOpt, SSF_FSR_SECTOR_OFFSET(scan.head), buf, sizeof(buf));
+         if (isDone) break;
+-        if (isRetry)
++        if (true)
+         {
+             scan.head = (uint16_t)((scan.head + 1u) % sectorCount);
+             scan.maxSequence++;

@@ -10,6 +10,6 @@ Caught-by: unit
             (hdr->programUnit == SSF_FSR_PROGRAM_UNIT) &&
 -           (hdr->sectorSize == SSF_FSR_SECTOR_SIZE) && (hdr->sectorCount == n) &&
 +           (hdr->sectorSize == SSF_FSR_SECTOR_SIZE) &&
-            (hdr->sectorIndex == i);
+            (hdr->sectorIndex == i) && (hdr->passed <= (n - 2u));
  }
  

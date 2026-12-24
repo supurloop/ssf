@@ -4,11 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -1481,7 +1481,7 @@ static SSFFSROutcome_t _SSFFSROpenSector
+@@ -1622,8 +1622,7 @@
+     _SSFFSROpenWindow(vol, s, passed, vol->headSequence + step, start, streamStart, &win);
  
-     /* An erase-ahead still unfinished is finished first; a spare not blank is erased now */
-     if (vol->spareState == SSF_FSR_SPARE_ERASING) (void)_SSFFSRFinishErase(vol);
--    if ((vol->spareState != SSF_FSR_SPARE_BLANK) && (_SSFFSREraseVerify(vol->ctx, s) == false))
+     /* Only the sector right after the head is erased ahead; any not blank is erased now */
+-    if (((passed != 0) || (vol->spareState != SSF_FSR_SPARE_BLANK)) &&
+-        (_SSFFSREraseVerify(vol->ctx, s) == false))
 +    if (_SSFFSREraseVerify(vol->ctx, s) == false)
      { return SSF_FSR_OUTCOME_DEVICE; }
      vol->spareState = SSF_FSR_SPARE_NOT_BLANK;

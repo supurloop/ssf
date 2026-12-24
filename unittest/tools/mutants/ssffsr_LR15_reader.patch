@@ -1,0 +1,14 @@
+Control: A reader does not look past a sector that was passed over.
+Entry: LR03 LR15
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1796,6 +1796,7 @@
+             _SSFFSRIsHeaderOurs(hdrOut, j, vol->sectorCount) && (hdrOut->sequence > seq))
+         { return (hdrOut->passed == (k - 1u)) && (_SSFFSRPrevOf(hdrOut) == seq); }
+         if (k == 1u) *isFailOut = isFail;
++        return false;
+     }
+ }
+ 

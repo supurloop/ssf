@@ -16,6 +16,11 @@
 #   rsamin1024   SSF_RSA_CONFIG_VERIFY_MIN_BITS 1024 (the RSA verify floor at its lowest: the
 #                RFC 8448 traces, with their 1024-bit server key, run to the end; also runs
 #                the HTTP tests)
+#   comb4, comb5 SSF_EC_FIXED_BASE_COMB_H 4 and 5 (the smaller fixed-base tables)
+#   signverify   SSF_ECDSA_CONFIG_VERIFY_AFTER_SIGN 1
+#   scrub0       SSF_ECDSA_CONFIG_ENABLE_STACK_SCRUB, SSF_ED25519_CONFIG_ENABLE_STACK_SCRUB and
+#                SSF_X25519_CONFIG_ENABLE_STACK_SCRUB 0
+#   tlstrace0    SSF_TLS_CONFIG_ENABLE_TRACE 0 (its default when no unit tests are built)
 #   ctmul32      SSF_CRYPT_CONFIG_CT_MUL32 1 (the branch-free 32 x 32 -> 64 multiply on the host;
 #                runs the tests of every module that uses SSF_CT_MUL32 / SSF_CT_SMUL32)
 #
@@ -288,6 +293,11 @@ signoff|SSF_ECDSA_CONFIG_ENABLE_SIGN=0
 fb256off|SSF_EC_CONFIG_FIXED_BASE_P256=0
 fb384off|SSF_EC_CONFIG_FIXED_BASE_P384=0
 rsamin1024|SSF_RSA_CONFIG_VERIFY_MIN_BITS=1024
+comb4|SSF_EC_FIXED_BASE_COMB_H=4
+comb5|SSF_EC_FIXED_BASE_COMB_H=5
+signverify|SSF_ECDSA_CONFIG_VERIFY_AFTER_SIGN=1
+scrub0|SSF_ECDSA_CONFIG_ENABLE_STACK_SCRUB=0 SSF_ED25519_CONFIG_ENABLE_STACK_SCRUB=0 SSF_X25519_CONFIG_ENABLE_STACK_SCRUB=0
+tlstrace0|SSF_TLS_CONFIG_ENABLE_TRACE=0
 ctmul32|SSF_CRYPT_CONFIG_CT_MUL32=1
 hmacsha3|SSF_HMAC_CONFIG_ENABLE_SHA3=1
 sha3off|SSF_SHA3_CONFIG_ENABLE=0 $MLKEM_OFF $MLDSA_OFF $LMS_SHAKE_OFF $SLHDSA_SHAKE_OFF
@@ -423,7 +433,9 @@ _opt_header() {
     case "$1" in
         SSF_RSA_CONFIG_*)   echo _opt/ssfrsa_opt.h ;;
         SSF_ECDSA_CONFIG_*) echo _opt/ssfecdsa_opt.h ;;
-        SSF_EC_CONFIG_*)    echo _opt/ssfec_opt.h ;;
+        SSF_EC_CONFIG_*|SSF_EC_FIXED_BASE_*) echo _opt/ssfec_opt.h ;;
+        SSF_ED25519_CONFIG_*) echo _opt/ssfed25519_opt.h ;;
+        SSF_X25519_CONFIG_*) echo _opt/ssfx25519_opt.h ;;
         SSF_CRYPT_CONFIG_*) echo _opt/ssfcrypt_opt.h ;;
         SSF_JSON_CONFIG_*)  echo _opt/ssfjson_opt.h ;;
         SSF_MQTTC_CONFIG_*) echo _opt/ssfmqttc_opt.h ;;
@@ -455,7 +467,9 @@ _opt_header() {
 want="$*"
 fail=0
 # Working tree as a commit object, without touching the index or stash list (HEAD if clean)
-tree=$(cd "$R" && git stash create)
+if ! tree=$(cd "$R" && git stash create); then
+    echo "[features] no snapshot of the working tree (is another git command running?)" >&2; exit 1
+fi
 [ -n "$tree" ] || tree=HEAD
 
 for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
@@ -545,6 +559,7 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
         lms*) vt="SSFLMSUnitTest SSFX509UnitTest SSFCMSUnitTest" ;;
         slhdsa*) vt="SSFSLHDSAUnitTest SSFX509UnitTest SSFCMSUnitTest" ;;
         p256off|rsamin1024) vt="$TESTS $HTTP_TESTS" ;;
+        scrub0) vt="$TESTS SSFX25519UnitTest SSFEd25519UnitTest" ;;
         ctmul32) vt="SSFCryptUnitTest SSFBNUnitTest SSFRSAUnitTest SSFMLDSAUnitTest"
                  vt="$vt SSFPoly1305UnitTest SSFAESGCMUnitTest SSFFE25519UnitTest"
                  vt="$vt SSFX25519UnitTest SSFEd25519UnitTest" ;;

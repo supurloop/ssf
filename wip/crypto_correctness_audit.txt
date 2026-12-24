@@ -39,9 +39,8 @@ Medium, in suggested order of work
   DONE B4-01   a valid short scalar can assert in the P-256 / P-384 base multiply
   DONE B9-01   the certificate encoder writes serial numbers that SSFX509Parse refuses
 Low      DONE: B1-01, B1-02, B3-01, B4-02, B6-01, B6-02, B7-01, B9-02, B9-03, B10-01, B11-02
-Info     DONE: B9-04, B10-04, B11-01
-         B2-01, B3-02 to B3-06, B4-03, B4-04, B5-03, B5-04, B6-03, B6-04, B7-02, B10-02, B10-03,
-         B10-05, B10-06, B11-03
+Info     DONE: B4-04, B5-04, B6-04, B9-04, B10-04, B10-05, B11-01
+         B2-01, B3-02 to B3-06, B4-03, B5-03, B6-03, B7-02, B10-02, B10-03, B10-06, B11-03
 
 Same item in wip/crypto_rfc_audit.txt (fix once)
   B1-02 = R2-05    B9-01, B9-03 = R7-02 (R7-02 lists more cases)    B9-02 = R7-01
@@ -199,6 +198,7 @@ B4-04  Info  [reading]  new
   What:     No row builds comb height 4 or 5, VERIFY_AFTER_SIGN 1, or stack scrub 0. All pass by
             hand.
   Fix:      Add three or four rows.
+  Done:     2026-12-24. features.sh rows comb4, comb5, signverify and scrub0; all pass.
 
 Not checked: MSVC, real hardware, compiled constant-time traces of Sign and KeyGen or of clang
 builds, stack depth on 32-bit targets.
@@ -250,6 +250,7 @@ B5-04  Info  [reading]  new
   Where:    unittest/tools/config-matrix/features.sh, run.sh
   What:     No row sets the Ed25519 or X25519 stack scrub to 0. The variant passes by hand.
   Fix:      Add both to an existing row.
+  Done:     2026-12-24. In the scrub0 row, which also runs the X25519 and Ed25519 tests.
 
 Not checked: MSVC, real hardware, instruction timing and cache effects, traces at -O3.
 
@@ -292,6 +293,8 @@ B6-04  Info  [experiment]  new, found at recheck: a test defect, not a library o
   What:     The ssftlsd test fails in the rsa3072 and rsa4096 config-matrix rows. It decodes an
             RSA-2048 key whenever any RSA size is enabled; the library rightly refuses it.
   Fix:      Guard on SSF_RSA_CONFIG_ENABLE_2048, and check for the refusal when it is 0.
+  Done:     2026-12-24. Guarded there and at a second RSA-2048 key further on; rsa3072 and rsa4096
+            pass.
 
 Not checked: whether the RSA stack scrub works (the reviewer's control showed nothing either way),
 compiled constant-time behaviour, faults in the CRT step, the FIPS 186-5 round counts (from memory),
@@ -476,6 +479,8 @@ B10-05  Info  [experiment]  new
   Where:    unittest/_net/ssftlsc_ut.c:8272, ssftlsd_ut.c:1386
   What:     Both tests fail with SSF_TLS_CONFIG_ENABLE_TRACE 0, the form that ships.
   Fix:      Guard those trace checks as the others are.
+  Done:     2026-12-24. The trace text is checked only when tracing is built; new row tlstrace0
+            passes.
 
 B10-06  Info  [reading]  new
   Where:    ssftlsrec.c:345, SSFTLSRecSendEncOnce; ssftls.c:374

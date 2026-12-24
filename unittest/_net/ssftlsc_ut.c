@@ -2583,6 +2583,20 @@ static void _SSFTLSCUTWarnTrace(SSFTLSTraceLevel_t level, SSFTLSTraceCategory_t 
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* True if a warning holding str was traced; tracing off leaves nothing to check.                */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFTLSCUTIsWarned(const char *str)
+{
+    SSF_REQUIRE(str != NULL);
+
+#if SSF_TLS_CONFIG_ENABLE_TRACE == 1
+    return (strstr(_utWarn, str) != NULL);
+#else
+    return true;
+#endif
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Chooses the scheme for body with the session's certificate; returns it (0 = empty cert).      */
 /* --------------------------------------------------------------------------------------------- */
 static uint16_t _SSFTLSCUTChoose(SSFTLSCSession_t *s, const uint8_t *body, size_t len,
@@ -2656,7 +2670,7 @@ static void _SSFTLSCUTClientChain(void)
     SSF_ASSERT(_SSFTLSCUTChoose(s, cr0403c0807, sizeof(cr0403c0807), false, 0) == 0u);
     SSF_ASSERT(_SSFTLSCUTSetOne(s, _utClientEd25519Cert, sizeof(_utClientEd25519Cert), &kEd));
     SSF_ASSERT(_SSFTLSCUTChoose(s, cr0807, sizeof(cr0807), false, 0) == 0u);   /* chain no */
-    SSF_ASSERT(strstr(_utWarn, "server does not accept") != NULL);
+    SSF_ASSERT(_SSFTLSCUTIsWarned("server does not accept"));
     SSF_ASSERT(_SSFTLSCUTChoose(s, cr0807c0403, sizeof(cr0807c0403), false, 0) ==
                SSF_TLS_SIG_ED25519);                         /* certificate list governs */
     SSF_ASSERT(_SSFTLSCUTSetOne(s, _utClientRSA2048Cert, sizeof(_utClientRSA2048Cert), &kRsa));
@@ -2697,15 +2711,15 @@ static void _SSFTLSCUTClientChain(void)
     /* Leaf warnings: traced, the certificate is still sent */
     SSF_ASSERT(_SSFTLSCUTSetOne(s, _utClientNoKUCert, sizeof(_utClientNoKUCert), &kNoKU));
     SSF_ASSERT(_SSFTLSCUTChoose(s, cr0403, sizeof(cr0403), false, 0) != 0u);
-    SSF_ASSERT((strstr(_utWarn, "digitalSignature") != NULL) &&
+    SSF_ASSERT(_SSFTLSCUTIsWarned("digitalSignature") &&
                (strstr(_utWarn, "clientAuth") == NULL));
     SSF_ASSERT(_SSFTLSCUTSetOne(s, _utClientNoEKUCert, sizeof(_utClientNoEKUCert), &kNoEKU));
     SSF_ASSERT(_SSFTLSCUTChoose(s, cr0403, sizeof(cr0403), false, 0) != 0u);
-    SSF_ASSERT((strstr(_utWarn, "clientAuth") != NULL) &&
+    SSF_ASSERT(_SSFTLSCUTIsWarned("clientAuth") &&
                (strstr(_utWarn, "digitalSignature") == NULL));
     SSF_ASSERT(_SSFTLSCUTSetOne(s, _utClientExpiredCert, sizeof(_utClientExpiredCert), &kExp));
     SSF_ASSERT(_SSFTLSCUTChoose(s, cr0403, sizeof(cr0403), true, 1780000000ull) != 0u);
-    SSF_ASSERT(strstr(_utWarn, "not valid at") != NULL);
+    SSF_ASSERT(_SSFTLSCUTIsWarned("not valid at"));
     SSF_ASSERT(_SSFTLSCUTChoose(s, cr0403, sizeof(cr0403), true, 1609000000ull) != 0u);
     SSF_ASSERT(_utWarn[0] == 0);                                  /* 2020-12-26: valid */
     SSF_ASSERT(_SSFTLSCUTChoose(s, cr0403, sizeof(cr0403), false, 1780000000ull) != 0u);
@@ -3429,8 +3443,8 @@ static void _SSFTLSCUTAlpn(void)
         _utWarn[0] = 0;
         _UTSrvRecord(SSF_TLS_CT_ALERT, alert, sizeof(alert));
         SSF_ASSERT(s->transport.recv(&s->transport, buf, sizeof(buf), &n) == SSF_NET_IO_ERROR);
-        SSF_ASSERT(strstr(_utWarn, "Server requires an ALPN protocol the client did not offer "
-                                   "(no_application_protocol)") != NULL);
+        SSF_ASSERT(_SSFTLSCUTIsWarned("Server requires an ALPN protocol the client did not offer "
+                                      "(no_application_protocol)"));
         SSFTLSCDeInit(s);
         SSFTLSRecordStateDeInit(&_utSrvSend);
         SSFTLSRecordStateDeInit(&_utSrvRecv);
@@ -8657,7 +8671,7 @@ static void _SSFTLSCUTValidityPolicy(void)
 
     /* ---- Default ALWAYS: no trusted time refuses, dates are checked ---- */
     SSF_ASSERT(_SSFTLSCUTPolicyVerify(s, chain, chainLen, false, 0, &code) == -1);
-    SSF_ASSERT(strstr(_utWarn, "No trusted time") != NULL);
+    SSF_ASSERT(_SSFTLSCUTIsWarned("No trusted time"));
     SSF_ASSERT(_SSFTLSCUTPolicyVerify(s, chain, chainLen, true, now, &code) == 1);
     SSF_ASSERT(_utWarn[0] == 0);
     SSF_ASSERT(_SSFTLSCUTPolicyVerify(s, chain, chainLen, true, late, &code) == 0);
@@ -8673,7 +8687,7 @@ static void _SSFTLSCUTValidityPolicy(void)
     SSFTLSCSetValidityPolicy(s, SSF_TLSC_VALIDITY_IF_TIME_KNOWN);
     SSF_ASSERT(_SSFTLSCUTNoNameOpen(s, "radius.example", sizeof("radius.example")));
     SSF_ASSERT(_SSFTLSCUTPolicyVerify(s, chain, chainLen, false, 0, &code) == 1);
-    SSF_ASSERT(strstr(_utWarn, "NOT checked") != NULL);
+    SSF_ASSERT(_SSFTLSCUTIsWarned("NOT checked"));
     SSF_ASSERT(_SSFTLSCUTPolicyVerify(s, chain, chainLen, false, late, &code) == 1);
     SSF_ASSERT(_SSFTLSCUTPolicyVerify(s, chain, chainLen, true, now, &code) == 1);
     SSF_ASSERT(_utWarn[0] == 0);
@@ -8687,9 +8701,9 @@ static void _SSFTLSCUTValidityPolicy(void)
     SSFTLSCSetValidityPolicy(s, SSF_TLSC_VALIDITY_NEVER);
     SSF_ASSERT(_SSFTLSCUTNoNameOpen(s, "radius.example", sizeof("radius.example")));
     SSF_ASSERT(_SSFTLSCUTPolicyVerify(s, chain, chainLen, false, 0, &code) == 1);
-    SSF_ASSERT(strstr(_utWarn, "NOT checked") != NULL);
+    SSF_ASSERT(_SSFTLSCUTIsWarned("NOT checked"));
     SSF_ASSERT(_SSFTLSCUTPolicyVerify(s, chain, chainLen, true, late, &code) == 1);
-    SSF_ASSERT(strstr(_utWarn, "NOT checked") != NULL);
+    SSF_ASSERT(_SSFTLSCUTIsWarned("NOT checked"));
     SSF_ASSERT(_SSFTLSCUTPolicyVerify(s, chain, chainLen, true, early, &code) == 1);
     SSF_ASSERT(_SSFTLSCUTPolicyVerify(s, chain, chainLen, true, now, &code) == 1);
     t->close(t);

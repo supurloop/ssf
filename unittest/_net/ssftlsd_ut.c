@@ -935,6 +935,18 @@ static void _UTRefuseTrace(SSFTLSTraceLevel_t level, SSFTLSTraceCategory_t categ
     memcpy(_utRefuseWhy, w, strlen(w) + 1u);
 }
 
+/* True if the last trace line gave why as the reason; tracing off leaves nothing to check */
+static bool _UTIsRefuseWhy(const char *why)
+{
+    SSF_REQUIRE(why != NULL);
+
+#if SSF_TLS_CONFIG_ENABLE_TRACE == 1
+    return (strcmp(_utRefuseWhy, why) == 0);
+#else
+    return true;
+#endif
+}
+
 /* As _UTChRunExtra() with nothing after the ClientHello */
 static uint8_t _UTChRun(UTCH_t *ch)
 {
@@ -1050,12 +1062,12 @@ static void _SSFTLSDUnitTestSetters(void)
     SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, _utChainSrv, _utChainSrvLens, 1u, &kEd) == false);
 #endif
     SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, edChain, edLens, 1u, &kEd));
-#if SSF_RSA_ANY_ENABLED == 1
+#if SSF_RSA_CONFIG_ENABLE_2048 == 1
     SSF_ASSERT(SSFPKeyDecodeDER(_utClientRSA2048Key, sizeof(_utClientRSA2048Key), &kRsa));
     SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, rsaChain, rsaLens, 1u, &kRsa) ==
                ((SSF_RSA_CONFIG_ENABLE_PSS == 1) ? true : false));
 #else
-    /* No RSA key size is built: the key itself is refused */
+    /* RSA-2048 is not built: the key itself is refused */
     SSF_ASSERT(SSFPKeyDecodeDER(_utClientRSA2048Key, sizeof(_utClientRSA2048Key), &kRsa) ==
                false);
 #endif
@@ -1243,7 +1255,7 @@ static void _SSFTLSDUnitTestCHStructure(void)
                 ch.buf[5] = (uint8_t)versions[k];
                 _utRefuseWhy[0] = 0;
                 SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_PROTOCOL_VERSION);
-                SSF_ASSERT(strcmp(_utRefuseWhy, "legacy_version is not 0x0303") == 0);
+                SSF_ASSERT(_UTIsRefuseWhy("legacy_version is not 0x0303"));
                 _UTChDone();
             }
         }
@@ -1415,7 +1427,7 @@ static void _SSFTLSDUnitTestCHStructure(void)
         _utRefuseWhy[0] = 0;
         SSF_ASSERT(_UTRecv(&_utConn[0]) == SSF_NET_IO_ERROR);
         SSF_ASSERT(_utSock[0].tx[6] == SSF_TLS_ALERT_DECODE_ERROR);
-        SSF_ASSERT(strcmp(_utRefuseWhy, "cipher_suites") == 0);
+        SSF_ASSERT(_UTIsRefuseWhy("cipher_suites"));
         _UTChDone();
         /* The last extension's length one past the list */
         _UTChDefault(&ch, 0);
@@ -1423,20 +1435,20 @@ static void _SSFTLSDUnitTestCHStructure(void)
         ch.buf[ch.len - 2u] = 2u;
         _utRefuseWhy[0] = 0;
         SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_DECODE_ERROR);
-        SSF_ASSERT(strcmp(_utRefuseWhy, "extension length") == 0);
+        SSF_ASSERT(_UTIsRefuseWhy("extension length"));
         _UTChDone();
         /* key_exchange and HostName one past their extension */
         _UTChDefault(&ch, UT_CH_NO_SHARE);
         _UTChExt(&ch, SSF_TLS_EXT_KEY_SHARE, shareOver, sizeof(shareOver));
         _utRefuseWhy[0] = 0;
         SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_DECODE_ERROR);
-        SSF_ASSERT(strcmp(_utRefuseWhy, "malformed extension") == 0);
+        SSF_ASSERT(_UTIsRefuseWhy("malformed extension"));
         _UTChDone();
         _UTChDefault(&ch, 0);
         _UTChExt(&ch, SSF_TLS_EXT_SERVER_NAME, nameOver, sizeof(nameOver));
         _utRefuseWhy[0] = 0;
         SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_DECODE_ERROR);
-        SSF_ASSERT(strcmp(_utRefuseWhy, "malformed extension") == 0);
+        SSF_ASSERT(_UTIsRefuseWhy("malformed extension"));
         _UTChDone();
         SSFTLSDListenerSetTrace(&_utLs, NULL, NULL);
     }
@@ -1644,7 +1656,7 @@ static void _SSFTLSDUnitTestCHChoices(void)
     _UTChExtList(&ch, SSF_TLS_EXT_SIGNATURE_ALGS, sigsPkcs1, 1u);
     SSF_ASSERT(_UTChRun(&ch) == SSF_TLS_ALERT_HANDSHAKE_FAILURE);
     _UTChDone();
-#if (SSF_RSA_ANY_ENABLED == 1) && (SSF_RSA_CONFIG_ENABLE_PSS == 1)
+#if (SSF_RSA_CONFIG_ENABLE_2048 == 1) && (SSF_RSA_CONFIG_ENABLE_PSS == 1)
     SSF_ASSERT(SSFPKeyDecodeDER(_utClientRSA2048Key, sizeof(_utClientRSA2048Key), &kRsa));
     SSF_ASSERT(SSFTLSDListenerSetCert(&_utLs, rsaChain, rsaLens, 1u, &kRsa));
     _UTChDefault(&ch, 0);

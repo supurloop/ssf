@@ -35,7 +35,7 @@
 #include "ssfcrypt.h"
 
 #if SSF_BASE64URL_CONFIG_MAX_ENCODED_LEN < 8
-#error "SSF_BASE64URL_CONFIG_MAX_ENCODED_LEN must be >= 8 (4 input chars + 3 padding + NUL)"
+#error "SSF_BASE64URL_CONFIG_MAX_ENCODED_LEN must be >= 8 (3 input chars + padding + NUL)"
 #endif
 
 /* --------------------------------------------------------------------------------------------- */

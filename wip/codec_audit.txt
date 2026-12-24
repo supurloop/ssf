@@ -3,8 +3,9 @@ Started 2026-12-23. Source: dc666f0b, frozen. Read-only: no library, test or doc
 One reviewer at a time; every finding is rechecked before it is listed. IDs are fixed once given.
 
 RESULT    Finished 2026-12-23. 0 High, 0 Medium, 20 Low, 19 Info.
-          Done: C7-01, C6-01, C6-02, C1-01, C2-01, C2-02, C2-03, C2-04, C2-05, C3-01, C3-02, C4-01,
-          C4-02, C5-01, C5-02, C5-03, C5-04, C5-10, C7-02. The rest is open.
+          Done: C1-01, C1-04, C1-05, C2-01, C2-02, C2-03, C2-04, C2-05, C2-07, C3-01,
+          C3-02, C3-04, C4-01, C4-02, C4-03, C4-04, C4-05, C5-01, C5-02, C5-03, C5-04,
+          C5-08, C5-10, C6-01, C6-02, C6-04, C7-01, C7-02, C7-03. The rest is open.
           No input data caused a memory error or a trap with default options (C5-10 needs an
           option value of 256 or more). No wrong decode was accepted from ordinary input.
 
@@ -55,12 +56,14 @@ C1-04  Info  [recheck: page read]
   What:     An empty parameter table header sits above each function's description, which then
             shows as a table row. The example at 201 shows the emoji, not its two hex escapes.
   Fix:      Delete the headers; correct the comment.
+  Done:     2026-12-24. The headers are gone and the comment shows the escapes.
 
 C1-05  Info  [recheck: code and page read]
   Where:    ssfbase64url.c:38; ssfbase64.md, SSFBase64Encode
   What:     The #error text says 8 holds 4 input characters; it holds 3. The page does not say that
             a false return leaves a terminated partial encoding; base64url wipes it.
   Fix:      Correct the text; document the partial output, or wipe it.
+  Done:     2026-12-24. The #error text is right, and the page describes the partial output.
 
 Right: every 1- to 3-byte input encoded; every 4-character group decoded (only canonical ones
 accepted); every hex pair; every 4-byte UTF-8 string and UTF-16 pair; RFC 4648 s10 vectors; sizes to
@@ -125,6 +128,7 @@ C2-06  Info  [experiment] [recheck: output seen]
 C2-07  Info  [recheck: page searched]
   Where:    ssfstr.md
   What:     SSFStrCharToLower and SSFStrCharToUpper are public but not on the page.
+  Done:     2026-12-24. Both are on the page.
 
 Right: ssfstr and ssfmatch gave no wrong result in about 18 million model comparisons; ssfdec never
 returned true with a wrong value in 4.3 million parses and 14.3 million formats. Content-Length
@@ -166,12 +170,15 @@ C3-04  Info  [experiment]
   Where:    ssftlv.c, SSFTLVRead, variable mode; ssftlv.md:28
   What:     TAG and LEN longer than needed are accepted; the page calls the format "minimal".
   Fix:      One sentence, or refuse them.
+  Done:     2026-12-24. The page says the decoder accepts longer forms.
 
 C3-05  Info  [experiment]
   Where:    ssfini.md; unittest/tools/fuzz
   What:     GetStrValue can be read as clearing strOut when the name is not found; it does not.
             GetIntValue does not say that values outside int64, or with 20 or more digits counting
             leading zeros, return false. ssfini and ssftlv have no fuzz harness.
+  Done:     In part, 2026-12-24: the page is corrected. The limits are int64 and 31 characters;
+            20 or more digits are read since C2-01. The fuzz harnesses are still missing.
 
 Right: ssfuri agrees with a model written from the RFC 3986 grammar on 3.5 million strings and
 600,000 resolutions, and on all 42 examples of 5.4. ssfini agrees with its page on 1.46 million
@@ -204,10 +211,12 @@ C4-03  Info  [experiment] [recheck: output seen]
   What:     PrintString, PrintLabel, PrintHex and PrintBase64 return true with no NUL after the
             text; the other printers write one. The page does not say so.
   Fix:      One sentence, or write the NUL when it fits.
+  Done:     2026-12-24. The page says which printers write no NUL.
 
 C4-04  Info  [recheck: read]
   Where:    README.md:221
   What:     Promises JSON "in-place update". The function was removed (ssfversion.h:87).
+  Done:     2026-12-24. The words are gone.
 
 C4-05  Info  [experiment]
   Where:    ssfjson.md, SSFJsonGObjCreate and SSFJsonGObjPrint
@@ -215,8 +224,9 @@ C4-05  Info  [experiment]
             FLOAT_PARSE 0. Print: no label on a member; text that is not UTF-8; an infinity; the
             depth limit.
             Documented, but easy to miss: GObjPrint uses %f, so 1e-7 prints as 0.000000.
-  Done:     In part, 2026-12-24: the page now states the %f loss; the format stays (user's choice).
-            The causes of false are still open.
+  Done:     2026-12-24. The page states the %f loss (the format stays, user's choice) and the
+            causes of false. GObjPrint has no depth limit, though listed here: it printed trees
+            deeper than the parser accepts. The page says so.
 
 Right: 2.96 million short texts agree with Python's strict json, valid and invalid alike.
 JSONTestSuite: 188 of 188 must-reject files refused; 87 of 95 must-accept accepted, the other 8
@@ -289,6 +299,7 @@ C5-08  Info  [experiment, reading]
             lists a returned type NUMBER_HPN that never occurs (H gives STRING, as does C), and a
             255 element limit that holds only for counted arrays. GetByteArrayPtr also takes
             "[$i#". A failed SSFGObjSetLabel has already dropped the old label.
+  Done:     2026-12-24. All five points are corrected in the two pages.
 
 C5-09  Info  [experiment]
   Where:    ssfubjson.c, typed arrays of Z, T or F
@@ -345,6 +356,7 @@ C6-03  Info  [experiment] [recheck: code read]
 C6-04  Info  [experiment] [recheck: reproduced]
   Where:    ssfpkey.md:157
   What:     "200 B any EC or Ed25519 key": a P-384 PKCS#8 v2 key with its public key needs 286.
+  Done:     2026-12-24. The page says 300 B.
 
 Right: no input made these modules trap, fail a sanitizer or leave key bytes after a failure.
 153.6 million decodes and 375 million encodes agree with an X.690 model; every date 1970-2199 round
@@ -388,6 +400,7 @@ C7-03  Info  [reading, experiment]
   What:     Verification order, step 5, leaves out the Key Usage rules for client authentication and
             e-mail; the purpose table has them. The Time note says 9999 "never expires"; it is
             stored as 2200-01-01. No practical effect.
+  Done:     2026-12-24. Both points are corrected in the page.
 
 C6-01 and C6-02 also hold for ssfx509 (run): SSFX509DecodePubKeyPEM accepts BOM + key A + key B with
 one block skipped; the encoder writes bad OID bodies that SSFX509Parse and OpenSSL refuse.

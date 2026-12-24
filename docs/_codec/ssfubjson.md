@@ -29,8 +29,9 @@ generator, which writes a message through one printer callback per object or arr
 - UBJSON is binary: track message length (`end` after generating, `jsLen` when parsing).
 - **Generating:** functions take the write offset `start` and return the new one in `*end`.
   Inside a callback advance with `&start`, and set `*end = start` before returning `true`.
-- **Limits:** strings, member names and arrays hold at most 255 bytes or elements; optimized
-  arrays only of integer types; no optimized objects; no NUL in member names.
+- **Limits:** strings, member names and counted arrays (`#`) hold at most 255 bytes or elements;
+  other arrays have no element limit; optimized arrays only of integer types; no optimized
+  objects; no NUL in member names.
 
 <a id="configuration"></a>
 
@@ -100,7 +101,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Symbol | Kind | Description |
 |--------|------|-------------|
-| <a id="type-ssfubjsontype-t"></a>`SSFUBJsonType_t` | Enum | `SSF_UBJSON_TYPE_ERROR` (not found or malformed), `_STRING` (`S`), `_NUMBER_INT8` (`i`), `_NUMBER_UINT8` (`U`), `_NUMBER_INT16` (`I`), `_NUMBER_INT32` (`l`), `_NUMBER_INT64` (`L`), `_NUMBER_FLOAT32` (`d`), `_NUMBER_FLOAT64` (`D`), `_NUMBER_HPN` (`H`), `_OBJECT` (`{`), `_ARRAY` (`[`), `_TRUE` (`T`), `_FALSE` (`F`), `_NULL` (`Z`) |
+| <a id="type-ssfubjsontype-t"></a>`SSFUBJsonType_t` | Enum | `SSF_UBJSON_TYPE_ERROR` (not found or malformed), `_STRING` (`S`), `_NUMBER_INT8` (`i`), `_NUMBER_UINT8` (`U`), `_NUMBER_INT16` (`I`), `_NUMBER_INT32` (`l`), `_NUMBER_INT64` (`L`), `_NUMBER_FLOAT32` (`d`), `_NUMBER_FLOAT64` (`D`), `_NUMBER_HPN` (not returned: `H` gives `_STRING`), `_OBJECT` (`{`), `_ARRAY` (`[`), `_TRUE` (`T`), `_FALSE` (`F`), `_NULL` (`Z`) |
 | <a id="type-ssfubjsonprintfn-t"></a>`SSFUBJsonPrintFn_t` | Typedef | Printer callback `bool (*)(uint8_t *jsOut, size_t jsSize, size_t start, size_t *endOut, void *ctx)` that writes a container's contents |
 
 <a id="function-reference"></a>
@@ -481,7 +482,7 @@ bool SSFUBJsonGetByteArrayPtr(uint8_t *js, size_t jsLen, const SSFGPath_t *path,
                               size_t *binLenOut);
 ```
 
-Points `*binOut` at the data of the typed byte array (`[$U#`) at `path`, without copying.
+Points `*binOut` at the data of the typed byte array (`[$U#` or `[$i#`) at `path`, without copying.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

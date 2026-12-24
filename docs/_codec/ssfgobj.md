@@ -5,7 +5,7 @@
 > **BETA:** This interface is still under development. The API may change in future releases.
 
 Heap-allocated tree of typed, labeled nodes: an in-memory form of structured data that
-[`ssfjson`](ssfjson.md), [`ssfubjson`](ssfubjson.md) and other codecs build or read.
+[`ssfjson`](ssfjson.md) and [`ssfini`](ssfini.md) build and print.
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
@@ -205,7 +205,7 @@ Copies `labelStrOpt` as the label, or clears it if `NULL`.
 | `gobj` | in | [`SSFGObj_t *`](#type-ssfgobj-t) | Node. Non-`NULL`. |
 | `labelStrOpt` | in | `SSFCStrIn_t` | Label, or `NULL` to clear |
 
-**Returns:** `true` on success; `false` if allocation failed.
+**Returns:** `true` on success; `false` if allocation failed, which leaves the node without a label.
 
 <!-- doccheck: body -->
 ```c

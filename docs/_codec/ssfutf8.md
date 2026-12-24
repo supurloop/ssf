@@ -82,8 +82,6 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 bool SSFUTF8DecodeNext(const uint8_t *str, size_t strLen, uint32_t *cpOut, size_t *seqLenOut);
 ```
 
-| Parameter | Direction | Type | Description |
-|-----------|-----------|------|-------------|
 Decodes the code point at the start of `str`.
 
 | Parameter | Direction | Type | Description |
@@ -124,8 +122,6 @@ if (left != 0u) { /* ill-formed UTF-8 at p */ }
 bool SSFUTF8IsValid(const uint8_t *str, size_t strLen, bool allowNul);
 ```
 
-| Parameter | Direction | Type | Description |
-|-----------|-----------|------|-------------|
 Checks a whole string.
 
 | Parameter | Direction | Type | Description |
@@ -159,8 +155,6 @@ if (SSFStrLen(thingName, 129u, &idLen) &&
 bool SSFUTF8EncodeCP(uint32_t cp, uint8_t *utf8Out, size_t utf8Size, size_t *utf8LenOut);
 ```
 
-| Parameter | Direction | Type | Description |
-|-----------|-----------|------|-------------|
 Encodes one code point, shortest form, no NUL terminator.
 
 | Parameter | Direction | Type | Description |
@@ -183,8 +177,6 @@ too small.
 bool SSFUTF8FromUTF16Pair(uint16_t hi, uint16_t lo, uint32_t *cpOut);
 ```
 
-| Parameter | Direction | Type | Description |
-|-----------|-----------|------|-------------|
 Joins a UTF-16 surrogate pair (as in a JSON `\uD83D\uDE00` escape) into one code point.
 
 | Parameter | Direction | Type | Description |
@@ -198,7 +190,7 @@ reversed surrogate.
 
 <!-- doccheck: body -->
 ```c
-/* JSON "😀" after the two hex escapes are parsed */
+/* JSON "\uD83D\uDE00" after the two hex escapes are parsed */
 uint32_t cp;
 uint8_t utf8[SSF_UTF8_MAX_SEQ_LEN];
 size_t n;
@@ -220,8 +212,6 @@ if (SSFUTF8FromUTF16Pair(0xD83Du, 0xDE00u, &cp) &&
 bool SSFUTF8Count(const uint8_t *str, size_t strLen, size_t *countOut);
 ```
 
-| Parameter | Direction | Type | Description |
-|-----------|-----------|------|-------------|
 Counts the code points in a string.
 
 | Parameter | Direction | Type | Description |

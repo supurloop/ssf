@@ -218,7 +218,7 @@ Encoding and decoding interfaces for common data formats, all with strict buffer
 | [Base64](docs/_codec/ssfbase64.md) | Base64 encoder/decoder | 760 B | — | 76 B | — | Yes |
 | [Base64URL](docs/_codec/ssfbase64url.md) | RFC 4648 §5 URL-safe Base64 encoder/decoder (unpadded output, strict decode; JWT convention) | 500–510 B | — | 400 B–1.1 KB | — | Yes |
 | [Hex ASCII](docs/_codec/ssfhex.md) | Binary-to-hex ASCII encoder/decoder | 480 B | — | 48 B | — | Yes |
-| [JSON](docs/_codec/ssfjson.md) | JSON parser/generator with path-based field access and in-place update | 4.2–6.2 KB | — | 1.1–3.6 KB | [Yes](docs/_codec/ssfjson.md#resources) | Yes |
+| [JSON](docs/_codec/ssfjson.md) | JSON parser/generator with path-based field access | 4.2–6.2 KB | — | 1.1–3.6 KB | [Yes](docs/_codec/ssfjson.md#resources) | Yes |
 | [TLV](docs/_codec/ssftlv.md) | Type-Length-Value encoder/decoder | 420–900 B | — | 32–40 B | — | Yes |
 | [INI](docs/_codec/ssfini.md) | INI file parser/generator | 2.0–2.8 KB | — | 220 B–1.1 KB | [Yes](docs/_codec/ssfini.md#resources) | Yes |
 | [UBJSON](docs/_codec/ssfubjson.md) | Universal Binary JSON parser/generator | 4.7 KB | — | 1.4 KB | — | Yes |

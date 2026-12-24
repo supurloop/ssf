@@ -155,7 +155,7 @@ Decodes the one key block in a PEM buffer.
 |-----------|-----------|------|-------------|
 | `pem` | in | `const char *` | PEM text; need not be NUL-terminated. Non-`NULL`. |
 | `pemLen` | in | `size_t` | Length of `pem` |
-| `derBuf` | out | `uint8_t *` | The key's DER; ~1.2 KB fits RSA-2048, 2.4 KB RSA-4096, 200 B any EC or Ed25519 key. Non-`NULL`; must not overlap `pem`. |
+| `derBuf` | out | `uint8_t *` | The key's DER; ~1.2 KB fits RSA-2048, 2.4 KB RSA-4096, 300 B any EC or Ed25519 key. Non-`NULL`; must not overlap `pem`. |
 | `derBufSize` | in | `size_t` | Size of `derBuf` |
 | `keyOut` | out | `SSFPKey_t *` | Key. Non-`NULL`. |
 

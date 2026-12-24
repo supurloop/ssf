@@ -52,6 +52,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Function | Description |
 |----------|-------------|
+| [`char SSFStrCharToLower(c)`](#ssfstrchartolower) | One ASCII character to lower case |
+| [`char SSFStrCharToUpper(c)`](#ssfstrchartoupper) | One ASCII character to upper case |
 | [`bool SSFStrIsValid(str, strSize)`](#ssfstrisvalid) | Is there a NUL within the buffer? |
 | [`bool SSFStrLen(str, strSize, strLenOut)`](#ssfstrlen) | Bounded `strlen()` |
 | [`bool SSFStrCpy(dstStrOut, dstStrSize, dstStrLenOutOpt, srcStr, srcStrSize)`](#ssfstrcpy) | Bounded `strcpy()` |
@@ -74,6 +76,54 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 <a id="function-reference"></a>
 
 ## [↑](#ssfstr--safe-c-string-interface) Function Reference
+
+<a id="ssfstrchartolower"></a>
+
+### [↑](#ssfstr--safe-c-string-interface) [`char SSFStrCharToLower()`](#functions)
+
+```c
+char SSFStrCharToLower(char c);
+```
+
+Returns `c` in lower case if it is an ASCII letter, else `c` unchanged; no locale is used.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `c` | in | `char` | Character |
+
+**Returns:** the converted character.
+
+<!-- doccheck: body -->
+```c
+char c = SSFStrCharToLower('A');
+/* c == 'a' */
+```
+
+---
+
+<a id="ssfstrchartoupper"></a>
+
+### [↑](#ssfstr--safe-c-string-interface) [`char SSFStrCharToUpper()`](#functions)
+
+```c
+char SSFStrCharToUpper(char c);
+```
+
+Returns `c` in upper case if it is an ASCII letter, else `c` unchanged; no locale is used.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `c` | in | `char` | Character |
+
+**Returns:** the converted character.
+
+<!-- doccheck: body -->
+```c
+char c = SSFStrCharToUpper('a');
+/* c == 'A' */
+```
+
+---
 
 <a id="ssfstrisvalid"></a>
 

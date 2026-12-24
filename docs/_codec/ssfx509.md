@@ -93,8 +93,8 @@ generation needs `ssfx509.c`. `ssfx509_int.h` is private to them.
   including client certificates (`SSF_X509_PURPOSE_CLIENT_AUTH`).
 - **Time.** `UTCTime` and `GeneralizedTime` decode to Unix seconds, floor 1970. Any time after
   2199, including `99991231235959Z`, is `SSF_ASN1_TIME_FAR_FUTURE`
-  ([`ssfasn1`](ssfasn1.md#ssfasn1decgettime)): such a `notAfter` never expires and such a
-  `notBefore` is never valid.
+  ([`ssfasn1`](ssfasn1.md#ssfasn1decgettime)), stored as `2200-01-01`: in practice such a
+  `notAfter` never expires and such a `notBefore` is never valid.
 
 <a id="notes"></a>
 
@@ -206,8 +206,9 @@ generation needs `ssfx509.c`. `ssfx509_int.h` is private to them.
   4. The anchor's Name Constraints hold for every path certificate but a self-issued CA
      (RFC 5280 §4.2.1.10).
   5. The leaf's EKU, if present, includes the purpose or `anyExtendedKeyUsage`; a leaf Key Usage,
-     if present, includes `digitalSignature` (server authentication) or `digitalSignature` or
-     `nonRepudiation` (code signing); the leaf's RSA key meets the key policy.
+     if present, includes `digitalSignature` (server and client authentication) or
+     `digitalSignature` or `nonRepudiation` (code signing and e-mail); the leaf's RSA key meets
+     the key policy.
   6. Each intermediate's Name Constraints hold for its subordinates, with the same exception.
   7. No path certificate has an unrecognized critical extension (recognized: Basic Constraints,
      Key Usage, SAN, SKID, AKID, EKU, Name Constraints).

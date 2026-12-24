@@ -27,7 +27,8 @@ Tag-Length-Value encoder and decoder for compact binary serialization.
 - Wire format, fixed mode: 1-byte TAG, 1-byte LEN, LEN value bytes; no padding.
 - Wire format, variable mode: TAG and LEN are each 1-4 bytes, big-endian, minimal; the top
   2 bits of the first byte hold the byte count minus 1, so values are below 2^30. When TAG and
-  LEN are both below 64 the field matches fixed mode.
+  LEN are both below 64 the field matches fixed mode. The encoder always writes the shortest form;
+  the decoder also accepts longer ones.
 
 <a id="configuration"></a>
 

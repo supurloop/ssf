@@ -82,7 +82,8 @@ Encodes `bin` as a NUL-terminated Base64 string, padded with `=` to a multiple o
 | `b64StrSize` | in | `size_t` | Size of `b64StrOut`, `> 0`. Needs `((binLen + 2) / 3) * 4 + 1`. |
 | `b64StrLenOutOpt` | out | `size_t *` | Characters written, excluding the NUL. May be `NULL`. |
 
-**Returns:** `true` on success; `false` if `b64StrSize` is too small.
+**Returns:** `true` on success; `false` if `b64StrSize` is too small, with the blocks that fit left in
+`b64StrOut`, NUL-terminated.
 
 <!-- doccheck: body -->
 ```c

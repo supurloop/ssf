@@ -182,7 +182,8 @@ bool SSFINIGetStrValue(SSFCStrIn_t ini, SSFCStrIn_t section, SSFCStrIn_t name, u
 | `strSize` | in | `size_t` | Size of `strOut`. `>= 1`. |
 | `strLenOutOpt` | out | `size_t *` | Value length, set even when `strOut` is too small. May be `NULL`. |
 
-**Returns:** `false` if not found or `strOut` is too small (then `strOut` is `""`).
+**Returns:** `true` if found and copied; `false` if not found (`strOut` is unchanged) or `strOut` is too
+small (`strOut` is `""`).
 
 <!-- doccheck: body -->
 ```c
@@ -259,7 +260,8 @@ bool SSFINIGetIntValue(SSFCStrIn_t ini, SSFCStrIn_t section, SSFCStrIn_t name, u
 | `valueOut` | out | `int64_t *` | Value. Non-`NULL`. |
 
 **Returns:** `false` if not found or not a decimal integer, such as `0x10` or `12abc`. A fraction or
-exponent is accepted and the value truncated (`3.7` is 3, `1e2` is 100).
+exponent is accepted and the value truncated (`3.7` is 3, `1e2` is 100). Also `false` if the value does not fit
+`int64_t` or is over 31 characters.
 
 <!-- doccheck: body -->
 ```c

@@ -39,7 +39,8 @@ building a DOM; the generator appends into a caller buffer through chained print
   UTF-8 or the call fails. `"` `\` and controls are escaped; non-ASCII is copied, or written as
   `\uXXXX` with [`SSF_JSON_CONFIG_ASCII_OUTPUT`](#configuration) `1`.
 - Print functions return `false` if the buffer is too small; the buffer contents are then
-  undefined. `commaOpt` `NULL` writes no comma; otherwise a `,` is written when `*commaOpt` is
+  undefined. On `true` a NUL follows the output, except after `PrintString`, `PrintLabel`, `PrintHex`
+  and `PrintBase64`: more output must follow, or the caller adds it. `commaOpt` `NULL` writes no comma; otherwise a `,` is written when `*commaOpt` is
   `true`, then `*commaOpt` is set `true`.
 
 <a id="configuration"></a>
@@ -866,7 +867,9 @@ valid document converts when `SSF_GOBJ_CONFIG_MAX_IN_DEPTH` is above
 | `maxChildren` | in | `uint16_t` | Max children per object or array |
 
 **Returns:** `true` on success; `false` if the JSON is invalid, allocation fails, a key or
-string exceeds `SSF_JSON_GOBJ_CONFIG_MAX_STR_SIZE`, or nesting is too deep.
+string exceeds `SSF_JSON_GOBJ_CONFIG_MAX_STR_SIZE`, a container has more than `maxChildren`,
+nesting is too deep, or, with `SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE` `0`, a number is not a 64-bit
+integer.
 
 <!-- doccheck: body -->
 ```c
@@ -943,7 +946,9 @@ choose the format, print with [`SSFJsonPrintDouble()`](#ssfjsonprintdouble).
 | `jsStrLenOut` | out | `size_t *` | Length without the NUL. Non-`NULL`. |
 
 **Returns:** `true` on success; `false` if the buffer is too small for the JSON and its NUL, a
-node has an unsupported type, or a string or label exceeds `SSF_JSON_GOBJ_CONFIG_MAX_STR_SIZE`.
+node has an unsupported type, a string or label exceeds `SSF_JSON_GOBJ_CONFIG_MAX_STR_SIZE` or is not
+UTF-8, a member of an object has no label, or a float is infinite or NaN. Depth is not checked: a tree
+of more than `SSF_JSON_CONFIG_MAX_IN_DEPTH` containers prints JSON this parser refuses.
 
 <!-- doccheck: body -->
 ```c

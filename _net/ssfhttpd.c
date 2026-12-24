@@ -1259,12 +1259,18 @@ static bool _SSFHTTPDSplitTarget(SSFHTTPDConn_t *conn, const char *target, bool 
     SSF_REQUIRE(conn != NULL);
     SSF_REQUIRE(target != NULL);
 
-    /* Is it absolute-form (RFC 9112 3.2.2)? */
+    /* Is there a fragment, which no form has (RFC 9112 3.2)? */
+    if (strchr(target, '#') != NULL)
+    {
+        /* Yes */
+        return false;
+    }
+    /* No, is it absolute-form (RFC 9112 3.2.2)? */
     if (isAbsolute)
     {
         /* Yes, route its path; its authority was checked against allowedHostsOpt */
         target = strchr(target, ':') + 3;
-        end = strpbrk(target, "/?#");
+        end = strpbrk(target, "/?");
         if (end == NULL) end = &target[_SSFHTTPDStrLen(target)];
         if (end == target) return false;
         target = end;
@@ -1282,10 +1288,10 @@ static bool _SSFHTTPDSplitTarget(SSFHTTPDConn_t *conn, const char *target, bool 
     /* No, is it origin-form? */
     else if (target[0] != '/') return false;
 
-    end = strpbrk(target, "?#");
+    end = strchr(target, '?');
     conn->path = target;
     conn->pathLen = (end == NULL) ? _SSFHTTPDStrLen(target) : (size_t)(end - target);
-    conn->queryOpt = ((end != NULL) && (*end == '?')) ? &end[1] : NULL;
+    conn->queryOpt = (end == NULL) ? NULL : &end[1];
     conn->queryLen = (conn->queryOpt == NULL) ? 0 : _SSFHTTPDStrLen(conn->queryOpt);
     return true;
 }
@@ -3679,6 +3685,8 @@ static SSFHTTPDConn_t *_SSFHTTPDRespCheck(SSFHTTPDReq_t *req, uint16_t status,
     conn = _SSFHTTPDReqConnAny(req);
     SSF_REQUIRE(conn->isInAuth == false);
     SSF_REQUIRE((status >= 200u) && (status <= 599u));
+    /* 426 must name a protocol to upgrade to (RFC 9110 15.5.22), and there is none */
+    SSF_REQUIRE(status != 426u);
     SSF_REQUIRE((fieldsOpt != NULL) || (fieldCount == 0));
     SSF_REQUIRE((contentTypeOpt == NULL) ||
                 ((contentTypeOpt[0] != 0) && _SSFHTTPDIsFieldValue(contentTypeOpt)));
@@ -3776,7 +3784,7 @@ bool SSFHTTPDRespond(SSFHTTPDReq_t *req, uint16_t status, SSFCStrIn_t contentTyp
     SSFHTTPDConn_t *conn;
 
     SSF_REQUIRE(req != NULL);
-    SSF_REQUIRE(((status != 204u) && (status != 304u)) || (bodyLen == 0));
+    SSF_REQUIRE(((status != 204u) && (status != 205u) && (status != 304u)) || (bodyLen == 0));
     SSF_REQUIRE((bodyOpt != NULL) || (bodyLen == 0));
 #if SIZE_MAX >= UINT64_MAX
     /* Only a 64-bit size_t can be SSF_HTTPD_LEN_UNKNOWN (elsewhere the test is always true) */
@@ -3813,7 +3821,7 @@ bool SSFHTTPDRespondStream(SSFHTTPDReq_t *req, uint16_t status, SSFCStrIn_t cont
     bool isCloseDelimited;
 
     SSF_REQUIRE(req != NULL);
-    SSF_REQUIRE((status != 204u) && (status != 304u));
+    SSF_REQUIRE((status != 204u) && (status != 205u) && (status != 304u));
     SSF_REQUIRE(bodyOutFn != NULL);
 
     conn = _SSFHTTPDRespCheck(req, status, contentTypeOpt, fieldsOpt, fieldCount);

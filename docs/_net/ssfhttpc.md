@@ -905,12 +905,15 @@ void ExamplePost(const char *bearerStr, const SSFTLSRecTrustStore_t *trust)
 
 **Example (a download to storage, resumed with `Range` after a failure):** each attempt asks
 for the bytes not yet stored. A 206 must start where the storage ends (`Content-Range`); a
-server that ignores `Range` answers 200 with the whole file, which then starts over.
+server that ignores `Range` answers 200 with the whole file, which then starts over. So does one
+whose file changed: `If-Range` sends back the `ETag` of the stored part. Without a strong `ETag`
+nothing ties the parts together (RFC 9110 15.3.7.3), so the download starts over.
 
 ```c
 static SSFNetSock_t dlSock;
 static uint8_t dlStore[4096];               /* Stands in for flash */
 static size_t dlLen;                        /* Bytes stored so far */
+static char dlETag[68];                     /* Strong ETag of what is stored, else "" */
 static SSFHTTPCResult_t dlResult;
 static uint16_t dlStatus;
 
@@ -924,7 +927,18 @@ static bool OnDlHead(void *ctx, SSFHTTPCConn_t *conn, const uint8_t *buf,
     int n;
 
     (void)ctx; (void)conn;
-    if (resp->status == 200u) { dlLen = 0; return true; }      /* The whole file again */
+    if (resp->status == 200u)                                  /* The whole file */
+    {
+        dlLen = 0;
+        dlETag[0] = 0;
+        if (SSFHTTPHdrFindField(buf, resp, "ETag", &index, &value, &valueLen) &&
+            (valueLen > 0u) && (valueLen < sizeof(dlETag)) && (value[0] == '"'))
+        {
+            memcpy(dlETag, value, valueLen);                   /* Not W/"...", which is weak */
+            dlETag[valueLen] = 0;
+        }
+        return true;
+    }
     if (resp->status != 206u) return false;                    /* E.g. 404, or 416 */
     n = snprintf(expect, sizeof(expect), "bytes %lu-", (unsigned long)dlLen);
     return SSFHTTPHdrFindField(buf, resp, "Content-Range", &index, &value, &valueLen) &&
@@ -952,7 +966,7 @@ static void OnDlDone(void *ctx, SSFHTTPCConn_t *conn, SSFHTTPCResult_t result, u
 bool ExampleDownload(void)
 {
     static char range[32];
-    SSFHTTPHdrField_t field = { "Range", range };
+    SSFHTTPHdrField_t fields[2] = { { "Range", range }, { "If-Range", dlETag } };
     SSFHTTPCConnOpts_t opts = { 0 };
     SSFHTTPCReq_t req = { 0 };
     SSFHTTPCConn_t *conn;
@@ -970,6 +984,7 @@ bool ExampleDownload(void)
     opts.idleTimeout = 10u * SSF_TICKS_PER_SEC;
     opts.keepAliveIdle = 30u * SSF_TICKS_PER_SEC;
     dlLen = 0;
+    dlETag[0] = 0;
     dlResult = SSF_HTTPC_RESULT_MAX;
     if (SSFHTTPCOpen(&opts, &conn))
     {
@@ -978,11 +993,11 @@ bool ExampleDownload(void)
             memset(&req, 0, sizeof(req));
             req.method = "GET";
             req.target = "/fw/app.bin";
-            if (dlLen > 0u)                   /* Resume: only the bytes not yet stored */
+            if ((dlLen > 0u) && (dlETag[0] != 0)) /* Resume: only the bytes not yet stored */
             {
                 (void)snprintf(range, sizeof(range), "bytes=%lu-", (unsigned long)dlLen);
-                req.fieldsOpt = &field;
-                req.fieldCount = 1u;
+                req.fieldsOpt = fields;
+                req.fieldCount = 2u;
             }
             req.headFnOpt = OnDlHead;
             req.bodyInFnOpt = OnDlBody;

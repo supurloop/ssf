@@ -263,7 +263,8 @@ static void _SSFHTTPHdrUTBuild(void)
     static const char *const badTargets[] =
     { "", "/a b", "/a\r\n", "/a#f", "/%zz", "/%4", "/%", "/\x7f", "/\x80", "/a\"", "/<", "/{",
       "/a\\b", "/^", "/`", "/|", "/}", "/>", "/a\tb", "/%4g", "/%g4", "/%41#", "/%41 ",
-      "/%/0", "/%0:" };
+      "/%/0", "/%0:",
+      "/a[1]", "/a?x[]=2", "/a[", "/a]" };          /* RFC 3986 3.3, 3.4: neither has brackets */
     static const char *const goodHosts[] = { "a", "a-b.c_d~1", "10.0.0.1", "A.EXAMPLE", "zZ09" };
     static const char *const badHosts[] =
     { "", "a b", "a:1", "a/b", "a\r", "[::1]", "a@b", "a%41", "a?b", "a#b" };

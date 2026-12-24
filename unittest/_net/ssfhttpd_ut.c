@@ -1371,8 +1371,15 @@ static void _SSFHTTPDUTRouting(void)
     /* Query views: raw, after '?'; an empty query is still present */
     SSF_HTTPD_UT_ROUTE("GET /a? HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 0);
     SSF_ASSERT(_utSeen.hasQuery && (_utSeen.query[0] == 0));
-    SSF_HTTPD_UT_ROUTE("GET /a?b=%41+c#f HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 0);
-    SSF_ASSERT(strcmp(_utSeen.query, "b=%41+c#f") == 0);
+    SSF_HTTPD_UT_ROUTE("GET /a?b=%41+c HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 0);
+    SSF_ASSERT(strcmp(_utSeen.query, "b=%41+c") == 0);
+
+    /* No target has a fragment (RFC 9112 3.2); a bad escape or character is given raw */
+    SSF_HTTPD_UT_NOROUTE("GET /a#f HTTP/1.1\r\nHost: h\r\n\r\n", true, 400u);
+    SSF_HTTPD_UT_NOROUTE("GET /a?b#f HTTP/1.1\r\nHost: h\r\n\r\n", true, 400u);
+    SSF_HTTPD_UT_NOROUTE("GET /a# HTTP/1.1\r\nHost: h\r\n\r\n", true, 400u);
+    SSF_HTTPD_UT_ROUTE("GET /a?b=%zz|{ HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 0);
+    SSF_ASSERT(strcmp(_utSeen.query, "b=%zz|{") == 0);
 
     /* Path parameters: percent-decoded, NUL-terminated, bounded */
     _utParamName = "id";
@@ -1430,10 +1437,8 @@ static void _SSFHTTPDUTRouting(void)
     SSF_ASSERT((_utQueryOk == false) && (_utQuery[0] == 0));          /* 16 + NUL > 16 */
     SSF_HTTPD_UT_ROUTE("GET /a?z=0123456789abcde HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 0);
     SSF_ASSERT(_utQueryOk && (_utQueryLen == 15u));
-    SSF_HTTPD_UT_ROUTE("GET /a?a=1&%7a=ok#z=no HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 0);
+    SSF_HTTPD_UT_ROUTE("GET /a?a=1&%7a=ok HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 0);
     SSF_ASSERT(_utQueryOk && (strcmp(_utQuery, "ok") == 0));
-    SSF_HTTPD_UT_ROUTE("GET /a?a=1#z=no HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 0);
-    SSF_ASSERT(_utQueryOk == false);                                  /* Not after '#' */
     SSF_HTTPD_UT_ROUTE("GET /a HTTP/1.1\r\nHost: h\r\n\r\n", false, 500u, 0);
     SSF_ASSERT(_utQueryOk == false);
     _utQueryName = "zz";
@@ -1529,6 +1534,8 @@ static void _SSFHTTPDUTProbe(void *ctx, SSFHTTPDReq_t *req)
     SSF_ASSERT_TEST(SSFHTTPDRespond(req, 600u, NULL, NULL, 0, NULL, 0));
     SSF_ASSERT_TEST(SSFHTTPDRespond(req, 101u, NULL, NULL, 0, NULL, 0));
     SSF_ASSERT_TEST(SSFHTTPDRespond(req, 204u, NULL, NULL, 0, &b, 1u));
+    SSF_ASSERT_TEST(SSFHTTPDRespond(req, 205u, NULL, NULL, 0, &b, 1u));
+    SSF_ASSERT_TEST(SSFHTTPDRespond(req, 426u, NULL, NULL, 0, NULL, 0));
     SSF_ASSERT_TEST(SSFHTTPDRespond(req, 304u, NULL, NULL, 0, &b, 1u));
     SSF_ASSERT_TEST(SSFHTTPDRespond(req, 200u, NULL, NULL, 0, NULL, 1u));
     SSF_ASSERT_TEST(SSFHTTPDRespond(req, 200u, NULL, NULL, 1u, NULL, 0));
@@ -3541,6 +3548,8 @@ static void _SSFHTTPDUTOutHandler(void *ctx, SSFHTTPDReq_t *req)
     if (_utOut.isDbc)
     {
         SSF_ASSERT_TEST(SSFHTTPDRespondStream(r, 204u, NULL, NULL, 0, 1u, _SSFHTTPDUTOutFn,
+                                              NULL));
+        SSF_ASSERT_TEST(SSFHTTPDRespondStream(r, 205u, NULL, NULL, 0, 1u, _SSFHTTPDUTOutFn,
                                               NULL));
         SSF_ASSERT_TEST(SSFHTTPDRespondStream(r, 304u, NULL, NULL, 0, 1u, _SSFHTTPDUTOutFn,
                                               NULL));

@@ -75,7 +75,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 4.5 KB | — | 230 B | — |
+| 7.1 KB | — | 230 B | — |
 
 - `SSF_HTTP_CONFIG_MAX_FIELDS` sizes the caller's `SSFHTTPHdrResponse_t` (8 B per field).
 
@@ -154,7 +154,7 @@ Writes `method SP target SP HTTP/1.1 CRLF` and `Host: host[:port] CRLF` at `bufO
 | `bufSize` | in | `size_t` | Size of `bufOut` |
 | `lenOut` | out | `size_t *` | Bytes written; 0 on failure. Non-`NULL`. |
 | `methodStr` | in | `SSFCStrIn_t` | A token. Non-`NULL`. |
-| `targetStr` | in | `SSFCStrIn_t` | URI characters (no `#`) with valid `%XX` escapes; any form, the caller matches it to the method. Non-`NULL`. |
+| `targetStr` | in | `SSFCStrIn_t` | URI characters (no `#`, `[` or `]`) with valid `%XX` escapes; any form, the caller matches it to the method. Non-`NULL`. |
 | `hostStr` | in | `SSFCStrIn_t` | DNS name or IPv4 address (no IPv6). Non-`NULL`. |
 | `portOpt` | in | `uint16_t` | Port, or 0 to omit |
 
@@ -884,6 +884,8 @@ ok = ok && SSFHTTPHdrChunkLast(body, sizeof(body), &bodyLen);
 - **Re-parsing is quadratic** in the worst case: one byte per segment costs O(n²), about 2 G
   steps for a 64 KB head. Re-parse only when a new line has arrived, as
   [`ssfhttpc`](ssfhttpc.md#design-receiving) does, or keep head buffers small.
+- **A status code outside 100..599 is `MALFORMED`**, not taken as a 5xx (RFC 9110 15 says
+  SHOULD): such a head is more likely corrupt than an answer.
 - **1xx responses come back `COMPLETE`;** the client must skip them (RFC 9110 15.2).
 - **The target's form is not matched to the method** (`GET *` builds).
 - **Repeated `Content-Length` values collapse; empty elements are refused**, unlike generic

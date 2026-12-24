@@ -118,7 +118,7 @@ A checked request is answered by the first rule that applies:
 |---|---------|--------|
 | 1 | `CONNECT` | 501 |
 | 2 | Target `*` | `OPTIONS`: 204. Others: 400. |
-| 3 | Target not origin-form (`/...`) nor absolute-form (`http://` or `https://`, case ignored, with a host) | 400 |
+| 3 | Target with a fragment (`#`), or not origin-form (`/...`) nor absolute-form (`http://` or `https://`, case ignored, with a host) | 400 |
 | 4 | A route whose pattern matches the path and whose method is the request's, or `NULL` (any) | That route's handler, after its [`authFnOpt`](#auth) accepts |
 | 5 | `HEAD`, and a `GET` route whose pattern matches | That route's handler, after its [`authFnOpt`](#auth) accepts |
 | 6 | `GET` or `HEAD`, and a [static file](#static) at the path | The file |
@@ -140,6 +140,10 @@ A checked request is answered by the first rule that applies:
   a static file is at the path, then `HEAD` if either gave `GET`, then `OPTIONS`, each once.
   [`Start`](#ssfhttpdstart) checks that the list of every route's method fits in
   `SSF_HTTPD_ALLOW_MAX_LEN` (128) characters.
+- An origin-form target may otherwise hold any visible ASCII: browsers send characters such as
+  `|` and invalid escapes such as `%zz` as typed. They reach the handler in the raw path and
+  query; [`PathParam`](#ssfhttpdpathparam) and [`QueryParam`](#ssfhttpdqueryparam) return
+  `false` for a value with an invalid escape.
 - `TRACE` is not standard here, so it gets 501 unless a route names it.
 - A handler must start a response before it returns; one that does not is answered
   500 Internal Server Error, the connection closes, and `doneFnOpt` reports
@@ -375,7 +379,9 @@ respond, take the request id or body, or call `Start`, `Stop`, `DeInit` or `Task
 is not yet the app's, so it has no id and a refusal gets no `doneFnOpt` call.
 
 `false` answers 401 Unauthorized with `WWW-Authenticate: authChallengeOpt` (RFC 9110 15.5.2),
-which [`Start`](#ssfhttpdstart) requires when any route has `authFnOpt`. The connection is kept
+which [`Start`](#ssfhttpdstart) requires when any route has `authFnOpt`. That value is fixed; to say
+why a token failed (`error="invalid_token"`, RFC 6750 3), check it in the handler instead and
+[`Respond`](#ssfhttpdrespond) 401 with your own `WWW-Authenticate`. The connection is kept
 unless the request has a body, which is not read: then it closes, without `100 Continue`. The
 check comes before 413, so an unauthenticated client learns nothing of the route's limits.
 
@@ -558,7 +564,7 @@ read.
 | 408 Request Timeout | Part of a head has arrived but not all of it within `headTimeout`, or the body stalled for `bodyIdleTimeout` |
 | 400, 413, 501 | A request body's framing or size; see [Request Bodies](#bodies) |
 | 417 Expectation Failed | An `Expect` member other than `100-continue`; see [Request Bodies](#bodies) |
-| 414 URI Too Long | The request line does not fit the receive buffer |
+| 414 URI Too Long | The request line does not fit the receive buffer (2048 bytes by default; RFC 9112 3 recommends taking 8000), even if it is the method that is too long |
 | 431 Request Header Fields Too Large | The head does not fit the receive buffer, fills it when a body follows, or has more than `SSF_HTTP_CONFIG_MAX_FIELDS` fields |
 | 505 HTTP Version Not Supported | The major version is not 1. HTTP/1.x with x of 1 or more is answered as HTTP/1.1. |
 | 404, 405, 501, 204 | Routing; see [Routing](#routing). 204 has no body, `Content-Type` or `Content-Length`. |
@@ -809,9 +815,9 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 11.0–16.0 KB | 2.1 KB–8.1 MB | 760 B–1.1 KB | — |
+| 11.5–16.4 KB | 2.1 KB–8.1 MB | 760 B–1.1 KB | — |
 
-- **Flash:** 15.7 KB with the defaults; 11.0 KB with CORS, SSE and static content compiled out.
+- **Flash:** 16.2 KB with the defaults; 11.5 KB with CORS, SSE and static content compiled out.
 - **Static RAM:** about 670 B plus, per slot, `RX_BUF_SIZE` + `TX_BUF_SIZE` + 700 B (the
   parsed head, `SSF_HTTP_CONFIG_MAX_FIELDS` × 8 B, and the chunked decoder): 23 KB with the
   defaults, 2.1 KB with 1 slot and the smallest buffers, 8.1 MB with 64 slots of 64 KB buffers.
@@ -1133,17 +1139,18 @@ it after the handler returns. The head is the status line with the standard reas
 `Date`, `Server`, `Connection` as [keep-alive](#design) needs, `Content-Type`, the app's
 fields in order, then `Content-Length` (none for 204 and 304). A HEAD request gets the same
 head, with the body's length, and no body. Call it from the handler; the request accessors,
-except [`GetReqId`](#ssfhttpdgetreqid), are refused after it.
+except [`GetReqId`](#ssfhttpdgetreqid), are refused after it. Some statuses need a field from
+you (RFC 9110 15): 401 `WWW-Authenticate`, 405 `Allow`, 206 `Content-Range`.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `req` | in | `SSFHTTPDReq_t *` | The running handler's request. Non-`NULL`. |
-| `status` | in | `uint16_t` | 200..599 |
+| `status` | in | `uint16_t` | 200..599, not 426 (the server has no protocol to upgrade to) |
 | `contentTypeOpt` | in | `SSFCStrIn_t` | `Content-Type` value, such as `"application/json"`; `NULL` for none |
 | `fieldsOpt` | in | `const SSFHTTPHdrField_t *` | More fields: each name a token and not one the server writes (`Content-Length`, `Transfer-Encoding`, `Connection`, `Keep-Alive`, `Date`, `Server`, `Content-Type`, `Upgrade`, case ignored); each value `' '`..`'~'` and tabs, no space or tab at either end, may be `""`. May be `NULL` if `fieldCount` is 0. |
 | `fieldCount` | in | `uint16_t` | Fields in `fieldsOpt` |
 | `bodyOpt` | in | `const uint8_t *` | Body, copied. May be `NULL` if `bodyLen` is 0. |
-| `bodyLen` | in | `size_t` | Body length; 0 for 204 and 304 |
+| `bodyLen` | in | `size_t` | Body length; 0 for 204, 205 and 304 |
 
 **Returns:** `true` if the response is queued; `false`, with nothing queued, if the request
 already has a response, or if the head and body do not fit `SSF_HTTPD_CONFIG_TX_BUF_SIZE`. In
@@ -1188,7 +1195,7 @@ after it.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `req` | in | `SSFHTTPDReq_t *` | The running handler's request. Non-`NULL`. |
-| `status` | in | `uint16_t` | 200..599, not 204 or 304 (they have no body; use `Respond`) |
+| `status` | in | `uint16_t` | As for `Respond`, but not 204, 205 or 304 (they have no body; use `Respond`) |
 | `contentTypeOpt` | in | `SSFCStrIn_t` | `Content-Type` value; `NULL` for none |
 | `fieldsOpt` | in | `const SSFHTTPHdrField_t *` | More fields, as for `Respond`. May be `NULL` if `fieldCount` is 0. |
 | `fieldCount` | in | `uint16_t` | Fields in `fieldsOpt` |

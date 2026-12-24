@@ -252,7 +252,7 @@ static bool _SSFHTTPHdrIsTarget(SSFCStrIn_t textStr, size_t textLen)
             continue;
         }
         /* No, it must be one of the other characters a target allows */
-        if ((c == 0) || (memchr("-._~:/?[]@!$&'()*+,;=", c, 21) == NULL)) return false;
+        if ((c == 0) || (memchr("-._~:/?@!$&'()*+,;=", c, 19) == NULL)) return false;
     }
     return true;
 }

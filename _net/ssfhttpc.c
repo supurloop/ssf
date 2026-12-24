@@ -64,8 +64,11 @@ static const char *const _ssfhttpcContentMethods[] = { "POST", "PUT", "PATCH" };
 /* Idempotent methods (RFC 9110 9.2.2), the only ones retried automatically */
 static const char *const _ssfhttpcIdempotent[] =
 {
-    "GET", "HEAD", "PUT", "DELETE", "OPTIONS", "TRACE"
+    "GET", "HEAD", "PUT", "DELETE", "OPTIONS"
 };
+
+/* Methods refused: a tunnel, and a loop-back of the request (RFC 9110 9.3.6, 9.3.8) */
+static const char *const _ssfhttpcRefusedMethods[] = { "CONNECT", "TRACE" };
 
 /* The one method whose responses never have a body (RFC 9110 9.3.2); methods are case-sensitive */
 static const char *const _ssfhttpcHeadMethod[] = { "HEAD" };
@@ -452,7 +455,8 @@ static bool _SSFHTTPCAddDecField(uint8_t *bufOut, size_t bufSize, size_t *lenInO
 /* Returns true with req's fields appended to the head, noting Accept-Encoding, else false.      */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFHTTPCAddAppFields(uint8_t *bufOut, size_t bufSize, size_t *lenInOut,
-                                  const SSFHTTPCReq_t *req, bool *isAcceptEncodingOut)
+                                  const SSFHTTPCReq_t *req, bool isUserAgentSent,
+                                  bool *isAcceptEncodingOut)
 {
     uint32_t i;
 
@@ -470,6 +474,7 @@ static bool _SSFHTTPCAddAppFields(uint8_t *bufOut, size_t bufSize, size_t *lenIn
         /* Is the field one ssfhttpc owns, or refused or too large? */
         if (_SSFHTTPCIsOneOf(req->fieldsOpt[i].name, _ssfhttpcReserved,
                              sizeof(_ssfhttpcReserved) / sizeof(_ssfhttpcReserved[0]), true) ||
+            (isUserAgentSent && SSFMatchStrI(req->fieldsOpt[i].name, "User-Agent")) ||
             (SSFHTTPHdrReqAddField(bufOut, bufSize, lenInOut, req->fieldsOpt[i].name,
                                    req->fieldsOpt[i].value) == false))
         {
@@ -564,7 +569,8 @@ static bool _SSFHTTPCBuildHead(const SSFHTTPCConn_t *conn, const SSFHTTPCReq_t *
     }
 
     /* Are the app's fields, or the framing field, refused or too large? */
-    if ((_SSFHTTPCAddAppFields(buf, size, &len, req, &isAcceptEncoding) == false) ||
+    if ((_SSFHTTPCAddAppFields(buf, size, &len, req, (conn->opts.userAgentOpt != NULL),
+                               &isAcceptEncoding) == false) ||
         (_SSFHTTPCAddFramingField(buf, size, &len, req, isAcceptEncoding) == false))
     {
         /* Yes */
@@ -1871,8 +1877,12 @@ bool SSFHTTPCRequest(SSFHTTPCConn_t *conn, const SSFHTTPCReq_t *req)
     SSF_REQUIRE((req->bodyOpt == NULL) || (req->bodyOutFnOpt == NULL));
     SSF_REQUIRE((req->bodyOutFnOpt != NULL) == (req->bodyStreamLen > 0u));
 
-    /* Busy, target not origin-form (RFC 9112 3.2.1), or no room for head and body or a piece? */
+    /* Busy, method refused, target not origin-form (RFC 9112 3.2.1), or no room for the head and */
+    /* the body or a piece?                                                                       */
     if (conn->isBusy || (req->target[0] != '/') ||
+        _SSFHTTPCIsOneOf(req->method, _ssfhttpcRefusedMethods,
+                         sizeof(_ssfhttpcRefusedMethods) / sizeof(_ssfhttpcRefusedMethods[0]),
+                         false) ||
         (_SSFHTTPCBuildHead(conn, req, &headLen) == false) ||
         (req->bodyLen > (conn->opts.txBufSize - headLen)) ||
         ((req->bodyOutFnOpt != NULL) &&

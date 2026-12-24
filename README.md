@@ -301,7 +301,7 @@ Non-blocking network protocol clients, an HTTP server, and the byte stream trans
 | [TLS Record](docs/_net/ssftlsrec.md) | TLS 1.3 record connection shared by the client and server: records, alerts, KeyUpdate, close_notify, certificate checks, trust store | 6.0–6.3 KB | — | 4.4–7.7 KB | — | Yes |
 | [WebSocket](docs/_net/ssfnetws.md) | WebSocket client transport (RFC 6455): ws:// over TCP, wss:// over TLS | 3.6–3.7 KB | — | 770 B–2.2 KB | — | Yes |
 | [HTTP Header](docs/_net/ssfhttphdr.md) | HTTP/1.1 request head builder, strict response head parser (RFC 9112), body framing checks and chunked codec | 4.5 KB | — | 230 B | — | Yes |
-| [HTTP Client](docs/_net/ssfhttpc.md) | HTTP/1.1 client: several connections, plaintext, TLS or mutual TLS; keep-alive, retry, streamed bodies | 8.4–8.6 KB | 340 B–21 KB | 1.1–4.6 KB | [Yes](docs/_net/ssfhttpc.md#resources) | No⁶⁴ |
+| [HTTP Client](docs/_net/ssfhttpc.md) | HTTP/1.1 client: several connections, plaintext, TLS or mutual TLS; keep-alive, retry, streamed bodies | 8.5–8.8 KB | 340 B–21 KB | 1.1–4.6 KB | [Yes](docs/_net/ssfhttpc.md#resources) | No⁶⁴ |
 | [HTTP Server](docs/_net/ssfhttpd.md) | HTTP/1.1 server for browser (AJAX) apps: several listeners and connections, routes, streamed bodies, Server-Sent Events, CORS, static files | 11.0–16.0 KB | 2.1 KB–8.1 MB | 760 B–1.1 KB | — | No⁷³ |
 | [MQTT Packet](docs/_net/ssfmqttc.md#resources) | MQTT 3.1.1 control packet framing, encoding and decoding | 2.8 KB | — | 170 B | — | Yes |
 | [MQTT Client](docs/_net/ssfmqttc.md) | MQTT 3.1.1 client, QoS 0 and 1, single connection | 8.2 KB | 380 B | 480–510 B | [Yes](docs/_net/ssfmqttc.md#resources) | No⁶⁴ |

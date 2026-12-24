@@ -67,10 +67,19 @@ no blocking calls; every callback runs from a state machine handler.
   also `0` for POST, PUT and PATCH without a body; `Transfer-Encoding: chunked` for a streamed
   body of unknown length), and `Connection: close` when `keepAliveIdle` is 0.
 - **Reserved fields** (any case) are refused: `Host`, `Content-Length`, `Transfer-Encoding`,
-  `Connection`, `TE`, `Upgrade`, `Keep-Alive`, `Proxy-Connection`, `Expect`. ssfhttphdr
-  checks every method, target, name and value, so no app string can inject a line.
+  `Connection`, `TE`, `Upgrade`, `Keep-Alive`, `Proxy-Connection`, `Expect`, and `User-Agent`
+  when `userAgentOpt` is set. ssfhttphdr checks every method, target, name and value, so no app
+  string can inject a line.
+- **Refused methods:** `CONNECT` (its target is not a path, and it opens a tunnel) and `TRACE`
+  (it echoes the request, and must carry no content or credentials; RFC 9110 9.3.6, 9.3.8).
+- **Left to the app:** send a field that takes one value, such as `Content-Type` or
+  `Authorization`, only once (RFC 9110 5.3), and give an `OPTIONS` body a `Content-Type`
+  (9.3.7).
+- **Send credentials only over https.** Over http anyone on the path can read a Bearer token or
+  a Basic password; RFC 6750 5.3 requires TLS for the first, RFC 7617 4 advises it for the
+  second. ssfhttpc does not check this.
 - **Retries:** `isRetryAllowed` is cleared unless the method is idempotent (GET, HEAD, PUT,
-  DELETE, OPTIONS, TRACE; case-sensitive) and the body is not streamed. See
+  DELETE, OPTIONS; case-sensitive) and the body is not streamed. See
   [Keeping Connections](#design-keeping).
 
 <a id="design-connecting"></a>
@@ -440,7 +449,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 8.4–8.6 KB | 340 B–21 KB | 1.1–4.6 KB | Yes |
+| 8.5–8.8 KB | 340 B–21 KB | 1.1–4.6 KB | Yes |
 
 - **Static RAM:** about 330 B per slot (1 to 64 slots).
 - **Peak Stack:** `SSFHTTPCTask()`; 4.6 KB with TLS enabled and `SSF_HTTP_CONFIG_MAX_FIELDS` 255. Callbacks and the transport run on top of up to about 1.2 KB; over https add ssftlsc's peak ([4.7 to 14 KB](../../_net/README.md#tlsc-resources)).
@@ -518,7 +527,7 @@ Binds a free slot to the origin in `opts` and allocates its memory. No network I
 | `portOpt` | 0 for the scheme's default (80 / 443). |
 | `tcp` | App's TCP transport with all six operations; must outlive the connection. |
 | `tlsOpt` | NULL for http (required when `SSF_HTTPC_CONFIG_ENABLE_TLS` is 0). For https: `trust` required; `clientChainDerOpt`, `clientChainLensOpt`, `clientChainCount`, `clientKeyOpt` for a client certificate; `traceCtxOpt` needs `traceFnOpt`. Everything must outlive the connection. |
-| `userAgentOpt` | NULL, or the `User-Agent` sent with each request. |
+| `userAgentOpt` | NULL, or the `User-Agent` sent with each request, which then may not add its own. |
 | `txBufSize`, `rxBufSize` | At least the configured minimums ([sizing](#buffers-and-memory)). |
 | `connectTimeout` | `> 0`. TCP connect plus TLS handshake. |
 | `responseTimeout` | `> 0`. Request sent to final head. |
@@ -567,7 +576,7 @@ Examples: [in-memory body](#ex-request), [streamed upload](#ex-upload),
 
 | `SSFHTTPCReq_t` field | Contract |
 |---|---|
-| `method`, `target` | Required. A token, and an origin-form target starting with `/` (RFC 9112 3.2.1). |
+| `method`, `target` | Required. A token other than `CONNECT` and `TRACE`, and an origin-form target starting with `/` (RFC 9112 3.2.1). |
 | `fieldsOpt`, `fieldCount` | Extra fields, both or neither; names and values non-NULL; no [reserved](#design-requests) names. |
 | `bodyOpt`, `bodyLen` | In-memory body; head and body must fit `txBufSize`. A non-NULL `bodyOpt` with `bodyLen` 0 sends `Content-Length: 0`. |
 | `bodyOutFnOpt`, `bodyStreamLen` | [Streamed body](#cb-bodyout), both or neither; not with `bodyOpt`. `bodyStreamLen` is the length, or `SSF_HTTPC_LEN_UNKNOWN` for chunked. The head must leave 1 byte (26 chunked). |
@@ -580,7 +589,7 @@ Examples: [in-memory body](#ex-request), [streamed upload](#ex-upload),
 | `doneFn`, `ctxOpt` | [Done](#cb-done), required; `ctxOpt` goes to every request callback. |
 
 **Returns:** `true` if accepted (busy until `doneFn`); `false`, with nothing changed, if busy or
-the request is refused (bad target, reserved or invalid field, does not fit).
+the request is refused (`CONNECT` or `TRACE`, bad target, reserved or invalid field, does not fit).
 
 <a id="ex-request"></a>
 
@@ -836,8 +845,10 @@ static void OnPostDone(void *ctx, SSFHTTPCConn_t *conn, SSFHTTPCResult_t result,
     postStatus = status;
 }
 
-void ExamplePost(const char *bearerStr)     /* "Bearer <token>", e.g. from an OAuth flow */
+/* bearerStr: "Bearer <token>", e.g. from an OAuth flow; trust: see SSFTLSRecTrustFromPEM() */
+void ExamplePost(const char *bearerStr, const SSFTLSRecTrustStore_t *trust)
 {
+    SSFHTTPCTLSOpts_t tls = { 0 };
     static const char reading[] = "{\"station\":7,\"temp\":21.5}";
     SSFHTTPHdrField_t fields[2];
     SSFHTTPCConnOpts_t opts = { 0 };
@@ -849,6 +860,8 @@ void ExamplePost(const char *bearerStr)     /* "Bearer <token>", e.g. from an OA
     SSFHTTPCInit();
     opts.host = "api.example.com";
     opts.tcp = &postSock.transport;
+    tls.trust = trust;
+    opts.tlsOpt = &tls;                       /* https: the token is a secret (RFC 6750 5.3) */
     opts.txBufSize = 512u;
     opts.rxBufSize = 1024u;
     opts.connectTimeout = 10u * SSF_TICKS_PER_SEC;
@@ -1124,8 +1137,9 @@ static void OnRestDone(void *ctx, SSFHTTPCConn_t *conn, SSFHTTPCResult_t result,
     restStatus = status;
 }
 
-void ExampleRest(void)
+void ExampleRest(const SSFTLSRecTrustStore_t *trust)
 {
+    SSFHTTPCTLSOpts_t tls = { 0 };
     static char auth[64];
     SSFHTTPHdrField_t fields[2];
     SSFHTTPCConnOpts_t opts = { 0 };
@@ -1137,6 +1151,8 @@ void ExampleRest(void)
     SSFHTTPCInit();
     opts.host = "api.example.com";
     opts.tcp = &restSock.transport;
+    tls.trust = trust;
+    opts.tlsOpt = &tls;                /* https: Basic only encodes the password */
     opts.txBufSize = 512u;
     opts.rxBufSize = 1024u;
     opts.connectTimeout = 10u * SSF_TICKS_PER_SEC;

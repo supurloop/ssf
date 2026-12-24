@@ -995,6 +995,56 @@ static void _SSFHTTPCUTRequest(void)
     _SSFHTTPCUTReq(&req, "GET", "/a b");
     SSF_ASSERT(_SSFHTTPCUTTry(&opts, &req, NULL) == false);
 
+    /* CONNECT and TRACE, with or without a body (RFC 9110 9.3.6, 9.3.8); case-sensitive */
+    {
+        static const char *refused[] = { "CONNECT", "TRACE" };
+        static const char *others[] = { "connect", "trace", "CONNECTX", "TRAC", "OPTIONS" };
+        uint32_t j;
+
+        for (j = 0; j < (sizeof(refused) / sizeof(refused[0])); j++)
+        {
+            _SSFHTTPCUTReq(&req, refused[j], "/");
+            SSF_ASSERT(_SSFHTTPCUTTry(&opts, &req, NULL) == false);
+            req.bodyOpt = (const uint8_t *)"x";
+            SSF_ASSERT(_SSFHTTPCUTTry(&opts, &req, NULL) == false);     /* An empty body */
+            req.bodyLen = 1u;
+            SSF_ASSERT(_SSFHTTPCUTTry(&opts, &req, NULL) == false);
+            _SSFHTTPCUTReq(&req, refused[j], "/");
+            req.bodyOutFnOpt = _SSFHTTPCUTBodyOut;
+            req.bodyStreamLen = 5u;
+            SSF_ASSERT(_SSFHTTPCUTTry(&opts, &req, NULL) == false);
+        }
+        for (j = 0; j < (sizeof(others) / sizeof(others[0])); j++)
+        {
+            _SSFHTTPCUTReq(&req, others[j], "/");
+            SSF_ASSERT(_SSFHTTPCUTTry(&opts, &req, NULL));
+        }
+    }
+
+    /* A User-Agent of the app's (any case) beside userAgentOpt's (RFC 9110 5.3); either alone */
+    {
+        static const char *names[] = { "User-Agent", "user-agent" };
+        uint32_t j;
+
+        for (j = 0; j < (sizeof(names) / sizeof(names[0])); j++)
+        {
+            _SSFHTTPCUTReq(&req, "GET", "/");
+            fields[0].name = "Accept";
+            fields[0].value = "a/b";
+            fields[1].name = names[j];
+            fields[1].value = "app/1";
+            req.fieldsOpt = fields;
+            req.fieldCount = 2u;
+            opts.userAgentOpt = "ssf/1";
+            SSF_ASSERT(_SSFHTTPCUTTry(&opts, &req, NULL) == false);
+            req.fieldCount = 1u;
+            SSF_ASSERT(_SSFHTTPCUTTry(&opts, &req, NULL));
+            req.fieldCount = 2u;
+            opts.userAgentOpt = NULL;
+            SSF_ASSERT(_SSFHTTPCUTTry(&opts, &req, NULL));
+        }
+    }
+
     /* Only origin-form targets (RFC 9112 3.2.1); other forms and no leading '/' refused (A10) */
     {
         static const char *notOrigin[] = { "http://evil.example/x", "*", "evil.example:443",
@@ -1111,7 +1161,7 @@ static void _SSFHTTPCUTRequest(void)
 
     /* Retry is kept only for idempotent methods (RFC 9110 9.2.2; methods are case-sensitive) */
     {
-        static const char *methods[] = { "GET", "HEAD", "PUT", "DELETE", "OPTIONS", "TRACE",
+        static const char *methods[] = { "GET", "HEAD", "PUT", "DELETE", "OPTIONS",
                                          "POST", "PATCH", "get", "CONNECTX" };
         for (i = 0; i < (sizeof(methods) / sizeof(methods[0])); i++)
         {
@@ -1119,7 +1169,7 @@ static void _SSFHTTPCUTRequest(void)
             _SSFHTTPCUTReq(&req, methods[i], "/");
             req.isRetryAllowed = true;
             SSF_ASSERT(SSFHTTPCRequest(conn, &req));
-            SSF_ASSERT(conn->req.isRetryAllowed == (i < 6u));
+            SSF_ASSERT(conn->req.isRetryAllowed == (i < 5u));
             SSF_ASSERT((conn->req.method == NULL) && (conn->req.target == NULL));
             SSFHTTPCClose(conn);
             _SSFHTTPCUTDrain();

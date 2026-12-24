@@ -2,7 +2,7 @@
 /* Small System Framework                                                                        */
 /*                                                                                               */
 /* ssfchacha20poly1305_ut.c                                                                      */
-/* Provides ChaCha20-Poly1305 AEAD unit test (RFC 7539).                                         */
+/* Provides ChaCha20-Poly1305 AEAD unit test (RFC 8439).                                         */
 /*                                                                                               */
 /* BSD-3-Clause License                                                                          */
 /* Copyright 2026 Supurloop Software LLC                                                         */
@@ -219,11 +219,11 @@ static void _VerifyCCPAgainstOpenSSLRandom(void)
 #endif /* SSF_CCP_OSSL_VERIFY */
 
 /* --------------------------------------------------------------------------------------------- */
-/* RFC 7539 Section 2.8.2 AEAD test vector                                                       */
+/* RFC 8439 Section 2.8.2 AEAD test vector                                                       */
 /* --------------------------------------------------------------------------------------------- */
 void SSFChaCha20Poly1305UnitTest(void)
 {
-    /* RFC 7539 Section 2.8.2 */
+    /* RFC 8439 Section 2.8.2 */
     static const uint8_t key[] = {
         0x80, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87,
         0x88, 0x89, 0x8a, 0x8b, 0x8c, 0x8d, 0x8e, 0x8f,
@@ -282,14 +282,14 @@ void SSFChaCha20Poly1305UnitTest(void)
     uint8_t dec[sizeof(pt)];
     bool ok;
 
-    /* Test RFC 7539 Section 2.8.2 AEAD encrypt */
+    /* Test RFC 8439 Section 2.8.2 AEAD encrypt */
     SSFChaCha20Poly1305Encrypt(pt, sizeof(pt), nonce, sizeof(nonce),
                                aad, sizeof(aad), key, sizeof(key),
                                tag, sizeof(tag), ct, sizeof(ct));
     SSF_ASSERT(memcmp(ct, expected_ct, sizeof(expected_ct)) == 0);
     SSF_ASSERT(memcmp(tag, expected_tag, sizeof(expected_tag)) == 0);
 
-    /* Test RFC 7539 Section 2.8.2 AEAD decrypt */
+    /* Test RFC 8439 Section 2.8.2 AEAD decrypt */
     ok = SSFChaCha20Poly1305Decrypt(ct, sizeof(ct), nonce, sizeof(nonce),
                                     aad, sizeof(aad), key, sizeof(key),
                                     tag, sizeof(tag), dec, sizeof(dec));
@@ -665,7 +665,7 @@ void SSFChaCha20Poly1305UnitTest(void)
         SSF_ASSERT(memcmp(recovered, scratchPt, sizeof(scratchPt)) == 0);
     }
 
-    /* In place (ct == pt) on the RFC 7539 Sec. 2.8.2 vector: same ct and tag, then decrypts. */
+    /* In place (ct == pt) on the RFC 8439 Sec. 2.8.2 vector: same ct and tag, then decrypts. */
     {
         uint8_t buf[sizeof(pt)];
         uint8_t ipTag[16];

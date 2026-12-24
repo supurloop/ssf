@@ -2,7 +2,7 @@
 /* Small System Framework                                                                        */
 /*                                                                                               */
 /* ssfchacha20.c                                                                                 */
-/* Provides ChaCha20 stream cipher implementation (RFC 7539).                                    */
+/* Provides ChaCha20 stream cipher implementation (RFC 8439).                                    */
 /*                                                                                               */
 /* BSD-3-Clause License                                                                          */
 /* Copyright 2026 Supurloop Software LLC                                                         */
@@ -52,7 +52,7 @@ void (*_ssfchacha20ScrubTestHook)(const void *buf, size_t len) = NULL;
 /* --------------------------------------------------------------------------------------------- */
 
 /* --------------------------------------------------------------------------------------------- */
-/* ChaCha20 quarter round (RFC 7539 Section 2.1).                                                */
+/* ChaCha20 quarter round (RFC 8439 Section 2.1).                                                */
 /* --------------------------------------------------------------------------------------------- */
 #define QR(a, b, c, d) \
     (a) += (b); (d) ^= (a); (d) = SSF_ROTL32((d), 16); \
@@ -61,7 +61,7 @@ void (*_ssfchacha20ScrubTestHook)(const void *buf, size_t len) = NULL;
     (c) += (d); (b) ^= (c); (b) = SSF_ROTL32((b), 7)
 
 /* --------------------------------------------------------------------------------------------- */
-/* Generates one 64-byte ChaCha20 keystream block (RFC 7539 Section 2.3).                        */
+/* Generates one 64-byte ChaCha20 keystream block (RFC 8439 Section 2.3).                        */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFChaCha20Block(const uint32_t *input, size_t inputLen, uint8_t *blockOut,
                               size_t blockSize)
@@ -99,7 +99,7 @@ static void _SSFChaCha20Block(const uint32_t *input, size_t inputLen, uint8_t *b
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Encrypts (or decrypts) data with ChaCha20 (RFC 7539 Section 2.4).                             */
+/* Encrypts (or decrypts) data with ChaCha20 (RFC 8439 Section 2.4).                             */
 /* --------------------------------------------------------------------------------------------- */
 void SSFChaCha20Encrypt(const uint8_t *pt, size_t ptLen, const uint8_t *key, size_t keyLen,
                         const uint8_t *nonce, size_t nonceLen, uint32_t counter, uint8_t *ctOut,
@@ -124,7 +124,7 @@ void SSFChaCha20Encrypt(const uint8_t *pt, size_t ptLen, const uint8_t *key, siz
     SSF_REQUIRE(pt != NULL);
     SSF_REQUIRE(ctOut != NULL);
 
-    /* Initialize state: constants || key || counter || nonce (RFC 7539 Section 2.3) */
+    /* Initialize state: constants || key || counter || nonce (RFC 8439 Section 2.3) */
     state[0] = 0x61707865u; /* "expa" */
     state[1] = 0x3320646eu; /* "nd 3" */
     state[2] = 0x79622d32u; /* "2-by" */

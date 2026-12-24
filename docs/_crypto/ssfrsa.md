@@ -26,6 +26,7 @@ RSA signatures (RSASSA-PSS and PKCS#1 v1.5, RFC 8017) and key generation (FIPS 1
 
 ## [↑](#ssfrsa--rsa-signatures-and-key-generation) Notes
 
+- **One key, one scheme:** do not sign with both PSS and PKCS#1 v1.5 under one key (RFC 8017 §6).
 - **Prefer PSS;** use PKCS#1 v1.5 only where the wire format requires it (its verifiers have
   a history of forgery bugs).
 - **Signing and key generation need entropy** from `SSFPortGetEntropy()` (`/dev/urandom` or
@@ -181,7 +182,8 @@ bool SSFRSAKeyGen(uint16_t bits,
 Generates a key pair with `e = 65537` by FIPS 186-5 A.1.3 (probable primes), then runs a
 pairwise consistency test: one private-key operation on the encoded key, checked with `e`. Slow:
 see [Notes](#notes). Differences from FIPS 186-5: each prime gets a fixed budget of 50,000
-candidates rather than `5·nlen` / `10·nlen`; a failed post-condition regenerates both primes.
+candidates rather than `5·nlen` / `10·nlen`; a failed post-condition regenerates both primes;
+random bits come from [`ssfprng`](ssfprng.md), which is not an SP 800-90A generator.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

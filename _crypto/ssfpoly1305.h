@@ -2,7 +2,7 @@
 /* Small System Framework                                                                        */
 /*                                                                                               */
 /* ssfpoly1305.h                                                                                 */
-/* Provides Poly1305 message authentication code interface (RFC 7539).                           */
+/* Provides Poly1305 message authentication code interface (RFC 8439).                           */
 /*                                                                                               */
 /* BSD-3-Clause License                                                                          */
 /* Copyright 2024 Supurloop Software LLC                                                         */

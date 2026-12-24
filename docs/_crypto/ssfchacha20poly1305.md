@@ -135,7 +135,7 @@ Encrypts `pt` to `ctOut` (same length) and writes a tag over `auth` and the ciph
 
 <!-- doccheck: body -->
 ```c
-/* RFC 7539 §2.8.2 test vector. */
+/* RFC 8439 §2.8.2 test vector. */
 const uint8_t key[SSF_CCP_KEY_SIZE] = {
     0x80,0x81,0x82,0x83,0x84,0x85,0x86,0x87,
     0x88,0x89,0x8a,0x8b,0x8c,0x8d,0x8e,0x8f,
@@ -224,5 +224,5 @@ bool ok2 = SSFChaCha20Poly1305Decrypt(buf, recvLen,
                                       key, sizeof(key),
                                       recvTag, SSF_CCP_TAG_SIZE,
                                       buf, sizeof(buf));
-/* on failure buf still holds the ciphertext */
+/* on a tag mismatch buf[0..recvLen-1] is zeroed: the ciphertext is gone too */
 ```

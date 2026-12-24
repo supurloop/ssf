@@ -2,7 +2,7 @@
 /* Small System Framework                                                                        */
 /*                                                                                               */
 /* ssfchacha20poly1305.c                                                                         */
-/* Provides ChaCha20-Poly1305 AEAD implementation (RFC 7539).                                    */
+/* Provides ChaCha20-Poly1305 AEAD implementation (RFC 8439).                                    */
 /*                                                                                               */
 /* BSD-3-Clause License                                                                          */
 /* Copyright 2024 Supurloop Software LLC                                                         */
@@ -75,7 +75,7 @@ static void _SSFChaCha20Poly1305ComputeTag(const uint8_t *auth, size_t authLen, 
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Performs ChaCha20-Poly1305 AEAD encryption (RFC 7539 Section 2.8).                            */
+/* Performs ChaCha20-Poly1305 AEAD encryption (RFC 8439 Section 2.8).                            */
 /* --------------------------------------------------------------------------------------------- */
 void SSFChaCha20Poly1305Encrypt(const uint8_t *pt, size_t ptLen, const uint8_t *iv, size_t ivLen,
                                 const uint8_t *auth, size_t authLen, const uint8_t *key,

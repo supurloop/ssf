@@ -2,7 +2,7 @@
 /* Small System Framework                                                                        */
 /*                                                                                               */
 /* ssfchacha20.h                                                                                 */
-/* Provides ChaCha20 stream cipher interface (RFC 7539).                                         */
+/* Provides ChaCha20 stream cipher interface (RFC 8439).                                         */
 /*                                                                                               */
 /* BSD-3-Clause License                                                                          */
 /* Copyright 2026 Supurloop Software LLC                                                         */

@@ -25,13 +25,15 @@ One-shot and incremental interfaces; the hash is chosen at run time.
   leak.
 - **Truncated tags:** compute the full MAC, then compare its leftmost bytes. RFC 2104 §5: keep
   at least half the hash size and at least 80 bits.
-- **Keys** should be at least the hash output size. Keys longer than the block are hashed
+- **Keys** should be random, replaced from time to time (RFC 2104 §3) and at least the hash output
+  size. Keys longer than the block are hashed
   first; shorter keys are zero-padded ([sizes](#hashes)).
 - **`keyLen == 0` traps**, since an empty key is almost always a bug. For the RFC 2104
   empty-key MAC, pass `hashSize` zero bytes; the result is identical.
 - **Context lifecycle:** zero it before the first `Begin` (`SSFHMACContext_t ctx = {0};`).
   `End` wipes the key-derived state, but only `DeInit` is valid afterwards; call it before
   reusing or discarding the storage.
+- Messages are whole bytes only.
 - Prefer SHA-256 or stronger; SHA-1 is for legacy interop. Use HMAC-SHA3 where a protocol
   names it (KMAC is not provided).
 
@@ -217,16 +219,16 @@ void SSFHMACEnd(SSFHMACContext_t *ctx, uint8_t *macOut, size_t macSize);
 SSFHMACContext_t ctx = {0};                   /* must be zero before the first Begin */
 uint8_t          mac256[32];
 uint8_t          mac512[64];
-const uint8_t    key[] = "shared-secret-key";
+extern const uint8_t key[64];                 /* random; at least the MAC size */
 
-SSFHMACBegin(&ctx, SSF_HMAC_HASH_SHA256, key, sizeof(key) - 1);
+SSFHMACBegin(&ctx, SSF_HMAC_HASH_SHA256, key, sizeof(key));
 SSFHMACUpdate(&ctx, header, headerLen);
 SSFHMACUpdate(&ctx, body,   bodyLen);
 SSFHMACUpdate(&ctx, footer, footerLen);
 SSFHMACEnd(&ctx, mac256, sizeof(mac256));
 
 SSFHMACDeInit(&ctx);                          /* required before the next Begin */
-SSFHMACBegin(&ctx, SSF_HMAC_HASH_SHA512, key, sizeof(key) - 1);
+SSFHMACBegin(&ctx, SSF_HMAC_HASH_SHA512, key, sizeof(key));
 /* ... */
 SSFHMACEnd(&ctx, mac512, sizeof(mac512));
 SSFHMACDeInit(&ctx);                          /* wipe before the storage goes away */
@@ -284,7 +286,8 @@ SSFHMAC(hash, key, keyLen, msg, msgLen, mac, macLen);   /* writes mac[0..macLen-
 
 ## [↑](#ssfhmac--hmac-keyed-hash-mac) Test Data
 
-- HMAC-SHA-1/SHA-2: RFC 2202 and RFC 4231 test cases.
+- HMAC-SHA-1/SHA-2: every test case of RFC 2202 and RFC 4231, but its HMAC-SHA-224 ones
+  ([`rfc_kat.h`](../../unittest/_crypto/rfc_kat.h)).
 - HMAC-SHA3 (run by `unittest/tools/config-matrix/features.sh hmacsha3`, not the default build):
   the 16 NIST HMAC_SHA3 examples, 694 Wycheproof vectors
   ([`wycheproof_hmac_sha3.h`](../../unittest/_crypto/wycheproof_hmac_sha3.h)), and block-boundary

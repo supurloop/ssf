@@ -4787,7 +4787,8 @@ static bool _SSFBNMillerRabinCore(const SSFBN_t *n, uint16_t rounds, SSFPRNGCont
 
     for (round = 0; round < rounds; round++)
     {
-        /* Pick random witness in [2, n-2], drawn into x. */
+        /* Pick a random witness in [2, 2^(bitLen(n)-1) + 1], at most n-2, drawn into x. FIPS */
+        /* 186-5 B.3.1 draws from [2, n-2]; a and n-a give the same verdict, so none is lost.  */
         {
             uint16_t attempts;
 
@@ -4826,7 +4827,7 @@ static bool _SSFBNMillerRabinCore(const SSFBN_t *n, uint16_t rounds, SSFPRNGCont
                 goto cleanup;
             }
 
-            /* No, take 1 back: the witness is the draw + 2, in [2, n-2]. */
+            /* No, take 1 back: the witness is the draw + 2. */
             (void)SSFBNSubUint32(&x, &x, 1u);
 #if SSF_CONFIG_BN_UNIT_TEST == 1
             if (x.limbs[0] < _ssfbnMRWitnessMin) _ssfbnMRWitnessMin = x.limbs[0];

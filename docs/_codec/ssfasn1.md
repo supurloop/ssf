@@ -45,8 +45,12 @@ A tag is a `uint16_t`: the low byte is the first DER tag byte (class, constructe
 - **Walk with cursors:** each decoder reads `*cursor` and, on success, writes the advanced
   cursor to `*nextOut`. On `false` nothing is consumed: `*nextOut` is unchanged and the other
   outputs are undefined.
-- **Decoders return `false` on any non-DER input:** wrong tag, truncation, non-minimal length,
-  indefinite length, non-minimal INTEGER.
+- **Typed decoders return `false` on input that is not DER:** wrong tag, truncation, non-minimal
+  length, indefinite length, non-minimal INTEGER. `SSFASN1DecGetTLV()` and `SSFASN1DecSkip()`
+  check the tag and length forms only, so they pass a constructed INTEGER or a primitive SEQUENCE.
+- **DER rules left to the caller:** the order of `SET` and `SET OF` members, leaving out a value
+  equal to its `DEFAULT`, no trailing zero bits in a named bit list, no data after the outer
+  element, and `UTCTime` for certificate dates through 2049 when encoding.
 - **Encoders measure, then write:** call with `derOutOpt == NULL` to get the size in
   `*derLenOut`, then again with a buffer at least that big. On `false` (buffer too small,
   value out of range) `*derLenOut` is `0`.
@@ -508,7 +512,8 @@ bool SSFASN1DecGetString(const SSFASN1Cursor_t *cursor, const uint8_t **strOut,
                          uint32_t *strLenOut, uint16_t *strTagOutOpt,
                          SSFASN1Cursor_t *nextOut);
 ```
-Decodes any RFC 5280 DirectoryString type: UTF8, Printable, IA5, BMP, T61 or Universal. The
+Decodes any RFC 5280 DirectoryString type (UTF8, Printable, BMP, T61 or Universal) or an IA5String.
+An empty string is accepted, though a DirectoryString must not be empty (RFC 5280 §4.1.2.4). The
 body is returned in its own encoding; character sets and UTF-8 validity are not checked. A NUL
 byte fails only the 8-bit types: a `BMPString` or `UniversalString` may carry U+0000, so a
 caller that turns one into a C string must check for it.

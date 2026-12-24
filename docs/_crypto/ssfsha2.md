@@ -23,6 +23,7 @@ incremental. Two engines do the work; named macros select the variant.
 - Input may be `NULL` when its length is `0`, in the one-shots and in `Update`.
 - **Context lifecycle:** `End` wipes the context; call `Begin` again before reuse. `Update` or
   `End` on a context not begun, or already ended, traps.
+- Input is whole bytes only.
 - SHA-224/256 input is limited to fewer than 2⁶⁴ bits (FIPS 180-4); an `Update` past that traps.
 - The message schedule is wiped after each block; the working variables `a`..`h` and their
   temporaries are not (best effort). On a register-poor target they may stay on the stack, so

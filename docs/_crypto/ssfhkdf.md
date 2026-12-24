@@ -24,9 +24,12 @@ selectors, SHA-3 included when enabled there.
 - Use Extract + Expand (or [`SSFHKDF()`](#ssfhkdf)) for a raw shared secret such as an ECDH
   output; use Expand alone only on a uniformly random PRK of at least `HashLen` bytes.
 - `ikm` must hold the full entropy the keys need: HKDF cannot add any (RFC 5869 §4), so keys from
-  a password or serial number can be guessed offline.
+  a password or serial number can be guessed offline. HKDF does not slow guessing down.
 - `ikm` is secret; `salt` is public, ideally random (omitted means `HashLen` zero bytes,
-  RFC 5869 §2.2); `info` is public context that separates keys derived from one PRK.
+  RFC 5869 §2.2); `info` is public context that separates keys derived from one PRK. An attacker
+  must not be able to choose the salt (§3.1: authenticate it), and `info` must not depend on
+  `ikm` (§3.2).
+- Do not use the PRK itself as a key, even if `HashLen` bytes are enough: run Expand (§3.3).
 - `okmLen` is at most `255 × HashLen` ([`HashLen`](ssfhmac.md#hashes) is the MAC size); more
   traps. `0` is a no-op.
 - **Outputs must not overlap any input**; Expand re-reads `prk` and `info` for every block.
@@ -232,7 +235,8 @@ SSFHKDFExpand(SSF_HMAC_HASH_SHA256, prk, sizeof(prk),
 
 ## [↑](#ssfhkdf--hkdf-key-derivation) Test Data
 
-- RFC 5869 Appendix A test cases (HKDF-SHA-1, HKDF-SHA-256).
+- All seven RFC 5869 Appendix A test cases, HKDF-SHA-256 and HKDF-SHA-1
+  ([`rfc_kat.h`](../../unittest/_crypto/rfc_kat.h)).
 - HKDF-SHA3 (run by `unittest/tools/config-matrix/features.sh hmacsha3`):
   [`hkdf_sha3_kat.h`](../../unittest/_crypto/hkdf_sha3_kat.h), all four sizes, varied salt, IKM
   and output lengths up to the limit.

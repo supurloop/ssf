@@ -22,6 +22,8 @@ and no state.
 - **Strict:** only the well-formed sequences of RFC 3629 §4 are accepted. Overlongs (including
   C0 80 for NUL), surrogates (CESU-8), values above U+10FFFF, stray or bad continuation bytes
   and truncated sequences are refused.
+- **Byte order mark:** EF BB BF is valid and passes as U+FEFF; the protocol says whether it may
+  stand there and is to be dropped (RFC 3629 §6).
 - **Lengths, not terminators:** nothing past the byte count is read; a NUL byte is data.
 - **Outputs are written only on success.**
 - The encoder writes only the shortest form, so its output always passes

@@ -2,7 +2,7 @@
 /* Small System Framework                                                                        */
 /*                                                                                               */
 /* ssfpoly1305.c                                                                                 */
-/* Provides Poly1305 message authentication code implementation (RFC 7539).                      */
+/* Provides Poly1305 message authentication code implementation (RFC 8439).                      */
 /*                                                                                               */
 /* BSD-3-Clause License                                                                          */
 /* Copyright 2024 Supurloop Software LLC                                                         */
@@ -82,7 +82,7 @@ static void _SSFPoly1305MulR(SSFPoly1305Context_t *ctx)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: process one complete 16-byte block (adds the 2^128 high bit, RFC 7539 2.5).         */
+/* Internal: process one complete 16-byte block (adds the 2^128 high bit, RFC 8439 2.5).         */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFPoly1305ProcessFullBlock(SSFPoly1305Context_t *ctx, const uint8_t block[16])
 {
@@ -95,7 +95,7 @@ static void _SSFPoly1305ProcessFullBlock(SSFPoly1305Context_t *ctx, const uint8_
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Incremental API: initialize context from a 32-byte one-time key (RFC 7539 Sec. 2.5).          */
+/* Incremental API: initialize context from a 32-byte one-time key (RFC 8439 Sec. 2.5).          */
 /* --------------------------------------------------------------------------------------------- */
 void SSFPoly1305Begin(SSFPoly1305Context_t *ctx, const uint8_t *key, size_t keyLen)
 {
@@ -104,7 +104,7 @@ void SSFPoly1305Begin(SSFPoly1305Context_t *ctx, const uint8_t *key, size_t keyL
     SSF_REQUIRE(key != NULL);
     SSF_REQUIRE(keyLen == SSF_POLY1305_KEY_SIZE);
 
-    /* Clamp r (RFC 7539 Sec. 2.5) */
+    /* Clamp r (RFC 8439 Sec. 2.5) */
     ctx->r0 = (SSF_GETU32LE(&key[0]))        & 0x3FFFFFFu;
     ctx->r1 = (SSF_GETU32LE(&key[3])  >> 2)  & 0x3FFFF03u;
     ctx->r2 = (SSF_GETU32LE(&key[6])  >> 4)  & 0x3FFC0FFu;
@@ -283,7 +283,7 @@ void SSFPoly1305End(SSFPoly1305Context_t *ctx, uint8_t *tagOut, size_t tagSize)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Computes the Poly1305 MAC (RFC 7539 Sec. 2.5) via Begin/Update/End.                           */
+/* Computes the Poly1305 MAC (RFC 8439 Sec. 2.5) via Begin/Update/End.                           */
 /* --------------------------------------------------------------------------------------------- */
 void SSFPoly1305Mac(const uint8_t *msg, size_t msgLen, const uint8_t *key, size_t keyLen,
                     uint8_t *tagOut, size_t tagSize)

@@ -31,7 +31,8 @@ stored records.
   keeps `V` and `C` in separate buffers rather than RFC 5297's `V || C`.
 - **Associated data** is an ordered array of up to `SSF_AESSIV_MAX_AD` components, each
   authenticated separately: `{"ab", "c"}` ≠ `{"a", "bc"}`, and one empty component ≠ none.
-- **For a nonce,** pass it as the last AD component (RFC 5297 A.2); see the
+- **For a nonce,** pass it as the last AD component (RFC 5297 A.2), at least 16 bytes if random
+  (§3); see the
   [threat model](#threat-model).
 - **In place:** `ct == pt` is allowed. Partial overlap, or `v` or AD overlapping `pt`/`ct`, is not
   detected and gives wrong results.

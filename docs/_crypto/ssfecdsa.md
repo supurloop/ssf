@@ -7,7 +7,7 @@ ECDSA signatures (FIPS 186-5) with deterministic RFC 6979 nonces, and ECDH key a
 
 [Dependencies](#dependencies) | [Notes](#notes) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
-<!-- doccheck: include ssfecdsa.h ssfsha2.h ssfhkdf.h -->
+<!-- doccheck: include ssfecdsa.h ssfsha2.h ssfhkdf.h ssfcrypt.h -->
 
 <a id="dependencies"></a>
 
@@ -42,8 +42,9 @@ ECDSA signatures (FIPS 186-5) with deterministic RFC 6979 nonces, and ECDH key a
   lowers security. Sign and verify must use the same hash algorithm.
 - Formats ([sizes](#ssf-ecdsa-max-priv-key-size)): private key is a raw big-endian integer of
   exactly `coordBytes` (32 / 48); public key is SEC 1 uncompressed `0x04 ‖ X ‖ Y` (65 / 97);
-  compressed keys are rejected. Signature is DER `SEQUENCE { INTEGER r, INTEGER s }`, 39–72
-  bytes for P-256 and 71–104 for P-384.
+  compressed keys are rejected. Signature is DER `SEQUENCE { INTEGER r, INTEGER s }`, at
+  most 72 bytes for P-256 and 104 for P-384. Most are within a few bytes of that, but any shorter
+  valid one (8 bytes at least) is accepted.
 - **`Verify` accepts only strict DER** (canonical lengths, minimal positive integers, no
   trailing data) and `r`, `s` in `[1, n−1]`, so the encoding is not malleable. The value is, as
   in any ECDSA: `(r, n − s)` also verifies (there is no low-S rule). Do not use a signature's
@@ -365,5 +366,5 @@ SSFHKDF(SSF_HMAC_HASH_SHA256,
         (const uint8_t *)"server write key", 16,
         serverKey, sizeof(serverKey));
 
-memset(shared, 0, sizeof(shared));
+SSFCryptSecureZero(shared, sizeof(shared));
 ```

@@ -2,7 +2,7 @@
 /* Small System Framework                                                                        */
 /*                                                                                               */
 /* ssfchacha20_ut.c                                                                              */
-/* Provides ChaCha20 stream cipher unit test (RFC 7539).                                         */
+/* Provides ChaCha20 stream cipher unit test (RFC 8439).                                         */
 /*                                                                                               */
 /* BSD-3-Clause License                                                                          */
 /* Copyright 2026 Supurloop Software LLC                                                         */
@@ -154,11 +154,11 @@ static void _ScrubCheck(const void *buf, size_t len)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* RFC 7539 Section 2.4.2 test vector                                                            */
+/* RFC 8439 Section 2.4.2 test vector                                                            */
 /* --------------------------------------------------------------------------------------------- */
 void SSFChaCha20UnitTest(void)
 {
-    /* RFC 7539 Section 2.4.2 - ChaCha20 encryption test vector */
+    /* RFC 8439 Section 2.4.2 - ChaCha20 encryption test vector */
     static const uint8_t key[] = {
         0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
         0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
@@ -208,7 +208,7 @@ void SSFChaCha20UnitTest(void)
         uint8_t ct[sizeof(pt)];
         uint8_t dec[sizeof(pt)];
 
-        /* Test encryption (counter = 1 per RFC 7539 Section 2.4.2) */
+        /* Test encryption (counter = 1 per RFC 8439 Section 2.4.2) */
         SSFChaCha20Encrypt(pt, sizeof(pt), key, sizeof(key), nonce, sizeof(nonce), 1,
                            ct, sizeof(ct));
         SSF_ASSERT(memcmp(ct, expected_ct, sizeof(expected_ct)) == 0);

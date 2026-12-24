@@ -12,7 +12,7 @@ identity. The private key never leaves the device, and the module allocates no m
 
 [Dependencies](#dependencies) | [Design](#design) | [AWS Setup](#aws-setup) | [Application Flow](#application-flow) | [Buffers and Memory](#buffers-and-memory) | [Security](#security) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference) | [Local Simulator](#local-simulator) | [Known Limitations](#known-limitations)
 
-<!-- doccheck: include ssfawsprov.h ssfnetsock.h ssfsm.h ssfecdsa.h ssfrtc.h ssfpkey.h -->
+<!-- doccheck: include ssfawsprov.h ssfnetsock.h ssfsm.h ssfecdsa.h ssfrtc.h ssfpkey.h ssfcrypt.h -->
 
 <a id="dependencies"></a>
 
@@ -228,7 +228,7 @@ static void AppProvDone(void *ctx, bool isDone, const SSFAWSProvResult_t *result
     {
         _isProvisioned = AppStoreBlob(_blob, len);
     }
-    memset(_blob, 0, sizeof(_blob));     /* The blob holds the private key */
+    SSFCryptSecureZero(_blob, sizeof(_blob));     /* The blob holds the private key */
     if (_isProvisioned == false) SSFAWSProvCredWipe(&_cred);
 }
 
@@ -243,7 +243,7 @@ static void AppClaimTeardown(bool isMqttInit)
     }
     SSFTLSCDeInit(&_tls);
     SSFNetSockDeInit(&_sock);
-    memset(_devKey, 0, sizeof(_devKey));
+    SSFCryptSecureZero(_devKey, sizeof(_devKey));
 }
 
 /* Runs both tasks until the provisioning run is over and ssfmqttc has stopped */
@@ -320,7 +320,7 @@ static bool AppLoadIdentity(void)
 
     if (AppLoadBlob(_blob, sizeof(_blob), &len) == false) return false;
     ok = SSFAWSProvCredDecode(_blob, len, &_cred);
-    memset(_blob, 0, sizeof(_blob));
+    SSFCryptSecureZero(_blob, sizeof(_blob));
     return ok;
 }
 

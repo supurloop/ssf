@@ -625,7 +625,7 @@ void SSFBNShiftLeft1(SSFBN_t *aInOut);
 void SSFBNShiftRight1(SSFBN_t *aInOut);
 ```
 
-Shifts `aInOut` by one bit in place; bits shifted out of `len` limbs are lost. Variable-time.
+Shifts `aInOut` by one bit in place; bits shifted out of `len` limbs are lost. Constant-time.
 
 **`SSFBNShiftLeft1()` parameters:**
 
@@ -989,7 +989,7 @@ Montgomery path; the even-`m` path of `ModMulCT` has a 3 KB frame at the RSA-409
 | `rOut` | out | `SSFBN_t *` | Product. Non-`NULL`; `cap ≥ m->len`. |
 | `a` | in | `const SSFBN_t *` | Operand. Non-`NULL`; `len == m->len`. |
 | `b` | in | `const SSFBN_t *` | Operand. Non-`NULL`; `len == m->len`. |
-| `m` | in | `const SSFBN_t *` | Modulus. Non-`NULL`; nonzero; `2 × len ≤ SSF_BN_MAX_LIMBS`. |
+| `m` | in | `const SSFBN_t *` | Modulus. Non-`NULL`; nonzero; `1 ≤ len ≤ SSF_BN_MAX_MOD_LIMBS` if odd, `2 × len ≤ SSF_BN_MAX_LIMBS` if even. |
 
 **`SSFBNModMulCTOdd()` parameters:**
 
@@ -998,7 +998,7 @@ Montgomery path; the even-`m` path of `ModMulCT` has a 3 KB frame at the RSA-409
 | `rOut` | out | `SSFBN_t *` | Product. Non-`NULL`; `cap ≥ m->len`. |
 | `a` | in | `const SSFBN_t *` | Operand. Non-`NULL`; `len == m->len`. |
 | `b` | in | `const SSFBN_t *` | Operand. Non-`NULL`; `len == m->len`. |
-| `m` | in | `const SSFBN_t *` | Modulus. Non-`NULL`; odd (traps); `2 × len ≤ SSF_BN_MAX_LIMBS`. |
+| `m` | in | `const SSFBN_t *` | Modulus. Non-`NULL`; odd (traps); `1 ≤ len ≤ SSF_BN_MAX_MOD_LIMBS`. |
 
 **Returns:** nothing.
 
@@ -1106,7 +1106,8 @@ with even `m` it is written only on success.
 | `a` | in | `const SSFBN_t *` | Operand. Non-`NULL`; `len == m->len`. |
 | `m` | in | `const SSFBN_t *` | Modulus. Non-`NULL`; `1 ≤ len ≤ SSF_BN_MAX_MOD_LIMBS`; even `m` also `2 × len ≤ SSF_BN_MAX_LIMBS`. |
 
-**Returns:** `true` on success; `false` if `gcd(a, m) ≠ 1`.
+**Returns:** `true` on success; `false` if `gcd(a, m) ≠ 1` or `m = 1`, or if an odd `m`'s fault check
+fails.
 
 ---
 

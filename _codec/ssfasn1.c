@@ -55,7 +55,7 @@ static bool _SSFASN1IsEncodableTag(uint16_t tag)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if tag is one of the six DirectoryString tags SSFASN1 encodes and decodes.       */
+/* Returns true if tag is a DirectoryString tag or IA5String, which SSFASN1 encodes and decodes. */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFASN1IsStringTag(uint16_t tag)
 {

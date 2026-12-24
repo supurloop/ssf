@@ -214,7 +214,7 @@ Encoding and decoding interfaces for common data formats, all with strict buffer
 | [ASN.1 DER](docs/_codec/ssfasn1.md) | ASN.1 DER encoder/decoder (zero-copy decode + measure-then-write encode; X.509 / PKCS#1 / SEC 1 wire formats) | 5.0 KB | — | 200–220 B | — | Yes |
 | [X.509](docs/_codec/ssfx509.md) | X.509 v3 certificate parser (zero-copy), generator, PKCS#10 CSR generator, and RFC 5280 chain verifier (ECDSA / RSA / Ed25519 / HSS-LMS / ML-DSA / SLH-DSA, name constraints, hostname matching), public key files | 18.1–19.1 KB | — | 5.8–10.0 KB | — | Yes⁵⁹ |
 | [PEM](docs/_codec/ssfpem.md) | RFC 7468 PEM block decoder and encoder (multi-block buffers, strict Base64, OpenSSL line layout, output wiped on failure) | 1.3 KB | — | 150 B | — | Yes |
-| [Private Key](docs/_codec/ssfpkey.md) | Private key codec: PKCS#8 / SEC 1 / PKCS#1 in PEM or DER (RSA, P-256, P-384, Ed25519; ML-DSA decode only), validated, public key checked; EC key from a raw scalar, ML-DSA key from its seed; encoder writes the OpenSSL layouts | 3.5–4.3 KB | — | 4.6–8.5 KB | — | Yes |
+| [Private Key](docs/_codec/ssfpkey.md) | Private key codec: PKCS#8 / SEC 1 / PKCS#1 in PEM or DER (RSA, P-256, P-384, Ed25519; ML-DSA decode only), validated, public key checked; EC key from a raw scalar, ML-DSA key from its seed; encoder writes the OpenSSL layouts | 3.6–4.4 KB | — | 4.6–8.5 KB | — | Yes |
 | [Base64](docs/_codec/ssfbase64.md) | Base64 encoder/decoder | 760 B | — | 76 B | — | Yes |
 | [Base64URL](docs/_codec/ssfbase64url.md) | RFC 4648 §5 URL-safe Base64 encoder/decoder (unpadded output, strict decode; JWT convention) | 500–510 B | — | 400 B–1.1 KB | — | Yes |
 | [Hex ASCII](docs/_codec/ssfhex.md) | Binary-to-hex ASCII encoder/decoder | 480 B | — | 48 B | — | Yes |
@@ -272,9 +272,9 @@ Cryptographic primitives for hashing, encryption, and random number generation.
 | [AES-SIV](docs/_crypto/ssfaessiv.md) | AES-SIV deterministic, nonce-misuse-resistant AEAD (RFC 5297), 256/384/512-bit keys, with tag-only and streaming CTR | 1.4 KB | — | 580 B | — | Yes |
 | [HMAC](docs/_crypto/ssfhmac.md) | HMAC (RFC 2104) keyed-hash MAC over SHA-1 / SHA-256 / SHA-384 / SHA-512, optionally SHA3-224..512 | 950 B–1.0 KB | — | 1.9 KB | — | Yes |
 | [HKDF](docs/_crypto/ssfhkdf.md) | HKDF (RFC 5869) HMAC-based extract-and-expand key derivation | 570 B | — | 2.1–2.2 KB | — | Yes |
-| [Poly1305](docs/_crypto/ssfpoly1305.md) | Poly1305 one-time MAC (RFC 7539/8439) | 1.5 KB | — | 280 B | — | Yes |
-| [ChaCha20](docs/_crypto/ssfchacha20.md) | ChaCha20 stream cipher (RFC 7539/8439) | 890 B | — | 290 B | — | Yes |
-| [ChaCha20-Poly1305](docs/_crypto/ssfchacha20poly1305.md) | ChaCha20-Poly1305 AEAD (RFC 7539/8439) | 710 B | — | 430 B | — | Yes |
+| [Poly1305](docs/_crypto/ssfpoly1305.md) | Poly1305 one-time MAC (RFC 8439) | 1.5 KB | — | 280 B | — | Yes |
+| [ChaCha20](docs/_crypto/ssfchacha20.md) | ChaCha20 stream cipher (RFC 8439) | 890 B | — | 290 B | — | Yes |
+| [ChaCha20-Poly1305](docs/_crypto/ssfchacha20poly1305.md) | ChaCha20-Poly1305 AEAD (RFC 8439) | 710 B | — | 430 B | — | Yes |
 | [Crypto Helpers](docs/_crypto/ssfcrypt.md) | Constant-time byte-buffer equality and secure zeroize for sensitive memory | 160 B | — | 24 B | — | Yes |
 | [Big Number](docs/_crypto/ssfbn.md) | Multi-precision big-number arithmetic; foundation for RSA, ECC, and DH | 18–19 KB | — | 4.9–21 KB | — | Yes |
 | [Elliptic Curve](docs/_crypto/ssfec.md) | NIST P-256 / P-384 point arithmetic (constant-time scalar mul, SEC 1 codec) | 4.6–17 KB | — | 3.3–6.6 KB | — | Yes |

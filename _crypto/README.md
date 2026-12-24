@@ -15,9 +15,9 @@ Cryptographic interfaces.
 | ssfslhdsa | SLH-DSA (FIPS 205) post-quantum hash-based signature verification, the twelve SHA2 and SHAKE parameter sets, one-shot and streaming; verification only | ssfslhdsa.c, ssfslhdsa.h | [ssfslhdsa.md](../docs/_crypto/ssfslhdsa.md) |
 | ssfhmac | HMAC (RFC 2104) over SHA-1 / SHA-256 / SHA-384 / SHA-512, optionally SHA3-224..512 | ssfhmac.c, ssfhmac.h | [ssfhmac.md](../docs/_crypto/ssfhmac.md) |
 | ssfhkdf | HKDF (RFC 5869) HMAC-based extract-and-expand key derivation | ssfhkdf.c, ssfhkdf.h | [ssfhkdf.md](../docs/_crypto/ssfhkdf.md) |
-| ssfpoly1305 | Poly1305 one-time MAC (RFC 7539/8439) | ssfpoly1305.c, ssfpoly1305.h | [ssfpoly1305.md](../docs/_crypto/ssfpoly1305.md) |
-| ssfchacha20 | ChaCha20 stream cipher (RFC 7539/8439) | ssfchacha20.c, ssfchacha20.h | [ssfchacha20.md](../docs/_crypto/ssfchacha20.md) |
-| ssfchacha20poly1305 | ChaCha20-Poly1305 AEAD (RFC 7539/8439) | ssfchacha20poly1305.c, ssfchacha20poly1305.h | [ssfchacha20poly1305.md](../docs/_crypto/ssfchacha20poly1305.md) |
+| ssfpoly1305 | Poly1305 one-time MAC (RFC 8439) | ssfpoly1305.c, ssfpoly1305.h | [ssfpoly1305.md](../docs/_crypto/ssfpoly1305.md) |
+| ssfchacha20 | ChaCha20 stream cipher (RFC 8439) | ssfchacha20.c, ssfchacha20.h | [ssfchacha20.md](../docs/_crypto/ssfchacha20.md) |
+| ssfchacha20poly1305 | ChaCha20-Poly1305 AEAD (RFC 8439) | ssfchacha20poly1305.c, ssfchacha20poly1305.h | [ssfchacha20poly1305.md](../docs/_crypto/ssfchacha20poly1305.md) |
 | ssfaes | AES block cipher (128/192/256-bit) | ssfaes.c, ssfaes.h | [ssfaes.md](../docs/_crypto/ssfaes.md) |
 | ssfaesgcm | AES-GCM authenticated encryption | ssfaesgcm.c, ssfaesgcm.h | [ssfaesgcm.md](../docs/_crypto/ssfaesgcm.md) |
 | ssfaesccm | AES-CCM AEAD (RFC 3610, NIST SP 800-38C) | ssfaesccm.c, ssfaesccm.h | [ssfaesccm.md](../docs/_crypto/ssfaesccm.md) |
@@ -54,16 +54,15 @@ ECDSA and RSA key generation's 65537^-1 mod lambda. It was run with GCC 15.2 and
 `-Os` and `-O2`, for Cortex-M0+, M23, M3, M4 and M33 (2026-11). Results:
 
 - **Cortex-M3 / M4 / M33:** every case passes.
-- **Cortex-M0 / M0+ / M23 (ARMv6-M, ARMv8-M Baseline):** every case passes except RSA key
-  generation's trial division (below). These cores have no 32 x 32 -> 64 multiply, and
-  libgcc's `__aeabi_lmul` / `__muldi3`, which a 64-bit product would otherwise call, branches
-  on its operands. So every product in the constant-time code goes through
-  [`SSF_CT_MUL32` / `SSF_CT_SMUL32`](../docs/_crypto/ssfcrypt.md#notes), which use a branch-free multiply
-  there. It is also faster than the libgcc call: RSA-2048 sign 19-27% fewer instructions on
-  Cortex-M0+.
-- **Open, every core:** RSA key generation's trial division of the secret prime candidates
-  by small primes uses a divide whose time depends on the operands (libgcc on M0 / M0+;
-  the `UDIV` instruction's early termination on M3 / M4 / M23 / M33). Fix planned.
+- **Cortex-M0 / M0+ / M23 (ARMv6-M, ARMv8-M Baseline):** every case passes. These
+  cores have no 32 x 32 -> 64 multiply, and libgcc's `__aeabi_lmul` / `__muldi3`, which a 64-bit
+  product would otherwise call, branches on its operands. So every product in the constant-time
+  code goes through [`SSF_CT_MUL32` / `SSF_CT_SMUL32`](../docs/_crypto/ssfcrypt.md#notes), which
+  use a branch-free multiply there. It is also faster than the libgcc call: RSA-2048 sign 19-27%
+  fewer instructions on Cortex-M0+.
+- **Trial division, every core:** RSA key generation divides the secret prime candidates by small
+  primes with [`SSFBNModSmallCT()`](../docs/_crypto/ssfbn.md#ssfbnmodsmallct), which never gives
+  the candidate to a divide, whose time would depend on it.
 
 [`tools/ctcheck/ctcheck.py`](../tools/ctcheck/ctcheck.py) reruns the check on the public
 functions: P-256 and P-384 ECDH, key derivation and ECDSA signing, X25519, Ed25519 key

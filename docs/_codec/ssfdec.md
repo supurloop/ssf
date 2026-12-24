@@ -146,7 +146,8 @@ size_t SSFDecIntToStrPadded(int64_t i, SSFCStrOut_t strOut, size_t strSize,
 ```
 
 Like [`SSFDecIntToStr()`](#ssfdecinttostr), left-padded to at least `minFieldWidth` characters.
-The minus sign counts toward the width.
+The minus sign counts toward the width. Zeros go after it (`-0005`), any other pad before it
+(`   -5`).
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

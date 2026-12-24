@@ -126,6 +126,7 @@ C2-06  Info  [experiment] [recheck: output seen]
   What:     A space pad goes between sign and digits: -5 at width 5 gives "-   5", which the parser
             then refuses. The page offers ' ' as a pad character. No library caller.
   Fix:      Document it, or put the sign after a pad other than '0'.
+  Done:     2026-12-24. The sign goes after a pad other than '0' (user's choice).
 
 C2-07  Info  [recheck: page searched]
   Where:    ssfstr.md

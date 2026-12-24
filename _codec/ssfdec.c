@@ -186,6 +186,22 @@ size_t SSFDecIntToStr(int64_t i, SSFCStrOut_t strOut, size_t strSize)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Pads str of len characters on the left with padChar to width; returns the new length.         */
+/* --------------------------------------------------------------------------------------------- */
+static size_t _SSFDecPad(char *str, size_t len, size_t width, char padChar)
+{
+    size_t padLen;
+
+    SSF_REQUIRE(str != NULL);
+
+    if (len >= width) return len;
+    padLen = width - len;
+    memmove(&str[padLen], str, len + 1u);
+    memset(str, padChar, padLen);
+    return width;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns 0 if unable to convert i to decimal string, else number of bytes written to string.   */
 /* --------------------------------------------------------------------------------------------- */
 size_t SSFDecUIntToStrPadded(uint64_t i, SSFCStrOut_t strOut, size_t strSize, uint8_t minFieldWidth,
@@ -202,28 +218,7 @@ size_t SSFDecUIntToStrPadded(uint64_t i, SSFCStrOut_t strOut, size_t strSize, ui
     /* Do int to decimal string conversion */
     len = SSFDecUIntToStr(i, strOut, strSize);
     if (len == 0) return 0;
-
-    /* Add pad if necessary */
-    if (len < minFieldWidth)
-    {
-        char *dst;
-        char *src;
-        size_t padLen = minFieldWidth - len;
-
-        /* Move decimal string by padLen */
-        src = strOut + len;
-        dst = src + padLen;
-        do
-        {
-            *dst-- = *src--;
-        } while (src != strOut);
-        *dst = *src;
-
-        /* Pad decimal string with padChar */
-        memset(strOut, padChar, padLen);
-        len += padLen;
-    }
-    return len;
+    return _SSFDecPad(strOut, len, minFieldWidth, padChar);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -233,60 +228,21 @@ size_t SSFDecIntToStrPadded(int64_t i, SSFCStrOut_t strOut, size_t strSize, uint
                             char padChar)
 {
     size_t len;
-    char *tmp = NULL;
-    uint64_t u;
+    size_t signLen;
 
     SSF_REQUIRE(strOut != NULL);
     SSF_REQUIRE(minFieldWidth >= 2);
 
     /* Have to fit minimum field width */
     if (minFieldWidth >= strSize) return 0;
-    if (i < 0)
-    {
-        tmp = strOut;
-        strOut++;
-        strSize--;
-        u = 0u - (uint64_t)i;
-        minFieldWidth--;
-    }
-    else
-    {
-        u = (uint64_t)i;
-    }
 
     /* Do int to decimal string conversion */
-    len = SSFDecUIntToStr(u, strOut, strSize);
+    len = SSFDecIntToStr(i, strOut, strSize);
     if (len == 0) return 0;
 
-    /* Add pad if necessary */
-    if (len < minFieldWidth)
-    {
-        char *dst;
-        char *src;
-        size_t padLen = minFieldWidth - len;
-
-        /* Move decimal string by padLen */
-        src = strOut + len;
-        dst = src + padLen;
-        do
-        {
-            *dst-- = *src--;
-        } while (src != strOut);
-        *dst = *src;
-
-        /* Pad decimal string with padChar */
-        memset(strOut, padChar, padLen);
-        len += padLen;
-    }
-
-    /* Place - if i was negative */
-    if (tmp != NULL)
-    {
-        *tmp = '-';
-        len++;
-    }
-
-    return len;
+    /* Zeros go after a minus sign, any other pad before it */
+    signLen = ((i < 0) && (padChar == '0')) ? 1u : 0u;
+    return signLen + _SSFDecPad(&strOut[signLen], len - signLen, minFieldWidth - signLen, padChar);
 }
 
 /* --------------------------------------------------------------------------------------------- */

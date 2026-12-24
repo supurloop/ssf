@@ -1220,6 +1220,46 @@ void SSFDecUnitTest(void)
     SSF_ASSERT(SSFDecIntToStrPadded(-5, str2, 4, 4, '0') == 0);
     SSF_ASSERT(SSFDecIntToStrPadded(-5, str2, 5, 4, '0') == 4);
 
+    /* Only zeros go between the sign and the digits; any other pad goes before the sign */
+    {
+        static const struct { int64_t i; uint8_t width; char pad; const char *outStr; } pads[] = {
+            { -5, 5u, ' ', "   -5" },
+            { -123, 5u, ' ', " -123" },
+            { -1234, 5u, ' ', "-1234" },
+            { -12345, 5u, ' ', "-12345" },
+            { -5, 2u, ' ', "-5" },
+            { 5, 5u, ' ', "    5" },
+            { 0, 2u, ' ', " 0" },
+            { INT64_MIN, 22u, ' ', "  -9223372036854775808" },
+            { -5, 5u, '*', "***-5" },
+            { 5, 5u, '*', "****5" },
+            { -5, 5u, '0', "-0005" },
+            { INT64_MIN, 22u, '0', "-009223372036854775808" },
+        };
+        int64_t back;
+        size_t padIndex;
+        size_t outLen;
+
+        for (padIndex = 0; padIndex < (sizeof(pads) / sizeof(pads[0])); padIndex++)
+        {
+            outLen = strlen(pads[padIndex].outStr);
+            memset(str2, 'x', sizeof(str2));
+            SSF_ASSERT(SSFDecIntToStrPadded(pads[padIndex].i, str2, outLen + 1u,
+                                            pads[padIndex].width, pads[padIndex].pad) == outLen);
+            SSF_ASSERT(strcmp(str2, pads[padIndex].outStr) == 0);
+            SSF_ASSERT(str2[outLen + 1u] == 'x');
+            SSF_ASSERT(SSFDecIntToStrPadded(pads[padIndex].i, str2, outLen, pads[padIndex].width,
+                                            pads[padIndex].pad) == 0);
+            /* Is it padded with something the parser reads? */
+            if (pads[padIndex].pad != '*')
+            {
+                /* Yes, it reads back */
+                SSF_ASSERT(SSFDecStrToInt(pads[padIndex].outStr, &back));
+                SSF_ASSERT(back == pads[padIndex].i);
+            }
+        }
+    }
+
     /* SSFDecUIntToStrPadded returns 0 when minFieldWidth >= strSize */
     SSF_ASSERT(SSFDecUIntToStrPadded(1, str2, 3, 3, '0') == 0);
     SSF_ASSERT(SSFDecUIntToStrPadded(1, str2, 3, 4, '0') == 0);

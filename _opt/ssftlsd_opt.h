@@ -54,7 +54,8 @@ extern "C" {
 #define SSF_TLSD_CONFIG_MIN_TRUSTED_UNIX_SEC (1735689600ull)
 #endif
 
-/* Records sent under one application traffic key before a KeyUpdate, 1..2^24 */
+/* Records sent under one application traffic key before a KeyUpdate, 1..2^24; AES-CCM stops at */
+/* 2^23 (RFC 9147 4.5.3)                                                                        */
 #ifndef SSF_TLSD_CONFIG_KEY_UPDATE_RECORDS
 #define SSF_TLSD_CONFIG_KEY_UPDATE_RECORDS (16777216ul)
 #endif

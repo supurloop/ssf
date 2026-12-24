@@ -36,7 +36,8 @@ signature ([`ssfecdsa`](ssfecdsa.md), [`ssfed25519`](ssfed25519.md), [`ssfrsa`](
 - **One record state per direction.** Zero it before the first `Init`; to re-key
   (`KeyUpdate`), `DeInit` then `Init` with the new key and IV.
 - **Re-key before the AEAD limit.** The record layer does not count records; for AES-GCM,
-  RFC 8446 §5.5 allows about 2^24.5 full-size records per key.
+  RFC 8446 §5.5 allows about 2^24.5 full-size records per key; for AES-CCM, RFC 9147 §4.5.3
+  allows 2^23. `ssftlsrec` updates its keys within both.
 - **A `false` from Encrypt/Decrypt is fatal:** close the connection. This includes the
   sequence number reaching `UINT64_MAX`, which would repeat a nonce.
 - The record header always carries type `application_data` (`0x17`) and version `0x0303`; the
@@ -67,7 +68,7 @@ Options are in [`_opt/ssftls_opt.h`](../../_opt/ssftls_opt.h).
 
 | Macro | Default | Description |
 |-------|---------|-------------|
-| `SSF_TLS_CONFIG_MAX_ALPN_LEN` | `32` | Largest ALPN list `SSFTLSCSetALPN()` accepts (names plus one length byte each). At most `219`, so the ClientHello fits the TLS client's 768-byte buffer; larger is a compile error. |
+| `SSF_TLS_CONFIG_MAX_ALPN_LEN` | `32` | Largest ALPN list `SSFTLSCSetALPN()` accepts (names plus one length byte each). At most `SSF_TLSC_CH_SIZE - 6 - SSF_TLSC_CH1_MAX_NO_ALPN` ([ssftlsc](../../_net/README.md)), so the ClientHello fits the TLS client's buffer: `666` with the default hybrid groups, `217` with none or with `SSF_TLSC_CONFIG_MAX_HRR_COOKIE` set. Larger is a compile error. |
 | `SSF_TLS_CONFIG_ENABLE_TRACE` | `0` (`1` when `SSF_CONFIG_X509_UNIT_TEST` or `SSF_CONFIG_CMS_UNIT_TEST` is `1`) | `1` compiles in the trace messages that `SSFX509SetTraceCtx()` / `SSFCMSSetTraceCtx()` callbacks receive; each call then formats into a 256-byte stack buffer. `0` saves about 3.7 KB flash in ssfx509 and 1.4 KB in ssfcms, the `snprintf` dependency (3.8 KB newlib-nano, 26 KB newlib) and 240-272 B of stack per tracing function; the `SetTraceCtx` calls still compile but do nothing. |
 
 <a id="resources"></a>

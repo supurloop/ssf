@@ -263,8 +263,9 @@ ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
   KeyUpdate (RFC 8446 4.6.3) moves receiving to the server's next key, and when the server asks,
   the client's own KeyUpdate goes out at the start of the next `send()`, before any data. The
   client also updates its key every `SSF_TLSC_CONFIG_KEY_UPDATE_RECORDS` records (default 2^24,
-  under the AES-GCM limit of 5.5). Anything else is unexpected_message. One `recv()` call reads
-  at most 4 such records, then returns `WANT_READ` even if more are buffered; call it again.
+  under the AES-GCM limit of 5.5; at most 2^23 with AES-CCM). Anything else is
+  unexpected_message. One `recv()` call reads at most 4 such records, then returns `WANT_READ`
+  even if more are buffered; call it again.
 - Client certificate (mutual TLS) is optional: `SSFTLSCSetClientCert()` with a chain and its
   ssfpkey key. When a server sends a CertificateRequest, the client signs with the first scheme in
   the server's signature_algorithms its key can make (P-256 / P-384 ECDSA, Ed25519, RSA-PSS rsae
@@ -356,7 +357,8 @@ ssfnetsock needs a hosted OS's sockets, so it is not measured on Cortex-M4.
   (cookie N bytes)". Servers seldom send one (RFC 8446 4.2.2: stateless or DoS-defending
   servers); set it for those that do.
 - `SSF_TLSC_CONFIG_KEY_UPDATE_RECORDS` (default 2^24, 1..2^24): AES-GCM must not exceed 2^24.5
-  full-size records per key (RFC 8446 5.5), so the default stays below that for every suite;
+  full-size records per key (RFC 8446 5.5), so the default stays below that; with AES-CCM the
+  key is updated after 2^23 records at the latest (RFC 9147 4.5.3), whatever this is.
   ChaCha20-Poly1305's limit is far higher, so updating early there costs one small record.
 - `SSF_TLSC_CONFIG_ALLOW_UNAUTHENTICATED` defaults to 1 only when the ssftlsc unit test is built;
   override with -D. At 0 a session with no trust anchors can never connect.
@@ -504,7 +506,7 @@ ssfx509 and the crypto modules it uses add their own.
   preference order: e.g. `"x-amzn-mqtt-ca"` for AWS IoT MQTT on port 443. Nothing is copied: the
   array and strings must stay valid and unchanged while the session can connect. Each name is a
   NUL-terminated string of 1..255 bytes; the names, each plus one length byte, must total at most
-  `SSF_TLS_CONFIG_MAX_ALPN_LEN` (default 32, at most 217). Returns false, leaving none set,
+  `SSF_TLS_CONFIG_MAX_ALPN_LEN` (default 32; its limit is above). Returns false, leaving none set,
   otherwise. Pass NULL, 0 to clear. Call while the session is not open.
   - The server's answer must be exactly one of the offered names (else illegal_parameter). A
     server may also answer with none: the handshake still succeeds, and `SSFTLSCGetALPN()` says

@@ -60,6 +60,9 @@
 typedef char _SSFTLSRecNSTMaxBody_t[(SSF_TLSREC_NST_MAX_BODY == 131337ul) ? 1 : -1];
 #define SSF_TLSREC_NO_KEY_UPDATE (0xFFu)
 
+/* Full-size records AES-CCM may protect under one key, 2^23 (RFC 9147 4.5.3) */
+#define SSF_TLSREC_CCM_KEY_RECORDS (8388608ul)
+
 /* Secret scrubbing; unit-test builds report each wipe to _ssftlsrecScrubTestHook */
 #if SSF_TLSREC_TEST_HOOKS == 1
 void (*_ssftlsrecScrubTestHook)(void *ctx, const char *whatStr, const void *buf,
@@ -345,7 +348,7 @@ SSFTLSIOResult_t SSFTLSRecSendEncOnce(SSFTLSRec_t *r, uint8_t ct,
     SSFTLSRecIO_t *io;
 
     SSF_REQUIRE(r != NULL);
-    SSF_REQUIRE((data != NULL) || (len == 0u));
+    SSF_REQUIRE(data != NULL);
     io = &r->io;
 
     /* Is this the first call for this record? */
@@ -1216,6 +1219,24 @@ SSFNetIOResult_t SSFTLSRecFail(SSFTLSRec_t *r)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Internal: returns the records r may send on one key before a KeyUpdate (RFC 8446 5.5).        */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFTLSRecKeyUpdateAt(const SSFTLSRec_t *r)
+{
+    SSF_REQUIRE(r != NULL);
+
+    /* Is this AES-CCM, whose limit is lower than the role's (RFC 9147 4.5.3)? */
+    if ((r->cipherSuite == SSF_TLS_CS_AES_128_CCM_SHA256) &&
+        (r->keyUpdateRecords > SSF_TLSREC_CCM_KEY_RECORDS))
+    {
+        /* Yes */
+        return SSF_TLSREC_CCM_KEY_RECORDS;
+    }
+    /* No */
+    return r->keyUpdateRecords;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Encrypts up to one record of buf as application data; ERROR means the connection must fail.   */
 /* --------------------------------------------------------------------------------------------- */
 SSFTLSIOResult_t SSFTLSRecAppSend(SSFTLSRec_t *r, const uint8_t *buf, size_t bufLen,
@@ -1236,7 +1257,7 @@ SSFTLSIOResult_t SSFTLSRecAppSend(SSFTLSRec_t *r, const uint8_t *buf, size_t buf
     if (ior != SSF_TLS_IO_SUCCESS) return ior;
 
     /* Is a KeyUpdate owed, by peer request (4.6.3) or the per-key record limit (5.5)? */
-    if (r->keyUpdateOwed || (r->sendRecordsOnKey >= r->keyUpdateRecords))
+    if (r->keyUpdateOwed || (r->sendRecordsOnKey >= _SSFTLSRecKeyUpdateAt(r)))
     {
         /* Yes, it goes first; the data follows on the next call if its record is pending */
         ior = _SSFTLSRecSendKeyUpdate(r);

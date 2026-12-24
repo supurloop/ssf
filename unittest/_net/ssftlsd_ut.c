@@ -3195,6 +3195,26 @@ static void _SSFTLSDUnitTestLoopback(void)
             if (_utConn[0].isHrr) hrrCount++;
             _UTLoopData(true, ping, sizeof(ping));
             _UTLoopData(false, pong, sizeof(pong));
+            /* 2^23 records on one key: only AES-CCM updates its key (RFC 9147 4.5.3) */
+            _utCli.rec.keyUpdateRecords = 16777216ul;
+            _utConn[0].rec.keyUpdateRecords = 16777216ul;
+            _utCli.rec.sendRecordsOnKey = 8388607ul;
+            _utConn[0].rec.sendRecordsOnKey = 8388607ul;
+            _UTLoopData(true, ping, sizeof(ping));
+            _UTLoopData(false, pong, sizeof(pong));
+            SSF_ASSERT(_utCli.rec.sendRecordsOnKey == 8388608ul);
+            SSF_ASSERT(_utConn[0].rec.sendRecordsOnKey == 8388608ul);
+            _UTLoopData(true, ping, sizeof(ping));
+            _UTLoopData(false, pong, sizeof(pong));
+            SSF_ASSERT(_utCli.rec.sendRecordsOnKey ==
+                       ((_utCli.rec.cipherSuite == SSF_TLS_CS_AES_128_CCM_SHA256) ? 1u :
+                        8388609ul));
+            SSF_ASSERT(_utConn[0].rec.sendRecordsOnKey == _utCli.rec.sendRecordsOnKey);
+            /* A lower limit set by the role stands for every suite */
+            _utCli.rec.keyUpdateRecords = 1u;
+            _utCli.rec.sendRecordsOnKey = 1u;
+            _UTLoopData(true, ping, sizeof(ping));
+            SSF_ASSERT(_utCli.rec.sendRecordsOnKey == 1u);
             _UTLoopEnd();
         }
     }

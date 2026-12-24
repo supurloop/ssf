@@ -176,7 +176,8 @@ whose key does not fit `SSF_TLSD_CONFIG_MAX_SEND_RECORD` is not offered to clien
 
 - **KeyUpdate:** a client's KeyUpdate is followed; one asking for an update back is answered
   before the server's next data. The server updates its own key after
-  `SSF_TLSD_CONFIG_KEY_UPDATE_RECORDS` records (RFC 8446 5.5).
+  `SSF_TLSD_CONFIG_KEY_UPDATE_RECORDS` records (RFC 8446 5.5), or 2^23 with AES-CCM if
+  that is fewer (RFC 9147 4.5.3).
 - **record_size_limit** (RFC 8449): the server advertises
   `SSF_TLSD_CONFIG_MAX_RECV_RECORD` when the client sends the extension, and keeps its records
   within the client's limit.
@@ -282,7 +283,7 @@ built follow the crypto modules' own options, as for ssftlsc.
 | `SSF_TLSD_CONFIG_HRR_FOR_PQ` | `1` | 1: a client that lists a hybrid group but sent only a classical share is asked for the hybrid one. 0: the classical share is used. |
 | `SSF_TLSD_CONFIG_ALLOW_VALIDITY_OPT_OUT` | `0` (`1` while the unit test is built, as it is with `SSF_CONFIG_ENABLE_UNIT_TESTS` 1, the default: set that to 0 in production) | 1 compiles in [`SetValidityPolicy`](#ssftlsdlistenersetvaliditypolicy); 0 leaves it out, so client certificate dates are always checked |
 | `SSF_TLSD_CONFIG_MIN_TRUSTED_UNIX_SEC` | `1735689600` (2025-01-01) | An RTC reading before it, as after a reset, is no trusted time |
-| `SSF_TLSD_CONFIG_KEY_UPDATE_RECORDS` | `16777216` (2^24) | Records sent under one key before the server updates it, 1..2^24 |
+| `SSF_TLSD_CONFIG_KEY_UPDATE_RECORDS` | `16777216` (2^24) | Records sent under one key before the server updates it, 1..2^24; AES-CCM never goes past 2^23 |
 
 <a id="resources"></a>
 

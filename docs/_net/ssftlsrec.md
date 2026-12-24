@@ -295,7 +295,7 @@ SSFTLSIOResult_t SSFTLSRecSendEncOnce(SSFTLSRec_t *r, uint8_t ct, const uint8_t 
 |-----------|-----------|------|-------------|
 | `r` | in-out | `SSFTLSRec_t *` | Record connection with send keys |
 | `ct` | in | `uint8_t` | Inner content type |
-| `data` | in | `const uint8_t *` | Content; may be `NULL` if `len` is `0` |
+| `data` | in | `const uint8_t *` | Content. Non-`NULL` |
 | `len` | in | `size_t` | Content bytes |
 
 The record is encrypted once, on the first call; while it is pending, a call continues it.

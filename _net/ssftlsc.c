@@ -77,7 +77,7 @@
 #error SSF_TLSC_CH_SIZE is too small for an RSA CertificateVerify and Finished (mutual TLS).
 #endif
 #if (SSF_TLSC_CH1_MAX_NO_ALPN + 6u + SSF_TLS_CONFIG_MAX_ALPN_LEN) > SSF_TLSC_CH_SIZE
-#error SSF_TLS_CONFIG_MAX_ALPN_LEN must be at most 217 for the ClientHello to fit.
+#error SSF_TLS_CONFIG_MAX_ALPN_LEN is too large for the ClientHello to fit (see _net/README.md).
 #endif
 /* Fixed part, ALPN, the longest ClientHello2 share and the promised cookie; an overestimate */
 #if (SSF_TLSC_CONFIG_MAX_HRR_COOKIE != 0u) && \

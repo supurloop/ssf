@@ -49,6 +49,9 @@
 
 #if SSF_CONFIG_SHA2_UNIT_TEST == 1
 
+#define RFC_KAT_SHA2
+#include "rfc_kat.h"
+
 #if SSF_SHA2_OSSL_VERIFY == 1
 
 /* Tag for one of the SHA-2 variants. */
@@ -450,10 +453,45 @@ static void _ScrubCheck(const void *buf, size_t len)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Every whole-byte SHA-2 test of RFC 6234.                                                      */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTRFCKats(void)
+{
+    SSFSHA2_32Context_t c32;
+    SSFSHA2_64Context_t c64;
+    uint8_t md[SSF_SHA2_512_BYTE_SIZE];
+    uint32_t i;
+    uint32_t k;
+
+    for (i = 0; i < (sizeof(_rfcKatSHA2) / sizeof(_rfcKatSHA2[0])); i++)
+    {
+        const RFCKatSHA2_t *t = &_rfcKatSHA2[i];
+        const uint8_t *msg = (const uint8_t *)t->msg;
+
+        memset(md, 0, sizeof(md));
+        if (t->bits <= 256u)
+        {
+            SSFSHA2_32Begin(&c32, t->bits);
+            for (k = 0; k < t->repeat; k++) SSFSHA2_32Update(&c32, msg, t->msgLen);
+            SSFSHA2_32End(&c32, md, sizeof(md));
+        }
+        else
+        {
+            SSFSHA2_64Begin(&c64, t->bits, 0u);
+            for (k = 0; k < t->repeat; k++) SSFSHA2_64Update(&c64, msg, t->msgLen);
+            SSFSHA2_64End(&c64, md, sizeof(md));
+        }
+        SSF_ASSERT((t->mdLen == (t->bits / 8u)) && (memcmp(md, t->md, t->mdLen) == 0));
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Performs unit test on SHA2 external interface.                                                */
 /* --------------------------------------------------------------------------------------------- */
 void SSFSHA2UnitTest(void)
 {
+    _UTRFCKats();
+
     uint32_t i;
     uint32_t j;
     uint32_t k;

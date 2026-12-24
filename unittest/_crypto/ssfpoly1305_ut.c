@@ -2,7 +2,7 @@
 /* Small System Framework                                                                        */
 /*                                                                                               */
 /* ssfpoly1305_ut.c                                                                              */
-/* Provides Poly1305 MAC unit test (RFC 7539).                                                   */
+/* Provides Poly1305 MAC unit test (RFC 8439).                                                   */
 /*                                                                                               */
 /* BSD-3-Clause License                                                                          */
 /* Copyright 2024 Supurloop Software LLC                                                         */
@@ -35,6 +35,7 @@
 #include "ssfport.h"
 #include "ssfassert.h"
 #include "ssfpoly1305.h"
+#include "ssfchacha20.h"
 
 /* Cross-validate against OpenSSL when libcrypto is linked, else RFC 8439 KATs cover it. */
 #if (SSF_CONFIG_HAVE_OPENSSL == 1) && (SSF_CONFIG_POLY1305_UNIT_TEST == 1)
@@ -50,6 +51,9 @@
 #endif
 
 #if SSF_CONFIG_POLY1305_UNIT_TEST == 1
+
+#define RFC_KAT_POLY1305_KEY
+#include "rfc_kat.h"
 
 #if SSF_POLY1305_OSSL_VERIFY == 1
 
@@ -126,11 +130,33 @@ static void _VerifyPoly1305AgainstOpenSSLRandom(void)
 #endif /* SSF_POLY1305_OSSL_VERIFY */
 
 /* --------------------------------------------------------------------------------------------- */
-/* RFC 7539 Section 2.5.2 test vector                                                            */
+/* Poly1305 key generation, RFC 8439 Section 2.6.2 and Appendix A.4.                             */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTRFCKats(void)
+{
+    static const uint8_t zeros[SSF_POLY1305_KEY_SIZE] = { 0 };
+    uint8_t otk[SSF_POLY1305_KEY_SIZE];
+    uint32_t i;
+
+    for (i = 0; i < (sizeof(_rfcKatPolyKey) / sizeof(_rfcKatPolyKey[0])); i++)
+    {
+        const RFCKatPolyKey_t *t = &_rfcKatPolyKey[i];
+
+        /* The key is the start of the ChaCha20 block with counter 0 (RFC 8439 2.6) */
+        SSFChaCha20Encrypt(zeros, sizeof(zeros), (const uint8_t *)t->key, t->keyLen,
+                           (const uint8_t *)t->nonce, t->nonceLen, 0u, otk, sizeof(otk));
+        SSF_ASSERT((t->otkLen == sizeof(otk)) && (memcmp(otk, t->otk, sizeof(otk)) == 0));
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* RFC 8439 Section 2.5.2 test vector                                                            */
 /* --------------------------------------------------------------------------------------------- */
 void SSFPoly1305UnitTest(void)
 {
-    /* RFC 7539 Section 2.5.2 */
+    _UTRFCKats();
+
+    /* RFC 8439 Section 2.5.2 */
     static const uint8_t key[] = {
         0x85, 0xd6, 0xbe, 0x78, 0x57, 0x55, 0x6d, 0x33,
         0x7f, 0x44, 0x52, 0xfe, 0x42, 0xd5, 0x06, 0xa8,
@@ -150,7 +176,7 @@ void SSFPoly1305UnitTest(void)
     };
     uint8_t tag[16];
 
-    /* Test RFC 7539 Section 2.5.2 vector */
+    /* Test RFC 8439 Section 2.5.2 vector */
     SSFPoly1305Mac(msg, sizeof(msg), key, sizeof(key), tag, sizeof(tag));
     SSF_ASSERT(memcmp(tag, expected_tag, sizeof(expected_tag)) == 0);
 
@@ -693,7 +719,7 @@ void SSFPoly1305UnitTest(void)
         }
     }
 
-    /* SSFPoly1305Verify: positive correctness -- RFC 7539 Sec. 2.5.2 vector accepts. */
+    /* SSFPoly1305Verify: positive correctness -- RFC 8439 Sec. 2.5.2 vector accepts. */
     {
         SSF_ASSERT(SSFPoly1305Verify(msg, sizeof(msg), key, sizeof(key), expected_tag) == true);
     }

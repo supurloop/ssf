@@ -50,6 +50,9 @@
 
 #if SSF_CONFIG_HMAC_UNIT_TEST == 1
 
+#define RFC_KAT_HMAC
+#include "rfc_kat.h"
+
 #if SSF_HMAC_CONFIG_ENABLE_SHA3 == 1
 #include "ssfsha3.h"
 #include "wycheproof_hmac_sha3.h"
@@ -561,8 +564,31 @@ static void _UTHMACSHA3(void)
 }
 #endif /* SSF_HMAC_CONFIG_ENABLE_SHA3 */
 
+/* --------------------------------------------------------------------------------------------- */
+/* Every test case of RFC 2202 (SHA-1) and RFC 4231 (SHA-256, SHA-384, SHA-512).                 */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTRFCKats(void)
+{
+    uint8_t mac[SSF_HMAC_MAX_HASH_SIZE];
+    uint32_t i;
+
+    for (i = 0; i < (sizeof(_rfcKatHMAC) / sizeof(_rfcKatHMAC[0])); i++)
+    {
+        const RFCKatHMAC_t *t = &_rfcKatHMAC[i];
+        size_t macLen = SSFHMACGetHashSize(t->hash);
+
+        SSF_ASSERT(SSFHMAC(t->hash, (const uint8_t *)t->key, t->keyLen, (const uint8_t *)t->msg,
+                           t->msgLen, mac, macLen));
+        /* Only case 5 of RFC 4231 is truncated */
+        SSF_ASSERT((t->macLen == macLen) || ((t->test == 5u) && (t->macLen == 16u)));
+        SSF_ASSERT(memcmp(mac, t->mac, t->macLen) == 0);
+    }
+}
+
 void SSFHMACUnitTest(void)
 {
+    _UTRFCKats();
+
     uint8_t mac[64];
 
     /* ---- RFC 4231 Test Case 1: HMAC-SHA-256 ---- */
@@ -651,7 +677,7 @@ void SSFHMACUnitTest(void)
         SSF_ASSERT(memcmp(mac, expected, 20) == 0);
     }
 
-    /* ---- RFC 4231 Test Case 4: HMAC-SHA-256 with long key (131 bytes) ---- */
+    /* ---- RFC 4231 Test Case 6: HMAC-SHA-256 with long key (131 bytes) ---- */
     {
         uint8_t longKey[131];
         static const uint8_t expected[32] = {

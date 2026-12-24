@@ -48,6 +48,9 @@
 
 #if SSF_CONFIG_AESCCM_UNIT_TEST == 1
 
+#define RFC_KAT_AESCCM
+#include "rfc_kat.h"
+
 #if SSF_AESCCM_OSSL_VERIFY == 1
 
 /* --------------------------------------------------------------------------------------------- */
@@ -271,8 +274,42 @@ static void _ScrubCheck(const void *buf, size_t len)
     }
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* The 24 packet vectors of RFC 3610 Section 8.                                                  */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTRFCKats(void)
+{
+    uint8_t ct[32];
+    uint8_t pt[32];
+    uint8_t tag[16];
+    uint32_t i;
+
+    for (i = 0; i < (sizeof(_rfcKatAESCCM) / sizeof(_rfcKatAESCCM[0])); i++)
+    {
+        const RFCKatAESCCM_t *t = &_rfcKatAESCCM[i];
+        const uint8_t *key = (const uint8_t *)t->key;
+        const uint8_t *nonce = (const uint8_t *)t->nonce;
+        const uint8_t *aad = (const uint8_t *)t->aad;
+        size_t tagLen = (size_t)t->outLen - t->ptLen;
+
+        SSF_ASSERT((t->ptLen <= sizeof(ct)) && (tagLen <= sizeof(tag)));
+        SSFAESCCMEncrypt((const uint8_t *)t->pt, t->ptLen, nonce, t->nonceLen, aad, t->aadLen, key,
+                         t->keyLen, tag, tagLen, ct, t->ptLen);
+        SSF_ASSERT(memcmp(ct, t->out, t->ptLen) == 0);
+        SSF_ASSERT(memcmp(tag, &t->out[t->ptLen], tagLen) == 0);
+        SSF_ASSERT(SSFAESCCMDecrypt(ct, t->ptLen, nonce, t->nonceLen, aad, t->aadLen, key,
+                                    t->keyLen, tag, tagLen, pt, t->ptLen));
+        SSF_ASSERT(memcmp(pt, t->pt, t->ptLen) == 0);
+        tag[0] ^= 1u;
+        SSF_ASSERT(!SSFAESCCMDecrypt(ct, t->ptLen, nonce, t->nonceLen, aad, t->aadLen, key,
+                                     t->keyLen, tag, tagLen, pt, t->ptLen));
+    }
+}
+
 void SSFAESCCMUnitTest(void)
 {
+    _UTRFCKats();
+
     /* (Hardening) L = 2: a 65536-byte payload overflows: Encrypt asserts, Decrypt returns false */
     {
         static uint8_t big[65536];

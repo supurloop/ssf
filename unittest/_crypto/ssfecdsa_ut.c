@@ -3,7 +3,7 @@
 /*                                                                                               */
 /* ssfecdsa_ut.c                                                                                 */
 /* Provides unit tests for the ssfecdsa ECDSA/ECDH module.                                       */
-/* Test vectors from RFC 6979 appendix A.2.5 (P-256/SHA-256).                                    */
+/* Test vectors from RFC 6979 appendix A.2.5 and A.2.6, and RFC 5903 section 8.                  */
 /*                                                                                               */
 /* BSD-3-Clause License                                                                          */
 /* Copyright 2026 Supurloop Software LLC                                                         */
@@ -54,6 +54,10 @@
 #endif
 
 #if SSF_CONFIG_ECDSA_UNIT_TEST == 1
+
+#define RFC_KAT_ECDSA
+#define RFC_KAT_ECDH
+#include "rfc_kat.h"
 
 #if SSF_ECDSA_OSSL_VERIFY == 1
 /* --------------------------------------------------------------------------------------------- */
@@ -711,8 +715,55 @@ static void _ECDSAUTScrubReset(void)
     _ecdsaUTScrubDirty = 0u;
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* RFC 6979 A.2.5 and A.2.6 signatures, every hash but SHA-224; RFC 5903 ECDH from both sides.   */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTRFCKats(void)
+{
+    uint8_t pub[SSF_ECDSA_MAX_PUB_KEY_SIZE];
+    uint8_t z[SSF_ECDH_MAX_SECRET_SIZE];
+    size_t len;
+    uint32_t i;
+#if SSF_ECDSA_CONFIG_ENABLE_SIGN == 1
+    uint8_t sig[SSF_ECDSA_MAX_SIG_SIZE];
+#endif /* SSF_ECDSA_CONFIG_ENABLE_SIGN */
+
+    for (i = 0; i < (sizeof(_rfcKatECDSA) / sizeof(_rfcKatECDSA[0])); i++)
+    {
+        const RFCKatECDSA_t *t = &_rfcKatECDSA[i];
+        const uint8_t *priv = (const uint8_t *)t->priv;
+        const uint8_t *hash = (const uint8_t *)t->hash;
+
+        /* Is the curve not in this build? */
+        if (SSFECGetCurveParams(t->curve) == NULL) continue;
+        SSF_ASSERT(SSFECDSAPubKeyFromPrivKey(t->curve, priv, t->privLen, pub, sizeof(pub), &len));
+        SSF_ASSERT((len == t->pubLen) && (memcmp(pub, t->pub, len) == 0));
+        SSF_ASSERT(SSFECDSAVerify(t->curve, pub, len, hash, t->hashLen, (const uint8_t *)t->sig,
+                                  t->sigLen));
+#if SSF_ECDSA_CONFIG_ENABLE_SIGN == 1
+        SSF_ASSERT(SSFECDSASign(t->curve, priv, t->privLen, hash, t->hashLen, sig, sizeof(sig),
+                                &len));
+        SSF_ASSERT((len == t->sigLen) && (memcmp(sig, t->sig, len) == 0));
+#endif /* SSF_ECDSA_CONFIG_ENABLE_SIGN */
+    }
+    for (i = 0; i < (sizeof(_rfcKatECDH) / sizeof(_rfcKatECDH[0])); i++)
+    {
+        const RFCKatECDH_t *t = &_rfcKatECDH[i];
+        const uint8_t *priv = (const uint8_t *)t->priv;
+
+        if (SSFECGetCurveParams(t->curve) == NULL) continue;
+        SSF_ASSERT(SSFECDSAPubKeyFromPrivKey(t->curve, priv, t->privLen, pub, sizeof(pub), &len));
+        SSF_ASSERT((len == t->pubLen) && (memcmp(pub, t->pub, len) == 0));
+        SSF_ASSERT(SSFECDHComputeSecret(t->curve, priv, t->privLen, (const uint8_t *)t->peer,
+                                        t->peerLen, z, sizeof(z), &len));
+        SSF_ASSERT((len == t->zLen) && (memcmp(z, t->z, len) == 0));
+    }
+}
+
 void SSFECDSAUnitTest(void)
 {
+    _UTRFCKats();
+
     /* ---- (Hardening) _SSFECDSABits2Int: (1) long hashLen truncates; (2) bitlen(n) assert ---- */
     {
 #if SSF_EC_CONFIG_ENABLE_P256 == 1
@@ -1271,7 +1322,7 @@ void SSFECDSAUnitTest(void)
 #endif /* SSF_EC_CONFIG_ENABLE_P384 */
     }
 
-    /* ---- AUDIT ECDSA-3: digests longer than the curve are truncated (FIPS 186-4 6.4) ---- */
+    /* ---- AUDIT ECDSA-3: digests longer than the curve are truncated (FIPS 186-5 6.4) ---- */
     {
         static const uint8_t privKey256[] = {
             0xC9u, 0xAFu, 0xA9u, 0xD8u, 0x45u, 0xBAu, 0x75u, 0x16u,

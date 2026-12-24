@@ -3,7 +3,7 @@
 /*                                                                                               */
 /* ssfec_ut.c                                                                                    */
 /* Provides unit tests for the ssfec elliptic curve point arithmetic module.                     */
-/* Test vectors from FIPS 186-4 and SEC 1 v2.                                                    */
+/* Test vectors from FIPS 186-5 and SEC 1 v2.                                                    */
 /*                                                                                               */
 /* BSD-3-Clause License                                                                          */
 /* Copyright 2026 Supurloop Software LLC                                                         */
@@ -1710,7 +1710,7 @@ void SSFECUnitTest(void)
 #endif
     }
 
-    /* ---- FIPS 186-4 PKV negative tests for P-384: coordinate out of range, off curve ---- */
+    /* ---- FIPS 186-5 PKV negative tests for P-384: coordinate out of range, off curve ---- */
     {
         const SSFECCurveParams_t *c = SSFECGetCurveParams(SSF_EC_CURVE_P384);
         SSFECPOINT_DEFINE(badPt, SSF_EC_MAX_LIMBS);

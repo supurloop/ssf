@@ -761,6 +761,34 @@ void SSFEd25519UnitTest(void)
         SSF_ASSERT(SSFEd25519Verify(pubKey, msg, sizeof(msg), sig) == true);
     }
 
+    /* ---- RFC 8032 Sec. 7.1 Test SHA(abc): 64-byte message ---- */
+    {
+        uint8_t seed[32];
+        uint8_t expectedPub[32];
+        uint8_t expectedSig[64];
+        uint8_t pubKey[32];
+        uint8_t sig[64];
+        uint8_t msg[64];
+
+        _HexToBytes("833fe62409237b9d62ec77587520911e9a759cec1d19755b7da901b96dca3d42",
+                     seed, 32);
+        _HexToBytes("ec172b93ad5e563bf4932c70e1245034c35467ef2efd4d64ebf819683467e2bf",
+                     expectedPub, 32);
+        _HexToBytes("dc2a4459e7369633a52b1bf277839a00201009a3efbf3ecb69bea2186c26b589"
+                     "09351fc9ac90b3ecfdfbc7c66431e0303dca179c138ac17ad9bef1177331a704",
+                     expectedSig, 64);
+        _HexToBytes("ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a"
+                     "2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f", msg, 64);
+
+        SSFEd25519PubKeyFromSeed(seed, pubKey);
+        SSF_ASSERT(memcmp(pubKey, expectedPub, 32) == 0);
+
+        SSF_ASSERT(SSFEd25519Sign(seed, pubKey, msg, sizeof(msg), sig) == true);
+        SSF_ASSERT(memcmp(sig, expectedSig, 64) == 0);
+
+        SSF_ASSERT(SSFEd25519Verify(pubKey, msg, sizeof(msg), sig) == true);
+    }
+
     /* ---- RFC 8032 Sec. 7.1 Test Vector 4: 1023-byte message (long-message handling) ---- */
     {
         static uint8_t tv4Msg[1023];

@@ -51,6 +51,9 @@
 
 #if SSF_CONFIG_HKDF_UNIT_TEST == 1
 
+#define RFC_KAT_HKDF
+#include "rfc_kat.h"
+
 #if SSF_HMAC_CONFIG_ENABLE_SHA3 == 1
 #include "ssfsha3.h"
 #include "hkdf_sha3_kat.h"
@@ -346,8 +349,33 @@ static void _UTHKDFSHA3(void)
 }
 #endif /* SSF_HMAC_CONFIG_ENABLE_SHA3 */
 
+/* --------------------------------------------------------------------------------------------- */
+/* Every test case of RFC 5869 Appendix A.                                                       */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTRFCKats(void)
+{
+    uint8_t prk[SSF_HMAC_MAX_HASH_SIZE];
+    uint8_t okm[82];
+    uint32_t i;
+
+    for (i = 0; i < (sizeof(_rfcKatHKDF) / sizeof(_rfcKatHKDF[0])); i++)
+    {
+        const RFCKatHKDF_t *t = &_rfcKatHKDF[i];
+
+        SSF_ASSERT((t->prkLen == SSFHMACGetHashSize(t->hash)) && (t->okmLen <= sizeof(okm)));
+        SSF_ASSERT(SSFHKDFExtract(t->hash, (const uint8_t *)t->salt, t->saltLen,
+                                  (const uint8_t *)t->ikm, t->ikmLen, prk, t->prkLen));
+        SSF_ASSERT(memcmp(prk, t->prk, t->prkLen) == 0);
+        SSF_ASSERT(SSFHKDFExpand(t->hash, prk, t->prkLen, (const uint8_t *)t->info, t->infoLen,
+                                 okm, t->okmLen));
+        SSF_ASSERT(memcmp(okm, t->okm, t->okmLen) == 0);
+    }
+}
+
 void SSFHKDFUnitTest(void)
 {
+    _UTRFCKats();
+
     /* ---- RFC 5869 Test Case 1: HKDF-SHA-256, basic ---- */
     {
         static const uint8_t ikm[] = {

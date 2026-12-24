@@ -419,6 +419,7 @@
     <ClInclude Include="_crypto\wycheproof_ed25519.h" />
     <ClInclude Include="_crypto\wycheproof_x25519.h" />
     <ClInclude Include="_crypto\hkdf_sha3_kat.h" />
+    <ClInclude Include="_crypto\rfc_kat.h" />
     <ClInclude Include="_crypto\hmac_sha3_kat.h" />
     <ClInclude Include="_crypto\wycheproof_hmac_sha3.h" />
     <ClInclude Include="_crypto\aessiv_oracle.h" />

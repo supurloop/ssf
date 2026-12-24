@@ -3,7 +3,7 @@
 /*                                                                                               */
 /* ssfsha1_ut.c                                                                                  */
 /* Provides unit tests for the ssfsha1 SHA-1 hash module.                                        */
-/* Test vectors from RFC 3174 appendix A and FIPS 180-1.                                         */
+/* Test vectors from RFC 3174, RFC 6234 and FIPS 180-1.                                          */
 /*                                                                                               */
 /* BSD-3-Clause License                                                                          */
 /* Copyright 2026 Supurloop Software LLC                                                         */
@@ -47,6 +47,9 @@
 #endif
 
 #if SSF_CONFIG_SHA1_UNIT_TEST == 1
+
+#define RFC_KAT_SHA1
+#include "rfc_kat.h"
 
 #if SSF_SHA1_OSSL_VERIFY == 1
 
@@ -130,10 +133,33 @@ static void _ScrubCheck(const void *buf, size_t len)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Every whole-byte SHA-1 test of RFC 3174 and RFC 6234.                                         */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTRFCKats(void)
+{
+    SSFSHA1Context_t ctx;
+    uint8_t md[SSF_SHA1_HASH_SIZE];
+    uint32_t i;
+    uint32_t k;
+
+    for (i = 0; i < (sizeof(_rfcKatSHA1) / sizeof(_rfcKatSHA1[0])); i++)
+    {
+        const RFCKatSHA1_t *t = &_rfcKatSHA1[i];
+
+        SSFSHA1Begin(&ctx);
+        for (k = 0; k < t->repeat; k++) SSFSHA1Update(&ctx, (const uint8_t *)t->msg, t->msgLen);
+        SSFSHA1End(&ctx, md);
+        SSF_ASSERT((t->mdLen == sizeof(md)) && (memcmp(md, t->md, sizeof(md)) == 0));
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Performs unit test on ssfsha1 external interface.                                             */
 /* --------------------------------------------------------------------------------------------- */
 void SSFSHA1UnitTest(void)
 {
+    _UTRFCKats();
+
     uint8_t hash[SSF_SHA1_HASH_SIZE];
 
     /* ---- (Hardening) SSFSHA1End wipes its secret-derived context (as SHA-2 does) ---- */

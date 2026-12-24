@@ -149,6 +149,7 @@ Decodes a hex string to bytes, optionally in reverse byte order.
 | `rev` | in | `bool` | `true` reverses the byte order |
 
 **Returns:** `false` if `hexStrLenLim` is odd, a character is not hex, or `binOut` is too small.
+`*binLenOut` is then `0`, and `binOut` may hold the bytes decoded so far.
 
 <!-- doccheck: body -->
 ```c

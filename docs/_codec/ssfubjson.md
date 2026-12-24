@@ -382,6 +382,7 @@ Decodes the hex string (either case) at `path` into `binOut`.
 | `rev` | in | `bool` | `true` to reverse the byte order |
 
 **Returns:** `true` if a valid hex string was found and fit; `false` otherwise.
+`*binLenOut` is `0` for a string that does not decode, and unchanged if no string was found.
 
 ```c
 bool buildHex(uint8_t *js, size_t size, size_t start, size_t *end, void *in)

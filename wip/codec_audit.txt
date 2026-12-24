@@ -38,6 +38,7 @@ C1-01  Low  [experiment] [recheck: reproduced]
   Expected: Contract gap; SSFBase64Decode had the same defect fixed (KEY-03).
   Fix:      Set it to 0 on every false return, and say so in ssfhex.md.
 
+  Done:     2026-12-23. SSFHexBytesToBin sets the length to 0 on every false return (user's choice).
 C1-02  Info  [experiment] [recheck: reproduced]
   Where:    ssfhex.c:43, SSFHexBinToByte
   What:     hcase is not checked: SSF_HEX_CASE_MAX gives lower case. SSFHexBinToBytes traps on it.

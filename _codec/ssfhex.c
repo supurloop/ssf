@@ -89,12 +89,14 @@ bool SSFHexByteToBin(const char *hex, uint8_t *binOut)
 bool SSFHexBytesToBin(SSFCStrIn_t hexStr, size_t hexStrLenLim, uint8_t *binOut, size_t binSize,
                       size_t *binLenOut, bool rev)
 {
+    size_t binLen = 0;
+
     SSF_REQUIRE(hexStr != NULL);
     SSF_REQUIRE(binOut != NULL);
     SSF_REQUIRE(binLenOut != NULL);
 
-    if (hexStrLenLim & 0x01) return false;
     *binLenOut = 0;
+    if ((hexStrLenLim & 0x01) != 0) return false;
     /* Is there another hex char pair to decode and room for its byte? */
     while ((hexStrLenLim >= 2) && (binSize != 0))
     {
@@ -111,9 +113,13 @@ bool SSFHexBytesToBin(SSFCStrIn_t hexStr, size_t hexStrLenLim, uint8_t *binOut, 
         hexStrLenLim -= 2;
         binSize--;
         binOut++;
-        (*binLenOut)++;
+        binLen++;
     }
-    return hexStrLenLim == 0;
+    /* Is there input left that had no room? */
+    if (hexStrLenLim != 0) return false;
+    /* No */
+    *binLenOut = binLen;
+    return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */

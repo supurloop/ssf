@@ -275,6 +275,30 @@ void SSFHexUnitTest(void)
         }
     }
 
+    /* The length is 0 whenever SSFHexBytesToBin() fails, wherever it stops */
+    {
+        static const struct { const char *hex; size_t size; size_t len; } cases[] =
+        {
+            { "A", 4u, 0 }, { "ABC", 4u, 0 }, { "ABCDE", 1u, 0 }, { "A5ZZ", 4u, 0 },
+            { "ZZA5", 4u, 0 }, { "A5F0ZZ0102", 5u, 0 }, { "A5F0C1", 2u, 0 }, { "A5F0", 0, 0 },
+            { "", 4u, 0 }, { "A5F0", 2u, 2u }, { "A5F0C1", 4u, 3u }
+        };
+        uint8_t bin[8];
+        size_t binLen;
+        size_t k;
+        bool ok;
+
+        for (k = 0; k < (2u * (sizeof(cases) / sizeof(cases[0]))); k++)
+        {
+            /* Only the empty string and the last two cases convert */
+            ok = ((k / 2u) >= 8u);
+            binLen = 777u;
+            SSF_ASSERT(SSFHexBytesToBin(cases[k / 2u].hex, strlen(cases[k / 2u].hex), bin,
+                                        cases[k / 2u].size, &binLen, ((k & 1u) != 0u)) == ok);
+            SSF_ASSERT(binLen == cases[k / 2u].len);
+        }
+    }
+
     /* SSFIsHex macro */
     SSF_ASSERT(SSFIsHex('0'));
     SSF_ASSERT(SSFIsHex('9'));

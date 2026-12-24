@@ -327,6 +327,7 @@ Decodes the hex string at `path` to bytes.
 | `rev` | in | `bool` | `true` reverses the byte order |
 
 **Returns:** `true` on success; `false` if not found, not valid hex, or it does not fit.
+`*binLenOut` is `0` for a string that does not decode, and unchanged if no string was found.
 
 <!-- doccheck: body -->
 ```c

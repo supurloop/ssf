@@ -33,7 +33,7 @@ SUMMARY
     F2-02  ssfnand  corrected bits in erased pages lose a sector; the doc's port does it FIXED
     F2-01  ssfnand  a log page going bad after Mount takes acknowledged data with it    FIXED
     F2-11  ssfnand  a weak page the upper volume trusts dies after a reclaim: both copies lost    FIXED
-    F4-01  ssffs    one misread slot at Mount; later acknowledged writes lost, 2 or 3 sectors
+    F4-01  ssffs    one misread slot at Mount; later acknowledged writes lost, 2 or 3 sectors    FIXED
     F4-03  ssffs    a cut slot and one decayed bit hide the later files of the sector
     F4-02  ssffs    a cut record beats a later acknowledged write                       (no fix settled)
 
@@ -344,6 +344,10 @@ F4-01  High  [experiment, p1 11 and 12] [recheck: reproduced at PU 1 and 16, cod
   Needs:    One wrong read, no cut. Small volumes with reclaim run: 53 of 600 trials on 2 sectors, 19 of
             600 on 3, none on 4 to 8 at PU 1.
   Fix:      Read a slot that does not decode again before it counts as lost.
+  FIXED     2026-12-23. The layout pass reads a slot that does not decode, or whose data is out of place, a
+            second time before it counts as lost (_SSFFSMountDecodeSlot). The p12 trials: 53 and 19 of 600
+            before, 0 after, at PU 1; PU 16 likewise. Two wrong reads in a row still count as lost.
+            Test: _SSFFSUTNewestMisread; mutant ssffs_AR19_layout.
 
 F4-02  High  [experiment, p1 7 and 1] [recheck: reproduced, probe read]  new; the case FS-9 left
   Where:    ssffs.c:1729, next = newest + 1 + lost slots

@@ -5865,6 +5865,81 @@ static void _SSFFSUTBlankMisread(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests one wrong or failed read of the newest record at Mount when reclaim has erased all */
+/* older ones (F4-01): writes acknowledged after it are still the newest at the next Mount.      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTNewestMisread(void)
+{
+    const uint8_t *keyOpt = _ssfFSUTKeyOpt;
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    SSFFSSimCounters_t counters;
+    SSFFSLoc_t loc;
+    SSFFSSimReadFault_t kind;
+    uint32_t at;
+    uint32_t off;
+    uint32_t skip;
+    uint32_t faults;
+    uint16_t n;
+    uint8_t c;
+    uint8_t i;
+    bool moreWork;
+
+    for (c = 0; c < 2u; c++)
+    {
+        _ssfFSUTKeyOpt = keyOpt;
+#if SSF_FS_ENABLE_ENCRYPTION == 1
+        if (c & 1u) _ssfFSUTKeyOpt = _ssfFSUTKey;
+#endif
+        /* Rewrite and reclaim until the volume holds one slot, far from the first sequence */
+        _SSFFSUTFresh(&vol, 2u);
+        for (n = 0; (n < 50u) || ((vol.sector[0].slotCount + vol.sector[1].slotCount) != 1u); n++)
+        {
+            SSF_ASSERT(n < 5000u);
+            _SSFFSUTWrite(&vol, "a", 40, (uint8_t)n, SSF_FS_OUTCOME_OK);
+            do { SSF_ASSERT(SSFFSReclaim(&vol, &moreWork, &outcome)); } while (moreWork);
+        }
+        loc = _SSFFSUTEntry(&vol, "a")->current.ext[0];
+        at = (uint32_t)(_SSFFSUTSlotPtr(loc.sector, loc.slot) - _ssfFSUTMem);
+        SSFFSUnmount(&vol);
+        memcpy(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTSnap));
+
+        for (kind = SSF_FS_SIM_READ_FAULT_FAIL; kind < SSF_FS_SIM_READ_FAULT_MAX;
+             kind = (SSFFSSimReadFault_t)(kind + 1))
+        {
+            for (off = 0; off < SSF_FS_SLOT_SIZE; off += 7u)
+            {
+                /* Fault each of Mount's reads of the byte in turn */
+                for (skip = 0, faults = 1u; faults != 0; skip++)
+                {
+                    _SSFFSUTSimInit();
+                    memcpy(_ssfFSUTMem, _ssfFSUTSnap, sizeof(_ssfFSUTMem));
+                    SSF_ASSERT(SSFFSSimReadFaultAdd(&_ssfFSUTSim, at + off, skip, kind, 3));
+                    memset(&vol, 0, sizeof(vol));
+                    SSF_ASSERT(SSFFSMount(&vol, &_ssfFSUTSim, 2u, _ssfFSUTKeyOpt,
+                                          SSF_FS_UT_KEY_LEN(_ssfFSUTKeyOpt), &outcome));
+                    SSFFSSimGetCounters(&_ssfFSUTSim, &counters);
+                    faults = (uint32_t)counters.readFaults;
+                    _ssfFSUTSim.isReadFaultArmed = false;
+                    _SSFFSUTCheckRead(&vol, "a", 40, (uint8_t)(n - 1u), SSF_FS_OUTCOME_OK);
+                    for (i = 0; i < 3u; i++)
+                    {
+                        _SSFFSUTWrite(&vol, "a", 40, (uint8_t)(n + i), SSF_FS_OUTCOME_OK);
+                    }
+                    SSFFSUnmount(&vol);
+                    _SSFFSUTRemountRaw(&vol, 2u);
+                    _SSFFSUTCheckRead(&vol, "a", 40, (uint8_t)(n + 2u), SSF_FS_OUTCOME_OK);
+                    SSFFSUnmount(&vol);
+                }
+                /* Did a fault reach the layout pass and the index build? */
+                SSF_ASSERT(skip > 2u);
+            }
+        }
+    }
+    _ssfFSUTKeyOpt = keyOpt;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests a write whose record is whole on flash but read back wrong twice, so it gives      */
 /* DEVICE (FS-46), for a new name (isRemoved false) or a removed one whose deletion record is    */
 /* still needed. Its name keeps an entry: a new name does not take it, so that a later Mount     */
@@ -12216,6 +12291,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTHeaderMisread();
     _SSFFSUTExcludedCopy();
     _SSFFSUTBlankMisread();
+    _SSFFSUTNewestMisread();
     _SSFFSUTCutSlotRun();
     _SSFFSUTFailedWriteKept(false);
     _SSFFSUTFailedWriteKept(true);

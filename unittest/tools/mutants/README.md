@@ -14,7 +14,7 @@ C04).
 ## Running
 
 ```sh
-unittest/tools/mutants/run.sh                 # all 240, about 4 minutes on 24 CPUs
+unittest/tools/mutants/run.sh                 # all 241, about 4 minutes on 24 CPUs
 unittest/tools/mutants/run.sh 'ssffsr_LR14'   # those whose name matches a regex
 ```
 
@@ -68,7 +68,7 @@ survives is a missing test: write the test, show it failing on the mutant, then 
 
 ## By entry
 
-240 mutants cover 74 of the 76 entries. The unit tests catch 213; the tools catch 18 more. The
+241 mutants cover 74 of the 76 entries. The unit tests catch 214; the tools catch 18 more. The
 last column names the mutants that survive the unit tests; the sections after the table say
 why.
 
@@ -107,7 +107,7 @@ why.
 | AR16 | Listing is stable | 1 | 1 |  |
 | AR17 | Worn sectors are fenced off and reported | 2 | 2 |  |
 | AR18 | Counter exhaustion is safe | 2 | 2 |  |
-| AR19 | A transient bad read does not become a loss | 7 | 6 | `ssffs_AR19_twice` |
+| AR19 | A transient bad read does not become a loss | 8 | 7 | `ssffs_AR19_twice` |
 | AR20 | Flash that does not answer is not a blank volume | 10 | 10 |  |
 | AS01 | Content confidentiality | 1 | 1 |  |
 | AS02 | Content authenticity, bound to the name | 1 | 1 |  |

@@ -1,0 +1,15 @@
+Control: Mount's layout pass reads a slot that does not decode once, not twice (F4-01).
+Entry: AR19
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1651,7 +1651,7 @@ static bool _SSFFSMountDecodeSlot(SSFFSV
+     SSF_REQUIRE(vol != NULL);
+     SSF_REQUIRE((body != NULL) && (isBodyReadInOut != NULL) && (slotOut != NULL));
+ 
+-    for (n = 0; n < 2u; n++)
++    for (n = 0; n < 1u; n++)
+     {
+         if (n != 0)
+         {

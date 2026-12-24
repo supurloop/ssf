@@ -1639,6 +1639,32 @@ static bool _SSFFSMountReadSlot(SSFFSVol_t *vol, uint16_t i, uint32_t pos, uint8
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if body, read from slot k of sector i if *isBodyReadInOut, or a second read of   */
+/* it decodes to slotOut, with its data in place: the newest record lost to one wrong read       */
+/* would give later writes sequences below it (F4-01). Else body is from the second read.        */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSMountDecodeSlot(SSFFSVol_t *vol, uint16_t i, uint16_t k, uint8_t *body,
+                                  bool *isBodyReadInOut, SSFFSSlot_t *slotOut)
+{
+    uint8_t n;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE((body != NULL) && (isBodyReadInOut != NULL) && (slotOut != NULL));
+
+    for (n = 0; n < 2u; n++)
+    {
+        if (n != 0)
+        {
+            *isBodyReadInOut = _SSFFSRead(vol, SSF_FS_SLOT_OFFSET(i, k), body,
+                                          SSF_FS_SLOT_PROG_SIZE);
+        }
+        if (*isBodyReadInOut && _SSFFSIsSlotGood(vol, i, k, body, slotOut) &&
+            _SSFFSIsDataPlaced(slotOut, k)) return true;
+    }
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Finds each data sector's slot count and data bottom, the next sequence and the active sector. */
 /* --------------------------------------------------------------------------------------------- */
 static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
@@ -1682,8 +1708,7 @@ static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
             { break; }
 
             /* Is the slot torn, decayed, forged, or is its data in the slot table? */
-            if ((isBodyRead == false) || (_SSFFSIsSlotGood(vol, i, k, body, &slot) == false) ||
-                (_SSFFSIsDataPlaced(&slot, k) == false))
+            if (_SSFFSMountDecodeSlot(vol, i, k, body, &isBodyRead, &slot) == false)
             {
                 /* Yes, skip it; its position is never reused */
                 isLost = true;

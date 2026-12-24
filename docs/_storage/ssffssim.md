@@ -59,8 +59,9 @@ injects power cuts, device failures, bit decay and read errors.
   `SSF_FS_SIM_MAX_DECAYED`).
 - **Marginal bits** ([`SSFFSSimSetMarginal()`](#ssffssimsetmarginal)): every read returns a
   marked bit as a seeded random 0 or 1 (up to 8 tracked, `SSF_FS_SIM_MAX_MARGINAL`); the stored
-  byte does not change. A program over its byte or an erase of its sector settles it. A program
-  may land on a byte whose only 0 bits are marginal.
+  byte does not change. A program of a 0 there or an erase of its sector settles it; a program of
+  a 1 does not, as it does not touch a real cell. A program may land on a byte whose only 0 bits
+  are marginal.
 - **Deterministic:** torn patterns and marginal reads come from a PRNG seeded with zeros at init, or by
   `SSFFSSimSetSeed()`; a run is reproducible from its seed and op indexes.
 - **Counters:** an op cut other than clean counts; a clean cut, a failure, or an op while off
@@ -575,7 +576,7 @@ bool SSFFSSimSetMarginal(SSFFSSim_t *sim, uint32_t offset, uint8_t bit);
 ```
 
 Makes every read return the bit as a seeded random 0 or 1, as a cut can leave it, until a program
-over its byte or an erase of its sector. Not an op; works while off.
+of a 0 there or an erase of its sector. Not an op; works while off.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

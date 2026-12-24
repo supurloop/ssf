@@ -269,9 +269,11 @@ static void _SSFFSSimCutUnits(SSFFSSim_t *sim, uint32_t offset, size_t len)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Forgets marginal bits in len bytes at offset (programmed or erased): they read stably again.  */
+/* Forgets marginal bits in len bytes at offset, which read stably again: all if erased (dataOpt */
+/* NULL), else those dataOpt programs to 0. Programming a 1 does not touch the cell (F1-03).     */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSSimForgetMarginal(SSFFSSim_t *sim, uint32_t offset, size_t len)
+static void _SSFFSSimForgetMarginal(SSFFSSim_t *sim, uint32_t offset, const uint8_t *dataOpt,
+                                    size_t len)
 {
     uint16_t i;
     uint16_t j;
@@ -282,7 +284,13 @@ static void _SSFFSSimForgetMarginal(SSFFSSim_t *sim, uint32_t offset, size_t len
     for (i = 0, j = 0; i < sim->marginalCount; i++)
     {
         at = sim->marginal[i] >> 3;
-        if ((at < offset) || ((at - offset) >= len)) { sim->marginal[j] = sim->marginal[i]; j++; }
+        /* Is the bit in the range, and erased or programmed to 0? */
+        if ((at >= offset) && ((at - offset) < len) &&
+            ((dataOpt == NULL) ||
+             ((dataOpt[at - offset] & (1u << (sim->marginal[i] & 7u))) == 0))) continue;
+        /* No, keep it */
+        sim->marginal[j] = sim->marginal[i];
+        j++;
     }
     sim->marginalCount = j;
 }
@@ -347,7 +355,7 @@ static void _SSFFSSimEraseApply(SSFFSSim_t *sim, uint32_t offset)
     }
     sim->unreadableCount = j;
     _SSFFSSimForgetDecayed(sim, offset, sim->sectorSize);
-    _SSFFSSimForgetMarginal(sim, offset, sim->sectorSize);
+    _SSFFSSimForgetMarginal(sim, offset, NULL, sim->sectorSize);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -554,7 +562,7 @@ bool SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len
     SSF_REQUIRE(((offset % sim->programUnit) == 0) && ((len % sim->programUnit) == 0));
     SSF_REQUIRE((offset < sim->memSize) && (len <= (sim->memSize - offset)));
     _SSFFSSimWait(sim);
-    /* Erased, decayed, or 0 only in marginal bits (a program settles those) */
+    /* Erased, decayed, or 0 only in marginal bits */
     for (i = 0; i < len; i++)
     {
         SSF_REQUIRE((sim->mem[offset + i] == 0xffu) ||
@@ -571,7 +579,7 @@ bool SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len
         /* A program only clears bits: a decayed 0 stays 0 */
         for (i = 0; i < len; i++) sim->mem[offset + i] &= data[i];
         _SSFFSSimForgetDecayed(sim, offset, len);
-        _SSFFSSimForgetMarginal(sim, offset, len);
+        _SSFFSSimForgetMarginal(sim, offset, data, len);
         break;
     case SSF_FS_SIM_OP_FAIL_SILENT:
         /* Reported programmed, nothing changes */
@@ -895,8 +903,8 @@ bool SSFFSSimSetBadErase(SSFFSSim_t *sim, uint32_t offset)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the bit now reads a seeded random value on every read until a program over    */
-/* its byte or an erase of its sector, false if SSF_FS_SIM_MAX_MARGINAL bits are already marked. */
+/* Returns true if the bit now reads a seeded random value on every read until a program of a 0  */
+/* there or an erase of its sector, false if SSF_FS_SIM_MAX_MARGINAL bits are already marked.    */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFFSSimSetMarginal(SSFFSSim_t *sim, uint32_t offset, uint8_t bit)
 {

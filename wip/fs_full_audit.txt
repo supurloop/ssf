@@ -44,7 +44,7 @@ SUMMARY
     ssfcfg          F3-01                                     example       F9-04
     tools           F1-01 F1-02 F1-03
 
-  The owner's decision is still needed on: F1-03, F4-06 (F2-12, F6-03 and F7-03 decided 2026-12-24).
+  The owner's decision is still needed on: F4-06 (F1-03, F2-12, F6-03 and F7-03 decided 2026-12-24).
 
   Entries that wip/fs_fsr_assurance_audit.txt calls MET and these findings refute: C03 C08 AR05 AR08 AR11
   AR12 AR14 AR19 AS06 AS10 LR02 LR05 LR10 LR12 LR14 LR15 LR19 LS04 LS08. That file is not changed.
@@ -98,6 +98,12 @@ F1-03  Medium (reviewer: Low)  [experiment on a changed simulator; physics by ar
   Needs:    One cut and one weak bit. No real part was tested. ssffsr was not measured.
   Fix:      Keep the mark unless the bit programmed is 0; then handle it or declare it. Decision 18
             allows the second program but does not say that the write may be lost.
+  FIXED     2026-12-24, in the simulator; the limit is documented, the user's choice (decision 24; AR01, AR05,
+            LR01, ssffs.md, ssffsr.md). A marginal bit settles only when a 0 is programmed there. One weak bit
+            planted each time: ssffs lost 10 of 1,670 acknowledged writes at PU 1 and 6 of 1,623 at PU 16
+            (0 with the old simulator); ssffsr, measured now, one record in 28 of 3,000 histories and 26 of
+            1,508 (0 before). No wrong content, no failed Mount. Test: _SSFFSSimUTMarginal. Probes:
+            /var/tmp/ssf-f103.
 
 F1-04  Low  [experiment] [recheck: reproduced]  new
   Where:    ssffssim.c:561; ssffssim.md:6 "asserts on any write real NOR would reject"; T03

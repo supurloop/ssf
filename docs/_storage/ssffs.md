@@ -112,7 +112,11 @@ encryption; no heap.
   version (`OLDER_VERSION`) or is gone, even if a call answered `UNCHANGED` in between or reclaim
   has erased an older copy. And a good record that reads wrong through a whole Mount, at least
   four times in a row, but would read right again is voided by the first change after that Mount:
-  its version is gone for good. Do not mount before the flash supply is stable.
+  its version is gone for good. Do not mount before the flash supply is stable. Last, a cut can
+  leave a weak bit in free space that still reads erased. A later record may be written there, and
+  where it needs a 1 the program does not touch the cell: it reads back good and the call returns
+  `true`, but if the bit reads 0 later that change is lost, and the file reads its older version,
+  or a removed one is back (`OK` or `OLDER_VERSION`).
 - **Cut retirement:** Mount takes no new records into a sector whose retirement mark was cut
   halfway, and uses the copies made elsewhere, so nothing depends on how the mark reads at a
   later Mount. The sector's free space counts again once reclaim has erased it.

@@ -621,7 +621,7 @@ static void _SSFFSSimUTBadErase(size_t pu)
 
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests SSFFSSimSetMarginal(): the bit reads either way at random on each read, the stored */
-/* byte and other bits unchanged, until a program over its byte or an erase of its sector.       */
+/* byte and other bits unchanged, until a program of a 0 there or an erase of its sector.        */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSSimUTMarginal(size_t pu)
 {
@@ -651,10 +651,10 @@ static void _SSFFSSimUTMarginal(size_t pu)
     SSF_ASSERT(SSFFSSimSetMarginal(&sim, 3, 2));
     SSF_ASSERT(sim.marginalCount == 1u);
 
-    /* A program over its byte makes it stable */
-    memset(data, 0xa5, sizeof(data));
+    /* A program of a 0 there makes it stable */
+    memset(data, 0xa1, sizeof(data));
     SSF_ASSERT(SSFFSSimProgram(&sim, 0, data, sizeof(data)));
-    for (i = 0; i < 16u; i++) { SSF_ASSERT(SSFFSSimRead(&sim, 3, &b, 1) && (b == 0xa5u)); }
+    for (i = 0; i < 16u; i++) { SSF_ASSERT(SSFFSSimRead(&sim, 3, &b, 1) && (b == 0xa1u)); }
 
     /* A marked programmed 0 reads either way too; an erase of its sector makes it stable */
     SSF_ASSERT(SSFFSSimSetMarginal(&sim, 0, 1));
@@ -666,16 +666,39 @@ static void _SSFFSSimUTMarginal(size_t pu)
     for (i = 0; i < 16u; i++) { SSF_ASSERT(SSFFSSimRead(&sim, 0, &b, 1) && (b == 0xffu)); }
     SSF_ASSERT(sim.marginalCount == 0u);
 
-    /* A byte 0 only in a marginal bit may be programmed again; that settles it */
+    /* A byte 0 only in a marginal bit may be programmed again; a 0 settles it */
     memset(data, 0xff, sizeof(data));
     data[0] = 0xfbu;
     SSF_ASSERT(SSFFSSimProgram(&sim, 32, data, sizeof(data)));
     SSF_ASSERT_TEST(SSFFSSimProgram(&sim, 32, data, sizeof(data)));
     SSF_ASSERT(SSFFSSimSetMarginal(&sim, 32, 2));
-    data[0] = 0x0fu;
+    data[0] = 0x0bu;
     SSF_ASSERT(SSFFSSimProgram(&sim, 32, data, sizeof(data)));
     SSF_ASSERT(sim.marginalCount == 0u);
     for (i = 0; i < 16u; i++) { SSF_ASSERT(SSFFSSimRead(&sim, 32, &b, 1) && (b == 0x0bu)); }
+
+    /* A program of a 1 does not touch the cell: the bit stays marginal (F1-03), also if the  */
+    /* program fails late. A 0 in another bit of the byte settles only that one               */
+    memset(data, 0xff, sizeof(data));
+    data[0] = 0xf5u;
+    SSF_ASSERT(SSFFSSimSetMarginal(&sim, 48, 1));
+    SSF_ASSERT(SSFFSSimSetMarginal(&sim, 48, 2));
+    SSF_ASSERT(SSFFSSimProgram(&sim, 48, data, sizeof(data)));
+    SSF_ASSERT(sim.marginalCount == 1u);
+    for (i = 0, ones = 0; i < 64u; i++)
+    {
+        SSF_ASSERT(SSFFSSimRead(&sim, 48, &b, 1) && ((b | 0x04u) == 0xf5u));
+        if ((b & 0x04u) != 0) ones++;
+    }
+    SSF_ASSERT((ones > 8u) && (ones < 56u));
+    SSF_ASSERT(SSFFSSimSetMarginal(&sim, 64, 2));
+    SSFFSSimFailKindAt(&sim, 0, SSF_FS_SIM_FAIL_LATE);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 64, data, sizeof(data)) == false);
+    SSF_ASSERT(sim.marginalCount == 2u);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 0));
+    while (SSFFSSimIsBusy(&sim)) { }
+    SSF_ASSERT(sim.marginalCount == 0u);
+
     /* An erase of another sector keeps it; the table is full at SSF_FS_SIM_MAX_MARGINAL */
     for (i = 0; i < SSF_FS_SIM_MAX_MARGINAL; i++)
     { SSF_ASSERT(SSFFSSimSetMarginal(&sim, SSF_FS_SIM_UT_SECTOR_SIZE + i, 0)); }

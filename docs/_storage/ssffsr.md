@@ -75,6 +75,9 @@ encryption. No heap.
   after it, and they are lost when the bit changes: the rest of that sector for a record header, all
   of its records for a sector header, though `Append` returned `true`. Mount cannot tell such a header
   from a good one. Older sectors are lost too only if the sector header is no longer the newest.
+  A cut can also leave a weak bit in free space that still reads erased. A record appended there reads
+  back good and `Append` returns `true`, but where it needs a 1 the program does not touch the cell: if
+  the bit reads 0 later, that record is lost, and if it is in a header, those after it as above.
 - **Mount only reads**, so a reboot loop cannot wear the flash. Damaged records never fail Mount.
   It walks the record headers of the newest sector, and of older ones only when the newest holds
   no data record (only service records): back to the sector with the newest data record.

@@ -220,7 +220,9 @@ AR01 [D] Durability
      Shall: when WriteFile or Remove returns true, the change is complete on flash and is what
        every later Mount gives.
      Under: F02, F03 (failures of other operations, before or after).
-     Limits: the triple fault in AR05.
+     Limits: the triple fault in AR05. A bit a cut left weak in space that reads erased (F07) stays
+       weak under a later record that needs a 1 there: an acknowledged change can be lost when it
+       reads 0 (decision 24).
      Refuted by: an acknowledged write or remove missing after a cut and Mount.
 
 AR02 [D] Atomic replace
@@ -252,9 +254,10 @@ AR05 [D] Marginal records never win
        reclaim) is cut or fails as well, with marginal bits: it may win or bring a removed file
        back. A cut record that reads wholly erased at Mount and whole later, every bit marginal at
        once: no read tells it from free space. A cut record, or its data, that reads whole at first
-       and is lost later, also once reclaim has erased the older version (decision 23). More than
-       two records lost at one Mount: the rest are voided only if they still read lost at the first
-       change.
+       and is lost later, also once reclaim has erased the older version (decision 23). An
+       acknowledged change written over a weak bit in erased space, as AR01 says (decision 24).
+       More than two records lost at one Mount: the rest are voided only if they still read lost at
+       the first change.
      Refuted by: an older content or removed file returned outside the limits.
 
 AR06 [D] Damaged content is detected
@@ -482,7 +485,7 @@ LR01 [D] Durability
      Under: F02, F03 (of other operations).
      Limits: later decay, as LR10 says. A header cut at the end of its program can read good at Mount
        and fail later (F07): records appended after it are then lost, as LR10 says for that header
-       (decision 22).
+       (decision 22). A record written over a weak bit in erased space, as AR01 says (decision 24).
      Refuted by: an acknowledged record, cursor or reset missing after a cut and Mount.
 
 LR02 [D] Atomic append
@@ -918,6 +921,12 @@ DECISIONS (the owner's)
     storing the newest record again before the first erase after each Mount, as ssfnand does (up to a
     file rewritten at each such boot, and room for it); the same as a build option. Changes AR05.
     Finding F2-12 of wip/fs_full_audit.txt.
+24  2026-12-24  Flash that a cut left reading erased, with a weak bit in it, may be programmed again
+    (decision 18), and a programmed 1 leaves the bit weak: an acknowledged change there can be lost
+    later. Accepted as a limit of both modules and documented; ssffssim now keeps such a bit
+    marginal. Not chosen: leaving the simulator as it was; no writes after a Mount into sectors in
+    use until reclaimed (erases and space at each boot that writes, and not a complete fix).
+    Changes AR01, AR05, LR01. Finding F1-03 of wip/fs_full_audit.txt.
 
 =====================================================================================================
 OUT OF SCOPE

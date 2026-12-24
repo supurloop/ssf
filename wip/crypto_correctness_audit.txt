@@ -25,7 +25,7 @@ Slices (IDs are stable; status is updated in place)
                         before slice 10)                                       B11-  DONE
 
 SUMMARY
-36 findings: 0 High, 4 Medium, 11 Low, 21 Info. The four Medium and eleven Low are done.
+36 findings: 0 High, 4 Medium, 11 Low, 21 Info. All are done.
 Apart from the four Medium findings, every primitive gave the right result for realistic input that
 meets its contract, on every option variant and target tried, big-endian included. No
 forged or altered signature, tag, certificate chain or CMS message was accepted. The findings are
@@ -39,8 +39,8 @@ Medium, in suggested order of work
   DONE B4-01   a valid short scalar can assert in the P-256 / P-384 base multiply
   DONE B9-01   the certificate encoder writes serial numbers that SSFX509Parse refuses
 Low      DONE: B1-01, B1-02, B3-01, B4-02, B6-01, B6-02, B7-01, B9-02, B9-03, B10-01, B11-02
-Info     DONE: B4-04, B5-04, B6-04, B9-04, B10-04, B10-05, B11-01
-         B2-01, B3-02 to B3-06, B4-03, B5-03, B6-03, B7-02, B10-02, B10-03, B10-06, B11-03
+Info     DONE: B2-01, B3-02 to B3-05, B4-03, B4-04, B5-03, B5-04, B6-03, B6-04, B9-04, B10-03,
+         B10-04, B10-05, B11-01, B3-06, B7-02, B10-02, B10-06, B11-03. Nothing is open.
 
 Same item in wip/crypto_rfc_audit.txt (fix once)
   B1-02 = R2-05    B9-01, B9-03 = R7-02 (R7-02 lists more cases)    B9-02 = R7-01
@@ -99,6 +99,7 @@ B2-01  Info  [experiment] [recheck: lines read]  new
   What:     The in-place decrypt example says "on failure buf still holds the ciphertext". The code
             zeroes it on a tag mismatch, as lines 26 and 173 of the same page say.
   Fix:      "on failure buf[0..recvLen-1] is zeroed".
+  Done:     2026-12-24. Corrected.
 
 Not checked: machine code for constant time, stack residue of the per-block helpers, MSVC and
 arm-none-eabi builds, partly overlapping buffers, CCM near its 4 GiB limit.
@@ -126,22 +127,26 @@ B3-02  Info (reviewer: Low)  [experiment] [recheck: code read]  left over from t
   What:     BN-04 changed the odd-m limit to len <= SSF_BN_MAX_MOD_LIMBS on purpose; the docs still
             give 2 * len <= SSF_BN_MAX_LIMBS. They differ only with an overridden MAX_MOD_LIMBS.
   Fix:      Correct the docs.
+  Done:     2026-12-24. Both m rows give the odd limit, and ModMulCT's the even one too.
 
 B3-03  Info  [reading] [recheck]  new
   Where:    _crypto/README.md:57-66
   What:     Says trial division still uses an operand-dependent divide, "Fix planned". It is fixed.
   Fix:      Update the README.
+  Done:     2026-12-24. The README names SSFBNModSmallCT, checked as compiled in b221e185.
 
 B3-04  Info  [reading]  new
   Where:    ssfbn.md:628
   What:     ShiftLeft1 / ShiftRight1 are "Variable-time" here, constant-time in the timing table.
             The code is constant-time.
   Fix:      Correct the entry.
+  Done:     2026-12-24. Corrected.
 
 B3-05  Info  [experiment]  new
   Where:    ssfbn.md, SSFBNModInvExt "Returns"
   What:     m = 1 returns false although gcd(a, 1) = 1; the entry says false only if gcd is not 1.
   Fix:      Add "or m = 1".
+  Done:     2026-12-24. Also names the fault check of odd m.
 
 B3-06  Info  [reading; effect measured]  new
   Where:    ssfbn.c:4785-4817 (Miller-Rabin witness draw)
@@ -149,6 +154,7 @@ B3-06  Info  [reading; effect measured]  new
             say. No loss of strength seen: a and n-a give the same verdict and the whole lower half
             is covered. A deviation from the letter of the procedure.
   Fix:      Mask to b bits, or state the range.
+  Done:     2026-12-24. The comment gives the range as drawn.
 
 Not checked: MSVC, real hardware, compiled constant-time traces beyond gcc -Os on M0 and M4, the
 safegcd step bound (taken from the paper), independent primality of generated primes over 199 bits.
@@ -192,6 +198,7 @@ B4-03  Info  [experiment]  new
   What:     Gives minimum signature sizes of 39 (P-256) and 71 (P-384) bytes. Valid signatures can
             be as short as 8 bytes, and the code rightly accepts them.
   Fix:      "at most 72 / 104 bytes; usually within a few bytes of that".
+  Done:     2026-12-24. Given as upper bounds, with 8 bytes the least.
 
 B4-04  Info  [reading]  new
   Where:    unittest/tools/config-matrix/features.sh, run.sh
@@ -245,6 +252,7 @@ B5-03  Info  [experiment]  new
   Where:    ssfx25519.md:202
   What:     The example wipes the shared secret with a last memset(), which a compiler may delete.
   Fix:      SSFCryptSecureZero(shared, sizeof(shared)).
+  Done:     2026-12-24. The same in ssfecdsa.md and ssfawsprov.md.
 
 B5-04  Info  [reading]  new
   Where:    unittest/tools/config-matrix/features.sh, run.sh
@@ -287,6 +295,7 @@ B6-03  Info  [reading] [recheck]  new
   Where:    _opt/ssfrsa_opt.h:11-14
   What:     Says at least one key size must be 1 (all may be 0) and names ModInvExt, no longer used.
   Fix:      Update the comment.
+  Done:     2026-12-24. Corrected.
 
 B6-04  Info  [experiment]  new, found at recheck: a test defect, not a library one
   Where:    unittest/_net/ssftlsd_ut.c:1051-1052
@@ -331,6 +340,7 @@ B7-02  Info  [reading] [recheck: arithmetic agrees]  new
             official) corrects the mean signing attempts to 4.36 / 5.14 / 3.91 and the minimum loop
             limit to 821. Code and docs use 814. The list itself was not re-read at recheck.
   Fix:      Limit 821 and the new means. No practical effect today.
+  Done:     2026-12-24. Limit 821 and the new means (87b39e2a, with R5-01).
 
 Not checked: success on exactly the 814th attempt, constant-time traces of whole KeyGen and Sign
 (the stages were traced one by one), residue on other targets, MSVC, 16-bit int targets.
@@ -434,6 +444,7 @@ B11-03  Info  [experiment]  new
             version 1 or 3 and are refused with the correct 4 or 5. The entries are skipped, so
             trust is not affected.
   Fix:      Refuse these entries, or say that they do not count for the version.
+  Done:     Fixed with R8-06 (30aaa6fe).
 
 Not checked: P-256 off, single RSA sizes off and option combinations; CMS from producers other than
 OpenSSL and the reviewer's builder; HSS signers against a second verifier; stack residue, timing.
@@ -460,11 +471,14 @@ B10-02  Info  [reading] [recheck: README read]  new; also R9-04 in crypto_rfc_au
   What:     Says 2^24 records per key is below the limit "for every suite". For AES-CCM, RFC 9147
             4.5.3 gives 2^23 full-size records.
   Fix:      State 2^23 for CCM, and lower the default for it.
+  Done:     2026-12-24. AES-CCM updates its key within 2^23 records (c2400656).
 
 B10-03  Info  [experiment]  new
   Where:    ssftls.md, SSF_TLS_CONFIG_MAX_ALPN_LEN; ssftlsc.c:83
   What:     "At most 219" is true only without hybrid groups; the default build allows about 668.
   Fix:      Give the rule _net/README.md:372 has.
+  Done:     2026-12-24. The rule, with the limits as compiled: 666 by default, 217 with no
+            hybrid group. Also in _net/README.md and the compile error.
 
 B10-04  Info  [experiment]  new
   Where:    unittest/_crypto/ssftls_ut.c
@@ -487,6 +501,7 @@ B10-06  Info  [reading]  new
   What:     Allows NULL data with length 0, but SSFTLSRecordEncrypt traps on it. No caller does
             this.
   Fix:      Require data != NULL, or allow NULL with length 0 in both.
+  Done:     2026-12-24. NULL data traps in SSFTLSRecSendEncOnce too (c2400656).
 
 Not checked: TLS client, server and record logic beyond their ssftls calls, timing, stack residue
             off

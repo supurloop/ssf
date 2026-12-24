@@ -560,7 +560,7 @@ read.
 
 | Status | When |
 |--------|------|
-| 400 Bad Request | A request line or field line that breaks RFC 9112: extra or missing spaces, bare LF or CR, whitespace before a colon, a folded line, a control character. An HTTP/1.1 request without exactly one `Host`, an HTTP/1.0 request with more than one, or a `Host` that is not `host[:port]` ([RFC 3986] 3.2.2: a name of letters, digits, `-._~!$&'()*+,;=` and `%XX`, or a bracketed IP literal of up to 64 characters; any IPv4 address is a name here). An absolute-form target that is not a valid `http`/`https` URI with a host, or that has userinfo (`user@`) or a fragment. |
+| 400 Bad Request | A request line or field line that breaks RFC 9112: extra or missing spaces, bare LF or CR, whitespace before a colon, a folded line, a control character. An HTTP/1.1 request without exactly one `Host`, an HTTP/1.0 request with more than one, or a `Host` that is not `host[:port]` ([RFC 3986] 3.2.2: a name of letters, digits, `-._~!$&'()*+,;=` and `%XX`, or a bracketed IP literal of up to 64 characters; any IPv4 address is a name here; a port needs a host, but an empty value is accepted). An absolute-form target that is not a valid `http`/`https` URI with a host, or that has userinfo (`user@`) or a fragment. |
 | 408 Request Timeout | Part of a head has arrived but not all of it within `headTimeout`, or the body stalled for `bodyIdleTimeout` |
 | 400, 413, 501 | A request body's framing or size; see [Request Bodies](#bodies) |
 | 417 Expectation Failed | An `Expect` member other than `100-continue`; see [Request Bodies](#bodies) |

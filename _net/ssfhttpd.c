@@ -2503,10 +2503,10 @@ static bool _SSFHTTPDIsHostValue(const uint8_t *v, size_t len)
         /* Yes */
         return false;
     }
-    /* Is there no port? */
+    /* Is there no port? An empty value names no host, which is valid (RFC 9112 3.2) */
     if (i == len) return true;
-    /* No, port = *DIGIT (RFC 3986 3.2.3) */
-    if (v[i] != ':') return false;
+    /* No, port = *DIGIT (RFC 3986 3.2.3); is the host before it empty (RFC 9110 4.2.1)? */
+    if ((i == 0) || (v[i] != ':')) return false;
     return _SSFHTTPDIsPortOk(&v[i + 1u], len - i - 1u);
 }
 

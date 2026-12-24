@@ -946,7 +946,10 @@ static void _SSFHTTPDUTHeads(void)
                       "01234567890123456789012345678901234567890123456789012345678]\r\n\r\n",
                       404u);                                /* 64 */
     SSF_HTTPD_UT_HEAD("GET / HTTP/1.1\r\nHost:\r\n\r\n", 404u);            /* Empty */
-    SSF_HTTPD_UT_HEAD("GET / HTTP/1.1\r\nHost: :80\r\n\r\n", 404u);
+    SSF_HTTPD_UT_HEAD("GET / HTTP/1.1\r\nHost: :80\r\n\r\n", 400u);        /* Port, no host */
+    SSF_HTTPD_UT_HEAD("GET / HTTP/1.1\r\nHost: :\r\n\r\n", 400u);
+    SSF_HTTPD_UT_HEAD("GET / HTTP/1.0\r\nHost: :80\r\n\r\n", 400u);
+    SSF_HTTPD_UT_HEAD("GET http://h/ HTTP/1.1\r\nHost: :80\r\n\r\n", 400u);
     SSF_HTTPD_UT_HEAD("GET / HTTP/1.1\r\nHost: h:\r\n\r\n", 404u);
     SSF_HTTPD_UT_HEAD("GET / HTTP/1.1\r\nHost: Az09-._~!$&'()*+,;=%4a\r\n\r\n", 404u);
     SSF_HTTPD_UT_HEAD("GET / HTTP/1.1\r\nHost: 999.1.1.1:65536\r\n\r\n", 404u);
@@ -4559,7 +4562,7 @@ static void _SSFHTTPDUTHosts(void)
         { "GET /open HTTP/1.1\r\nHost: dev.local:/\r\n\r\n", 400u },
         { "GET /open HTTP/1.1\r\nHost: dev.local:80:80\r\n\r\n", 400u },
         { "GET /open HTTP/1.1\r\nHost: user@dev.local\r\n\r\n", 400u },
-        { "GET /open HTTP/1.1\r\nHost: :80\r\n\r\n", 421u },
+        { "GET /open HTTP/1.1\r\nHost: :80\r\n\r\n", 400u },
         { "GET /open HTTP/1.1\r\nHost:\r\n\r\n", 421u },
         /* Addresses cannot be rebound, so any is taken */
         { "GET /open HTTP/1.1\r\nHost: 192.168.1.9\r\n\r\n", 200u },

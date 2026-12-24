@@ -846,7 +846,8 @@ SSFGObjDeInit(&parent);
 bool SSFGObjInsertChild(SSFGObj_t *gobjParent, SSFGObj_t *gobjChild);
 ```
 
-Appends `gobjChild` to `gobjParent`, which then owns it.
+Appends `gobjChild` to `gobjParent`, which then owns it. Traps if `gobjChild` already has a parent,
+or if `gobjParent` is `gobjChild` or below it.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

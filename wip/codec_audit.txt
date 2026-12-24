@@ -237,6 +237,7 @@ C5-02  Low (contract)  [experiment] [recheck: reproduced]
   What:     A node inserted into itself or into its own descendant makes a cycle, and the recursion
             overflows the stack instead of trapping. Caller misuse only.
   Fix:      SSF_REQUIRE that the parent is not in the child's subtree.
+  Done:     2026-12-24. As above, checked during the height walk (user's choice).
 
 C5-03  Low  [experiment] [recheck: code read, output seen]
   Where:    ssfgobj.c:185, from SSFGObjSetBin

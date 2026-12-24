@@ -259,6 +259,52 @@ static void _SSFGObjUTSetFreesChildren(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Tests that inserting a node into its own subtree traps and changes nothing.                   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFGObjUTInsertCycle(void)
+{
+    SSFGObj_t *root = NULL;
+    SSFGObj_t *other = NULL;
+    SSFGObj_t *child;
+    SSFGObj_t *grandchild;
+
+    SSF_ASSERT(SSFGObjInit(&root, 3u));
+    SSF_ASSERT(SSFGObjSetObject(root));
+    SSF_ASSERT_TEST(SSFGObjInsertChild(root, root));
+    SSF_ASSERT(_SSFGObjUTCount(root) == 1u);
+
+    /* The nodes searched for are not the first of their parents */
+    SSF_ASSERT(SSFGObjSetInt(_SSFGObjUTChild(root, "a", 0), 1));
+    child = _SSFGObjUTChild(root, "b", 3u);
+    SSF_ASSERT(SSFGObjSetArray(child));
+    SSF_ASSERT(SSFGObjSetInt(_SSFGObjUTChild(child, NULL, 0), 2));
+    grandchild = _SSFGObjUTChild(child, NULL, 3u);
+    SSF_ASSERT(SSFGObjSetObject(grandchild));
+
+    SSF_ASSERT_TEST(SSFGObjInsertChild(root, root));
+    SSF_ASSERT_TEST(SSFGObjInsertChild(child, root));
+    SSF_ASSERT_TEST(SSFGObjInsertChild(grandchild, root));
+    SSF_ASSERT_TEST(SSFGObjInsertChild(child, child));
+
+    /* So does a node that already has a parent */
+    SSF_ASSERT(SSFGObjInit(&other, 3u));
+    SSF_ASSERT(SSFGObjSetObject(other));
+    SSF_ASSERT_TEST(SSFGObjInsertChild(other, child));
+    SSF_ASSERT_TEST(SSFGObjInsertChild(root, child));
+
+    /* The tree is unchanged, and a separate node still goes in */
+    SSF_ASSERT(_SSFGObjUTCount(root) == 5u);
+    SSF_ASSERT(_SSFGObjUTCount(other) == 1u);
+    SSF_ASSERT(SSFGObjGetDepth(root) == 0);
+    SSF_ASSERT(SSFGObjGetDepth(grandchild) == 2u);
+    SSF_ASSERT(SSFGObjInsertChild(grandchild, other));
+    SSF_ASSERT(SSFGObjGetDepth(other) == 3u);
+    SSF_ASSERT(_SSFGObjUTCount(root) == 6u);
+    SSFGObjDeInit(&root);
+    SSF_ASSERT(SSFGObjIsMemoryBalanced());
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit test for Generic Object interface, does not return on failure.                           */
 /* --------------------------------------------------------------------------------------------- */
 void SSFGObjUnitTest(void)
@@ -655,6 +701,7 @@ void SSFGObjUnitTest(void)
 
     _SSFGObjUTRemoveDepth();
     _SSFGObjUTSetFreesChildren();
+    _SSFGObjUTInsertCycle();
 
     /* ---- AUDIT GOBJ-1: a path only matches a tree of its shape ---- */
     /* Keys never match array nodes, indexes never match object nodes, scalars match nothing */

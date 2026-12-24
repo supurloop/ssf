@@ -485,19 +485,23 @@ bool SSFGObjGetArrayLen(SSFGObj_t *gobj, uint32_t *numChildrenOut)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns the height of the subtree rooted at gobj (0 for a leaf).                              */
+/* Returns the height of the subtree rooted at gobj (0 for a leaf); traps if it has gobjParent.  */
 /* --------------------------------------------------------------------------------------------- */
-static uint16_t _SSFGObjSubtreeHeight(SSFGObj_t *gobj)
+static uint16_t _SSFGObjSubtreeHeight(SSFGObj_t *gobj, const SSFGObj_t *gobjParent)
 {
     SSFLLItem_t *item;
     uint16_t maxHeight = 0;
 
     SSF_REQUIRE(gobj != NULL);
+    SSF_REQUIRE(gobjParent != NULL);
+    SSF_REQUIRE(gobj != gobjParent);
 
     item = SSF_LL_HEAD(&(gobj->children));
     while (item != NULL)
     {
-        uint16_t height = (uint16_t)(_SSFGObjSubtreeHeight((SSFGObj_t *)item) + 1u);
+        uint16_t height;
+
+        height = (uint16_t)(_SSFGObjSubtreeHeight((SSFGObj_t *)item, gobjParent) + 1u);
         if (height > maxHeight) maxHeight = height;
         item = SSF_LL_NEXT_ITEM(item);
     }
@@ -536,7 +540,7 @@ bool SSFGObjInsertChild(SSFGObj_t *gobjParent, SSFGObj_t *gobjChild)
     if (SSFLLIsFull(&(gobjParent->children))) return false;
 
     /* Would the child's subtree reach past the maximum supported tree depth? */
-    if ((((size_t)gobjParent->depth + 1u) + _SSFGObjSubtreeHeight(gobjChild)) >=
+    if ((((size_t)gobjParent->depth + 1u) + _SSFGObjSubtreeHeight(gobjChild, gobjParent)) >=
         SSF_GOBJ_CONFIG_MAX_IN_DEPTH)
     {
         /* Yes, do not insert it */

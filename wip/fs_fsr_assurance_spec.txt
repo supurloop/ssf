@@ -283,7 +283,9 @@ AR08 [D] One decay event damages at most one file
      Under: F04, F04 with F02.
      Limits: a deletion record whose second copy was cut or failed has one copy until SSFFSReclaim
        has run until moreWork is false with room for the pair; decay of that copy before then may
-       bring the file back.
+       bring the file back. Without encryption, a slot that does not read or has two or more bad
+       bits, of a file that fills its sector and holds a valid slot image in the right place: the
+       image may replace another file, read as OK.
      Refuted by: a second file affected; a removed file back; a Mount failure (but see AR09).
 
 AR09 [D] The volume stays mountable

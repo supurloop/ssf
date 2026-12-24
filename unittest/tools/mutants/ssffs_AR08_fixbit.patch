@@ -1,0 +1,14 @@
+Control: Mount does not correct one wrong bit of a lost slot to find its data (F4-07).
+Entry: AR08
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1555,7 +1555,6 @@ static bool _SSFFSPlaceLost(SSFFSVol_t *
+ 
+     SSF_REQUIRE((vol != NULL) && (body != NULL) && (provenInOut != NULL));
+ 
+-    _SSFFSSlotFixBit(body);
+     /* Are the slot's placement or CRC erased, so its program, done before its data's, was cut? */
+     if (_SSFFSIsErased(&body[12], 4u) || _SSFFSIsErased(&body[SSF_FS_SLOT_SIZE - 4u], 4u))
+     {

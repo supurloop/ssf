@@ -12522,17 +12522,82 @@ static void _SSFFSUTSequence64(void)
 #endif /* SSF_FS_ENABLE_STORAGE_SIM */
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests that file data never counts as a slot when a bit of the file's slot decays (F4-07) */
+/* on a volume without encryption: "up" fills its sector to its slot, and its data begins with   */
+/* the image of a slot of "v" with a newer sequence. The limit: with the slot unreadable, where  */
+/* its data lies is unknown, and the image counts.                                               */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTSlotImageData(void)
+{
+    static uint8_t data[SSF_FS_SECTOR_SIZE];
+    const uint8_t *keyOpt = _ssfFSUTKeyOpt;
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    SSFFSSlot_t slot;
+    SSFFSLoc_t loc;
+    uint8_t *ptr;
+    uint32_t at;
+    uint32_t bit;
+    size_t len;
+
+    _ssfFSUTKeyOpt = NULL;
+    _SSFFSUTFresh(&vol, SSF_FS_UT_SECTORS);
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "v", 40, 1, SSF_FS_OUTCOME_OK));
+    loc = _SSFFSUTEntry(&vol, "v")->current.ext[0];
+    /* The data starts where the slot after that of "up" would be */
+    at = SSF_FS_HEADER_REGION + ((loc.slot + 2u) * SSF_FS_SLOT_REGION);
+    len = vol.sector[loc.sector].dataBottom - at;
+    memset(data, 0, sizeof(data));
+    memset(&slot, 0, sizeof(slot));
+    slot.extCount = 1;
+    slot.sequence = 1000;
+    slot.offset = at + (4u * SSF_FS_SLOT_REGION);
+    slot.length = 40;
+    memcpy(&data[slot.offset - at], _SSFFSUTPattern(40, 9), 40);
+    slot.extCRC = SSFCRC32(&data[slot.offset - at], slot.length, SSF_CRC32_INITIAL);
+    slot.fileCRC = slot.extCRC;
+    slot.name[0] = 'v';
+    _SSFFSSlotEncodeForTest(&slot, data, SSF_FS_SLOT_PROG_SIZE);
+    memset(&data[SSF_FS_SLOT_PROG_SIZE], 0xff, SSF_FS_PROGRAM_UNIT);
+    SSF_ASSERT(SSFFSWriteFile(&vol, "up", data, len, &outcome));
+    SSF_ASSERT((_SSFFSUTEntry(&vol, "up")->current.ext[0].sector == loc.sector) &&
+               (SSF_FS_VER_EXT_COUNT(&_SSFFSUTEntry(&vol, "up")->current) == 1u) &&
+               (vol.sector[loc.sector].dataBottom == at));
+    SSFFSUnmount(&vol);
+
+    ptr = _SSFFSUTSlotPtr(loc.sector, (uint16_t)(loc.slot + 1u));
+    for (bit = 0; bit < (SSF_FS_SLOT_SIZE * 8u); bit++)
+    {
+        ptr[bit / 8u] ^= (uint8_t)(1u << (bit % 8u));
+        _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
+        _SSFFSUTCheckRead(&vol, "v", 40, 1, SSF_FS_OUTCOME_OK);
+        _SSFFSUTCheckAbsent(&vol, "up");
+        SSFFSUnmount(&vol);
+        ptr[bit / 8u] ^= (uint8_t)(1u << (bit % 8u));
+    }
+
+    /* The limit */
+    SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSUTSim, (uint32_t)(ptr - _ssfFSUTMem)));
+    _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
+    _SSFFSUTCheckRead(&vol, "v", 40, 9, SSF_FS_OUTCOME_OK);
+    SSFFSUnmount(&vol);
+    _ssfFSUTKeyOpt = keyOpt;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests that Mount keeps clear of a lost slot's data even if it looks erased (repo audit   */
-/* FS-2): its place is taken from the slot if that still adds up, else the sector takes no more  */
-/* writes.                                                                                       */
+/* FS-2): its place is taken from the slot, one wrong bit corrected (F4-07), else the sector     */
+/* takes no more writes.                                                                         */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSUTMountLostErasedLook(void)
 {
-    /* Byte of the slot to flip a bit of; isPlaced: the offset and length fields stay right */
+    /* Byte of the slot to flip bits of; isPlaced: its data's place can be told: one bit, or the */
+    /* offset and length fields stay right                                                        */
     static const struct { uint8_t at; uint8_t bit; bool isPlaced; } flips[] =
     {
-        { 0, 0x02u, true }, { 3, 0x04u, true }, { 24, 0x01u, true }, { 39, 0x80u, true },
-        { 42, 0x01u, true }, { 12, 0x10u, false }, { 13, 0x01u, false }, { 14, 0x20u, false }
+        { 0, 0x02u, true }, { 3, 0x05u, true }, { 24, 0x01u, true }, { 39, 0x81u, true },
+        { 42, 0x01u, true }, { 12, 0x10u, true }, { 13, 0x01u, true }, { 14, 0x20u, true },
+        { 12, 0x30u, false }, { 13, 0x03u, false }, { 14, 0x60u, false }
     };
     static uint8_t data[100];
     SSFFSOutcome_t outcome;
@@ -12640,6 +12705,7 @@ void SSFFSUnitTest(void)
 #if SSF_FS_UT_STD
     _SSFFSUTMountLostSlot();
     _SSFFSUTMountLostErasedLook();
+    _SSFFSUTSlotImageData();
     _SSFFSUTMountExtentBounds();
     _SSFFSUTUnderstatedLive();
     _SSFFSUTDecayedLive();

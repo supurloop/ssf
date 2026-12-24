@@ -51,6 +51,7 @@
 #define SSF_FS_INIT_MAGIC (0x53534653ul)   /* 'SSFS' */
 #define SSF_FS_HEADER_MAGIC (0x53534653ul) /* Sector header magic, stored little endian */
 #define SSF_FS_SLOT_MAGIC (0x5au)
+#define SSF_FS_CRC32_POLY (0xedb88320ul)   /* That of SSFCRC32(), low bit first */
 #define SSF_FS_SECTOR_OFFSET(i) ((uint32_t)((uint32_t)(i) * (uint32_t)SSF_FS_SECTOR_SIZE))
 #define SSF_FS_SLOT_OFFSET(i, k) \
     (SSF_FS_SECTOR_OFFSET(i) + SSF_FS_HEADER_REGION + ((uint32_t)(k) * SSF_FS_SLOT_REGION))
@@ -237,6 +238,32 @@ static bool _SSFFSIsCRCGood(const uint8_t *buf, uint32_t size)
     SSF_REQUIRE(size > 4u);
 
     return (SSF_GETU32LE(&buf[size - 4u]) == SSFCRC32(buf, size - 4u, SSF_CRC32_INITIAL));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Corrects the encoded slot buf if exactly one of its bits is wrong, else leaves it as it is.   */
+/* Each single wrong bit changes the CRC-32 in its own way, and no two do in the same way.       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSSlotFixBit(uint8_t *buf)
+{
+    uint32_t diff;
+    uint32_t effect = 1u;
+    uint32_t bit;
+
+    SSF_REQUIRE(buf != NULL);
+
+    diff = SSF_GETU32LE(&buf[SSF_FS_SLOT_SIZE - 4u]) ^
+           SSFCRC32(buf, SSF_FS_SLOT_SIZE - 4u, SSF_CRC32_INITIAL);
+    /* Is a single bit of the CRC itself wrong, the rest right? */
+    if ((diff & (diff - 1u)) == 0u) return;
+    /* From the last bit before the CRC to the first: what it does to the CRC when wrong */
+    for (bit = (SSF_FS_SLOT_SIZE - 4u) * 8u; bit > 0u; bit--)
+    {
+        effect = (effect >> 1) ^ (((effect & 1u) != 0u) ? SSF_FS_CRC32_POLY : 0u);
+        if (effect != diff) continue;
+        buf[(bit - 1u) / 8u] ^= (uint8_t)(1u << ((bit - 1u) % 8u));
+        return;
+    }
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1517,15 +1544,18 @@ static SSF_NOINLINE SSFFSOutcome_t _SSFFSMountSectors(SSFFSVol_t *vol, const uin
 /* Lowers sector i's data bottom to the data of its slot k, whose body does not decode; returns  */
 /* false if where that data lies cannot be told. *provenInOut, the bottom of the data known to   */
 /* be there, is lowered only if the data matches its CRC: a slot cut before its CRC has no data, */
-/* and later files use the space it seems to claim once a bit of that CRC decays (F4-03).        */
+/* and later files use the space it seems to claim once a bit of that CRC decays (F4-03). One    */
+/* wrong bit is corrected in body first, or the walk could go on into the slot's data and take a */
+/* slot image there for a file (F4-07); the slot stays lost.                                     */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSPlaceLost(SSFFSVol_t *vol, uint16_t i, uint16_t k, const uint8_t *body,
+static bool _SSFFSPlaceLost(SSFFSVol_t *vol, uint16_t i, uint16_t k, uint8_t *body,
                             uint32_t *provenInOut)
 {
     SSFFSSlot_t slot;
 
     SSF_REQUIRE((vol != NULL) && (body != NULL) && (provenInOut != NULL));
 
+    _SSFFSSlotFixBit(body);
     /* Are the slot's placement or CRC erased, so its program, done before its data's, was cut? */
     if (_SSFFSIsErased(&body[12], 4u) || _SSFFSIsErased(&body[SSF_FS_SLOT_SIZE - 4u], 4u))
     {

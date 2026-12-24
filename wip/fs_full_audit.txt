@@ -382,7 +382,7 @@ F4-03  High  [experiment, p1 10] [recheck: reproduced at PU 1 and 16, code read]
             of the CRC, once, was already cured by F4-01.
             Limit: if the decayed bit is in the extent CRC itself and the sector is full, file data is read
             as slots, as before for a slot that cannot be read; without encryption, data that holds a valid
-            slot image in the right place would count.
+            slot image in the right place would count. Closed for one bit by F4-07.
             Tests: _SSFFSUTCutSlotClaim, _SSFFSUTLostSlotData; mutants ssffs_AR08_claim, _proven, _overlap.
 
 F4-04  Medium (reviewer: High)  [experiment, p1 2] [recheck: reproduced, rule read]  new
@@ -427,6 +427,11 @@ F4-07  Medium  [experiment, p1 4] [recheck: reproduced, code read]  new. Volumes
             image of a slot then replaces another file: "victim" reads "EVIL", outcome OK (32 of 472 bits).
   Needs:    Content chosen by someone else, or an ssffs image kept as a file, and one decayed bit.
   Fix:      End the walk where data could start when a slot's place is unknown.
+  FIXED     2026-12-24. Not as above: that would lose every later file of the sector (F4-03). Mount finds a
+            single wrong bit of a lost slot from its CRC-32 and so where its data lies (_SSFFSSlotFixBit);
+            the slot stays lost. p1 4: 64 of 472 bits before (32 until F4-03), 0 after, at PU 1 and 16.
+            Limit: a slot that does not read, or has two or more bad bits; in the docs and AR08.
+            Test: _SSFFSUTSlotImageData; mutant ssffs_AR08_fixbit.
 
 F4-08  Low  [experiment, p1 5] [recheck: reproduced; the state is set by hand]  new
   Where:    ssffs.c:1604, the free gap is checked only if a slot was lost

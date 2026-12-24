@@ -54,6 +54,11 @@ encryption; no heap.
 - **Damaged content** is not returned as good: every CRC is checked on every read. Random
   damage passes a CRC-32 about 1 time in 2^32 on an unencrypted volume; one flipped bit is
   always found. An encrypted file also has to pass its tag.
+- **Forged content without encryption:** if a file's slot cannot be read, or has two or
+  more bad bits, Mount may look for slots in that file's data. If the file fills its sector and its
+  data holds a valid slot in the right place, chosen by an attacker or from a stored `ssffs`
+  image, that slot can replace another file, read as `OK`. One bad bit does not cause this.
+  Use encryption if others can choose a file's content: forged slots are then rejected.
 - **Reclaim** copies a sector's live records elsewhere and starts its erase. It runs lazily
   inside `SSFFSWriteFile()` and `SSFFSRemove()`; call `SSFFSReclaim()` at idle so writes rarely
   wait for an erase. An erase left running is finished (blank check, header) by the next
@@ -524,7 +529,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 18.2–20.6 KB | — | 1.1–2.9 KB | — |
+| 18.3–20.7 KB | — | 1.1–2.9 KB | — |
 
 - Low end: no encryption, 4 sectors, 8 files. High end: encryption, 32 sectors, 32 files.
   Encryption adds about 2.3 KB here plus its dependencies.

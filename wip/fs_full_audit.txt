@@ -616,6 +616,9 @@ F6-02  Medium  [experiment, p1 1] [recheck: reproduced, rule and code read]  new
             FROM_LAST gives the record before it with OK and no sign that a newer one existed.
   Fix:      Mount cannot tell the two apart. Declare it in LR19 and the doc, or show the bad tail as
             CORRUPT.
+  FIXED     2026-12-24, documented (user's decision); no code change. LR19 lists the limit. The next read
+            gives CORRUPT or AUTH_FAIL for damage past the first program, else END. ssffsr.md's example
+            said the damaged record reads CORRUPT; corrected.
 
 F6-03  Medium  [experiment, p1 7] [recheck: reproduced, rule read]  new. NEEDS A DECISION
   Where:    ssffsr.c:817 and 1130; ssffsr.md:61 "A cut during an Append loses at most that record"

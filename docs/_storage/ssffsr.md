@@ -49,7 +49,8 @@ encryption. No heap.
   restarts them at 0 on a volume whose counters cannot rise (crafted flash only).
 - **Readers** are caller-owned positions, not registered with the volume: any number, no deinit.
   A reader is valid only for the mount it was initialized on. `SSF_FSR_FROM_LAST` starts one at
-  the newest record, so the latest value is one read after boot ([example](#ex-latest)).
+  the newest whole record, so the latest value is one read after boot ([example and
+  limit](#ex-latest)).
 - **Service cursors:** each of `SSF_FSR_MAX_CONSUMERS` consumers has a persistent cursor; records
   before it are serviced. Reading services nothing: call `SSFFSRService()` with the reader's
   `SSFFSRTell()` once the records are handled. A cut in between delivers them again (at least
@@ -256,8 +257,8 @@ void AppLogDump(SSFFSRVol_t *vol)
 
 <!-- doccheck: include ssffsr.h -->
 ```c
-/* True with the newest record in rec. A newest record that fails its check reads CORRUPT */
-/* (AUTH_FAIL encrypted): the older ones stay readable from SSF_FSR_FROM_OLDEST.          */
+/* True with the newest whole record in rec. One cut or damaged before this Mount is passed */
+/* over for the one before it; one damaged since Mount reads CORRUPT (AUTH_FAIL encrypted). */
 bool AppLogLatest(SSFFSRVol_t *vol, uint8_t *rec, size_t recSize, size_t *lenOut)
 {
     SSFFSRReader_t reader;
@@ -266,6 +267,10 @@ bool AppLogLatest(SSFFSRVol_t *vol, uint8_t *rec, size_t recSize, size_t *lenOut
     return SSFFSRReadRecord(vol, &reader, rec, recSize, lenOut, NULL);
 }
 ```
+
+Mount cannot tell a newest record that was damaged later from one cut by a power loss, and passes
+over both. If the read after it gives `CORRUPT` or `AUTH_FAIL`, a newer record was lost; `END`
+does not prove that none was (its header was damaged, or it was short).
 
 <a id="ex-sizing"></a>
 

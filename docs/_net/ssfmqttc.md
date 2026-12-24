@@ -715,8 +715,12 @@ static void OnEvent(void *ctx, SSFMQTTCEvent_t event, SSFMQTTCReason_t reason)
 - **The will is slow and fires on every failure:** the broker waits 1.5 × `keepAliveSec` (at
   least 180 s) unless it sees the TCP close, and a quick reconnect shows `offline` then
   `online`.
-- **PUBACK order may differ from arrival order** for dropped packets (MQTT 3.1.1 §4.6). Every
-  QoS 1 packet gets exactly one PUBACK; Mosquitto, EMQX and HiveMQ match by packet id.
+- **PUBACK order may differ from arrival order, so \[MQTT-4.6.0-2\] is not met.** MQTT 3.1.1 §4.6
+  says PUBACKs MUST go in the order the PUBLISHes arrived; a dropped QoS 1 PUBLISH is acknowledged
+  at once, ahead of earlier ones the application has not taken. Waiting for them would stop
+  reads, and with them PINGRESP, while the application is behind. The order matters when a broker
+  resends after a reconnect, which a clean session rules out. Every QoS 1 packet gets exactly one
+  PUBACK; Mosquitto, EMQX and HiveMQ match by packet id.
 - **A bad received topic ends the connection** (`PROTOCOL`), as MQTT requires; an oversized
   PUBLISH's topic is not checked for wildcards.
 - **IPv4 only:** an IPv6 literal fails with `TRANSPORT_ERROR`.

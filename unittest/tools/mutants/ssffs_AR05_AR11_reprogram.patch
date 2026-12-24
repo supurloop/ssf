@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -3350,7 +3350,7 @@ static bool _SSFFSVoidLost(SSFFSVol_t *v
-             /* Is the slot valid, or is its status unit unreadable or programmed already? */
-             if (_SSFFSReadSlot(vol, i, k, &slot) ||
-                 (_SSFFSRead(vol, SSF_FS_STATUS_OFFSET(i, k), status, sizeof(status)) == false) ||
--                (_SSFFSIsErased(status, sizeof(status)) == false)) continue;
-+                (_SSFFSIsVoid(status))) continue;
-             /* No, void it; a program that fails leaves the slot as it was */
-             memset(status, 0, sizeof(status));
-             (void)_SSFFSProgramVerify(vol->ctx, SSF_FS_STATUS_OFFSET(i, k), status,
+@@ -3634,7 +3634,7 @@ static void _SSFFSVoidSlot(SSFFSVol_t *v
+     SSF_REQUIRE(vol != NULL);
+ 
+     if ((_SSFFSRead(vol, SSF_FS_STATUS_OFFSET(i, k), status, sizeof(status)) == false) ||
+-        (_SSFFSIsErased(status, sizeof(status)) == false)) return;
++        _SSFFSIsVoid(status)) return;
+     memset(status, 0, sizeof(status));
+     (void)_SSFFSProgramVerify(vol->ctx, SSF_FS_STATUS_OFFSET(i, k), status, sizeof(status));
+ }

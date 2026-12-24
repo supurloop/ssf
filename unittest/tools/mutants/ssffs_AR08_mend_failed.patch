@@ -1,0 +1,15 @@
+Control: Remove does not note that the second copy of its deletion record failed.
+Entry: AR08
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -5351,7 +5351,7 @@ static bool _SSFFSRemoveBody(SSFFSVol_t
+ 
+     /* Its copy in the next slot; a failed copy only loses redundancy until a reclaim call */
+     if (_SSFFSWriteExtent(vol, pieces[0].sector, &slot, NULL, 0, &copyLoc, NULL) == false)
+-    { vol->isTombOwed = true; }
++    { ; }
+ 
+     /* Commit in RAM: tombstone-only entry, kept while the removed records exist */
+     isCounted = _SSFFSAdjustLive(vol, &ent->current, false);

@@ -1,0 +1,15 @@
+Control: Reclaim takes a deletion record for missing on flash that does not answer.
+Entry: AR08
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -4421,7 +4421,7 @@ static SSFFSOutcome_t _SSFFSMendStep(SSF
+              false) || (_SSFFSTombCopySlot(vol, &vol->entry[e], &k) == false))
+         { ent = &vol->entry[e]; }
+     }
+-    isAnswering = (vol->readGuard != SSF_FS_GUARD_SILENT);
++    isAnswering = true;
+     vol->readGuard = SSF_FS_GUARD_OFF;
+     if (isAnswering == false) return SSF_FS_OUTCOME_DEVICE;
+     /* Are all pairs whole? They are not read again until the next Mount or failed copy */

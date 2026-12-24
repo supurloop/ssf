@@ -405,6 +405,12 @@ F4-05  Medium  [experiment, p1 13] [recheck: reproduced, code read]  new
   What:     If the second record is not written (a cut, or a device failure with Remove giving OK), nothing
             writes it later. One decayed bit in the first brings the file back: 472 of 472 bits.
   Fix:      Write a missing copy again in reclaim.
+  FIXED     2026-12-24. SSFFSReclaim, with no other step to do, reads both copies of each needed deletion
+            record, writes the pair again if one is missing and voids the copy left (_SSFFSMendStep). It
+            looks once after a Mount or a failed copy, and only writes if the next pair still has room.
+            p1 13: 472 of 472 bits before, 0 after, at PU 1 and 16.
+            Limit: until reclaim has run, or without room, there is one copy; in the docs and AR08.
+            Test: _SSFFSUTMendTomb; mutants ssffs_AR08_mend_mount, _failed, _silent, _left.
 
 F4-06  Medium  [experiment, p1 8] [recheck: reproduced, probe read]  new
   Where:    retirement marks at Mount; ssffs.md:101 "nothing depends on how the mark reads at a later Mount"

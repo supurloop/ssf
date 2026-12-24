@@ -1775,6 +1775,8 @@ static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
                         (topSeq + 1u + (uint64_t)lostSlots) : SSF_FS_SEQ_CEILING;
     /* It may hold one higher still if lost slots are gone since, so a change voids it (F4-02) */
     vol->isLostOwed = (lostSlots != 0u);
+    /* A cut or decay may have left a tombstone with one copy; reclaim looks (F4-05) */
+    vol->isTombOwed = true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3622,6 +3624,22 @@ static SSFFSOutcome_t _SSFFSFinishIdle(SSFFSVol_t *vol)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Voids slot k of sector i, unless its status unit is unreadable or programmed already; a       */
+/* program that fails leaves the slot as it was.                                                 */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSVoidSlot(SSFFSVol_t *vol, uint16_t i, uint16_t k)
+{
+    uint8_t status[SSF_FS_PROGRAM_UNIT];
+
+    SSF_REQUIRE(vol != NULL);
+
+    if ((_SSFFSRead(vol, SSF_FS_STATUS_OFFSET(i, k), status, sizeof(status)) == false) ||
+        (_SSFFSIsErased(status, sizeof(status)) == false)) return;
+    memset(status, 0, sizeof(status));
+    (void)_SSFFSProgramVerify(vol->ctx, SSF_FS_STATUS_OFFSET(i, k), status, sizeof(status));
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Voids every slot outside sector v that does not decode: such a slot may read whole later.     */
 /* Done before v is marked obsolete and its deletion records stop counting, or a removed file    */
 /* would be back (FS-32), and before the first change after a Mount (_SSFFSSettleLost).          */
@@ -3629,7 +3647,6 @@ static SSFFSOutcome_t _SSFFSFinishIdle(SSFFSVol_t *vol)
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSVoidLost(SSFFSVol_t *vol, uint16_t v)
 {
-    uint8_t status[SSF_FS_PROGRAM_UNIT];
     SSFFSSlot_t slot;
     uint16_t i;
     uint16_t k;
@@ -3646,14 +3663,10 @@ static bool _SSFFSVoidLost(SSFFSVol_t *vol, uint16_t v)
             ((state != SSF_FS_SECTOR_DATA) && (state != SSF_FS_SECTOR_NEEDS_ERASE))) continue;
         for (k = 0; k < vol->sector[i].slotCount; k++)
         {
-            /* Is the slot valid, or is its status unit unreadable or programmed already? */
-            if (_SSFFSReadSlot(vol, i, k, &slot) ||
-                (_SSFFSRead(vol, SSF_FS_STATUS_OFFSET(i, k), status, sizeof(status)) == false) ||
-                (_SSFFSIsErased(status, sizeof(status)) == false)) continue;
-            /* No, void it; a program that fails leaves the slot as it was */
-            memset(status, 0, sizeof(status));
-            (void)_SSFFSProgramVerify(vol->ctx, SSF_FS_STATUS_OFFSET(i, k), status,
-                                      sizeof(status));
+            /* Is the slot valid? */
+            if (_SSFFSReadSlot(vol, i, k, &slot)) continue;
+            /* No, void it */
+            _SSFFSVoidSlot(vol, i, k);
         }
     }
     isAnswering = (vol->readGuard != SSF_FS_GUARD_SILENT);
@@ -3831,7 +3844,10 @@ static SSFFSOutcome_t _SSFFSRebuildTomb(SSFFSVol_t *vol, SSFFSEntry_t *ent, uint
     ent->tomb = loc;
     _SSFFSMoveLive(vol, v, dest, SSF_FS_TOMB_REGION);
     if (_SSFFSWriteExtent(vol, dest, &slot, NULL, 0, &copyLoc, NULL) == false)
-    { return SSF_FS_OUTCOME_DEVICE; }
+    {
+        vol->isTombOwed = true;
+        return SSF_FS_OUTCOME_DEVICE;
+    }
     return SSF_FS_OUTCOME_OK;
 }
 
@@ -4171,7 +4187,10 @@ static bool _SSFFSReclaimTomb(SSFFSVol_t *vol, uint16_t v, SSFFSEntry_t *ent, ui
             result = _SSFFSCopyRecord(vol, v, copyLoc.slot, dest, &copyLoc);
             /* Did the second copy fail? */
             if (result != SSF_FS_OUTCOME_OK)
-            { _SSFFSMoveLive(vol, v, dest, SSF_FS_SLOT_REGION); }
+            {
+                _SSFFSMoveLive(vol, v, dest, SSF_FS_SLOT_REGION);
+                vol->isTombOwed = true;
+            }
         }
         /* Was a source unreadable? */
         if (result == SSF_FS_OUTCOME_CORRUPT) _SSFFSExcludeSource(&vol->sector[v]);
@@ -4371,6 +4390,61 @@ static SSFFSOutcome_t _SSFFSReleaseStep(SSFFSVol_t *vol, bool isDo)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Writes again the pair of one needed tombstone with a copy missing (a cut or failed program,   */
+/* or decay), so one more decayed bit does not bring the file back (F4-05), then voids the copy  */
+/* that was left, or the next Mount could index it and find its other copy missing again. OK if  */
+/* there is one (written if isDo), UNCHANGED if none or no room beside the reserve and the next  */
+/* tombstone's, else DEVICE.                                                                     */
+/* --------------------------------------------------------------------------------------------- */
+static SSFFSOutcome_t _SSFFSMendStep(SSFFSVol_t *vol, bool isDo)
+{
+    SSFFSPiece_t pieces[SSF_FS_MAX_EXTENTS];
+    SSFFSSlot_t slot;
+    SSFFSEntry_t *ent = NULL;
+    SSFFSOutcome_t result;
+    SSFFSLoc_t old;
+    uint16_t e;
+    uint16_t k;
+    bool isAnswering;
+    bool isLeft;
+
+    SSF_REQUIRE(vol != NULL);
+
+    if (vol->isTombOwed == false) return SSF_FS_OUTCOME_UNCHANGED;
+    vol->readGuard = SSF_FS_GUARD_ON;
+    for (e = 0; (e < SSF_FS_MAX_FILES) && (ent == NULL); e++)
+    {
+        if (((vol->entry[e].flags & SSF_FS_ENTRY_TOMB_NEEDED) == 0) ||
+            (vol->sector[vol->entry[e].tomb.sector].state != SSF_FS_SECTOR_DATA)) continue;
+        /* Does one of its two copies not read? */
+        if ((_SSFFSReadSlot(vol, vol->entry[e].tomb.sector, vol->entry[e].tomb.slot, &slot) ==
+             false) || (_SSFFSTombCopySlot(vol, &vol->entry[e], &k) == false))
+        { ent = &vol->entry[e]; }
+    }
+    isAnswering = (vol->readGuard != SSF_FS_GUARD_SILENT);
+    vol->readGuard = SSF_FS_GUARD_OFF;
+    if (isAnswering == false) return SSF_FS_OUTCOME_DEVICE;
+    /* Are all pairs whole? They are not read again until the next Mount or failed copy */
+    if (ent == NULL)
+    {
+        vol->isTombOwed = false;
+        return SSF_FS_OUTCOME_UNCHANGED;
+    }
+    /* Is there no room for a pair, planned as a file of its size, which leaves a pair's room? */
+    if (_SSFFSPlan(vol, SSF_FS_SLOT_REGION, false, 1u, pieces) != 1u)
+    { return SSF_FS_OUTCOME_UNCHANGED; }
+    if (isDo == false) return SSF_FS_OUTCOME_OK;
+    /* Which copy is left, if any? */
+    old = ent->tomb;
+    isLeft = _SSFFSReadSlot(vol, old.sector, old.slot, &slot);
+    if (isLeft == false) isLeft = _SSFFSTombCopySlot(vol, ent, &old.slot);
+    vol->activeSector = pieces[0].sector;
+    result = _SSFFSRebuildTomb(vol, ent, old.sector, pieces[0].sector);
+    if (isLeft && (result == SSF_FS_OUTCOME_OK)) _SSFFSVoidSlot(vol, old.sector, old.slot);
+    return result;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* SSFFSReclaim's unit of work in priority order: OK, UNCHANGED or DEVICE; isDo false checks.    */
 /* --------------------------------------------------------------------------------------------- */
 static SSFFSOutcome_t _SSFFSAppStep(SSFFSVol_t *vol, bool isDo)
@@ -4397,8 +4471,14 @@ static SSFFSOutcome_t _SSFFSAppStep(SSFFSVol_t *vol, bool isDo)
     }
 
     /* 3. A victim: are empty sectors fewer than the reserve + 1? */
-    if (_SSFFSEmptiesOf(vol->sector, vol->sectorCount) < 2u) return _SSFFSSpaceStep(vol, isDo);
-    return SSF_FS_OUTCOME_UNCHANGED;
+    if (_SSFFSEmptiesOf(vol->sector, vol->sectorCount) < 2u)
+    {
+        result = _SSFFSSpaceStep(vol, isDo);
+        if (result != SSF_FS_OUTCOME_UNCHANGED) return result;
+    }
+
+    /* 4. A tombstone with a copy missing */
+    return _SSFFSMendStep(vol, isDo);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -5269,8 +5349,9 @@ static bool _SSFFSRemoveBody(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_
         return false;
     }
 
-    /* Its copy in the next slot; a failed copy only loses redundancy until this sector's reclaim */
-    (void)_SSFFSWriteExtent(vol, pieces[0].sector, &slot, NULL, 0, &copyLoc, NULL);
+    /* Its copy in the next slot; a failed copy only loses redundancy until a reclaim call */
+    if (_SSFFSWriteExtent(vol, pieces[0].sector, &slot, NULL, 0, &copyLoc, NULL) == false)
+    { vol->isTombOwed = true; }
 
     /* Commit in RAM: tombstone-only entry, kept while the removed records exist */
     isCounted = _SSFFSAdjustLive(vol, &ent->current, false);

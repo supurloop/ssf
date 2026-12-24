@@ -44,7 +44,10 @@ encryption; no heap.
   otherwise it drops that version and goes on: the file reads its previous version
   (`OLDER_VERSION`), as a read or a remount finds, or is gone (`NOT_FOUND`) if it has none. Reclaim also drops the previous version when it lies
   in the sector being reclaimed and does not fit the step's destination. A deletion record
-  with no readable copy left is written again from the index.
+  with no readable copy left is written again from the index. One with a single copy left, as
+  a cut or a failed program in `Remove` leaves it, is written again by `SSFFSReclaim()`
+  once no other step is left; until then, or while there is no room, one flipped bit in that copy
+  can bring the file back.
   Several decay events can damage several files and, where both copies of a header or deletion
   record are hit, lose a sector, bring a removed file back or make Mount return
   `NOT_FORMATTED`.
@@ -521,7 +524,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 17.9–20.3 KB | — | 1.1–2.9 KB | — |
+| 18.2–20.6 KB | — | 1.1–2.9 KB | — |
 
 - Low end: no encryption, 4 sectors, 8 files. High end: encryption, 32 sectors, 32 files.
   Encryption adds about 2.3 KB here plus its dependencies.
@@ -838,7 +841,7 @@ bool SSFFSReclaim(SSFFSVol_t *vol, bool *moreWorkOutOpt, SSFFSOutcome_t *outcome
 ```
 
 Runs one reclaim step: finishes erases the device has completed, then starts at most one
-more erase and returns without waiting for it. While an erase is still running it only polls
+more erase and returns without waiting for it, or writes a deletion record's missing copy. While an erase is still running it only polls
 `IS_BUSY` and returns `true` with `moreWork` `true`. Call it until `moreWork` is `false`.
 After a read that failed or returned wrong bytes, a call can find nothing to do (`UNCHANGED`)
 while `moreWork` is `true`: the next call reads again.

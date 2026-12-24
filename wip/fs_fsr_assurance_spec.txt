@@ -281,6 +281,9 @@ AR08 [D] One decay event damages at most one file
        content, through later reclaims and Mounts too. No sector is lost and no removed file comes
        back.
      Under: F04, F04 with F02.
+     Limits: a deletion record whose second copy was cut or failed has one copy until SSFFSReclaim
+       has run until moreWork is false with room for the pair; decay of that copy before then may
+       bring the file back.
      Refuted by: a second file affected; a removed file back; a Mount failure (but see AR09).
 
 AR09 [D] The volume stays mountable

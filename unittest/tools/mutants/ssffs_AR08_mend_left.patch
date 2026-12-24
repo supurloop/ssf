@@ -1,0 +1,15 @@
+Control: Reclaim leaves the old copy of a deletion record it wrote again, so each Mount writes one more pair.
+Entry: AR08
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -4440,7 +4440,7 @@ static SSFFSOutcome_t _SSFFSMendStep(SSF
+     if (isLeft == false) isLeft = _SSFFSTombCopySlot(vol, ent, &old.slot);
+     vol->activeSector = pieces[0].sector;
+     result = _SSFFSRebuildTomb(vol, ent, old.sector, pieces[0].sector);
+-    if (isLeft && (result == SSF_FS_OUTCOME_OK)) _SSFFSVoidSlot(vol, old.sector, old.slot);
++    (void)isLeft;
+     return result;
+ }
+ 

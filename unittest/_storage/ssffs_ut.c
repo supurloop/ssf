@@ -7479,6 +7479,86 @@ static void _SSFFSUTVoidCut(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests that reclaim writes a deletion record's missing copy again (F4-05), so one decayed */
+/* bit does not bring the file back. Case 0: the copy's program is cut; 1: it fails, and the     */
+/* Remove is OK; 2 and 3: the first or second copy has decayed at Mount. Flash that does not     */
+/* answer stops it, and once done it reads and writes nothing more.                              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTMendTomb(void)
+{
+    SSFFSVol_t vol;
+    SSFFSSimCounters_t before;
+    SSFFSSimCounters_t after;
+    SSFFSOutcome_t outcome;
+    SSFFSLoc_t loc;
+    uint64_t writes;
+    uint8_t how;
+    uint8_t c;
+    bool more;
+
+    for (how = 0; how < 4u; how++)
+    {
+        _SSFFSUTFresh(&vol, SSF_FS_UT_SECTORS);
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "x", 60, 1, SSF_FS_OUTCOME_OK));
+        /* The look owed since the Mount is done, so case 1 needs its own */
+        SSF_ASSERT(SSFFSReclaim(&vol, &more, NULL) && (more == false));
+        if (how == 0u) SSFFSSimCutAt(&_ssfFSUTSim, 1, SSF_FS_SIM_CUT_TORN);
+        if (how == 1u) SSFFSSimFailKindAt(&_ssfFSUTSim, 1, SSF_FS_SIM_FAIL_CLEAN);
+        SSF_ASSERT(SSFFSRemove(&vol, "x", &outcome) && (outcome == SSF_FS_OUTCOME_OK));
+        loc = _SSFFSUTEntry(&vol, "x")->tomb;
+        if (how != 1u)
+        {
+            SSFFSUnmount(&vol);
+            if (how == 0u) SSFFSSimPowerOn(&_ssfFSUTSim);
+            else _SSFFSUTSlotPtr(loc.sector, (uint16_t)(loc.slot + how - 2u))[9] ^= 0x01u;
+            _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
+        }
+        _SSFFSUTCheckAbsent(&vol, "x");
+
+        /* Flash that does not answer: nothing is written */
+        writes = _SSFFSUTWrites();
+        SSFFSSimReadOutageAt(&_ssfFSUTSim, 0, SSF_FS_UT_OUTAGE_LASTING);
+        SSF_ASSERT((SSFFSReclaim(&vol, &more, &outcome) == false) &&
+                   (outcome == SSF_FS_OUTCOME_DEVICE));
+        SSFFSSimReadOutageAt(&_ssfFSUTSim, 0, 0);
+        SSF_ASSERT(_SSFFSUTWrites() == writes);
+
+        /* One call writes the pair, the next has nothing to do and does not touch the flash */
+        SSF_ASSERT(SSFFSReclaim(&vol, &more, &outcome));
+        SSF_ASSERT((outcome == SSF_FS_OUTCOME_OK) && (more == false));
+        SSF_ASSERT(_SSFFSUTWrites() != writes);
+        SSFFSSimGetCounters(&_ssfFSUTSim, &before);
+        SSF_ASSERT(SSFFSReclaim(&vol, &more, &outcome));
+        SSF_ASSERT((outcome == SSF_FS_OUTCOME_UNCHANGED) && (more == false));
+        SSFFSSimGetCounters(&_ssfFSUTSim, &after);
+        SSF_ASSERT(memcmp(&before, &after, sizeof(before)) == 0);
+        _SSFFSUTCheckLive(&vol);
+
+        /* After a Mount it finds the pair whole and writes nothing */
+        loc = _SSFFSUTEntry(&vol, "x")->tomb;
+        SSFFSUnmount(&vol);
+        _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
+        SSF_ASSERT((_SSFFSUTEntry(&vol, "x")->tomb.sector == loc.sector) &&
+                   (_SSFFSUTEntry(&vol, "x")->tomb.slot == loc.slot));
+        writes = _SSFFSUTWrites();
+        SSF_ASSERT(SSFFSReclaim(&vol, &more, &outcome));
+        SSF_ASSERT((outcome == SSF_FS_OUTCOME_UNCHANGED) && (more == false));
+        SSF_ASSERT(_SSFFSUTWrites() == writes);
+        SSFFSUnmount(&vol);
+
+        /* Either copy decays: "x" stays removed */
+        for (c = 0; c < 2u; c++)
+        {
+            _SSFFSUTSlotPtr(loc.sector, (uint16_t)(loc.slot + c))[9] ^= 0x01u;
+            _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
+            _SSFFSUTCheckAbsent(&vol, "x");
+            SSFFSUnmount(&vol);
+            _SSFFSUTSlotPtr(loc.sector, (uint16_t)(loc.slot + c))[9] ^= 0x01u;
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests that wear levelling is dynamic only (N09): a sector filled by a file never         */
 /* rewritten is never erased and the file never moves, while the other sectors' erase counts    */
 /* grow with the writes of a hot file, without bound.                                            */
@@ -7693,6 +7773,7 @@ static void _SSFFSUTVoid(void)
     _SSFFSUTVoidWeak(false);
     _SSFFSUTVoidWeak(true);
     _SSFFSUTVoidCut();
+    _SSFFSUTMendTomb();
 
     _SSFFSUTFresh(&vol, SSF_FS_UT_OUTAGE_SECTORS);
     SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 300, 1, SSF_FS_OUTCOME_OK));

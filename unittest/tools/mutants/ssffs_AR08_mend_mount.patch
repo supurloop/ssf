@@ -1,0 +1,15 @@
+Control: Reclaim does not look for deletion records a cut or decay left with one copy (F4-05).
+Entry: AR08
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1776,7 +1776,7 @@ static SSF_NOINLINE void _SSFFSMountLayo
+     /* It may hold one higher still if lost slots are gone since, so a change voids it (F4-02) */
+     vol->isLostOwed = (lostSlots != 0u);
+     /* A cut or decay may have left a tombstone with one copy; reclaim looks (F4-05) */
+-    vol->isTombOwed = true;
++    vol->isTombOwed = false;
+ }
+ 
+ /* --------------------------------------------------------------------------------------------- */

@@ -331,7 +331,7 @@ Reliable non-volatile storage with versioning and integrity checking for configu
 
 ⁶⁷ An instance has no lock; one `ssffs` or `ssffsr` volume per instance is safe because the volume lock covers it. An `ssfnandsim` instance has no lock either: serialize its calls.
 
-⁶⁸ ssffs's own frames; add the port's program call. With [`ssffssim`](docs/_storage/ssffssim.md) as the port the measured peak is 1.7–2.9 KB. See [ssffs Resources](docs/_storage/ssffs.md#resources).
+⁶⁸ ssffs's own frames; add the port's program call. With [`ssffssim`](docs/_storage/ssffssim.md) as the port the measured peak is 1.7–2.9 KB, for up to 32 files. See [ssffs Resources](docs/_storage/ssffs.md#resources).
 
 ⁶⁹ Each mounted volume has its own lock with `SSF_CONFIG_ENABLE_THREAD_SUPPORT` enabled; a reader is used by one thread at a time; `SSFFSRFormat()` takes no lock, and two volumes on one device need the port to lock the bus. See [ssffsr Threads](docs/_storage/ssffsr.md#notes).
 

@@ -450,7 +450,7 @@ static bool _SSFFSRIsHeaderAuthentic(const SSFFSRVol_t *volOpt, const uint8_t *b
         return isGood;
     }
 #else
-    SSF_UNUSED_PTR(volOpt);
+    (void)volOpt;
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
     return true;
 }
@@ -2057,8 +2057,8 @@ static void _SSFFSRRequirePortGeometry(void *ctxOpt, uint16_t sectorCount)
                 (simProgramUnit == SSF_FSR_PROGRAM_UNIT));
     SSF_REQUIRE(simSectorCount >= sectorCount);
 #else
-    SSF_UNUSED_PTR(ctxOpt);
-    SSF_UNUSED_INT(sectorCount);
+    (void)ctxOpt;
+    (void)sectorCount;
 #endif /* SSF_FSR_ENABLE_STORAGE_SIM */
 }
 

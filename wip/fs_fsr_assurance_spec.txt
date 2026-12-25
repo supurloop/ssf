@@ -831,7 +831,10 @@ T10  Concurrency. A race detector or an equal argument covers C12, with real thr
 T11  Resources. Stack, RAM, operation counts and wear are measured and compared with the documented
      figures (C13, AR14, LR17, LR18).
 T12  Repeatable. A failure reproduces from what the run printed. Slow parts (exhaustive decay,
-     endurance, cross targets) are run and dated, not only available.
+     endurance, cross targets) are run and dated, not only available. The tests with real threads
+     (T10) are the exception: their interleaving is the scheduler's, so the work done differs from
+     run to run (ssffsr's _SSFFSRUTThreads: its service thread loops until the writer ends; every
+     other ssffsr test function programs the same count in each run, measured 2026-12-25).
 T13  Documentation. Every code example compiles; each example's handling of outcomes follows P10.
 T14  Port. The port contract P02 to P05 has a check an integrator can run on real hardware, or the
      docs say there is none.

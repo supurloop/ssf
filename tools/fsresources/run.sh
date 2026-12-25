@@ -9,6 +9,8 @@
 #   - a VLA or alloca anywhere (-Werror=vla -Werror=alloca)
 #   - a reference from the module's object to malloc, calloc, realloc, free or another allocator
 #   - a .data or .bss section in the module's object (static RAM)
+#   - a reference from the module's object to a variable of another object (shared RAM: two
+#     volumes would write it with no lock; ssfport.c's ssfUnusedPtr and ssfUnusedInt were so)
 #   - any recursion on a path from a public function (tools/stack-usage/stack.py cuts it)
 #   - a public function's worst-case stack (stack.py) above the upper end of the doc's Peak
 #     Stack range, the measured peak rounded to 0.1 KB as the doc rounds it
@@ -17,6 +19,7 @@
 #                                              modules are patched first; the mutant is caught if
 #                                              the check fails
 # Env:    ARM_CC   compiler (default arm-none-eabi-gcc)
+#         HOST_CC  host compiler, for the names of ssfport.c's variables (default cc)
 # Exit:   0 if every configuration passes; 1 otherwise, each failure listed; 2 on a usage error.
 set -eu
 
@@ -71,6 +74,14 @@ check() {
     ram=$("${cc%gcc}size" -A "$o" | awk '$1 ~ /^\.(data|bss)/ && $2 > 0 {print $1 "=" $2}' | \
         tr '\n' ' ')
     if [ -n "$ram" ]; then echo "$name: static RAM: $ram"; ok=0; fi
+    # ssfport.c builds for the host only: its variables have the same names there
+    # shellcheck disable=SC2086
+    ${HOST_CC:-cc} -w $inc -c "$root/ssfport.c" -o "$work/$name.port.o"
+    { nm "$work/$name.port.o"; "${cc%gcc}nm" "$work/$name"/*.o; } | \
+        awk '$2 ~ /^[BbDdC]$/ {print $3}' | sort -u > "$work/$name.vars"
+    shared=$("${cc%gcc}nm" -u "$o" | awk '{print $2}' | grep -xFf "$work/$name.vars" | \
+        tr '\n' ' ' || true)
+    if [ -n "$shared" ]; then echo "$name: shared RAM referenced: $shared"; ok=0; fi
     entries=$(grep -oE "^[a-z0-9_]+ \**$prefix[A-Za-z0-9]*\(" "$root/_storage/$header" | \
         grep -oE "$prefix[A-Za-z0-9]*" | grep -v 'UnitTest$' | sort -u)
     # shellcheck disable=SC2086

@@ -8477,6 +8477,8 @@ static void *_SSFFSRUTThreadMain(void *arg)
 
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests concurrent calls on one volume; RAM equals Mount after join and cursors survive.   */
+/* The readers and the servicer run until the writer ends, so the work done, and the test's      */
+/* program count, differ from run to run with the scheduler (standard T12).                      */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRUTThreads(void)
 {

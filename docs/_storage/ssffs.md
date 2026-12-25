@@ -585,9 +585,11 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 - Low end: no encryption, 4 sectors, 8 files. High end: encryption, 32 sectors, 32 files.
   Encryption adds about 2.3 KB here plus its dependencies.
-- Peak stack excludes the port's program call; with `ssffssim` as the port it is 1.7–2.9 KB.
-  `tools/fsresources/run.sh` fails on a peak above this range, a heap call, static RAM,
-  recursion or a VLA.
+- Peak stack is for up to 32 files: each file above that adds 24 bytes, in Mount (see
+  `SSF_FS_MAX_FILES`). It excludes the port's program call; with `ssffssim` as the port it is
+  1.7–2.9 KB.
+  `tools/fsresources/run.sh` fails on a peak above this range, a heap call, static RAM, a
+  variable shared with another module, recursion or a VLA.
 - **Stack wipe** (`SSF_FS_STACK_WIPE_SIZE`, encrypted volumes only): the default covers gcc and
   clang `-O0` to `-Os` on Cortex-M0+, M3, M4F and M33 and x86-64, and XC32 v4.45 `-O0` to `-O2`;
   1792 did not. It grows with the options that put key use deeper: the work buffer, the files of

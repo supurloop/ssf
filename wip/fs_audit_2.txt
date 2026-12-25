@@ -614,11 +614,17 @@ A8-10  DOCUMENTED  fsfuzz at -n 20 catches 3 of 6 sampled mutants; the unit test
        fsfuzz run
        is no evidence for AR11 or AR19. Said in T07 and in the header of tools/fsfuzz/run.sh.
 
-Notes passed between reviewers, not counted
+Notes passed between reviewers, not counted (all three closed 2026-12-25)
   - Without ssffssim, Format and Mount of both modules write the globals ssfUnusedPtr and
     ssfUnusedInt (ssf.h:128): a shared write between volumes with no lock. No secret goes there.
+    FIXED: the nine uses in ssffs.c and ssffsr.c are (void) casts. tools/fsresources/run.sh
+    now fails on a reference to another object's variable (it does on the old modules).
   - ssffs.md Resources: the 2.9 KB stack peak holds for 32 files only (6.2 KB at 256).
+    DOCUMENTED in ssffs.md Resources and the README footnote.
   - The ssffsr unit test's program count differs between runs (T12). No reviewer measured it.
+    MEASURED: only _SSFFSRUTThreads differs (its two calls; real threads, the servicer loops
+    until the writer ends); the other 71 test calls program the same count in three runs.
+    Not seedable; T12 now names the thread tests as its exception.
 
 ====================================================================================================
 NOT CHECKED BY ANY REVIEWER

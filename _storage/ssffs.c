@@ -550,8 +550,8 @@ static SSF_NOINLINE bool _SSFFSIsSlotAuthentic(const SSFFSVol_t *vol, uint16_t i
     _SSFFSSlotTag(vol->recKey, i, k, buf, tag);
     return _SSFFSIsTagGood(tag, &buf[SSF_FS_SLOT_TAG_AT]);
 #else
-    SSF_UNUSED_INT(i);
-    SSF_UNUSED_INT(k);
+    (void)i;
+    (void)k;
     return false;
 #endif
 }
@@ -576,7 +576,7 @@ static SSF_NOINLINE bool _SSFFSIsHeaderAuthentic(const SSFFSVol_t *volOpt, uint1
     _SSFFSHeaderTag(volOpt->recKey, buf, tag);
     return _SSFFSIsTagGood(tag, &buf[SSF_FS_HEADER_TAG_AT]);
 #else
-    SSF_UNUSED_INT(i);
+    (void)i;
     return false;
 #endif
 }
@@ -758,7 +758,7 @@ static bool _SSFFSProgramHeaders(void *ctx, uint16_t i, const SSFFSHeader_t *hdr
         _SSFFSSetCRC(buf, SSF_FS_HEADER_SIZE);
     }
 #else
-    SSF_UNUSED_PTR(recKeyOpt);
+    (void)recKeyOpt;
 #endif
     memcpy(&buf[SSF_FS_HEADER_PROG_SIZE], buf, SSF_FS_HEADER_PROG_SIZE);
     return _SSFFSProgramVerify(ctx, SSF_FS_SECTOR_OFFSET(i), buf, sizeof(buf));
@@ -877,8 +877,8 @@ static void _SSFFSRequirePortGeometry(void *ctxOpt, uint16_t sectorCount)
     SSF_REQUIRE((simSectorSize == SSF_FS_SECTOR_SIZE) && (simProgramUnit == SSF_FS_PROGRAM_UNIT));
     SSF_REQUIRE(simSectorCount >= sectorCount);
 #else
-    SSF_UNUSED_PTR(ctxOpt);
-    SSF_UNUSED_INT(sectorCount);
+    (void)ctxOpt;
+    (void)sectorCount;
 #endif /* SSF_FS_ENABLE_STORAGE_SIM */
 }
 

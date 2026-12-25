@@ -403,13 +403,15 @@ static void _NUPCheckRecords(bool isAlt)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Checks every file and record, in RAM and then after a remount of everything.                  */
+/* Checks every file and record, in RAM and then after a remount of everything, and that no     */
+/* program gave spare bytes.                                                                     */
 /* --------------------------------------------------------------------------------------------- */
 static void _NUPCheck(void)
 {
     uint8_t f;
     uint8_t pass;
 
+    SSF_ASSERT(_nupSim.counters.sparePrograms == 0);
     for (pass = 0; pass < 2u; pass++)
     {
         if (pass == 1u) _NUPMount();

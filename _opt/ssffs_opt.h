@@ -116,9 +116,6 @@ extern "C" {
 #if (SSF_FS_MIN_EXTENT < 1u) || (SSF_FS_MIN_EXTENT >= SSF_FS_SECTOR_SIZE)
 #error SSF_FS_MIN_EXTENT must be 1..SSF_FS_SECTOR_SIZE - 1.
 #endif
-#if ((SSF_FS_MAX_FILE_SIZE / SSF_FS_MIN_EXTENT) + 2u) > 255u
-#error SSF_FS_MAX_FILE_SIZE / SSF_FS_MIN_EXTENT + 2 must fit the 1-byte extent count (255).
-#endif
 #if (SSF_FS_WORK_BUF_SIZE < SSF_FS_PROGRAM_UNIT) || \
     ((SSF_FS_WORK_BUF_SIZE % SSF_FS_PROGRAM_UNIT) != 0u)
 #error SSF_FS_WORK_BUF_SIZE must be a multiple of SSF_FS_PROGRAM_UNIT.

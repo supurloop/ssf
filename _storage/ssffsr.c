@@ -801,7 +801,8 @@ static bool _SSFFSRReadRecHdr(SSFFSRVol_t *vol, uint32_t offset, SSFFSRRecHdr_t 
 static bool _SSFFSRIsHeaderWhole(SSFFSRVol_t *vol, uint32_t pos, const SSFFSRRecHdr_t *rec)
 {
     uint32_t size;
-    uint32_t first = SSF_FSR_WORK_BUF_SIZE;
+    uint32_t first = ((SSF_FSR_REC_HDR_SIZE + SSF_FSR_WORK_BUF_SIZE - 1u) / SSF_FSR_WORK_BUF_SIZE) *
+                     SSF_FSR_WORK_BUF_SIZE;
 
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(rec != NULL);

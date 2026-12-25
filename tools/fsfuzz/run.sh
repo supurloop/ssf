@@ -14,7 +14,9 @@
 #            decayed bit or unreadable unit); decayN (many, with cuts); rdfault (one-time read
 #            faults); forge (cuts, and records forged or copied elsewhere without the key while
 #            unmounted; encrypted only). decayN and rdfault accept any content ever written to
-#            the name. One fail history in four has a sector that from some step on never erases
+#            the name, so a clean run is no evidence for AR11 or AR19 (deletion lasts; a
+#            transient bad read does not become a loss): the unit tests carry those, and the mutants for them are
+#            not caught here at small counts (A8-10). One fail history in four has a sector that from some step on never erases
 #            and one in four a program unit that never programs (content checks only from then
 #            on). Every history checks that no program unit is
 #            programmed twice between erases (C08); in every other one a marginal bit holds its

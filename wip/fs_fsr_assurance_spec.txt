@@ -149,7 +149,9 @@ C05  [D] Mount writes nothing
 C06  [D] Failed Mount is clean
      Shall: after a failed Mount the volume object is all zero and Mount may be tried again.
      Under: F02 to F09.
-     Refuted by: a nonzero byte, or a retry that traps.
+     Limits: ssffsr keeps its count of mounts, which is no secret and which its readers are
+       checked against (ssffsr.md; amended 2026-12-25, A7-03).
+     Refuted by: any other nonzero byte, or a retry that traps.
 
 C07  [D] Unmount writes nothing and is optional
      Shall: Unmount makes no program or erase, and power may be removed at any time instead of it
@@ -243,7 +245,9 @@ AR03 [D] A failed change is not made
        after the next Mount.
      Under: F02 after the call, F03.
      Limits: after a failed write (DEVICE or FULL) the file may read OLDER_VERSION with that same
-       previous content (amended 2026-12-25, A5-08).
+       previous content (amended 2026-12-25, A5-08). A change whose record is whole on flash but
+       read wrong twice in the call's own check (F06; a read outage over ssfnand) returns DEVICE
+       and can show at a later Mount (ssffs.md, DEVICE; amended 2026-12-25, A8-09).
      Refuted by: new content, or NOT_FOUND after a failed Remove, at any later time.
 
 AR04 [D] Isolation between files
@@ -812,7 +816,10 @@ T06  Independent oracle. Expected results come from a model or a second implemen
      bytes built outside the module.
 T07  Histories. Long random histories with mixed faults run against the model under AddressSanitizer
      and UBSan, with the seed and command to repeat any failure. Stops accepted as documented
-     behaviour are listed one by one with the text that documents them.
+     behaviour are listed one by one with the text that documents them. A clean run is evidence
+     only for what its oracle holds strictly: fsfuzz's decayN and rdfault modes accept any
+     content ever written to a name, so it is none for AR11 or AR19, whose mutants the unit
+     tests catch and fsfuzz at -n 20 does not (A8-10).
 T08  Hostile images. Mount and every read path run on arbitrary images, and on images whose CRCs are
      valid but whose fields are not, under sanitizers (C04); a trap there is a pass.
 T09  Crypto evidence. Standard vectors for each primitive; a check that no (key, counter block)

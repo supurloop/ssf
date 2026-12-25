@@ -564,7 +564,7 @@ so the formatting build can still read every file.
 | `SSF_FS_MAX_SECTORS` | `32` | Most sectors in a volume; 16 bytes each in `SSFFSVol_t` and on `SSFFSStat()`'s stack |
 | `SSF_FS_MAX_FILES` | `32` | Most files in a volume, 1 to 32767; sizes the RAM index in `SSFFSVol_t`, and adds 24 bytes each to Mount's stack (1.0 KB for its largest frame at 32, 6.2 KB at 256). Leave spare entries if files are removed ([wear of removes](#notes)) |
 | `SSF_FS_MAX_FILE_SIZE` | `12288` | Largest file in bytes; also sizes each index entry. Stored by Format (see above). |
-| `SSF_FS_MIN_EXTENT` | `256` | Smallest file piece started in a partly used sector; `SSF_FS_MAX_FILE_SIZE / SSF_FS_MIN_EXTENT + 2` must be at most 255 |
+| `SSF_FS_MIN_EXTENT` | `256` | Smallest file piece started in a partly used sector; 1 to `SSF_FS_SECTOR_SIZE` - 1 |
 | `SSF_FS_WORK_BUF_SIZE` | `64` | Stack work buffer, a multiple of the program unit; larger is faster |
 | `SSF_FS_ENABLE_ENCRYPTION` | `0` | `1` compiles in [encryption](#encryption) (`1` in the unit-test build) |
 | `SSF_FS_STACK_WIPE_SIZE` | `2560`, plus 4 for each byte of `SSF_FS_WORK_BUF_SIZE` over 64, 24 for each file of `SSF_FS_MAX_FILES` over 32 and 16 for each extent a file can have over 5 | Dead stack zeroed at the end of calls that use a key, a multiple of 8 up to 65536, where the default stops too (about 2,650 files); `0` turns it off (see [Resources](#resources)) |
@@ -739,7 +739,7 @@ Fills `*statOut`:
 | Field | Description |
 |-------|-------------|
 | `totalBytes` | Capacity: all sectors but the reserve, less headers |
-| `freeBytes` | Writable now without reclaim |
+| `freeBytes` | Writable now without reclaim. 0 can also mean that not even an empty new file fits without one |
 | `reclaimableBytes` | Space reclaim can recover |
 | `maxWriteBytes` | Largest file a write can store now, after the reclaim it would run: a write of at most this succeeds, except a new name when every index entry is in use, whose reclaim to free an entry comes first and can leave less. Exact while no deletion record awaits release, else a lower bound (a write may release one first), and then, rarely, a write of just this size gives `FULL`: do not plan on the last byte. `0` can also mean not even an empty file fits. |
 | `fileCount`, `maxFiles` | Files on the volume, and `SSF_FS_MAX_FILES` |

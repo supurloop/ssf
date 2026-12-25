@@ -55,8 +55,9 @@ case_ ssffs "SSF_FS_MAX_FILE_SIZE must be at least 1" -DSSF_FS_MAX_FILE_SIZE=0
 case_ ssffs ok -DSSF_FS_MIN_EXTENT=1 -DSSF_FS_MAX_FILE_SIZE=253
 case_ ssffs "SSF_FS_MIN_EXTENT must be" -DSSF_FS_MIN_EXTENT=0
 case_ ssffs "SSF_FS_MIN_EXTENT must be" -DSSF_FS_MIN_EXTENT=4096
-case_ ssffs "SSF_FS_MAX_FILE_SIZE / SSF_FS_MIN_EXTENT + 2 must fit" -DSSF_FS_MIN_EXTENT=1 \
-    -DSSF_FS_MAX_FILE_SIZE=254
+# The extent count is bounded by SSF_FS_MAX_EXTENTS, whatever SSF_FS_MIN_EXTENT is (A4-06)
+case_ ssffs ok -DSSF_FS_MIN_EXTENT=1 -DSSF_FS_MAX_FILE_SIZE=254
+case_ ssffs ok -DSSF_FS_MIN_EXTENT=1 -DSSF_FS_MAX_FILE_SIZE=65024 -DSSF_FS_SECTOR_SIZE=65536
 case_ ssffs ok -DSSF_FS_WORK_BUF_SIZE=16 -DSSF_FS_PROGRAM_UNIT=16
 case_ ssffs "SSF_FS_WORK_BUF_SIZE must be" -DSSF_FS_WORK_BUF_SIZE=8 -DSSF_FS_PROGRAM_UNIT=16
 case_ ssffs "SSF_FS_WORK_BUF_SIZE must be" -DSSF_FS_WORK_BUF_SIZE=24 -DSSF_FS_PROGRAM_UNIT=16
@@ -111,6 +112,9 @@ case_ ssffsr "SSF_FSR_MAX_RECORD plus record overhead must fit" -DSSF_FSR_SECTOR
 case_ ssffsr ok -DSSF_FSR_WORK_BUF_SIZE=16 -DSSF_FSR_PROGRAM_UNIT=16
 case_ ssffsr "SSF_FSR_WORK_BUF_SIZE must be" -DSSF_FSR_WORK_BUF_SIZE=8 -DSSF_FSR_PROGRAM_UNIT=16
 case_ ssffsr "SSF_FSR_WORK_BUF_SIZE must be" -DSSF_FSR_WORK_BUF_SIZE=24 -DSSF_FSR_PROGRAM_UNIT=16
+# A work buffer smaller than the 8-byte record header builds (A6-08)
+case_ ssffsr ok -DSSF_FSR_WORK_BUF_SIZE=4
+case_ ssffsr ok -DSSF_FSR_WORK_BUF_SIZE=6 -DSSF_FSR_PROGRAM_UNIT=2
 case_ ssffsr ok -DSSF_FSR_MAX_CONSUMERS=4
 case_ ssffsr "SSF_FSR_MAX_CONSUMERS must be" -DSSF_FSR_MAX_CONSUMERS=0
 case_ ssffsr "SSF_FSR_MAX_CONSUMERS must be" -DSSF_FSR_MAX_CONSUMERS=5

@@ -935,6 +935,90 @@ static void _SSFNANDSimUTSeed(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests SSFNANDSimDisarm(): an armed cut, failure, read failure and read fault never fire; */
+/* the device's contents and bad blocks stay; a fault armed afterwards fires. Then the count of  */
+/* programs that gave spare bytes.                                                               */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDSimUTDisarm(void)
+{
+    SSFNANDSim_t sim;
+    SSFNANDSimCounters_t counters;
+    SSFNANDEcc_t ecc;
+    uint16_t pg;
+    uint8_t bits;
+
+    _SSFNANDSimUTInit(&sim, true);
+    _SSFNANDSimUTFill(6);
+    SSF_ASSERT_TEST(SSFNANDSimDisarm(NULL));
+    SSFNANDSimDisarm(&sim);                                 /* Nothing armed: no effect */
+    SSF_ASSERT(SSFNANDSimPageProgram(&sim, 0, 0, _ssfNANDSimUTData, _ssfNANDSimUTSpare));
+    SSFNANDSimSetWorn(&sim, 2);
+
+    SSFNANDSimCutAt(&sim, 1, SSF_NAND_SIM_CUT_TORN);
+    SSFNANDSimFailAt(&sim, 2, SSF_NAND_SIM_FAIL_STATUS);
+    SSFNANDSimReadFailAt(&sim, 1, 3);
+    SSFNANDSimReadEccFailAt(&sim, 5, 3);
+    SSFNANDSimReadFaultAt(&sim, 0, 0, SSF_NAND_SIM_READ_FAULT_ERASED, 4);
+    SSFNANDSimDisarm(&sim);
+    for (pg = 1; pg < SSF_NAND_SIM_UT_PPB; pg++)
+    {
+        SSF_ASSERT(_SSFNANDSimUTRead(&sim, 0, 0, NULL) == SSF_NAND_ECC_OK);
+        SSF_ASSERT(_SSFNANDSimUTOutIsFill());
+        SSF_ASSERT(SSFNANDSimPageProgram(&sim, 0, pg, _ssfNANDSimUTData, NULL));
+        SSF_ASSERT(SSFNANDSimBlockErase(&sim, 1));
+    }
+    SSFNANDSimReadEccFailAt(&sim, 0, 3);
+    SSFNANDSimDisarm(&sim);
+    SSF_ASSERT(_SSFNANDSimUTRead(&sim, 0, 0, NULL) == SSF_NAND_ECC_OK);
+    SSFNANDSimGetCounters(&sim, &counters);
+    SSF_ASSERT(counters.uncorrectable == 0);
+
+    /* The page a read fault was armed on loses its bit errors, as when the fault ends */
+    SSF_ASSERT(SSFNANDSimFlipBit(&sim, 0, 0, 9, 2));
+    SSF_ASSERT(_SSFNANDSimUTRead(&sim, 0, 0, NULL) == SSF_NAND_ECC_CORRECTED);
+    SSFNANDSimReadFaultAt(&sim, 0, 0, SSF_NAND_SIM_READ_FAULT_ECC, 4);
+    SSFNANDSimDisarm(&sim);
+    SSF_ASSERT(_SSFNANDSimUTRead(&sim, 0, 0, NULL) == SSF_NAND_ECC_OK);
+    SSF_ASSERT(_SSFNANDSimUTOutIsFill());
+
+    /* The device is as it was: a worn block fails its program */
+    SSF_ASSERT(SSFNANDSimPageProgram(&sim, 2, 0, _ssfNANDSimUTData, NULL) == false);
+
+    /* Each kind armed again fires */
+    SSFNANDSimReadFailAt(&sim, 0, 1);
+    SSF_ASSERT(SSFNANDSimPageRead(&sim, 0, 0, _ssfNANDSimUTDataOut, _ssfNANDSimUTSpareOut,
+                                  &ecc, &bits) == false);
+    SSFNANDSimReadEccFailAt(&sim, 0, 1);
+    SSF_ASSERT(_SSFNANDSimUTRead(&sim, 0, 0, NULL) == SSF_NAND_ECC_UNCORRECTABLE);
+    SSFNANDSimReadFaultAt(&sim, 0, 0, SSF_NAND_SIM_READ_FAULT_ERASED, 1);
+    SSF_ASSERT(_SSFNANDSimUTRead(&sim, 0, 0, NULL) == SSF_NAND_ECC_OK);
+    SSF_ASSERT(_SSFNANDSimUTOutIsErased());
+    SSFNANDSimFailAt(&sim, 0, SSF_NAND_SIM_FAIL_STATUS);
+    SSF_ASSERT(SSFNANDSimBlockErase(&sim, 1) == false);
+    SSF_ASSERT(SSFNANDSimBlockErase(&sim, 1));
+    SSFNANDSimCutAt(&sim, 0, SSF_NAND_SIM_CUT_CLEAN);
+    SSF_ASSERT(SSFNANDSimBlockErase(&sim, 1) == false);
+
+    /* It does not power the device on */
+    SSFNANDSimDisarm(&sim);
+    SSF_ASSERT(SSFNANDSimBlockErase(&sim, 1) == false);
+    SSFNANDSimPowerOn(&sim);
+    SSF_ASSERT(SSFNANDSimBlockErase(&sim, 1));
+
+    /* Programs that gave spare bytes are counted: the NAND layer gives none */
+    SSFNANDSimGetCounters(&sim, &counters);
+    SSF_ASSERT(counters.sparePrograms == 1u);
+    SSF_ASSERT(SSFNANDSimPageProgram(&sim, 1, 0, _ssfNANDSimUTData, _ssfNANDSimUTSpare));
+    SSF_ASSERT(SSFNANDSimPageProgram(&sim, 1, 1, _ssfNANDSimUTData, NULL));
+    SSFNANDSimFailAt(&sim, 0, SSF_NAND_SIM_FAIL_STATUS);
+    SSF_ASSERT(SSFNANDSimPageProgram(&sim, 1, 2, _ssfNANDSimUTData, _ssfNANDSimUTSpare) == false);
+    SSFNANDSimGetCounters(&sim, &counters);
+    SSF_ASSERT(counters.sparePrograms == 3u);
+    SSFNANDSimDeInit(&sim);
+    SSF_ASSERT_TEST(SSFNANDSimDisarm(&sim));
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Performs unit tests for ssfnandsim's external interface.                                      */
 /* --------------------------------------------------------------------------------------------- */
 void SSFNANDSimUnitTest(void)
@@ -951,5 +1035,6 @@ void SSFNANDSimUnitTest(void)
     _SSFNANDSimUTFail();
     _SSFNANDSimUTBadBlocks();
     _SSFNANDSimUTSeed();
+    _SSFNANDSimUTDisarm();
 }
 #endif /* SSF_CONFIG_NANDSIM_UNIT_TEST */

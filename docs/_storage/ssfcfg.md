@@ -24,8 +24,8 @@ sector. Writes of unchanged data are skipped; reads return the stored version fo
 - Each `dataId_t` is one NV sector, `0` to `SSF_CFG_MAX_SECTORS - 1`; other IDs trap.
 - Versions are `>= 0`; [`SSF_CFG_DATA_VERSION_INVALID`](#ssf-cfg-data-version-invalid) (`-1`)
   means "not found".
-- Data per ID is at most `SSF_MAX_CFG_DATA_SIZE` bytes: `SSF_CFG_MAX_STORAGE_SIZE` minus the
-  internal 16-byte header.
+- Data per ID is at most `SSF_CFG_MAX_STORAGE_SIZE - 16` bytes: the sector minus the internal
+  16-byte header.
 - A CRC-32 covers the header (length, version, ID) and the data. A read that fails the check is
   made once more before the block counts as not found.
 - A write erases the sector before programming it, so power loss during a write can lose both the
@@ -44,7 +44,8 @@ sector. Writes of unchanged data are skipped; reads return the stored version fo
 - The header is stored in the CPU's byte order: storage written by a build of the other byte order
   reads as no valid block.
 - **Without thread support** (`SSF_CONFIG_ENABLE_THREAD_SUPPORT` `0`) there is no lock: calls on
-  the same `dataId` must not overlap.
+  the same `dataId` must not overlap. With RAM storage that is enough. On hardware the IDs
+  share one device, so calls on different IDs may overlap only if the port macros may.
 - **Thread-safe builds** (`SSF_CONFIG_ENABLE_THREAD_SUPPORT` `1`): call
   [`SSFCfgInit()`](#ssfcfginit) first; `Read`/`Write` assert otherwise. `Init`/`DeInit` exist
   only in those builds.
@@ -64,7 +65,9 @@ Options are in [`_opt/ssfcfg_opt.h`](../../_opt/ssfcfg_opt.h).
 | `SSF_CFG_TYPEDEF_STRUCT` | `typedef struct` | Add a packed attribute to the internal header if needed |
 
 **Port macros** (implement when `SSF_CFG_ENABLE_STORAGE_RAM` is `0`; as shipped they model blank
-storage, reading `0xff`, so every read reports no data):
+storage, reading `0xff`, so every read reports no data). Define all three: the shipped ones
+stand in whenever `SSF_CFG_ERASE_STORAGE` is not defined, with only a "redefined" warning for the
+other two.
 
 | Macro | Description |
 |-------|-------------|
@@ -104,7 +107,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 |-------|------------|------------|------|
 | 510–560 B | 4.0–12 KB | 140 B | — |
 
-- **Static RAM:** only RAM storage uses any: `SSF_CFG_MAX_SECTORS` × `SSF_CFG_MAX_STORAGE_SIZE`.
+- **Static RAM:** RAM storage uses `SSF_CFG_MAX_SECTORS` × `SSF_CFG_MAX_STORAGE_SIZE`; hardware
+  storage uses none, but for the lock and its flag in a thread-safe build.
 
 <a id="api-summary"></a>
 
@@ -193,7 +197,7 @@ already holds exactly that, to save flash wear.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `data` | in | `uint8_t *` | Data. Non-`NULL`. |
-| `dataLen` | in | `uint16_t` | Data length, `0` to `SSF_MAX_CFG_DATA_SIZE` |
+| `dataLen` | in | `uint16_t` | Data length, `0` to `SSF_CFG_MAX_STORAGE_SIZE - 16` |
 | `dataId` | in | `dataId_t` | Block ID, `< SSF_CFG_MAX_SECTORS` |
 | `dataVersion` | in | `dataVersion_t` | Version. `>= 0`. |
 
@@ -244,7 +248,7 @@ whole and still hold marginal cells ([Notes](#notes)). Each call costs an erase;
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `data` | in | `uint8_t *` | Data. Non-`NULL`. |
-| `dataLen` | in | `uint16_t` | Data length, `0` to `SSF_MAX_CFG_DATA_SIZE` |
+| `dataLen` | in | `uint16_t` | Data length, `0` to `SSF_CFG_MAX_STORAGE_SIZE - 16` |
 | `dataId` | in | `dataId_t` | Block ID, `< SSF_CFG_MAX_SECTORS` |
 | `dataVersion` | in | `dataVersion_t` | Version. `>= 0`. |
 

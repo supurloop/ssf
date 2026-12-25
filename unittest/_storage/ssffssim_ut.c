@@ -1538,6 +1538,68 @@ static void _SSFFSSimUTPinned(size_t pu)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests SSFFSSimDisarm(): an armed cut, failure, read fault and read outage never fire;    */
+/* the device's own condition (an unreadable unit, a bad sector) and its contents stay; a fault  */
+/* armed afterwards fires.                                                                       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSSimUTDisarm(size_t pu)
+{
+    SSFFSSim_t sim;
+    SSFFSSimCounters_t counters;
+    uint8_t data[16];
+    uint8_t buf[16];
+    uint32_t i;
+
+    memset(data, 0xa5, sizeof(data));
+    _SSFFSSimUTInit(&sim, pu);
+    SSF_ASSERT_TEST(SSFFSSimDisarm(NULL));
+    SSFFSSimDisarm(&sim);                                   /* Nothing armed: no effect */
+    SSF_ASSERT(SSFFSSimProgram(&sim, 0, data, sizeof(data)));
+    SSF_ASSERT(SSFFSSimSetUnreadable(&sim, SSF_FS_SIM_UT_SECTOR_SIZE));
+    SSF_ASSERT(SSFFSSimSetBadErase(&sim, 2u * SSF_FS_SIM_UT_SECTOR_SIZE));
+
+    SSFFSSimCutAt(&sim, 1, SSF_FS_SIM_CUT_TORN);
+    SSFFSSimFailKindAt(&sim, 2, SSF_FS_SIM_FAIL_LATE);
+    SSFFSSimReadFaultAt(&sim, 0, 0, SSF_FS_SIM_READ_FAULT_FAIL);
+    SSF_ASSERT(SSFFSSimReadFaultAdd(&sim, 1, 1, SSF_FS_SIM_READ_FAULT_FLIP, 3));
+    SSFFSSimReadOutageAt(&sim, 3, 5);
+    SSFFSSimDisarm(&sim);
+    for (i = 0; i < 12u; i++)
+    {
+        SSF_ASSERT(SSFFSSimRead(&sim, 0, buf, sizeof(buf)));
+        SSF_ASSERT(memcmp(buf, data, sizeof(buf)) == 0);
+        SSF_ASSERT(SSFFSSimProgram(&sim, 16u * (i + 1u), data, sizeof(data)));
+        SSF_ASSERT(SSFFSSimEraseStart(&sim, 3u * SSF_FS_SIM_UT_SECTOR_SIZE));
+        while (SSFFSSimIsBusy(&sim)) { }
+    }
+    SSFFSSimGetCounters(&sim, &counters);
+    SSF_ASSERT(counters.readFaults == 0);
+
+    /* The device is as it was */
+    SSF_ASSERT(SSFFSSimRead(&sim, SSF_FS_SIM_UT_SECTOR_SIZE, buf, sizeof(buf)) == false);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 2u * SSF_FS_SIM_UT_SECTOR_SIZE) == false);
+
+    /* Each kind armed again fires */
+    SSFFSSimReadFaultAt(&sim, 0, 0, SSF_FS_SIM_READ_FAULT_FAIL);
+    SSF_ASSERT(SSFFSSimRead(&sim, 0, buf, sizeof(buf)) == false);
+    SSFFSSimReadOutageAt(&sim, 0, 1);
+    SSF_ASSERT(SSFFSSimRead(&sim, 0, buf, sizeof(buf)) == false);
+    SSF_ASSERT(SSFFSSimRead(&sim, 0, buf, sizeof(buf)));
+    SSFFSSimFailAt(&sim, 0);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 256, data, sizeof(data)) == false);
+    SSFFSSimCutAt(&sim, 0, SSF_FS_SIM_CUT_CLEAN);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 256, data, sizeof(data)) == false);
+
+    /* It does not power the device on */
+    SSFFSSimDisarm(&sim);
+    SSF_ASSERT(SSFFSSimRead(&sim, 0, buf, sizeof(buf)) == false);
+    SSFFSSimPowerOn(&sim);
+    SSF_ASSERT(SSFFSSimRead(&sim, 0, buf, sizeof(buf)));
+    SSFFSSimDeInit(&sim);
+    SSF_ASSERT_TEST(SSFFSSimDisarm(&sim));
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests the strict NOR flash simulator.                                                    */
 /* --------------------------------------------------------------------------------------------- */
 void SSFFSSimUnitTest(void)
@@ -1570,5 +1632,7 @@ void SSFFSSimUnitTest(void)
     _SSFFSSimUTMoreFaults(16);
     _SSFFSSimUTPinned(1);
     _SSFFSSimUTPinned(16);
+    _SSFFSSimUTDisarm(1);
+    _SSFFSSimUTDisarm(16);
 }
 #endif /* SSF_CONFIG_FSSIM_UNIT_TEST */

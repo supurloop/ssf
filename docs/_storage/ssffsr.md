@@ -26,7 +26,7 @@ encryption. No heap.
 ## [↑](#ssffsr--power-fail-safe-flash-record-log) Notes
 
 - **Volumes:** `sectorCount` consecutive erase sectors of one device, `SSF_FSR_MIN_SECTORS` (3)
-  or more and at most 4 GB, the same count at Format and Mount. One stream per volume; sector size,
+  or more and less than 4 GB, the same count at Format and Mount. One stream per volume; sector size,
   program unit and largest record are build-wide.
 - **The ring:** a record never spans sectors. The sector after the current one is kept erased;
   opening a sector drops the oldest when the ring is full. That erase-ahead runs in the
@@ -65,7 +65,8 @@ encryption. No heap.
   removed at any time and Unmount writes nothing. A cut during an Append loses that record only,
   which reads once as `CORRUPT` if torn, and Append goes on after it in the same sector. The
   exception is a cut in the record's first program, which holds its header: up to
-  `SSF_FSR_WORK_BUF_SIZE` bytes, or the 8-byte header alone (unencrypted, program unit 8 or less).
+  `SSF_FSR_WORK_BUF_SIZE` bytes (with a buffer under 8 bytes, the programs up to the header's
+  eighth byte), or the 8-byte header alone (unencrypted, program unit 8 or less).
   The rest of that sector is then given up and the next Append opens another, which in a full
   ring drops the oldest. So power that fails at the start of a write boot after boot, with little
   logged between, can empty the log: about `sectorCount` such cuts in a row. Log less at boot, or
@@ -661,7 +662,7 @@ exists today.
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `ctxOpt` | in | `void *` | Port context; with `ssffssim`, an `SSFFSSim_t *` of the build's geometry |
-| `sectorCount` | in | `uint16_t` | `>= SSF_FSR_MIN_SECTORS`; at most 4 GB in all |
+| `sectorCount` | in | `uint16_t` | `>= SSF_FSR_MIN_SECTORS`; less than 4 GB in all |
 | `keyOpt` | in | `const uint8_t *` | `NULL`, or the `SSF_FSR_KEY_SIZE`-byte key: uniformly random (RFC 5116 §2.1), never a password or serial number, which can be guessed offline from the volume |
 | `keyLen` | in | `size_t` | `0` or `SSF_FSR_KEY_SIZE` |
 | `saltOpt` | in | `const uint8_t *` | `NULL` with no key, else `SSF_FSR_SALT_SIZE` [random bytes](#encryption) |
@@ -819,8 +820,8 @@ Fills `*statOut`:
 | Field | Description |
 |-------|-------------|
 | `startOffset` | Offset of the oldest record |
-| `endOffset` | Offset after the newest record |
-| `freeLen` | Flash bytes that fit before the oldest sector is dropped; capped at `0xFFFFFFFF` |
+| `endOffset` | Offset after the newest record. An Append that returned `DEVICE` can move it with no record added: offsets are spent by a sector it opened or a torn record it passed |
+| `freeLen` | Flash bytes that fit before the oldest sector is dropped; capped at `0xFFFFFFFF`. One sector's worth low after a Reset that found the head sector empty, until the next sector opens |
 | `sectorCount` | Sector count |
 | `encrypted` | Encrypted volume |
 
@@ -896,7 +897,7 @@ like any other if `bufOut` can hold it. If not, it is `CORRUPT` and passed when 
 | `reader` | in-out | `SSFFSRReader_t *` | Reader of this mount |
 | `bufOut` | out | `uint8_t *` | Record. `NULL` only with `bufSize` 0. |
 | `bufSize` | in | `size_t` | Size of `bufOut`; `SSF_FSR_MAX_RECORD` fits any record this build appends |
-| `recordLenOut` | out | `size_t *` | Record length on `OK` and `BUF_TOO_SMALL`, else 0. Non-`NULL`. |
+| `recordLenOut` | out | `size_t *` | Record length on `OK` and `BUF_TOO_SMALL`, else 0. Non-`NULL`. With `BUF_TOO_SMALL` on an encrypted volume the length is not yet authenticated (up to 65535): bound it before sizing a buffer from it; the read with that buffer checks the tag. |
 | `outcomeOutOpt` | out | `SSFFSROutcome_t *` | Outcome. May be `NULL`. |
 
 **Returns:** `true` with `OK`; `false` with `END`, `BUF_TOO_SMALL` or `DEVICE` (the record not

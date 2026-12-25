@@ -266,12 +266,17 @@ static bool _SSFNANDUTSectorIs(uint16_t s, const uint8_t *img)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Asserts every sector reads as the model, now and after a remount.                             */
+/* Asserts every sector reads as the model, now and after a remount, and that no program gave    */
+/* spare bytes.                                                                                  */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFNANDUTCheck(void)
 {
+    SSFNANDSimCounters_t counters;
     uint16_t s;
 
+    /* The layer gives no spare bytes: a port may ignore them (ssfnand.md, porting) */
+    SSFNANDSimGetCounters(&_ssfNANDUTSim, &counters);
+    SSF_ASSERT(counters.sparePrograms == 0);
     for (s = 0; s < SSF_NAND_UT_SECTORS; s++) SSF_ASSERT(_SSFNANDUTSectorIs(s, _ssfNANDUTModel));
     SSF_ASSERT(_SSFNANDUTMount());
     for (s = 0; s < SSF_NAND_UT_SECTORS; s++) SSF_ASSERT(_SSFNANDUTSectorIs(s, _ssfNANDUTModel));

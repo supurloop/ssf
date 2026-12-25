@@ -115,6 +115,7 @@ typedef struct
 } SSFFSSimCounters_t;
 
 /* Caller allocated; fields are private to ssffssim */
+/* Zero it before its first Init, which reads it to trap a second Init (A1-09) */
 typedef struct
 {
     uint8_t *mem;
@@ -178,6 +179,7 @@ void SSFFSSimReadFaultAt(SSFFSSim_t *sim, uint32_t offset, uint32_t readIndex,
 bool SSFFSSimReadFaultAdd(SSFFSSim_t *sim, uint32_t offset, uint32_t readIndex,
                           SSFFSSimReadFault_t kind, uint8_t bit);
 void SSFFSSimReadOutageAt(SSFFSSim_t *sim, uint32_t readIndex, uint32_t count);
+void SSFFSSimDisarm(SSFFSSim_t *sim);
 void SSFFSSimPowerOn(SSFFSSim_t *sim);
 void SSFFSSimFlipBit(SSFFSSim_t *sim, uint32_t offset, uint8_t bit);
 bool SSFFSSimSetUnreadable(SSFFSSim_t *sim, uint32_t offset);

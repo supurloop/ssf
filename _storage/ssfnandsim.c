@@ -493,6 +493,7 @@ bool SSFNANDSimPageProgram(void *ctx, uint16_t block, uint16_t page, const uint8
     SSF_REQUIRE((sim->blockState[block] &
                  (SSF_NAND_SIM_BLOCK_FACTORY_BAD | SSF_NAND_SIM_BLOCK_INCOMPLETE)) == 0);
     SSF_REQUIRE(page >= _SSFNANDSimGetNext(sim, block));
+    if (spare != NULL) sim->counters.sparePrograms++;
 
     op = _SSFNANDSimNextOp(sim);
     if (op == SSF_NAND_SIM_OP_OFF) return false;
@@ -664,6 +665,24 @@ void SSFNANDSimReadFaultAt(SSFNANDSim_t *sim, uint16_t block, uint16_t page,
     sim->readFaultPage = index;
     sim->readFaultKind = kind;
     sim->readFaultCount = count;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Ends every armed cut, failure, read failure and read fault: none of them fires. The device's  */
+/* contents, power state, bad and worn blocks, and the pages' bit errors stay, but those of the  */
+/* page a read fault was armed on, as when that fault ends by itself.                            */
+/* --------------------------------------------------------------------------------------------- */
+void SSFNANDSimDisarm(SSFNANDSim_t *sim)
+{
+    SSF_REQUIRE(sim != NULL);
+    SSF_REQUIRE(sim->magic == SSF_NAND_SIM_MAGIC);
+
+    sim->isCutArmed = false;
+    sim->isFailArmed = false;
+    sim->readFailCount = 0;
+    sim->readEccCount = 0;
+    if (sim->readFaultCount > 0) _SSFNANDSimForgetErrors(sim, sim->readFaultPage, 1);
+    sim->readFaultCount = 0;
 }
 
 /* --------------------------------------------------------------------------------------------- */

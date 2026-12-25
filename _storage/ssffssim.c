@@ -957,6 +957,22 @@ void SSFFSSimReadOutageAt(SSFFSSim_t *sim, uint32_t readIndex, uint32_t count)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Ends every armed cut, failure, read fault and read outage: none of them fires. The device's   */
+/* contents, power state, erase in flight, bad sectors and units, and unreadable, decayed and    */
+/* marginal marks stay.                                                                          */
+/* --------------------------------------------------------------------------------------------- */
+void SSFFSSimDisarm(SSFFSSim_t *sim)
+{
+    SSF_REQUIRE(sim != NULL);
+    SSF_REQUIRE(sim->magic == SSF_FS_SIM_MAGIC);
+
+    sim->isCutArmed = false;
+    sim->isFailArmed = false;
+    sim->isReadFaultArmed = false;
+    sim->readOutageCount = 0;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Restores power after a cut; device contents are kept.                                         */
 /* --------------------------------------------------------------------------------------------- */
 void SSFFSSimPowerOn(SSFFSSim_t *sim)

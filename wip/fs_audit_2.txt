@@ -541,29 +541,60 @@ A8-13  Low, P2  FIXED 2026-12-25  ssfnand: a block whose log page program failed
 ====================================================================================================
 INFO
 ====================================================================================================
-A1-09  ssffssim Init reads an instance that was not zeroed.
-A1-10  Simulators have no disarm or snapshot call.
-A1-11  C08's range is the device, not the volume, in ssffssim.
-A1-12  ssfnandsim accepts programs to the spare area.
-A1-13  Small slips in the simulator documents.
-A2-08  ssfcfg: the "same dataId" rule is only enough for RAM storage.
-A2-09  ssfcfg document: SSF_MAX_CFG_DATA_SIZE is private; flash 494 B against 440 to 470.
-A3-12  ssfnand: a failed erase can take effect at the next mount (document).
-A3-13  ssfnand: the blockCount limit is not in the document.
-A4-06  ssffs: the MAX_FILE_SIZE / MIN_EXTENT + 2 <= 255 rule guards nothing.
-A5-09  ssffs: with freeBytes 0 an empty new file can start 2 erases (note is on maxWriteBytes only).
+Status of the Infos, 2026-12-25: all worked. FIXED = code or test changed; DOCUMENTED = text only.
+
+A1-09  DOCUMENTED  ssffssim Init reads an instance that was not zeroed.
+       Both simulator documents and headers: the instance is zeroed before its first Init.
+A1-10  FIXED  Simulators have no disarm or snapshot call.
+       SSFFSSimDisarm() and SSFNANDSimDisarm() end every armed fault (tests _SSFFSSimUTDisarm,
+       _SSFNANDSimUTDisarm). No snapshot call: the documents say what a copy of the device
+       memory leaves out.
+A1-11  DOCUMENTED  C08's range is the device, not the volume, in ssffssim.
+       ssffssim.md: give the simulator only the volume's sectors to catch a write past it.
+A1-12  FIXED  ssfnandsim accepts programs to the spare area.
+       Counter sparePrograms; the ssfnand unit test and the upper test assert it stays 0 (a
+       layer that passes spare bytes is caught).
+A1-13  DOCUMENTED  Small slips in the simulator documents.
+       Read's Returns (read faults and outages), SPARSE "at most one bit", the NAND counters,
+       the fixed table limits.
+A2-08  DOCUMENTED  ssfcfg: the "same dataId" rule is only enough for RAM storage.
+       ssfcfg.md Notes and the README footnote.
+A2-09  DOCUMENTED  ssfcfg document: SSF_MAX_CFG_DATA_SIZE is private; flash 494 B against 440 to
+       470.
+       The limit is written as SSF_CFG_MAX_STORAGE_SIZE - 16; static RAM of a thread build;
+       define all three port macros. Flash measured again: 510 to 558 B, as the document says.
+A3-12  DOCUMENTED  ssfnand: a failed erase can take effect at the next mount (document).
+A3-13  DOCUMENTED  ssfnand: the blockCount limit is not in the document.
+       With the SSF_NAND_MAX_BLOCKS option: 15936 blocks at 2048-byte pages and 64 pages per
+       block, 3680 at 512 and 32.
+A4-06  FIXED  ssffs: the MAX_FILE_SIZE / MIN_EXTENT + 2 <= 255 rule guards nothing.
+       Rule and its document clause removed; SSF_FS_MAX_EXTENTS <= 32 is the limit. fsbuildcheck:
+       two cases the rule refused now build.
+A5-09  DOCUMENTED  ssffs: with freeBytes 0 an empty new file can start 2 erases (note is on
+       maxWriteBytes only).
 A5-10  ssffs: one decayed bit in erased space behaves as documented (12,000 trials). No finding.
-A6-06  ssffsr: Stat.freeLen is one sector low after a Reset on an empty head.
-A6-07  ssffsr: "at most 4 GB" is "less than 4 GB".
-A6-08  ssffsr: with encryption and a work buffer under 8, the first program does not hold the
+A6-06  DOCUMENTED  ssffsr: Stat.freeLen is one sector low after a Reset on an empty head.
+A6-07  DOCUMENTED  ssffsr: "at most 4 GB" is "less than 4 GB".
+A6-08  FIXED  ssffsr: with encryption and a work buffer under 8, the first program does not hold the
        record header, so the declared window is wider than stated.
-A6-09  ssffsr: Stat.endOffset can move although Append returned DEVICE. Readers see no record.
-A7-03  ssffsr keeps its mount count after a failed Mount; C06 says "all zero". Reword C06.
-A7-04  ssffsr: the length returned with BUF_TOO_SMALL is not yet authenticated.
-A8-09  Over ssfnand a write that failed with DEVICE can show at a later mount. ssffs.md says so;
-       AR03's limits do not.
-A8-10  fsfuzz at -n 20 catches 3 of 6 sampled mutants; the unit tests catch all. A clean fsfuzz run
-       is no evidence for AR11 or AR19.
+       More than the reviewer saw: the ssffsr unit test failed with any work buffer under 8
+       bytes, encrypted or not, at this and earlier commits (the features.sh row fsrwb1), as
+       Mount trusted a header only part of which was verified. _SSFFSRIsHeaderWhole() now counts
+       the programs up to the header's eighth byte; no change at 8 bytes or more. The test's
+       oracle, a cut position and one test's program-count bound follow the buffer size.
+       Buffers of 1, 2 and 4 bytes pass with the fix (1 byte takes 25 minutes); 4 bytes fails
+       without it.
+A6-09  DOCUMENTED  ssffsr: Stat.endOffset can move although Append returned DEVICE. Readers see no
+       record.
+A7-03  DOCUMENTED  ssffsr keeps its mount count after a failed Mount; C06 says "all zero". C06 has a
+       Limits line.
+A7-04  DOCUMENTED  ssffsr: the length returned with BUF_TOO_SMALL is not yet authenticated.
+A8-09  DOCUMENTED  Over ssfnand a write that failed with DEVICE can show at a later mount. ssffs.md
+       says so;
+       AR03's limits now do too.
+A8-10  DOCUMENTED  fsfuzz at -n 20 catches 3 of 6 sampled mutants; the unit tests catch all. A clean
+       fsfuzz run
+       is no evidence for AR11 or AR19. Said in T07 and in the header of tools/fsfuzz/run.sh.
 
 Notes passed between reviewers, not counted
   - Without ssffssim, Format and Mount of both modules write the globals ssfUnusedPtr and

@@ -42,7 +42,7 @@ injects power cuts, device failures, bit decay and read errors.
   |------|---------|-------|
   | `SSF_FS_SIM_CUT_CLEAN` | No effect | No effect |
   | `SSF_FS_SIM_CUT_TORN` | Clears a seeded random subset (about half) of the bits it would clear | Sets about half of the sector's 0 bits to 1 |
-  | `SSF_FS_SIM_CUT_SPARSE` | Clears at most one of those bits per 64 bytes | Sets one bit per 64 bytes; the header may still read as valid |
+  | `SSF_FS_SIM_CUT_SPARSE` | Clears at most one of those bits per 64 bytes | Sets at most one bit per 64 bytes; the header may still read as valid |
   | `SSF_FS_SIM_CUT_PREFIX` | Lands up to a seeded byte, that byte in part, then nothing | The same: the sector's start is erased, its end is not |
   | `SSF_FS_SIM_CUT_NEARLY_DONE` | Lands except for 1 to 3 seeded bits | The same: 1 to 3 bits stay 0 |
   | `SSF_FS_SIM_CUT_UNREADABLE` | As `TORN`, and 1 to 3 seeded units of it fail reads until the sector is erased (bad ECC) | The same, units anywhere in the sector |
@@ -50,10 +50,13 @@ injects power cuts, device failures, bit decay and read errors.
 
   The cut op returns `false` and the device stays off (every op and read returns `false`, no
   effect) until `SSFFSSimPowerOn()`; contents survive.
-- **Armed faults persist:** a cut, failure or read fault nothing reaches keeps counting down
-  through later calls (`sim->isCutArmed`, `sim->isFailArmed`, `sim->isReadFaultArmed`). After a
-  sweep, clear a leftover one, e.g. by arming it at `UINT32_MAX`. A cut wins over a failure on
-  the same op.
+- **Armed faults persist:** a cut, failure, read fault or read outage nothing reaches keeps
+  counting down through later calls and through `SSFFSSimPowerOn()`. After a sweep, end what is
+  left with [`SSFFSSimDisarm()`](#ssffssimdisarm). A cut wins over a failure on the same op.
+- **No snapshot call:** a test that copies the device memory back to return to an earlier state
+  restores the contents only. Unreadable, decayed, marginal and bad marks, the unit map and an
+  erase in flight are in the instance: end the erase first (poll
+  [`SSFFSSimIsBusy()`](#ssffssimisbusy)), and start from a new Init where marks were set.
 - **Bad sectors** ([`SSFFSSimSetBadErase()`](#ssffssimsetbaderase)): every erase of a marked sector
   fails with no effect. It counts as an op, so a cut still falls on it.
 - **Bad units** ([`SSFFSSimSetBadProgram()`](#ssffssimsetbadprogram)): every program that touches
@@ -61,9 +64,13 @@ injects power cuts, device failures, bit decay and read errors.
   an armed failure on the same op wins.
 - **Programmed once** ([`SSFFSSimTrackUnits()`](#ssffssimtrackunits)): with a map, a second
   program of a unit between erases of its sector traps, also where the first left the unit reading
-  `0xFF`, which the byte rule above cannot see. Off by default.
+  `0xFF`, which the byte rule above cannot see. Off by default. The map, like every check
+  here, covers the device: the simulator does not know where a volume ends, so give it only
+  the sectors of the volume under test to catch a write past it.
 - **Decay:** a program may land on an erased byte that decayed (up to 8 tracked,
-  `SSF_FS_SIM_MAX_DECAYED`).
+  `SSF_FS_SIM_MAX_DECAYED`). That limit and those of marginal bits, armed read faults and bad
+  units are fixed in the header, not options: the ninth traps or returns `false`, as each
+  function says, and a flipped bit in a programmed byte takes a place too.
 - **Marginal bits** ([`SSFFSSimSetMarginal()`](#ssffssimsetmarginal)): every read returns a
   marked bit as a seeded random 0 or 1 (up to 8 tracked, `SSF_FS_SIM_MAX_MARGINAL`); the stored
   byte does not change. A program of a 0 there or an erase of its sector settles it; a program of
@@ -148,7 +155,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 5.0 KB | — | 700–710 B | — |
+| 5.1 KB | — | 700–710 B | — |
 
 - `SSFFSSim_t` is caller-owned: 400 bytes, plus the device memory and the optional
   erase-count array (4 bytes per sector).
@@ -178,6 +185,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | [`void SSFFSSimReadFaultAt(sim, offset, readIndex, kind)`](#ssffssimreadfaultat) | Arm a one-time read failure or bit flip |
 | [`bool SSFFSSimReadFaultAdd(sim, offset, readIndex, kind, bit)`](#ssffssimreadfaultadd) | Arm one more read fault, with a chosen bit |
 | [`void SSFFSSimReadOutageAt(sim, readIndex, count)`](#ssffssimreadoutageat) | Make a run of reads fail, wherever they read |
+| [`void SSFFSSimDisarm(sim)`](#ssffssimdisarm) | End every armed fault |
 | [`void SSFFSSimPowerOn(sim)`](#ssffssimpoweron) | Restore power after a cut |
 | [`void SSFFSSimFlipBit(sim, offset, bit)`](#ssffssimflipbit) | Invert a stored bit |
 | [`bool SSFFSSimSetUnreadable(sim, offset)`](#ssffssimsetunreadable) | Make a unit fail reads |
@@ -217,7 +225,7 @@ Creates an erased (`0xFF`) device over `mem`: power on, no faults armed, counter
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `sim` | out | `SSFFSSim_t *` | Instance. Non-`NULL`, not initialized. |
+| `sim` | out | `SSFFSSim_t *` | Instance. Non-`NULL`, not initialized: zeroed before its first Init (Init reads it to trap a second one). |
 | `mem` | in-out | `uint8_t *` | Device memory. Non-`NULL`. |
 | `memSize` | in | `size_t` | At least `sectorCount x sectorSize`. |
 | `sectorCount` | in | `uint16_t` | At least 1 |
@@ -260,7 +268,8 @@ Port read (`SSF_FS_PORT_READ`, `SSF_FSR_PORT_READ`).
 | `dataOut` | out | `uint8_t *` | Data read. Non-`NULL`. |
 | `len` | in | `size_t` | At least 1; within the device |
 
-**Returns:** `true` if read; `false`, `dataOut` unchanged, while off or on an unreadable unit.
+**Returns:** `true` if read; `false`, `dataOut` unchanged, while off, on an unreadable unit, at
+an armed read failure or in a read outage.
 
 <a id="ssffssimprogram"></a>
 
@@ -509,6 +518,24 @@ any armed outage. Tests a flash that stops answering for a while.
 | `sim` | in-out | `SSFFSSim_t *` | Initialized instance |
 | `readIndex` | in | `uint32_t` | 0 = from the next read |
 | `count` | in | `uint32_t` | Reads that fail; `0` ends an outage, `0xffffffff` in practice never ends |
+
+**Returns:** nothing.
+
+<a id="ssffssimdisarm"></a>
+
+### [↑](#functions) [`void SSFFSSimDisarm()`](#functions)
+
+```c
+void SSFFSSimDisarm(SSFFSSim_t *sim);
+```
+
+Ends every armed cut, failure, read fault and read outage: none of them fires. The contents, the
+power state, an erase in flight and every mark set on the device (unreadable, decayed, marginal,
+bad sector, bad unit) stay.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `sim` | in-out | `SSFFSSim_t *` | Initialized instance |
 
 **Returns:** nothing.
 

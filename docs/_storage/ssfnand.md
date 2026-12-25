@@ -379,7 +379,7 @@ Options are in [`_opt/ssfnand_opt.h`](../../_opt/ssfnand_opt.h). The `MAX` optio
 | Option | Default | Description |
 |--------|---------|-------------|
 | `SSF_NAND_ENABLE_STORAGE_SIM` | `1` | `1` uses [`ssfnandsim`](ssfnandsim.md) as the port; `0` the [`SSF_NAND_PORT_*` macros](#porting) |
-| `SSF_NAND_MAX_BLOCKS` | `1024` | Most blocks one instance manages, 2 to 65534; 7 bytes each |
+| `SSF_NAND_MAX_BLOCKS` | `1024` | Most blocks one instance manages, 2 to 65534; 7 bytes each. A device's `blockCount` is also bound by its page: `blockCount / 8 + pagesPerBlock / 8` (each rounded up) must be at most `pageSize - 48`, or Format and Mount trap: 15936 blocks at 2048-byte pages and 64 pages per block, 3680 at 512 and 32 |
 | `SSF_NAND_MAX_PAGES_PER_BLOCK` | `64` | Most pages per block, 3 to 65535; 6 bytes per page per virtual sector (the log index) |
 | `SSF_NAND_MAX_PAGE_SIZE` | `2048` | Largest page data size, 512 to 16384; two page buffers |
 | `SSF_NAND_MAX_SPARE_SIZE` | `64` | Largest spare size, 1 to 2048; two page buffers |
@@ -601,7 +601,9 @@ page program.
 | `offset` | in | `uint32_t` | Start of a sector in the partition |
 
 **Returns:** `true` if erased; `false` if no block could be committed, the port failed a read, or
-a [new mount is needed](#ssfnandisremountneeded).
+a [new mount is needed](#ssfnandisremountneeded). After `false` the sector still reads its data,
+but it may read erased after a remount: the erase's commit can be on NAND though its read-back
+failed.
 
 <a id="ssfnandisbusy"></a>
 

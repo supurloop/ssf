@@ -69,6 +69,9 @@ static void FSContractFail(const char *call, bool result, int outcome)
 
 /* A record of len bytes, or the maximum when that is smaller (S39) */
 #define SSF_FSR_UT_LEN(len) (((len) < SSF_FSR_MAX_RECORD) ? (len) : SSF_FSR_MAX_RECORD)
+/* Programs that hold a record header: more than one with a work buffer under 8 bytes (A6-08) */
+#define SSF_FSR_UT_HDR_PROGRAMS \
+    ((SSF_FSR_REC_HDR_SIZE + SSF_FSR_WORK_BUF_SIZE - 1u) / SSF_FSR_WORK_BUF_SIZE)
 
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test data                                                                                */
@@ -933,7 +936,9 @@ static uint32_t _SSFFSRUTCheckSize(void)
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSRUTIsTornOpen(size_t len)
 {
-    uint32_t first = SSF_FSR_WORK_BUF_SIZE;
+    /* The programs that hold the header, as _SSFFSRIsHeaderWhole() counts them (A6-08) */
+    uint32_t first = ((SSF_FSR_REC_HDR_SIZE + SSF_FSR_WORK_BUF_SIZE - 1u) / SSF_FSR_WORK_BUF_SIZE) *
+                     SSF_FSR_WORK_BUF_SIZE;
 
     if ((_ssfFSRUTKeyOpt == NULL) && (SSF_FSR_PROGRAM_UNIT <= SSF_FSR_REC_HDR_SIZE) &&
         (len >= SSF_FSR_PROGRAM_UNIT)) first = SSF_FSR_REC_HDR_SIZE;
@@ -2126,7 +2131,8 @@ static void _SSFFSRUTAppendFail(void)
             /* after a later one Mount finds a torn tail. RAM closes the head either way  */
             SSF_ASSERT((vol.head != before.head) && vol.isHeadClosed);
             /* With bytes past the first program, Mount goes on after the record (F9-03) */
-            isOpen = (k > 3u) && _SSFFSRUTIsTornOpen(SSF_FSR_UT_LEN(10u));
+            isOpen = (k > (2u + SSF_FSR_UT_HDR_PROGRAMS)) &&
+                     _SSFFSRUTIsTornOpen(SSF_FSR_UT_LEN(10u));
             size = isOpen ? SSF_FSR_RECORD_SIZE(SSF_FSR_UT_LEN(10u), SSF_FSR_REC_CRC_SIZE) : 0;
             vol.isHeadClosed = (k > 2u) && (isOpen == false);
             vol.headPos += size;
@@ -2373,6 +2379,9 @@ static void _SSFFSRUTResetFailedAppend(void)
     uint32_t torn = 0;
     uint8_t pass;
     uint8_t late;
+    /* Before any volume: the measurement uses the simulator. An encrypted record has under */
+    /* twice the programs of a plain one, also with a work buffer of a few bytes (A6-08)     */
+    const uint32_t opLimit = 8u + (2u * _SSFFSRUTRecPrograms(SSF_FSR_UT_LEN(10u)));
 
     /* pass bit 0: the log was emptied by a Reset, not new; bit 1: a Mount after the failure */
     for (pass = 0; pass < 4u; pass++)
@@ -2380,7 +2389,7 @@ static void _SSFFSRUTResetFailedAppend(void)
         for (late = 0; late < 2u; late++)
         {
             /* Fail each program of the Append in turn, with and without effect */
-            for (op = 0; op < 8u; op++)
+            for (op = 0; op < opLimit; op++)
             {
                 _SSFFSRUTFreshVolume(&vol);
                 if ((pass & 1u) != 0)
@@ -2426,7 +2435,7 @@ static void _SSFFSRUTResetFailedAppend(void)
                 SSF_ASSERT(_SSFFSRUTWalk(&vol) == 1u);
                 SSFFSRUnmount(&vol);
             }
-            SSF_ASSERT((op > 0) && (op < 8u));
+            SSF_ASSERT((op > 0) && (op < opLimit));
         }
     }
 
@@ -3904,7 +3913,7 @@ static void _SSFFSRUTTornGoesOn(void)
               (size + SSF_FSR_RECORD_SIZE(1u, _SSFFSRUTCheckSize()))); boot++)
         {
             pos = vol.headPos;
-            SSFFSSimCutAt(&_ssfFSRUTSim, 1u, kinds[boot % (sizeof(kinds) / sizeof(kinds[0]))]);
+            SSFFSSimCutAt(&_ssfFSRUTSim, SSF_FSR_UT_HDR_PROGRAMS, kinds[boot % (sizeof(kinds) / sizeof(kinds[0]))]);
             _SSFFSRUTAppendRec(&vol, cut, false);
             SSFFSRUnmount(&vol);
             SSFFSSimPowerOn(&_ssfFSRUTSim);

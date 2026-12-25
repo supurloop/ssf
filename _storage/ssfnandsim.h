@@ -103,6 +103,7 @@ typedef struct
     uint64_t erases;
     uint64_t corrected;                /* Reads that reported SSF_NAND_ECC_CORRECTED */
     uint64_t uncorrectable;            /* Reads that reported SSF_NAND_ECC_UNCORRECTABLE */
+    uint64_t sparePrograms;            /* Programs given spare bytes: ssfnand gives none */
 } SSFNANDSimCounters_t;
 
 /* One injected bit error */
@@ -114,6 +115,7 @@ typedef struct
 } SSFNANDSimError_t;
 
 /* Caller allocated; fields are private to ssfnandsim */
+/* Zero it before its first Init, which reads it to trap a second Init (A1-09) */
 typedef struct
 {
     SSFNANDSimGeometry_t geo;
@@ -162,6 +164,7 @@ void SSFNANDSimReadFailAt(SSFNANDSim_t *sim, uint32_t readIndex, uint32_t count)
 void SSFNANDSimReadEccFailAt(SSFNANDSim_t *sim, uint32_t readIndex, uint32_t count);
 void SSFNANDSimReadFaultAt(SSFNANDSim_t *sim, uint16_t block, uint16_t page,
                            SSFNANDSimReadFault_t kind, uint32_t count);
+void SSFNANDSimDisarm(SSFNANDSim_t *sim);
 void SSFNANDSimPowerOn(SSFNANDSim_t *sim);
 bool SSFNANDSimFlipBit(SSFNANDSim_t *sim, uint16_t block, uint16_t page, uint16_t offset,
                        uint8_t bit);

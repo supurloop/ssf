@@ -72,7 +72,14 @@ factory bad blocks and worn blocks.
   with the flips otherwise.
 - **Deterministic:** torn content comes from a PRNG seeded with zeros at init, or by
   `SSFNANDSimSetSeed()`.
-- **Counters:** an op that changes the device counts; a clean cut, or an op while off, does not.
+- **Counters:** an op that changes the device counts, and so does a torn erase cut of a block
+  with no used page; a clean cut, or an op while off, does not. `sparePrograms` counts the
+  programs given spare bytes: the simulator stores them, [`ssfnand`](ssfnand.md) gives none, and
+  its tests check that the count stays 0, as a port may ignore them.
+- **Armed faults persist** through later calls and `SSFNANDSimPowerOn()` until they fire or end;
+  [`SSFNANDSimDisarm()`](#ssfnandsimdisarm) ends them all. There is no snapshot call: a copy of
+  the device memory holds the pages and their states, not the injected bit errors, the power
+  state or what is armed.
 - **Threads:** no lock; serialize the calls.
 - **Not modelled.** What a real device can do and the simulator cannot:
   - ECC that corrects wrongly: a read reports `OK` or `CORRECTED` only with the data as
@@ -149,7 +156,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 3.2 KB | — | 630–650 B | — |
+| 3.3 KB | — | 630–650 B | — |
 
 - `SSFNANDSim_t` is caller-owned: 304 bytes at the defaults, plus the device memory
   ([`SSFNANDSimMemSize()`](#ssfnandsimmemsize)) and the optional erase-count array (4 bytes per
@@ -177,6 +184,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | [`void SSFNANDSimReadFailAt(sim, readIndex, count)`](#ssfnandsimreadfailat) | Make page reads fail |
 | [`void SSFNANDSimReadEccFailAt(sim, readIndex, count)`](#ssfnandsimreadeccfailat) | Make page reads not correct |
 | [`void SSFNANDSimReadFaultAt(sim, block, page, kind, count)`](#ssfnandsimreadfaultat) | Make one page read bad, or erased, a number of times |
+| [`void SSFNANDSimDisarm(sim)`](#ssfnandsimdisarm) | End every armed fault |
 | [`void SSFNANDSimPowerOn(sim)`](#ssfnandsimpoweron) | Restore power after a cut |
 | [`bool SSFNANDSimFlipBit(sim, block, page, offset, bit)`](#ssfnandsimflipbit) | Add a bit error |
 | [`void SSFNANDSimAge(sim)`](#ssfnandsimage) | Tear marginal pages |
@@ -198,7 +206,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | `SSFNANDSimCut_t` | Enum | Power-cut kind; see the [table](#cuts) |
 | `SSFNANDSimFail_t` | Enum | `SSF_NAND_SIM_FAIL_STATUS` (returns `false`; as a `TORN` cut of the op), `SSF_NAND_SIM_FAIL_LATE` (the op completes, then returns `false`), `SSF_NAND_SIM_FAIL_SILENT` (returns `true`; a program lands torn, an erase completes but later programs into the block land torn until it is erased again) |
 | `SSFNANDSimReadFault_t` | Enum | What a faulted read returns: `SSF_NAND_SIM_READ_FAULT_ECC` (`UNCORRECTABLE`, the data with the page's bit errors), `SSF_NAND_SIM_READ_FAULT_ERASED` (all `0xFF` with `OK`, as a clean erased page) |
-| `SSFNANDSimCounters_t` | Struct | `reads`, `programs`, `erases`, `corrected` (reads that reported `CORRECTED`), `uncorrectable` (reads that reported `UNCORRECTABLE`) |
+| `SSFNANDSimCounters_t` | Struct | `reads`, `programs`, `erases`, `corrected` (reads that reported `CORRECTED`), `uncorrectable` (reads that reported `UNCORRECTABLE`), `sparePrograms` (programs given spare bytes) |
 
 <a id="function-reference"></a>
 
@@ -235,7 +243,7 @@ on, no faults armed, counters zero.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
-| `sim` | out | `SSFNANDSim_t *` | Instance. Non-`NULL`, not initialized. |
+| `sim` | out | `SSFNANDSim_t *` | Instance. Non-`NULL`, not initialized: zeroed before its first Init (Init reads it to trap a second one). |
 | `mem` | in-out | `uint8_t *` | Device memory. Non-`NULL`. |
 | `memSize` | in | `size_t` | At least `SSFNANDSimMemSize(geo)` |
 | `geo` | in | `const SSFNANDSimGeometry_t *` | Valid geometry; copied. Non-`NULL`. |
@@ -441,6 +449,24 @@ reads bad, or erased, at one mount and good at the next.
 | `page` | in | `uint16_t` | Less than `pagesPerBlock` |
 | `kind` | in | `SSFNANDSimReadFault_t` | `SSF_NAND_SIM_READ_FAULT_ECC` or `SSF_NAND_SIM_READ_FAULT_ERASED` |
 | `count` | in | `uint32_t` | Reads of the page that are faulted; 0 ends a fault now, and the page's bit errors are forgotten |
+
+**Returns:** nothing.
+
+<a id="ssfnandsimdisarm"></a>
+
+### [↑](#functions) [`void SSFNANDSimDisarm()`](#functions)
+
+```c
+void SSFNANDSimDisarm(SSFNANDSim_t *sim);
+```
+
+Ends every armed cut, failure, read failure and read fault: none of them fires. The contents, the
+power state and bad or worn blocks stay; the page a read fault was armed on loses its bit errors,
+as when that fault ends by itself.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `sim` | in-out | `SSFNANDSim_t *` | Initialized instance |
 
 **Returns:** nothing.
 

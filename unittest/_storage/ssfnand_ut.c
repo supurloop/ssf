@@ -1618,6 +1618,40 @@ static void _SSFNANDUTOutage(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests one read that reports UNCORRECTABLE though its page is sound (A3-01, A3-02), at    */
+/* every read of a mount, an op, a read of every sector and the task, in every scenario: it is   */
+/* read again, so no call fails, every sector reads as the model, and nothing is lost later.     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTTransient(void)
+{
+    uint32_t at;
+    uint16_t s;
+    uint8_t n;
+    bool isUsed;
+
+    for (n = 0; n < SSF_NAND_UT_SCENARIOS; n++)
+    {
+        for (at = 0, isUsed = true; isUsed; at++)
+        {
+            (void)_SSFNANDUTScenario(n);
+            SSFNANDSimReadEccFailAt(&_ssfNANDUTSim, at, 1u);
+            SSF_ASSERT(_SSFNANDUTMount());
+            SSF_ASSERT(_SSFNANDUTScenarioOp(n));
+            for (s = 0; s < SSF_NAND_UT_SECTORS; s++)
+            { SSF_ASSERT(_SSFNANDUTSectorIs(s, _ssfNANDUTModel)); }
+            while (SSFNANDTask(&_ssfNANDUTNand)) { }
+            isUsed = (_ssfNANDUTSim.readEccCount == 0);
+            SSFNANDSimReadEccFailAt(&_ssfNANDUTSim, 0, 0);
+            SSF_ASSERT(_SSFNANDUTFailedBlocks() == 0);
+            _SSFNANDUTCheck();
+            SSF_ASSERT(_SSFNANDUTProgram(3, 0, 10, 7));
+            _SSFNANDUTCheck();
+        }
+        SSF_ASSERT(at > 4u);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns the block a failed compaction of sector 0 took: the one neither free nor in use.      */
 /* --------------------------------------------------------------------------------------------- */
 static uint16_t _SSFNANDUTTakenBlock(void)
@@ -2596,6 +2630,7 @@ void SSFNANDUnitTest(void)
     _SSFNANDUTAfterFailure();
     _SSFNANDUTOutage();
     _SSFNANDUTCommitOutage();
+    _SSFNANDUTTransient();
     _SSFNANDUTCommitReturns();
     _SSFNANDUTProgramBad();
     _SSFNANDUTCommitDecay();

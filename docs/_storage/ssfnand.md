@@ -74,7 +74,10 @@ no heap.
   port does not report one) marks its sector for a rewrite. The task does the rewrite, or the
   sector's next program does. With nothing else to do the task patrols, reading one used page
   per call. A read never writes.
-- **Unreadable data:** a read returns `false` for bytes that cannot be read, never wrong data.
+- **Unreadable data:** a page read the port reports as `UNCORRECTABLE` is made again once, in
+  every call and in Mount, so one read that does not correct loses nothing. Only a page that
+  fails both reads counts as unreadable, and it is read again the next time it is needed.
+  A read returns `false` for bytes that cannot be read, never wrong data.
   If a compaction meets such bytes, the new block marks their image pages unreadable and
   writes continue. A program over such a page is logged after the compaction, so it reads back,
   but the next compaction of the sector makes it unreadable with the rest of the page. Erase the
@@ -207,7 +210,7 @@ example in `_opt/ssfnand_opt.h`):
 
 | Macro | Returns `false` when |
 |-------|----------------------|
-| `bool SSF_NAND_PORT_READ(void *ctx, uint16_t block, uint16_t page, uint8_t *dataOut, uint8_t *spareOut, SSFNANDEcc_t *eccOut, uint8_t *bitsOut)` | The page could not be read at all (bus, timeout) after the port's own retries. An ECC failure is not `false`: return `true` with `UNCORRECTABLE`. |
+| `bool SSF_NAND_PORT_READ(void *ctx, uint16_t block, uint16_t page, uint8_t *dataOut, uint8_t *spareOut, SSFNANDEcc_t *eccOut, uint8_t *bitsOut)` | The page could not be read at all (bus, timeout) after the port's own retries. An ECC failure is not `false`: return `true` with `UNCORRECTABLE`; the layer reads the page again once itself. |
 | `bool SSF_NAND_PORT_PROGRAM(void *ctx, uint16_t block, uint16_t page, const uint8_t *data, const uint8_t *spare)` | The device reports a failed program |
 | `bool SSF_NAND_PORT_ERASE(void *ctx, uint16_t block)` | The device reports a failed erase |
 

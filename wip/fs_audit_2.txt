@@ -1,0 +1,369 @@
+AUDIT 2 OF THE _storage MODULES: SECURITY, RELIABILITY, CORRECTNESS
+====================================================================================================
+Date:     2026-12-24
+Code:     94c30def (branch mqtt), frozen copy in /var/tmp/ssf-audit2/src. No code was changed.
+Modules:  ssfcfg, ssffs, ssffsr, ssfnand, ssffssim, ssfnandsim, and the storage tools and documents.
+Standard: wip/fs_fsr_assurance_spec.txt ("spec": P, F, C, AR, AS, LR, LS, T entries and decisions)
+          and the module documents in docs/_storage/.
+
+HOW IT WAS DONE
+  Eight reviewers ran one after the other, each on one slice, with no sight of the earlier audit
+  (wip/fs_full_audit.txt). Each built its own flash model and its own model of the module from
+  the documents. The simulators ssffssim and ssfnandsim were not trusted as evidence. Each
+  finding had to name the rule it breaks, or be marked "undeclared", and give the events it needs.
+  Slices: 1 simulators, 2 ssfcfg, 3 ssfnand, 4 ssffs format and Mount, 5 ssffs calls, 6 ssffsr,
+  7 security, 8 both modules over ssfnand, tools and documents.
+  Full reports with commands and numbers: /var/tmp/ssf-audit2/sN/report.txt (N = 1 to 8).
+  Recheck: every High and Medium below was run again from the reviewer's test programs, and the
+  code behind it read, unless the entry says otherwise. The Lows were not rechecked.
+
+SCALES
+  Probability of the events a finding needs:
+    P5 certain    normal use, no fault
+    P4 likely     one ordinary event: a power cut, one bad read (F06), one device failure (F03)
+    P3 possible   one rarer event: decay (F04), a marginal bit (F07), a narrow window
+    P2 unlikely   two independent faults, or a fault with an unusual configuration
+    P1 remote     three faults, crafted flash (F09), misuse that cannot be detected
+  Severity:
+    High    data loss, a security break or a memory error at P3 or above; a brick at P4 or above
+    Medium  the same at P2; failing calls or wrong outcomes at P3 or above; a document error that
+            leads to data loss
+    Low     the same at P1; minor effects; document errors; test gaps
+    Info    worth knowing, no action needed
+
+COUNTS
+  High 6 (4 causes, all in or over ssfnand)   Medium 15   Low 33   Info 20   Total 74
+
+  Module        High  Medium  Low  Info
+  ssfnand         3      2     6     2     (slice 3)
+  over ssfnand    3      2     3     2     (slice 8)
+  ssffs           0      6     7     3     (slices 4, 5)
+  ssffsr          0      2     3     4     (slice 6)
+  security        0      1     1     2     (slice 7)
+  ssfcfg          0      2     5     2     (slice 2)
+  simulators      0      0     8     5     (slice 1)
+
+WHAT HELD
+  ssffs and ssffsr on NOR flash: no acknowledged file or record was lost, and no wrong data was
+  returned, in any run without decay or crafted flash:
+    ssffs   264,344 power cuts, 175,232 device and read faults, 2.6 M fault-free writes
+    ssffsr  1.43 M power cuts, 5.47 M single decay events, 73,572 device failures
+  Encrypted volumes: 4.9 M attack images built without the key. Nothing forged was accepted, no
+  plaintext or key was found on flash, no counter block was used twice on flash.
+  Over ssfnand: about 15,500 power cuts and 3,300 program and erase failures cost no acknowledged
+  data. The NAND layer fails on read faults only (the Highs below).
+  No memory error on honest flash in any module.
+
+====================================================================================================
+HIGH
+====================================================================================================
+All six come from how ssfnand treats a read that fails. Causes: (1) A3-01, A8-01, A8-02;
+(2) A3-02; (3) A3-03; (4) A8-03.
+
+A3-01  High  P3  ssfnand: one transient UNCORRECTABLE read in a compaction makes good pages
+                 unreadable for good
+  Rule:     ssfnand.md Known limits (an unreadable page reads false) names decay, not one bad read.
+            ssffs.md Porting and P02: the port "retries transient errors (bus, ECC)". ssfnand.md
+            Porting tells the NAND port to return UNCORRECTABLE as it is, and the layer reads once.
+  Where:    ssfnand.c _SSFNANDReadPage (357-397: no second read, result cached), _SSFNANDCompact
+            (958-980).
+  Needs:    One read that reports UNCORRECTABLE once while its sector is compacted. A compaction
+            runs at the first program to each sector after every mount and each time a sector's log
+            fills. The reviewer rated P4; I rate P3, since such a read is rarer than a bus error.
+  Impact:   The page is written into the new block as unreadable. Acknowledged data lost.
+  Evidence: s3 d4: 25 of 154 pages unreadable for good; 18% of session reads lead there. Rechecked.
+  Fix:      Read an UNCORRECTABLE page again before giving it up, and do not cache the result.
+  Status:   FIXED 2026-12-24. _SSFNANDReadPage reads a page again once when the port reports
+            UNCORRECTABLE (SSF_NAND_READ_TRIES 2) and does not keep a page that failed both reads.
+            Test: _SSFNANDUTTransient (fails on the old code), with the new simulator call
+            SSFNANDSimReadEccFailAt. s3 d4, seeds 1 to 3: 0 unreadable, 0 wrong (was 25).
+
+A8-02  High  P3  Over ssfnand: that one read costs acknowledged files and records, partly with OK
+  Rule:     AR19, AR01, AR07 ("never OK" with older content), LR14, LR01, LR09.
+  Where:    ssfnand.c (A3-01, A3-02) under ssffs.c and ssffsr.c.
+  Needs:    As A3-01 or A3-02. The upper modules do read again, but the loss is already on flash.
+  Impact:   Fault at each read position of a session, 1,439 positions: ssffs 142 files not as
+            acknowledged (95 OLDER_VERSION, 36 older content with OK, 10 NOT_FOUND); ssffsr 92 with
+            records lost, 40 of them with no lost flag. Fault during the mounts, 2,495 positions:
+            ssffs 28, ssffsr 35 at that mount; 9 and 15 for good.
+  Evidence: s8 hA trans. Reviewer's second seed agreed. Not rerun by me in full; A8-01 was.
+  Fix:      As A3-01 and A3-02. Then make the two Porting texts agree on who retries.
+  Status:   FIXED by A3-01. s8 hA and hB trans, during use and in the mounts, 6 runs, every read
+            position: all files and records good.
+
+A8-01  High  P3  Over ssfnand: the same read can leave the record log NOT_FORMATTED for good, and
+                 the documented start-up code then formats it
+  Rule:     LR14, C10, P10. ssffsr.md start-up example formats on NOT_FORMATTED.
+  Where:    As A3-01. Until the first sector fills, the log has one header, in one NAND page.
+  Needs:    As A3-01, on the page that holds that header.
+  Impact:   The whole log is lost, or the volume cannot be mounted. 6 of 1,196 read positions in
+            one history; 1 to 13 of about 200 in others. ssffs Mount never failed.
+  Evidence: s8 hB trans. Rechecked.
+  Fix:      As A3-01. Say in ssffsr.md that over ssfnand NOT_FORMATTED can mean a damaged page.
+  Status:   FIXED by A3-01. s8 hB trans: ssffsr Mount OK at every position. The sentence for
+            ssffsr.md stays open with A8-04 (a page decayed for good can still do it).
+
+A3-02  High  P3  ssfnand: one transient UNCORRECTABLE read at Mount returns old data as current
+  Rule:     ssfnand.md Mount text and Known limits declare a decayed commit page, not a bad read.
+  Where:    ssfnand.c _SSFNANDFindCommit (1241), _SSFNANDScanPage (497-501), _SSFNANDMountWeak.
+  Needs:    One such read of a commit page or of a sector's last log page during SSFNANDMount.
+  Impact:   The layer mounts the previous block or drops the last record. Reads return true with
+            old data. It becomes permanent at the next write.
+  Evidence: s3 d1: 8 sectors silently wrong at that mount, 3 for good after a write. Rechecked.
+  Fix:      Read again in Mount before a page is judged.
+  Status:   FIXED by A3-01 (same function serves Mount). s3 d1, 3 bit flips and whole page
+            garbled: 0 silently wrong at the faulty mount, 0 wrong later (was 8 and 3).
+
+A3-03  High  P3  ssfnand: a decayed last log page is dropped in silence as if a cut had torn it
+  Rule:     Not in ssfnand.md Known limits (which declare a decayed commit page only).
+  Where:    ssfnand.c Mount scan of the log.
+  Needs:    One page past its ECC strength (F04), and it is the last log page of its sector.
+  Impact:   The acknowledged program in that page is gone; reads return true with the older bytes.
+  Evidence: s3 d2: 6 of 6. Rechecked.
+  Fix:      Use the sequence number to tell a decayed last page from a cut one, and read false.
+
+A8-03  High  P3  Over ssfnand: when the NAND port stops answering, ssffsr Mount returns
+                 NOT_FORMATTED, not DEVICE
+  Rule:     LR13 ("Mount and Format return DEVICE and write nothing, so the documented recipe does
+            not format over a good log"). ssffsr.md DEVICE row: "never format on it".
+  Where:    ssfnand.c:849 and :1180: a sector with no block reads as 0xFF with no port call.
+            ssffsr.c:302 _SSFFSRIsAnswering takes any sector that reads as proof the flash answers.
+  Needs:    The port fails reads after SSFNANDMount returned true (bus, timeout, supply).
+  Impact:   NOT_FORMATTED at 582 of 582 points; ssffs gives DEVICE, as it should. With the
+            document's start-up code the log is formatted when the outage ends inside a window
+            about 10 reads long. An outage that starts inside Mount hides the newest records with
+            Mount OK; they are lost after one append. The format case needs that narrow window, so
+            its own probability is P2 to P3.
+  Evidence: s8 hA outfs, recipe, outmount. Rechecked (outfs, recipe).
+  Fix:      In ssfnand, make a read of a sector with no block touch the device, or fail while the
+            port fails. Add the case to ssfnand_upper_main.c.
+
+====================================================================================================
+MEDIUM
+====================================================================================================
+
+ssfnand and the modules over it
+
+A3-04  Medium  P2  ssfnand: a sector that lost one log page (both header copies) loses all its data
+                   at its next program
+  Rule:     The LOST state is not in ssfnand.md.
+  Needs:    Decay of a log page that takes both header copies.
+  Fix:      Document the state, or keep the readable pages.
+
+A3-05  Medium  P5  ssfnand: with the task pumped, reboots concentrate wear on a few blocks
+  Rule:     ssfnand.md wear text (even wear). T11.
+  What:     Blocks erased ahead lose their counts at a reboot. Most worn block at 2.7 to 5.3 times
+            the mean (slice 8 measured 522 against a mean of 85).
+  Fix:      Keep the erase count of a block erased ahead, or choose it first after a mount.
+
+A8-04  Medium  P3  Over ssfnand one decay event is a page: several files or dozens of records
+  Rule:     AR08 (one file), LR10, AR07, C10; ssffs.md "Bit decay damages at most one file".
+  What:     Both copies of a header or deletion record lie in one NAND page. One page: up to 5 of
+            6 files, up to 50 records, a removed file back, part of it with OK. The layer's
+            documents declare its own behaviour; the upper documents promise the NOR reach.
+  Fix:      State the reach on NAND in ssffs.md and ssffsr.md. Say in the spec whether AR and LR
+            apply over ssfnand (today: out of scope, so NAND has no stated guarantee).
+
+A8-05  Medium  P3  "Remount needed" is not handled by the upper documents or the Usage example
+  Rule:     ssfnand.md:51-53 against ssffs.md DEVICE row ("mount again") and ssffsr.md ("try again").
+  What:     After a cut that left the newest page marginal, every write returns DEVICE until both
+            volumes and the layer are unmounted and mounted. 26 to 98 of about 1,200 cut points.
+            No data lost; the recipe in ssfnand.md recovered every time.
+  Fix:      Add the check to the Usage example and one sentence to the two DEVICE rows.
+
+ssffs
+
+A4-01  Medium  P2  A file hidden by a weak bit loses its index entry; Mount then fails
+                   TOO_MANY_FILES at every boot, or a NOT_FOUND name comes back
+  Rule:     C10, AR09. P3 if the index is kept full.
+  Where:    ssffs.c _SSFFSTakeEntry, _SSFFSRemoveMissing.
+  Fix:      Void the hidden file's record when its entry is given away.
+
+A4-02  Medium  P2  Torn slots that are already void fill Mount's two lost[] places, so a later weak
+                   record is not voided and can beat acknowledged data
+  Rule:     AR01, AR02; ssffs.md "(the first two of a Mount; a cut leaves one)" is untrue.
+  Where:    ssffs.c:1772-1777 _SSFFSMountLayout, SSF_FS_LOST_KEPT 2.
+  Needs:    Two earlier cuts and a weak record. Arguably P3, which would make it High.
+  Fix:      Skip slots whose status already reads void. A copy with this change read right.
+
+A5-01  Medium  P3  One decayed bit in the newest record's slot: after a Mount the older version
+                   reads with OK
+  Rule:     AR07 ("OLDER_VERSION, never OK"). Its limit covers erased records only.
+  What:     472 of 472 slot bits, keyed volumes too. Found while mounted it gives OLDER_VERSION.
+  Fix:      At Mount, flag the file when a slot fails both reads but its name matches an entry.
+            Or declare it in AR07 and ssffs.md.
+
+A5-02  Medium  P3  A sector that stops erasing holds index entries for good
+  Rule:     AR17 ("its loss costs no file"; limits name 2-sector volumes only).
+  What:     Removed names with records in that sector keep their entries. New names get
+            TOO_MANY_FILES with room, through Mount and Reclaim. No file lost.
+  Fix:      Void those records in place and release the entry.
+
+A5-03  Medium  P4  With the index full, each remove costs a sector erase
+  Rule:     Undeclared. T11.
+  What:     1 erase for each write and remove pair against about 0.05: a 20-fold loss of flash
+            life. No fault needed: files in use plus one equal SSF_FS_MAX_FILES.
+  Fix:      Release the entry without an erase, or document the cost and advise spare entries.
+
+A5-04  Medium  P3  After one cut, Remove of the missing name leaves its entry stuck until Mount
+  Rule:     ssffs.md TOO_MANY_FILES row and Timing text.
+  Where:    ssffs.c _SSFFSRemoveMissing, _SSFFSReleaseTombs.
+  Fix:      Clear the needed flag after the records are voided.
+
+ssffsr
+
+A6-01  Medium  P3  A cut erase-ahead costs a sector of history at each such boot, and sets up the
+                   next one
+  Rule:     LR02 limits and the Durability note name only a cut in a record's first program.
+  What:     The window is the whole erase (150 ms to 2 s), after Append returned true. Records
+            kept, 8 sectors: 1189, 992, 795, 598, 401, 204, 7.
+  Fix:      Name it in the note and in LR02. A design change is needed to remove the repeat.
+
+A6-02  Medium  P4  One failed read in the read-back verify fails the Append with DEVICE, and the
+                   retry can drop the oldest sector
+  Rule:     LR14 ("a failed read is made again"). Same as F7-09 of the earlier audit (open, Low).
+  Where:    ssffsr.c:263-280 _SSFFSRProgramVerify.
+  What:     2,226 of 26,131 single read faults; 1,833 runs then held fewer records.
+  Fix:      Read the chunk once more before returning false.
+
+Security
+
+A7-01  Medium  P4  ssffs: the stack wipe is too short when Mount checks a slot tag
+  Rule:     AS06 ("No key, derived key or decrypted data is left on the stack"); ssffs.md:563.
+  Where:    _opt/ssffs_opt.h:61 (2304 bytes plus a work buffer term); ssffs.c:2238 (24 bytes of
+            Mount frame for each file).
+  Needs:    An encrypted volume, one cut write, and SSF_FS_MAX_FILES of about 40 or more, or 32
+            extents, or clang -O0 on x86-64. Clean at the defaults on ARM.
+  Impact:   AES state of the record key stays on the dead stack. Use needs an attacker who reads
+            RAM, who is outside the spec's attacker models. tools/deadstack cannot see it (its
+            Mount scenario is an empty volume). Not rerun by me; the option and frame were read.
+  Fix:      Add 24 bytes a file above 32 and the extent term; add a Mount-after-cut scenario.
+
+ssfcfg
+
+A2-01  Medium  P4  The Read example writes defaults on any INVALID, so one wrong read erases a good
+                   block
+  Rule:     ssfcfg.md example (264); P10.
+  What:     20,000 of 20,000 boots with one wrong bit in the read. Rechecked.
+  Fix:      Read again in the example, or in SSFCfgRead, before INVALID is believed.
+
+A2-02  Medium  P3  A block left marginal by a cut passes both documented checks and is lost later
+  Rule:     Undeclared (F07). ssfcfg.md:30-32 and :192-194 understate it.
+  What:     Read returns the new version, Write of the same data reprograms nothing. High by the
+            letter of the scale; Medium because the document already sends such data to ssffs.
+  Fix:      Document it and give a way to force a rewrite.
+
+====================================================================================================
+LOW
+====================================================================================================
+One or two lines each. Details in the slice reports.
+
+Memory safety, crafted flash only (P1)
+A4-03  ssffs.c:5372 _SSFFSIsVoidTarget indexes ext[] with an index from flash: a read up to 660
+       bytes past the volume object (C04). Same as F8-09 of the earlier audit; now shown reachable.
+A6-03  ssffsr.c:857 _SSFFSRScanHead takes the record header before its fit test: Mount reads up to
+       64 KB past the volume, on encrypted volumes too (C04). Fix: one line moved; tested on a copy.
+A3-09  ssfnand: one forged commit page retires every free block.
+
+Memory safety, configuration or misuse
+A6-04  P4  ssffsr.md says SSF_FSR_SEED_SIZE is "16 by default"; it is 32 with the default crypto
+       options. A buffer sized by the number is read 16 bytes past its end.
+A2-06  P1  ssfcfg: no #error for a sector under 16 bytes or a check chunk of 0 or 65536 (memory
+       error or endless loop). Same as F3-05.
+A1-05  P2  ssfnandsim: 256 errors in a codeword wrap to OK when SSF_NAND_SIM_MAX_ERRORS >= 256.
+A3-08  P5  ssfnand: SSFNANDProgram checks the written state outside the lock (data race). = F2-08.
+A2-07  P1  ssfcfg: DeInit overlapping a call.
+
+Wrong or missing outcomes
+A5-05  P4  ssffs: TOO_MANY_FILES after an erase failure, or with room after a Mount, is not in the
+       outcome table. Case (b) was not traced to its cause.
+A5-07  P3  ssffs: BUF_TOO_SMALL after a fallback has already zeroed the buffer ("Nothing copied").
+A5-08  P3  ssffs: a write that failed with FULL can leave the file reading OLDER_VERSION (AR03 says
+       DEVICE only).
+A6-05  P4  ssffsr: one wrong read of the head's blank tail at Mount closes the sector, which costs
+       the oldest sector in a full ring. The document says it "only closes that sector early".
+A4-04  P2  ssffs: Format on 2 sectors can erase the only header first; a cut leaves NOT_FORMATTED.
+A4-05  P2  ssffs: Format's declared exception can also return an older version (document).
+A2-03  P2  ssfcfg: a newer block larger than the buffer reads INVALID; the example overwrites it.
+A2-04  P2  ssfcfg: one wrong read makes an unchanged Write erase and rewrite.
+A3-06  P1  ssfnand: a marginal cut page escapes its rewrite after a second cut.
+A3-07  P2  ssfnand: a cut commit of an upper erase is not guarded like a compaction commit.
+A3-11  P5  ssfnand: erasing an erased sector costs a block erase once after each mount (document).
+A8-06  P5  ssfnand.md Usage example traps when called again after an upper Mount failed, which the
+       first boot does. Rechecked.
+
+Simulators
+A1-01  P2  ssffssim does not trap two kinds of second program (C08, T03).
+A1-02  P3  ssffssim cannot make, and does not list: a lasting program failure, a failure with part
+       of the bits landed and power on, a cut that leaves a marginal bit.
+A1-03  P4  "A cut erase that clears bits" has no test and no argument (T03).
+A1-04  P3  ssfnandsim lists nothing it cannot make: a transient uncorrectable read, a cut page that
+       reads clean, a miscorrection. These are the faults behind the Highs.
+A1-06  P3  ssffssim draws a marginal bit again at every read, so "one way for a whole boot" is rare.
+
+Test and tool gaps
+A8-07  No test or tool runs ssffs or ssffsr over ssfnand with a read fault of any kind. Four faults
+       planted in the layer's cut guard pass the only end-to-end test.
+A5-06  fsfuzz run.sh accepts every unexpected TOO_MANY_FILES class; no ssffs history has a sector
+       that never erases.
+A7-02  ctcheck leaves out ReadFile's SIV tag check on a wrong ground (forged data does reach it).
+A8-08  fsportcheck passes a port that answers reads of erased sectors without the device (A8-03).
+A3-10  ssfnand unit test misses 38 of 124 planted faults (one codeword per page is never run).
+A2-05  ssfcfg unit test misses 14 of 30.
+A1-07  ssffssim unit test misses 15 of 80.
+A1-08  ssfnandsim unit test misses 3 of 74.
+
+====================================================================================================
+INFO
+====================================================================================================
+A1-09  ssffssim Init reads an instance that was not zeroed.
+A1-10  Simulators have no disarm or snapshot call.
+A1-11  C08's range is the device, not the volume, in ssffssim.
+A1-12  ssfnandsim accepts programs to the spare area.
+A1-13  Small slips in the simulator documents.
+A2-08  ssfcfg: the "same dataId" rule is only enough for RAM storage.
+A2-09  ssfcfg document: SSF_MAX_CFG_DATA_SIZE is private; flash 494 B against 440 to 470.
+A3-12  ssfnand: a failed erase can take effect at the next mount (document).
+A3-13  ssfnand: the blockCount limit is not in the document.
+A4-06  ssffs: the MAX_FILE_SIZE / MIN_EXTENT + 2 <= 255 rule guards nothing.
+A5-09  ssffs: with freeBytes 0 an empty new file can start 2 erases (note is on maxWriteBytes only).
+A5-10  ssffs: one decayed bit in erased space behaves as documented (12,000 trials). No finding.
+A6-06  ssffsr: Stat.freeLen is one sector low after a Reset on an empty head.
+A6-07  ssffsr: "at most 4 GB" is "less than 4 GB".
+A6-08  ssffsr: with encryption and a work buffer under 8, the first program does not hold the
+       record header, so the declared window is wider than stated.
+A6-09  ssffsr: Stat.endOffset can move although Append returned DEVICE. Readers see no record.
+A7-03  ssffsr keeps its mount count after a failed Mount; C06 says "all zero". Reword C06.
+A7-04  ssffsr: the length returned with BUF_TOO_SMALL is not yet authenticated.
+A8-09  Over ssfnand a write that failed with DEVICE can show at a later mount. ssffs.md says so;
+       AR03's limits do not.
+A8-10  fsfuzz at -n 20 catches 3 of 6 sampled mutants; the unit tests catch all. A clean fsfuzz run
+       is no evidence for AR11 or AR19.
+
+Notes passed between reviewers, not counted
+  - Without ssffssim, Format and Mount of both modules write the globals ssfUnusedPtr and
+    ssfUnusedInt (ssf.h:128): a shared write between volumes with no lock. No secret goes there.
+  - ssffs.md Resources: the 2.9 KB stack peak holds for 32 files only (6.2 KB at 256).
+  - The ssffsr unit test's program count differs between runs (T12). No reviewer measured it.
+
+====================================================================================================
+NOT CHECKED BY ANY REVIEWER
+====================================================================================================
+  - Real hardware, real ECC behaviour, MLC, read disturb.
+  - ssffs: sectors above 4 KB, more than 8 sectors or 8 entries, more than 4 extents.
+  - ssffsr: volumes above a few hundred KB; sequence and offset counters near their ends.
+  - Timing by measurement (ctcheck was not run); cache timing and power analysis (out of scope).
+  - The unit tests themselves were not run; the 288 mutants were sampled (69 run, all as listed).
+  - Over ssfnand, what the layer's marginal-page guard buys the upper modules (A8-07).
+  - Rates are per read position or per page of the test histories, not per hour of a product.
+
+====================================================================================================
+SUGGESTED ORDER OF WORK
+====================================================================================================
+  1. ssfnand read path: read an UNCORRECTABLE page again, do not cache the failure, read again in
+     Mount (A3-01, A3-02; removes A8-01 and most of A8-02). Then A3-03 and A8-03.
+  2. End-to-end tests over ssfnand with read faults (A8-07, A1-04), so step 1 can be shown.
+  3. One-line code fixes: A6-03, A4-03, A6-02, A4-02, A5-04.
+  4. ssffs index: A5-02, A5-03, A4-01 (one design change may cover the three). A5-01.
+  5. A7-01 wipe size. A2-01 example. A6-01 and A8-04 need a decision: change or declare.
+  6. Document Lows in one pass.

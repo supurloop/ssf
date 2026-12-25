@@ -257,6 +257,7 @@ static void _SSFNANDSimUTArgsDBC(void)
     SSF_ASSERT_TEST(SSFNANDSimFailAt(&sim, 0, SSF_NAND_SIM_FAIL_MIN));
     SSF_ASSERT_TEST(SSFNANDSimFailAt(&sim, 0, SSF_NAND_SIM_FAIL_MAX));
     SSF_ASSERT_TEST(SSFNANDSimReadFailAt(NULL, 0, 1));
+    SSF_ASSERT_TEST(SSFNANDSimReadEccFailAt(NULL, 0, 1));
     SSF_ASSERT_TEST(SSFNANDSimPowerOn(NULL));
     SSF_ASSERT_TEST(SSFNANDSimFlipBit(NULL, 0, 0, 0, 0));
     SSF_ASSERT_TEST(SSFNANDSimFlipBit(&sim, SSF_NAND_SIM_UT_BLOCKS, 0, 0, 0));
@@ -302,6 +303,22 @@ static void _SSFNANDSimUTReadFail(void)
     /* A read that fails is not counted */
     SSFNANDSimGetCounters(&sim, &c);
     SSF_ASSERT(c.reads == 3u);
+
+    /* A run of reads that do not correct lets reads through, then reports UNCORRECTABLE with */
+    /* wrong bits for its count, and ends; the page keeps its data and the reads are counted  */
+    SSFNANDSimReadEccFailAt(&sim, 1u, 2u);
+    SSF_ASSERT(_SSFNANDSimUTRead(&sim, 0, 1, NULL) == SSF_NAND_ECC_OK);
+    SSF_ASSERT(_SSFNANDSimUTRead(&sim, 0, 1, NULL) == SSF_NAND_ECC_UNCORRECTABLE);
+    SSF_ASSERT(memcmp(_ssfNANDSimUTDataOut, _ssfNANDSimUTData, sizeof(_ssfNANDSimUTData)) != 0);
+    SSF_ASSERT(_SSFNANDSimUTRead(&sim, 0, 1, NULL) == SSF_NAND_ECC_UNCORRECTABLE);
+    SSF_ASSERT(_SSFNANDSimUTRead(&sim, 0, 1, NULL) == SSF_NAND_ECC_OK);
+    SSF_ASSERT(memcmp(_ssfNANDSimUTDataOut, _ssfNANDSimUTData, sizeof(_ssfNANDSimUTData)) == 0);
+    SSFNANDSimReadEccFailAt(&sim, 0, 1u);
+    SSFNANDSimReadEccFailAt(&sim, 0, 0);
+    SSF_ASSERT(_SSFNANDSimUTRead(&sim, 0, 1, NULL) == SSF_NAND_ECC_OK);
+    SSFNANDSimGetCounters(&sim, &c);
+    SSF_ASSERT(c.reads == 8u);
+    SSF_ASSERT(c.uncorrectable == 2u);
     SSFNANDSimDeInit(&sim);
 }
 

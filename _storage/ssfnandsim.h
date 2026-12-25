@@ -125,6 +125,8 @@ typedef struct
     bool isFailArmed;
     uint32_t readFailStart;            /* Reads until readFailCount of them fail */
     uint32_t readFailCount;
+    uint32_t readEccStart;             /* Reads until readEccCount of them do not correct */
+    uint32_t readEccCount;
     bool isPoweredOff;
     uint32_t magic;
 } SSFNANDSim_t;
@@ -145,6 +147,7 @@ void SSFNANDSimSetSeed(SSFNANDSim_t *sim, const uint8_t *seed, size_t seedLen);
 void SSFNANDSimCutAt(SSFNANDSim_t *sim, uint32_t opIndex, SSFNANDSimCut_t kind);
 void SSFNANDSimFailAt(SSFNANDSim_t *sim, uint32_t opIndex, SSFNANDSimFail_t kind);
 void SSFNANDSimReadFailAt(SSFNANDSim_t *sim, uint32_t readIndex, uint32_t count);
+void SSFNANDSimReadEccFailAt(SSFNANDSim_t *sim, uint32_t readIndex, uint32_t count);
 void SSFNANDSimPowerOn(SSFNANDSim_t *sim);
 bool SSFNANDSimFlipBit(SSFNANDSim_t *sim, uint16_t block, uint16_t page, uint16_t offset,
                        uint8_t bit);

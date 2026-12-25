@@ -60,6 +60,7 @@
 #define SSF_NAND_MAGIC         (0x4e414e4cul)  /* 'NANL' */
 #define SSF_NAND_PART_MAGIC    (0x4e415054ul)  /* 'NAPT' */
 #define SSF_NAND_NONE          (0xffffu)       /* No block, no page */
+#define SSF_NAND_READ_TRIES    (2u)            /* Reads of a page before it is uncorrectable */
 #define SSF_NAND_HDR_SIZE      (24u)           /* One page header copy (plan 8.1) */
 #define SSF_NAND_MAX_CODEWORDS (16u)
 #define SSF_NAND_MAP_SIZE      ((SSF_NAND_MAX_BLOCKS + 7u) / 8u)
@@ -359,6 +360,7 @@ static bool _SSFNANDReadPage(SSFNAND_t *nand, uint16_t block, uint16_t page, uin
 {
     SSFNANDEcc_t ecc = SSF_NAND_ECC_UNCORRECTABLE;
     uint8_t bits = SSF_NAND_ECC_BITS_UNKNOWN;
+    uint8_t tries;
 
     if (nand->isReadValid && (nand->readBlock == block) && (nand->readPage == page))
     {
@@ -371,13 +373,21 @@ static bool _SSFNANDReadPage(SSFNAND_t *nand, uint16_t block, uint16_t page, uin
         return true;
     }
     nand->isReadValid = false;
-    if (SSF_NAND_PORT_READ(nand->portCtx, block, page, nand->readBuf,
-                           &nand->readBuf[nand->geo.pageSize], &ecc, &bits) == false)
+
+    /* A read that does not correct is made again: one such read is not the page's (A3-01) */
+    for (tries = 0; tries < SSF_NAND_READ_TRIES; tries++)
     {
-        nand->isPortFailed = true;
-        return false;
+        ecc = SSF_NAND_ECC_UNCORRECTABLE;
+        bits = SSF_NAND_ECC_BITS_UNKNOWN;
+        if (SSF_NAND_PORT_READ(nand->portCtx, block, page, nand->readBuf,
+                               &nand->readBuf[nand->geo.pageSize], &ecc, &bits) == false)
+        {
+            nand->isPortFailed = true;
+            return false;
+        }
+        SSF_ENSURE((ecc > SSF_NAND_ECC_MIN) && (ecc < SSF_NAND_ECC_MAX));
+        if (ecc != SSF_NAND_ECC_UNCORRECTABLE) break;
     }
-    SSF_ENSURE((ecc > SSF_NAND_ECC_MIN) && (ecc < SSF_NAND_ECC_MAX));
     nand->readEcc = ecc;
 
     /* Corrected bits at the threshold: the active sector holding the page is rewritten by */
@@ -389,6 +399,9 @@ static bool _SSFNANDReadPage(SSFNAND_t *nand, uint16_t block, uint16_t page, uin
     *kindOut = _SSFNANDClassify(nand, ecc, hdrOut);
     if ((*kindOut >= SSF_NAND_PAGE_HDR) && (hdrOut->sequence > nand->sequence))
     { nand->sequence = hdrOut->sequence; }
+
+    /* A page that did not correct is not kept: the next call for it reads the device again */
+    if (ecc == SSF_NAND_ECC_UNCORRECTABLE) return true;
     nand->readBlock = block;
     nand->readPage = page;
     nand->readKind = *kindOut;

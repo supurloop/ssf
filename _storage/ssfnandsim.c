@@ -357,6 +357,7 @@ bool SSFNANDSimPageRead(void *ctx, uint16_t block, uint16_t page, uint8_t *dataO
     uint8_t worst = 0;
     uint8_t state;
     bool isUncorrectable;
+    bool isTransient;
 
     index = _SSFNANDSimIndex(sim, block, page);
     SSF_REQUIRE((dataOut != NULL) || (spareOut != NULL));
@@ -391,6 +392,21 @@ bool SSFNANDSimPageRead(void *ctx, uint16_t block, uint16_t page, uint8_t *dataO
     for (i = 0; i < sim->geo.codewords; i++) { if (cw[i] > worst) worst = cw[i]; }
     isUncorrectable = ((state & SSF_NAND_SIM_PAGE_TORN) != 0) || (worst > sim->geo.eccBits);
 
+    /* Is a run of reads that do not correct armed? */
+    isTransient = false;
+    if (sim->readEccCount > 0)
+    {
+        /* Yes, has it begun? */
+        if (sim->readEccStart == 0)
+        {
+            /* Yes, this read reports UNCORRECTABLE; the page keeps what it holds */
+            sim->readEccCount--;
+            isTransient = true;
+            isUncorrectable = true;
+        }
+        else sim->readEccStart--;
+    }
+
     /* Copy the page out; uncorrectable data comes back with its bit errors */
     raw = _SSFNANDSimRaw(sim, index);
     if (dataOut != NULL) memcpy(dataOut, raw, sim->geo.pageSize);
@@ -405,6 +421,17 @@ bool SSFNANDSimPageRead(void *ctx, uint16_t block, uint16_t page, uint8_t *dataO
             { dataOut[off] ^= (uint8_t)(1u << sim->errors[i].bit); }
             else if ((off >= sim->geo.pageSize) && (spareOut != NULL))
             { spareOut[off - sim->geo.pageSize] ^= (uint8_t)(1u << sim->errors[i].bit); }
+        }
+        /* A read that did not correct returns wrong bits where none are stored, too */
+        if (isTransient)
+        {
+            if (dataOut != NULL)
+            {
+                dataOut[0] ^= 0x01u;
+                dataOut[sim->geo.pageSize / 2u] ^= 0x10u;
+                dataOut[sim->geo.pageSize - 1u] ^= 0x80u;
+            }
+            if (spareOut != NULL) spareOut[0] ^= 0x04u;
         }
         sim->counters.uncorrectable++;
         *eccOut = SSF_NAND_ECC_UNCORRECTABLE;
@@ -575,6 +602,20 @@ void SSFNANDSimReadFailAt(SSFNANDSim_t *sim, uint32_t readIndex, uint32_t count)
 
     sim->readFailStart = readIndex;
     sim->readFailCount = count;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Makes count page reads report UNCORRECTABLE with wrong bits, after readIndex more, though the */
+/* pages are sound and read as before afterwards. A count of 0 ends the run; any replaces the    */
+/* one armed.                                                                                    */
+/* --------------------------------------------------------------------------------------------- */
+void SSFNANDSimReadEccFailAt(SSFNANDSim_t *sim, uint32_t readIndex, uint32_t count)
+{
+    SSF_REQUIRE(sim != NULL);
+    SSF_REQUIRE(sim->magic == SSF_NAND_SIM_MAGIC);
+
+    sim->readEccStart = readIndex;
+    sim->readEccCount = count;
 }
 
 /* --------------------------------------------------------------------------------------------- */

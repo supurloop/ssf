@@ -58,6 +58,8 @@ factory bad blocks and worn blocks.
   failed program always uses its page.
 - **Read outages** ([`SSFNANDSimReadFailAt()`](#ssfnandsimreadfailat)): reads that return
   `false`, as from a bus that does not answer.
+- **Reads that do not correct** ([`SSFNANDSimReadEccFailAt()`](#ssfnandsimreadeccfailat)):
+  reads of sound pages that report `UNCORRECTABLE` with wrong bits, then read as before.
 - **Armed faults persist:** a cut or failure nothing reaches keeps counting down through later
   ops. A cut wins over a failure on the same op, and the failure is spent.
 - **Bit errors** ([`SSFNANDSimFlipBit()`](#ssfnandsimflipbit)): up to
@@ -150,6 +152,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | [`void SSFNANDSimCutAt(sim, opIndex, kind)`](#ssfnandsimcutat) | Arm a power cut |
 | [`void SSFNANDSimFailAt(sim, opIndex, kind)`](#ssfnandsimfailat) | Arm a device failure |
 | [`void SSFNANDSimReadFailAt(sim, readIndex, count)`](#ssfnandsimreadfailat) | Make page reads fail |
+| [`void SSFNANDSimReadEccFailAt(sim, readIndex, count)`](#ssfnandsimreadeccfailat) | Make page reads not correct |
 | [`void SSFNANDSimPowerOn(sim)`](#ssfnandsimpoweron) | Restore power after a cut |
 | [`bool SSFNANDSimFlipBit(sim, block, page, offset, bit)`](#ssfnandsimflipbit) | Add a bit error |
 | [`void SSFNANDSimAge(sim)`](#ssfnandsimage) | Make marginal pages fail |
@@ -364,6 +367,26 @@ Arms a read outage; it replaces any already armed. Programs and erases go on as 
 | `sim` | in-out | `SSFNANDSim_t *` | Initialized instance |
 | `readIndex` | in | `uint32_t` | Page reads to let through first; 0 fails the next read |
 | `count` | in | `uint32_t` | Page reads that then return `false`; 0 disarms |
+
+**Returns:** nothing.
+
+<a id="ssfnandsimreadeccfailat"></a>
+
+### [↑](#functions) [`void SSFNANDSimReadEccFailAt()`](#functions)
+
+```c
+void SSFNANDSimReadEccFailAt(SSFNANDSim_t *sim, uint32_t readIndex, uint32_t count);
+```
+
+Arms a run of reads that report `SSF_NAND_ECC_UNCORRECTABLE` and return wrong bits, whatever
+the page holds; it replaces any already armed. The pages are not changed and read as before
+once the run ends. The reads are counted, as `reads` and as `uncorrectable`.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `sim` | in-out | `SSFNANDSim_t *` | Initialized instance |
+| `readIndex` | in | `uint32_t` | Page reads to let through first; 0 takes the next read |
+| `count` | in | `uint32_t` | Page reads that then do not correct; 0 disarms |
 
 **Returns:** nothing.
 

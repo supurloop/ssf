@@ -1,0 +1,15 @@
+Control: Mount does not note a file record it left with no index entry (A4-01).
+Entry: C10
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -2288,8 +2288,6 @@ static SSFFSOutcome_t _SSFFSMountIndex(S
+                     {
+                         /* A file's record that fails its check may read right later, with no */
+                         /* entry for its name: the first change voids it (A4-01)              */
+-                        if ((slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) == 0)
+-                        { vol->isLostOwed = true; }
+                         continue;
+                     }
+                     f = _SSFFSFreeEntry(vol);

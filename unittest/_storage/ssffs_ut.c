@@ -3225,6 +3225,71 @@ static void _SSFFSUTSlotDecayAtMount(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests a new file hidden at Mount by a weak bit in its data, with the index full (A4-01): */
+/* its record is voided before flash can hold one name more than the index, or Mount would fail  */
+/* TOO_MANY_FILES once the bit reads right. Face 0: the hidden name keeps a suspect entry, which */
+/* a new name then takes. Face 1: no entry is left for it at Mount; Remove answers NOT_FOUND and */
+/* the file must not be back.                                                                    */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTHiddenVoided(void)
+{
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    char name[SSF_FS_NAME_MAX_LEN + 1];
+    uint32_t seq;
+    uint16_t n;
+    uint16_t k;
+    uint8_t face;
+    bool isSuspect;
+
+    for (face = 0; face < 2u; face++)
+    {
+        _SSFFSUTFormatted();
+        seq = 1;
+        for (n = 0; n < (SSF_FS_MAX_FILES - 1u + face); n++)
+        {
+            _SSFFSUTName(name, 'n', n);
+            _SSFFSUTAddFile((uint16_t)(1u + (n % (SSF_FS_UT_SECTORS - 1u))), name, seq++, 1);
+        }
+        k = _ssfFSUTSlotNext[0];
+        _SSFFSUTAddFile(0, "z", seq++, 20);
+        _SSFFSUTCorruptData(0, k);
+        SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+        _SSFFSUTCheckAbsent(&vol, "z");
+        isSuspect = false;
+        for (n = 0; n < SSF_FS_MAX_FILES; n++)
+        {
+            if ((vol.entry[n].flags & SSF_FS_ENTRY_SUSPECT) &&
+                (strcmp(vol.entry[n].name, "z") == 0)) isSuspect = true;
+        }
+        SSF_ASSERT(isSuspect == (face == 0u));
+
+        if (face == 0u)
+        {
+            /* A new name takes the last entry, the suspect's */
+            SSF_ASSERT(_SSFFSUTWrite(&vol, "p", 10, 5, SSF_FS_OUTCOME_OK));
+        }
+        else
+        {
+            outcome = SSF_FS_OUTCOME_MAX;
+            SSF_ASSERT(SSFFSRemove(&vol, "z", &outcome) && (outcome == SSF_FS_OUTCOME_NOT_FOUND));
+            SSF_ASSERT(SSFFSRemove(&vol, "n00", &outcome) && (outcome == SSF_FS_OUTCOME_OK));
+        }
+        _SSFFSUTCheckStatus(0, k, 0x00u);
+        SSFFSUnmount(&vol);
+
+        /* The weak bit reads right from here on */
+        _SSFFSUTCorruptData(0, k);
+        SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+        _SSFFSUTCheckAbsent(&vol, "z");
+        if (face == 0u) _SSFFSUTCheckRead(&vol, "p", 10, 5, SSF_FS_OUTCOME_OK);
+        _SSFFSUTName(name, 'n', 1);
+        _SSFFSUTCheckSize(&vol, name, 1, SSF_FS_OUTCOME_OK);
+        SSFFSUnmount(&vol);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests that slots lost to earlier cuts and already void do not use up the lost records a  */
 /* Mount remembers: a cut record after them, lost at Mount, is still voided by the first change  */
 /* when its weak bit reads right by then (A4-02).                                                */
@@ -13551,6 +13616,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTRemoveMissingFrees();
     _SSFFSUTRemoveWear();
     _SSFFSUTSlotDecayAtMount();
+    _SSFFSUTHiddenVoided();
     _SSFFSUTLostInUse();
     _SSFFSUTRemoveCutData();
     _SSFFSUTFormatCutFull();

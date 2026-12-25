@@ -87,6 +87,12 @@ no heap.
   writes continue. A program over such a page is logged after the compaction, so it reads back,
   but the next compaction of the sector makes it unreadable with the rest of the page. Erase the
   sector to clear it.
+- **A lost log page:** if a mount finds a log page of a sector, not its last, with neither copy
+  of its header readable, the layer cannot tell which bytes that page held. Bytes of the sector
+  that hold data still read; every byte that reads erased (`0xFF`) and that no other log page
+  covers returns `false`, as the lost page may have held it. Programs to the sector return
+  `false` and the layer does not rewrite it, since a rewrite would have to give up each page
+  with such a byte and the readable data on it. Erase the sector to clear it.
 - **Wear leveling:** dynamic. Every compaction and upper erase takes the least-erased free block of
   the whole device that is not kept (see power cuts). A block's count is stored with its commit,
   so a block erased ahead and not yet used, or cut before its commit, has none at the next mount:
@@ -522,8 +528,8 @@ compaction has moved into the image, the program returns `true` and changes them
 
 **Returns:** `true` if programmed; `false` if no block could take it (none left, the port failed,
 or no log room for a program over unreadable data), with the old data still in place; if a
-[new mount is needed](#ssfnandisremountneeded); or if the sector's commit page was lost (erase it
-first). Failed bytes may be programmed again, with any data; if nothing more is written to the
+[new mount is needed](#ssfnandisremountneeded); or if the sector's commit page or one of its log
+pages was lost (erase it first). Failed bytes may be programmed again, with any data; if nothing more is written to the
 sector, they may appear after a remount.
 
 <a id="ssfnanderasestart"></a>

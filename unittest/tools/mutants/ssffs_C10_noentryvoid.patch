@@ -1,0 +1,17 @@
+Control: A file record Mount left with no index entry is not voided by the first change (A4-01).
+Entry: C10
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -3864,9 +3864,7 @@ static bool _SSFFSVoidLost(SSFFSVol_t *v
+             /* write under way has records before its entry has a version                     */
+             if (_SSFFSReadSlot(vol, i, k, &slot) &&
+                 (_SSFFSWasLost(vol, i, k, &slot) == false) &&
+-                ((v != SSF_FS_NO_SECTOR) || (slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) ||
+-                 (_SSFFSFind(vol, slot.name) >= 0) ||
+-                 (_SSFFSFindSuspect(vol, slot.name) >= 0))) continue;
++                true) continue;
+             /* No, void it */
+             _SSFFSVoidSlot(vol, i, k);
+         }

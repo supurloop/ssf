@@ -161,6 +161,11 @@ A3-04  Medium  P2  ssfnand: a sector that lost one log page (both header copies)
   Rule:     The LOST state is not in ssfnand.md.
   Needs:    Decay of a log page that takes both header copies.
   Fix:      Document the state, or keep the readable pages.
+  Status:   FIXED 2026-12-26. A sector that lost a log page is no longer compacted: programs to
+            it return false, and Firm and the task leave it, until it is erased (as a decayed
+            commit). ssfnand.md states the state. Test _SSFNANDUTLostKept. s3 d6: 1500 of 3000
+            bytes still read after the program and a remount (was 10). s8 hA decay, 6 seeds, 3
+            and 60 probes: upper results and failed probes the same as before the change.
 
 A3-05  Medium  P5  ssfnand: with the task pumped, reboots concentrate wear on a few blocks
   Rule:     ssfnand.md wear text (even wear). T11.
@@ -201,6 +206,12 @@ A4-01  Medium  P2  A file hidden by a weak bit loses its index entry; Mount then
   Rule:     C10, AR09. P3 if the index is kept full.
   Where:    ssffs.c _SSFFSTakeEntry, _SSFFSRemoveMissing.
   Fix:      Void the hidden file's record when its entry is given away.
+  Status:   FIXED 2026-12-26. _SSFFSTakeEntry voids a suspect's records before its entry goes to
+            a new name (it keeps the entry if they cannot be voided); a file's record Mount left
+            with no entry is voided by the first change (_SSFFSVoidLost). Decision 26, C10
+            limit. Test _SSFFSUTHiddenVoided. s4 e1 0 3: Mount 2 OK (was TOO_MANY_FILES). s4 fz
+            mode 17, 1,000 histories: 1 fails (was 85); that one is A4-05 (a cut Format) and
+            fails the same before the change.
 
 A4-02  Medium  P2  Torn slots that are already void fill Mount's two lost[] places, so a later weak
                    record is not voided and can beat acknowledged data

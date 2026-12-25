@@ -1,15 +1,15 @@
 Control: A new name takes the entry of one a later Mount finds in an excluded sector (FS-45).
 Entry: C10
-Caught-by: unit
+Caught-by: argued
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -3400,7 +3400,7 @@
+@@ -3637,7 +3637,7 @@ static int16_t _SSFFSTakeEntry(SSFFSVol_
      for (e = 0; e < SSF_FS_MAX_FILES; e++)
      {
-         if (((vol->entry[e].flags & SSF_FS_ENTRY_SUSPECT) == 0) ||
--            _SSFFSIsNameHeld(vol, vol->entry[e].name)) continue;
-+            false) continue;
-         if (_SSFFSRecheckSuspect(vol, e) == false) return (int16_t)e;
-     }
-     return -1;
+         ent = &vol->entry[e];
+-        if (((ent->flags & SSF_FS_ENTRY_SUSPECT) == 0) || _SSFFSIsNameHeld(vol, ent->name))
++        if (((ent->flags & SSF_FS_ENTRY_SUSPECT) == 0) || false)
+         { continue; }
+         memcpy(name, ent->name, sizeof(name));
+         if (_SSFFSRecheckSuspect(vol, e)) continue;

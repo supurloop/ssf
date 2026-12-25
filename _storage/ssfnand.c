@@ -93,7 +93,8 @@
                                            /* verified (repo audit NAND-8)                      */
 
 /* Sector flags */
-#define SSF_NAND_SECTOR_LOST    (0x01u)    /* A used log page lost both header copies (ND07) */
+#define SSF_NAND_SECTOR_LOST    (0x01u)    /* A used log page lost both header copies (ND07): */
+                                           /* programs fail until it is erased                */
 #define SSF_NAND_SECTOR_SUSPECT (0x02u)    /* Mounted: its last used page may be marginal; or a */
                                            /* write failed: NAND may hold more than RAM knows   */
 #define SSF_NAND_SECTOR_SCRUB   (0x04u)    /* A read corrected bits at the threshold (ND12) */
@@ -1077,9 +1078,11 @@ static bool _SSFNANDFirm(SSFNAND_t *nand, uint16_t but)
     {
         for (s = 0; isOK && (s < nand->sectorCount); s++)
         {
-            /* A sector out of generations takes no more blocks: left as it is */
+            /* A sector out of generations takes no more blocks: left as it is. So is one */
+            /* that lost a log page, until it is erased (A3-04)                            */
             sec = &nand->sector[s];
             if (((sec->flags & SSF_NAND_SECTOR_WEAK) == 0) ||
+                ((sec->flags & SSF_NAND_SECTOR_LOST) != 0) ||
                 (sec->nextGeneration > SSF_NAND_GEN_MAX)) continue;
             isCut = (sec->nextPage > (sec->commitPage + 1u)) &&
                     (nand->logLen[s][sec->nextPage - 1u] == 0);
@@ -1165,8 +1168,10 @@ static bool _SSFNANDProgramBody(SSFNAND_t *nand, uint16_t s, uint32_t within, co
         else if (_SSFNANDAlloc(nand, s) == false) return false;
     }
 
-    /* Nothing can be merged with bytes that are lost */
-    else if ((sec->flags & SSF_NAND_SECTOR_DECAYED) != 0) return false;
+    /* Nothing can be merged with bytes that are lost. Nor is a sector that lost a log page   */
+    /* compacted: every image page with a byte that page may have held would be written blank, */
+    /* with the data on it that still reads (A3-04)                                            */
+    else if ((sec->flags & (SSF_NAND_SECTOR_DECAYED | SSF_NAND_SECTOR_LOST)) != 0) return false;
 
     /* A suspect or scrub-marked sector is rewritten first, the program merged (plan 10.1) */
     else if ((sec->flags & SSF_NAND_SECTOR_REWRITE) != 0) isCompact = true;
@@ -1908,7 +1913,8 @@ bool SSFNANDTask(SSFNAND_t *nand)
     {
         if ((nand->sector[s].block == SSF_NAND_NONE) ||
             ((nand->sector[s].flags & SSF_NAND_SECTOR_SCRUB) == 0) ||
-            ((nand->sector[s].flags & SSF_NAND_SECTOR_DECAYED) != 0)) continue;
+            ((nand->sector[s].flags & (SSF_NAND_SECTOR_DECAYED | SSF_NAND_SECTOR_LOST)) != 0))
+        { continue; }
         /* On failure the mark goes: a later read or program finds the sector again */
         if ((_SSFNANDFirm(nand, s) == false) ||
             (_SSFNANDCompact(nand, s, 0, NULL, 0, &isMerged) == false))

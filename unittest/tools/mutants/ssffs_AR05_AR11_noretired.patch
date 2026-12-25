@@ -4,7 +4,7 @@ Caught-by: argued
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -3734,7 +3734,7 @@ static bool _SSFFSVoidLost(SSFFSVol_t *v
+@@ -3856,7 +3856,7 @@ static bool _SSFFSVoidLost(SSFFSVol_t *v
      {
          state = vol->sector[i].state;
          if ((i == v) ||
@@ -12,4 +12,4 @@ Caught-by: argued
 +            (state != SSF_FS_SECTOR_DATA)) continue;
          for (k = 0; k < vol->sector[i].slotCount; k++)
          {
-             /* Is the slot valid, at Mount too? */
+             /* Is the slot valid, at Mount too, and not a file's record that Mount left with */

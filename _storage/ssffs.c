@@ -2284,7 +2284,14 @@ static SSFFSOutcome_t _SSFFSMountIndex(SSFFSVol_t *vol)
                 {
                     /* Yes, a name with nothing to keep is left out (D79); one to keep takes a */
                     /* suspect's entry, else fails (FS-25)                                    */
-                    if (_SSFFSMountHasKeep(vol, scr, slot.name) == false) continue;
+                    if (_SSFFSMountHasKeep(vol, scr, slot.name) == false)
+                    {
+                        /* A file's record that fails its check may read right later, with no */
+                        /* entry for its name: the first change voids it (A4-01)              */
+                        if ((slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) == 0)
+                        { vol->isLostOwed = true; }
+                        continue;
+                    }
                     f = _SSFFSFreeEntry(vol);
                     if (f < 0) return SSF_FS_OUTCOME_TOO_MANY_FILES;
                     e = (uint16_t)f;
@@ -3606,12 +3613,19 @@ static bool _SSFFSIsNameHeld(SSFFSVol_t *vol, const char *nameStr)
     return false;
 }
 
+static SSFFSOutcome_t _SSFFSVoidName(SSFFSVol_t *vol, int16_t f);
+
 /* --------------------------------------------------------------------------------------------- */
 /* Returns a free entry for a new name, or -1: with only suspects left each is checked again,    */
-/* and one that is back stays in use (FS-25). One whose name is held is not taken (FS-45).       */
+/* and one that is back stays in use (FS-25). One whose name is held is not taken (FS-45). The   */
+/* records of one that still fails are voided before its entry goes: a weak bit may read right   */
+/* later, and flash would then hold one name more than the index, which fails Mount (A4-01). One */
+/* whose records cannot be voided is not taken.                                                  */
 /* --------------------------------------------------------------------------------------------- */
 static int16_t _SSFFSTakeEntry(SSFFSVol_t *vol)
 {
+    char name[SSF_FS_NAME_MAX_LEN + 1];
+    SSFFSEntry_t *ent;
     uint16_t e;
     int16_t f;
 
@@ -3622,9 +3636,17 @@ static int16_t _SSFFSTakeEntry(SSFFSVol_t *vol)
     if ((f < 0) || ((vol->entry[f].flags & SSF_FS_ENTRY_SUSPECT) == 0)) return f;
     for (e = 0; e < SSF_FS_MAX_FILES; e++)
     {
-        if (((vol->entry[e].flags & SSF_FS_ENTRY_SUSPECT) == 0) ||
-            _SSFFSIsNameHeld(vol, vol->entry[e].name)) continue;
-        if (_SSFFSRecheckSuspect(vol, e) == false) return (int16_t)e;
+        ent = &vol->entry[e];
+        if (((ent->flags & SSF_FS_ENTRY_SUSPECT) == 0) || _SSFFSIsNameHeld(vol, ent->name))
+        { continue; }
+        memcpy(name, ent->name, sizeof(name));
+        if (_SSFFSRecheckSuspect(vol, e)) continue;
+        /* Still failing: the entry keeps the name while its records are voided */
+        memcpy(ent->name, name, sizeof(ent->name));
+        ent->flags = SSF_FS_ENTRY_SUSPECT;
+        if (_SSFFSVoidName(vol, (int16_t)e) != SSF_FS_OUTCOME_OK) continue;
+        memset(ent, 0, sizeof(SSFFSEntry_t));
+        return (int16_t)e;
     }
     return -1;
 }
@@ -3837,9 +3859,14 @@ static bool _SSFFSVoidLost(SSFFSVol_t *vol, uint16_t v)
             ((state != SSF_FS_SECTOR_DATA) && (state != SSF_FS_SECTOR_NEEDS_ERASE))) continue;
         for (k = 0; k < vol->sector[i].slotCount; k++)
         {
-            /* Is the slot valid, at Mount too? */
+            /* Is the slot valid, at Mount too, and not a file's record that Mount left with */
+            /* no index entry, suspect or not (A4-01)? Looked for in the first change only: a */
+            /* write under way has records before its entry has a version                     */
             if (_SSFFSReadSlot(vol, i, k, &slot) &&
-                (_SSFFSWasLost(vol, i, k, &slot) == false)) continue;
+                (_SSFFSWasLost(vol, i, k, &slot) == false) &&
+                ((v != SSF_FS_NO_SECTOR) || (slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) ||
+                 (_SSFFSFind(vol, slot.name) >= 0) ||
+                 (_SSFFSFindSuspect(vol, slot.name) >= 0))) continue;
             /* No, void it */
             _SSFFSVoidSlot(vol, i, k);
         }

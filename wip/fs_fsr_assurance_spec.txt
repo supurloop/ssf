@@ -175,7 +175,10 @@ C09  [D] Verified writes
 C10  [D] Damage does not stop the volume
      Shall: damaged records or files never fail Mount. They show when read.
      Under: F02, F04 to F07.
-     Limits: damage to sector headers is bounded by AR09 and LR10 instead.
+     Limits: damage to sector headers is bounded by AR09 and LR10 instead. A file's record whose
+       data fails its check and whose name has no index entry, or loses it to a new name, is voided
+       (decision 26); a cut in that void, with the record's weak bit reading right later, can
+       still leave one name more than the index holds.
      Refuted by: Mount false from damage outside sector headers.
 
 C11  [D] Build and volume compatibility
@@ -962,6 +965,14 @@ DECISIONS (the owner's)
     chosen: a third mark, all three needed to retire (a format change, a program unit a sector and a
     program a reclaim; it had no loss in either case); documenting only. Changes AR05. Finding F4-06
     of wip/fs_full_audit.txt.
+26  2026-12-26  ssffs: the records of a file hidden because its data fails its check are voided when
+    its suspect entry is given to a new name, and, where Mount had no entry left for the name, by
+    the first WriteFile or Remove after that Mount. A weak bit that reads right later would else
+    leave flash with one name more than the index holds: Mount TOO_MANY_FILES at every boot, or a
+    name answered NOT_FOUND back. The price, as in decision 21: a good new file whose data reads
+    wrong through a whole Mount, with the index full, is lost at that change. A suspect whose
+    records cannot be voided (a sector excluded, a status unit not erased) keeps its entry. Not
+    chosen: documenting only. Changes C10. Finding A4-01 of wip/fs_audit_2.txt.
 
 =====================================================================================================
 OUT OF SCOPE

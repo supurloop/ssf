@@ -107,7 +107,12 @@ encryption; no heap.
   record on flash, one program unit each, once, before it is answered, `UNCHANGED` and
   `NOT_FOUND` included; so an acknowledged result never loses to it. A record Mount found lost is
   voided even if it reads whole by then (the first two a Mount finds that are not yet void; a cut leaves one). `Remove` of a file that is
-  absent because its data failed the check voids that version too. A sector that ends in two or more lost records takes no
+  absent because its data failed the check voids that version too. So does a new name that takes
+  the last index entry from such a file, and the first write or remove after a Mount that had no
+  entry left for it: once void it cannot read whole later and leave flash with more names than
+  the index holds, which would fail Mount. The price is the same as for a lost record: a good
+  new file whose data reads wrong through a whole Mount, with the index full, is gone at that
+  change. A sector that ends in two or more lost records takes no
   new ones until reclaim has erased it, or Mount might not find them once the lost ones read
   erased. A sector whose retirement mark was cut can likewise
   come back, so a deletion record is kept, with the removed file's index entry, until every
@@ -572,7 +577,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 19.4–21.8 KB | — | 1.1–2.9 KB | — |
+| 19.5–21.9 KB | — | 1.1–2.9 KB | — |
 
 - Low end: no encryption, 4 sectors, 8 files. High end: encryption, 32 sectors, 32 files.
   Encryption adds about 2.3 KB here plus its dependencies.

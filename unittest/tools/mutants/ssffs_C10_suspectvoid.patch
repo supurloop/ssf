@@ -1,0 +1,14 @@
+Control: A suspect entry is given to a new name with its records not voided (A4-01).
+Entry: C10
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -3644,7 +3644,6 @@ static int16_t _SSFFSTakeEntry(SSFFSVol_
+         /* Still failing: the entry keeps the name while its records are voided */
+         memcpy(ent->name, name, sizeof(ent->name));
+         ent->flags = SSF_FS_ENTRY_SUSPECT;
+-        if (_SSFFSVoidName(vol, (int16_t)e) != SSF_FS_OUTCOME_OK) continue;
+         memset(ent, 0, sizeof(SSFFSEntry_t));
+         return (int16_t)e;
+     }

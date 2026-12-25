@@ -986,6 +986,71 @@ static void _SSFNANDUTCompactBad(void)
     _SSFNANDUTCheck();
 }
 
+static uint16_t _SSFNANDUTFailedBlocks(void);
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that a sector that lost a log page keeps the data that still reads (A3-04): a      */
+/* compaction would write blank every image page with a byte the lost page may have held, so a   */
+/* program to the sector returns false and no program elsewhere, task step or mount rewrites it, */
+/* until an erase clears it.                                                                     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTLostKept(void)
+{
+    uint32_t good;
+    uint32_t i;
+    uint16_t block;
+    uint8_t k;
+    uint8_t n;
+
+    _SSFNANDUTFresh();
+    SSF_ASSERT(_SSFNANDUTProgram(0, 0, 100, 1));
+    SSF_ASSERT(_SSFNANDUTMount());
+    SSF_ASSERT(_SSFNANDUTProgram(0, 200, 100, 2));      /* Compacts: both are in the image */
+    SSF_ASSERT(_SSFNANDUTProgram(0, 400, 10, 3));
+    SSF_ASSERT(_SSFNANDUTProgram(0, 500, 10, 4));
+    SSF_ASSERT(_SSFNANDUTProgram(0, 600, 10, 5));
+    SSF_ASSERT(_SSFNANDUTProgram(1, 0, 10, 6));
+
+    /* The page of record 500, not the last, loses both header copies */
+    block = _ssfNANDUTNand.sector[0].block;
+    for (k = 0; (_ssfNANDUTNand.logLen[0][k] == 0) || (_ssfNANDUTNand.logOffset[0][k] != 500u);
+         k++) { SSF_ASSERT(k < (SSF_NAND_UT_PPB - 1u)); }
+    SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, k, 5, 0));
+    SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, k, 6, 0));
+    SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, k, 7, 0));
+    SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, k, 256u + 5u, 0));
+    SSF_ASSERT(_SSFNANDUTMount());
+
+    for (n = 0; n < 5u; n++)
+    {
+        /* What the image and the other records hold reads; what the lost page may hold fails */
+        /* (an image byte that is 0xFF looks erased: it fails too)                            */
+        good = 0;
+        for (i = 0; i < 300u; i++)
+        {
+            if (_ssfNANDUTModel[i] == 0xffu) continue;
+            SSF_ASSERT(_SSFNANDUTReads(0, i, 1));
+            good++;
+        }
+        SSF_ASSERT(good > 150u);
+        SSF_ASSERT(_SSFNANDUTReads(0, 400, 10));
+        SSF_ASSERT(_SSFNANDUTReads(0, 600, 10));
+        SSF_ASSERT(_SSFNANDUTReads(0, 500, 1) == false);
+        SSF_ASSERT(_SSFNANDUTReads(0, 150, 1) == false);
+        SSF_ASSERT(_ssfNANDUTNand.sector[0].block == block);
+        if (n == 0u) SSF_ASSERT(_SSFNANDUTProgram(0, 700, 10, 7) == false);
+        if (n == 1u) SSF_ASSERT(_SSFNANDUTProgram(1, 100, 10, 8));
+        if (n == 2u) { for (k = 0; k < 50u; k++) (void)SSFNANDTask(&_ssfNANDUTNand); }
+        if (n == 3u) SSF_ASSERT(_SSFNANDUTMount());
+    }
+    SSF_ASSERT(_SSFNANDUTFailedBlocks() == 0);
+
+    /* An erase clears it */
+    SSF_ASSERT(_SSFNANDUTErase(0));
+    SSF_ASSERT(_SSFNANDUTProgram(0, 700, 10, 7));
+    _SSFNANDUTCheck();
+}
+
 /* --------------------------------------------------------------------------------------------- */
 /* Runs rounds of appends, erases, task steps and remounts over every sector.                    */
 /* --------------------------------------------------------------------------------------------- */
@@ -2820,6 +2885,7 @@ void SSFNANDUnitTest(void)
     _SSFNANDUTCutTwice();
     _SSFNANDUTPortDown();
     _SSFNANDUTRebootWear();
+    _SSFNANDUTLostKept();
     _SSFNANDUTCommitReturns();
     _SSFNANDUTProgramBad();
     _SSFNANDUTCommitDecay();

@@ -68,7 +68,7 @@ survives is a missing test: write the test, show it failing on the mutant, then 
 
 ## By entry
 
-288 mutants cover 74 of the 76 entries. The unit tests catch 261; the tools catch 18 more. The
+297 mutants cover 74 of the 76 entries. The unit tests catch 269; the tools catch 18 more. The
 last column names the mutants that survive the unit tests; the sections after the table say
 why.
 
@@ -83,7 +83,7 @@ why.
 | C07 | Unmount writes nothing and is optional | 2 | 2 |  |
 | C08 | Flash rules | 7 | 7 |  |
 | C09 | Verified writes | 4 | 4 |  |
-| C10 | Damage does not stop the volume | 6 | 6 |  |
+| C10 | Damage does not stop the volume | 9 | 8 | `ssffs_C10_held` |
 | C11 | Build and volume compatibility | 6 | 6 |  |
 | C12 | Thread safety | 5 | 3 | `ssffs_C12_size`, `ssffsr_C12_stat` |
 | C13 | No heap, bounded RAM | 5 | 0 | `ssffs_C13_heap`, `ssffs_C13_static`, `ssffs_C13_stack`, `ssffsr_C13_vla`, `ssffsr_C13_rec` |
@@ -93,16 +93,16 @@ why.
 | AR02 | Atomic replace | 2 | 2 |  |
 | AR03 | A failed change is not made | 2 | 2 |  |
 | AR04 | Isolation between files | 1 | 1 |  |
-| AR05 | Marginal records never win | 20 | 19 | `ssffs_AR05_AR11_noretired` |
+| AR05 | Marginal records never win | 21 | 20 | `ssffs_AR05_AR11_noretired` |
 | AR06 | Damaged content is detected | 2 | 1 | `ssffs_AR06` |
-| AR07 | Fallback to the previous version | 2 | 2 |  |
+| AR07 | Fallback to the previous version | 5 | 5 |  |
 | AR08 | One decay event damages at most one file | 11 | 11 |  |
 | AR09 | The volume stays mountable | 2 | 2 |  |
 | AR10 | Reclaim loses nothing | 7 | 7 |  |
 | AR11 | Deletion lasts | 16 | 15 | `ssffs_AR05_AR11_noretired` |
 | AR12 | Format is all or nothing | 3 | 3 |  |
 | AR13 | Too large, too many, too full are refused whole | 2 | 2 |  |
-| AR14 | Space promises hold | 6 | 6 |  |
+| AR14 | Space promises hold | 7 | 7 |  |
 | AR15 | Unchanged write costs nothing | 2 | 2 |  |
 | AR16 | Listing is stable | 1 | 1 |  |
 | AR17 | Worn sectors are fenced off and reported | 2 | 2 |  |
@@ -132,7 +132,7 @@ why.
 | LR11 | Format is all or nothing | 3 | 3 |  |
 | LR12 | Reset is all or nothing | 3 | 3 |  |
 | LR13 | Flash that does not answer is not a blank volume | 7 | 6 | `ssffsr_LR13_noreread` |
-| LR14 | One bad read is not a loss | 10 | 8 | `ssffsr_LR14_failflag`, `ssffsr_LR14_norescan` |
+| LR14 | One bad read is not a loss | 11 | 9 | `ssffsr_LR14_failflag`, `ssffsr_LR14_norescan` |
 | LR15 | A lasting bad unit or sector never stops the log | 12 | 12 |  |
 | LR16 | The spare is known blank before use | 2 | 2 |  |
 | LR17 | Even wear | 2 | 2 |  |
@@ -170,6 +170,10 @@ that a fault in the spec cannot reach.
 - `ssffs_AR19_twice`: Mount checks a whole version once, not twice. Each slot and data read
   inside the check is already made again when it fails (three mutants caught), so one wrong
   read cannot fail the check.
+- `ssffs_C10_held`: a suspect's entry is taken without the check that a sector waiting for its
+  erase, or excluded, still holds the name (FS-45). Since A4-01 the records of the name are
+  voided before the entry goes: that voids one in a sector waiting for its erase, and refuses
+  while any sector is excluded, so the entry is not given away in either case.
 - `ssffs_AR05_AR11_noretired`: voiding skips sectors already marked obsolete. That can bring a
   removed file back only after two marginal cuts (FS-32).
 - `ssffs_AS10_k_live_unchecked`: relocation reads a live slot again without its tag. The slot

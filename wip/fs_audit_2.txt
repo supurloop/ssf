@@ -626,7 +626,43 @@ Notes passed between reviewers, not counted (all three closed 2026-12-25)
     until the writer ends); the other 71 test calls program the same count in three runs.
     Not seedable; T12 now names the thread tests as its exception.
 
+====================================================================================================================================================================================================
+TEST EVIDENCE AFTER THE FIXES (2026-12-25)
 ====================================================================================================
+Mutants, run against the working tree (scripts in /var/tmp/ssf-fsfix/mut, not in the repository):
+  ssfnand      146 of 152 killed by the unit test. Newly killed: an erase that keeps the page in the
+               read buffer (_SSFNANDUTEraseForgets), a failed Mount that leaves the instance set
+               (the test's mount helper checks it is zero), a page no mount saw taken for the
+               newest page (_SSFNANDUTHiddenTie; found while arguing the tie mutant: the A8-12
+               fix now leaves such a page out of Mount's choice of the newest page).
+  ssffssim     84 of 85 killed. The six plants that no longer applied were rewritten (seven now,
+               the torn program has two places): all killed.
+  ssfnandsim   all but one killed, as before.
+Left, kept by the user's decision with these arguments (T05):
+  1  ssfnand read: "the failed block is still its sector's block" before a scrub mark. Reads of
+     a failed block come only from its own sector's reads and patrol, so the clause is always
+     true; it stops a mark on the wrong sector if another reader is ever added.
+  2  ssfnand log scan: "at mount only" on leaving out a page no mount saw. After a mount a log
+     page is written only to a block committed in the same session, whose floor is the
+     highest: no page is unseen then. The condition keeps a later scan from marking LOST.
+  3  ssfnand Mount: ">=" against ">" where two last pages share a sequence number. Two pages
+     share a number only when one was not read at a mount; that one is in a block its sector
+     has left (rewritten first), or is left out as unseen. No tie, either operator.
+  4  ssfnand write: the byte compare of the read-back. A page that reads good has passed its
+     header CRC-16 and payload CRC-32; the simulator returns a good page only as programmed.
+     On hardware the compare catches a port that reads back another page.
+  5  ssfnandsim: 0xFF into the spare bytes when a program gives none. A page is programmed
+     only above its block's last used page, erased since: its spare bytes are 0xFF already.
+  6  ssffssim SetMarginal: offset below 2^29. Needs a device of 512 MB or more.
+  7, 8  ssfnand geometry bound (map, and floors, fit the commit payload): the unit build's
+     1024-block limit keeps every geometry under it. Probed once by hand with
+     SSF_NAND_MAX_BLOCKS 4000 (/var/tmp/a812/cfg): 3552 blocks at 512-byte pages and 32
+     pages format, 3553 and 3681 trap; both mutants fail the probe.
+features.sh row fsrwb1 (SSF_FSR_WORK_BUF_SIZE 1): run through the script, builds with no
+  warning and passes (33 s). Before the A6-08 fix the ssffsr test failed with this buffer (seen
+  in a direct build, not through the script).
+
+====
 NOT CHECKED BY ANY REVIEWER
 ====================================================================================================
   - Real hardware, real ECC behaviour, MLC, read disturb.

@@ -1667,7 +1667,10 @@ static bool _SSFNANDMountWeak(SSFNAND_t *nand)
         if (_SSFNANDReadPage(nand, sec->block, (uint16_t)(sec->nextPage - 1u), &kind,
                              &hdr) == false) return false;
         if (isSeqEnd) sec->flags |= SSF_NAND_SECTOR_WEAK;
-        else if ((kind == SSF_NAND_PAGE_GOOD) && (hdr.sequence >= sequence))
+        /* A page no mount saw is not the newest: it has the number of the first page */
+        /* programmed after the mount that read it erased (A8-12)                     */
+        else if ((kind == SSF_NAND_PAGE_GOOD) && (hdr.sequence >= sequence) &&
+                 (_SSFNANDIsUnseen(nand, s, hdr.sequence) == false))
         {
             sequence = hdr.sequence;
             newest = sec;

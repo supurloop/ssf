@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1760,7 +1760,7 @@ static SSF_NOINLINE void _SSFFSMountLayo
+@@ -1767,7 +1767,7 @@ static SSF_NOINLINE void _SSFFSMountLayo
              {
                  /* Yes, skip it; its position is never reused */
                  isLost = true;
 -                lostSlots++;
 +                lostSlots++; vol->generation = 0;
                  lostRun++;
-                 if (vol->lostCount < SSF_FS_LOST_KEPT)
-                 {
+                 /* One already void can never count again: it takes no place (A4-02) */
+                 if ((vol->lostCount < SSF_FS_LOST_KEPT) && (_SSFFSIsSlotVoid(vol, i, k) == false))

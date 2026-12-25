@@ -97,7 +97,7 @@ encryption; no heap.
   whole at a later one. The first `WriteFile` or `Remove` after a Mount therefore voids each such
   record on flash, one program unit each, once, before it is answered, `UNCHANGED` and
   `NOT_FOUND` included; so an acknowledged result never loses to it. A record Mount found lost is
-  voided even if it reads whole by then (the first two of a Mount; a cut leaves one). `Remove` of a file that is
+  voided even if it reads whole by then (the first two a Mount finds that are not yet void; a cut leaves one). `Remove` of a file that is
   absent because its data failed the check voids that version too. A sector that ends in two or more lost records takes no
   new ones until reclaim has erased it, or Mount might not find them once the lost ones read
   erased. A sector whose retirement mark was cut can likewise

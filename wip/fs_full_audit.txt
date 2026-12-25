@@ -846,6 +846,7 @@ F7-09  Low  [experiment, p1 9] [recheck: reproduced, code read]  new
   What:     A failed read in the read-back is not made again: Append gives DEVICE for a good record and
             closes the sector, and a retry can store it twice.
   Fix:      Use _SSFFSRReadAgain there.
+  FIXED     2026-12-25 with A6-02 of audit 2: the read-back is made once more.
 
 F7-10  Info  [experiment] [recheck: reproduced]  new
   What:     The NOR port example does not wait between pages, nor say AppNorPageProgram must.

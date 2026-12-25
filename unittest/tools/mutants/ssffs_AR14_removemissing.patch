@@ -1,0 +1,14 @@
+Control: A Remove that voids a missing name's records leaves its deletion record's entry held (A5-04).
+Entry: AR14
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -5479,7 +5479,6 @@ static SSFFSOutcome_t _SSFFSRemoveMissin
+     {
+         ent->flags &= (uint8_t)((~SSF_FS_ENTRY_OLDER_VERSION) & 0xFFu);
+         /* No erase is running (_SSFFSVoidName finished them): the scan reads what Mount would */
+-        _SSFFSReleaseTombs(vol);
+     }
+     return SSF_FS_OUTCOME_NOT_FOUND;
+ }

@@ -1998,6 +1998,57 @@ static uint32_t _SSFFSRUTRecPrograms(size_t len)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests that one failed or wrong read at any read of an Append, its read-back verify       */
+/* included, costs nothing: the record is written and no sector is dropped (LR14, A6-02).        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTAppendReadAgain(void)
+{
+    SSFFSRVol_t vol;
+    SSFFSSimCounters_t counters;
+    uint64_t start;
+    uint32_t count;
+    uint32_t k;
+    uint32_t hits;
+    uint16_t head;
+    uint8_t mode;   /* 0, 1: a failed read, into the open sector and into a new one; 2: a wrong */
+                    /* read of the record's first byte                                         */
+
+    for (mode = 0; mode < 3u; mode++)
+    {
+        hits = 0;
+        for (k = 0;; k++)
+        {
+            _SSFFSRUTFreshVolume(&vol);
+            _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(20u), true);
+            if (mode == 1u) _SSFFSRUTFillHead(&vol, 0);
+            head = vol.head;
+            start = vol.startOffset;
+            count = _SSFFSRUTWalk(&vol);
+            SSFFSSimResetCounters(&_ssfFSRUTSim);
+            if (mode < 2u) SSFFSSimReadOutageAt(&_ssfFSRUTSim, k, 1u);
+            else
+            {
+                SSFFSSimReadFaultAt(&_ssfFSRUTSim,
+                                    ((uint32_t)vol.head * SSF_FSR_SECTOR_SIZE) + vol.headPos, k,
+                                    SSF_FS_SIM_READ_FAULT_FLIP);
+            }
+
+            /* The Append is true, in the sector a fault free Append uses */
+            _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(20u), true);
+            SSFFSSimGetCounters(&_ssfFSRUTSim, &counters);
+            SSF_ASSERT(vol.head == ((mode == 1u) ? ((head + 1u) % SSF_FSR_UT_SECTORS) : head));
+            SSF_ASSERT(vol.startOffset == start);
+            SSF_ASSERT(_SSFFSRUTWalk(&vol) == (count + 1u));
+            SSFFSRUnmount(&vol);
+            _SSFFSRUTSimDeInit();
+            if (counters.readFaults == 0) break;   /* Past the Append's last read */
+            hits++;
+        }
+        SSF_ASSERT(hits > 0);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests device failures and power cuts at each op of an Append (section 16.2).             */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRUTAppendFail(void)
@@ -6340,8 +6391,8 @@ static void _SSFFSRUTOpenLanded(void)
                    SSF_FSR_RECORD_SIZE(SSF_FSR_UT_LEN(10u), SSF_FSR_REC_CRC_SIZE));
         count = _SSFFSRUTWalk(&vol);
 
-        /* The header lands; its verify read fails, and neither that sector nor the one after */
-        /* it erases any more: DEVICE                                                         */
+        /* The header lands; its verify read fails twice, and neither that sector nor the one */
+        /* after it erases any more: DEVICE                                                   */
         s = (uint16_t)((vol.head + 1u) % SSF_FSR_UT_SECTORS);
         for (k = 0; k < 2u; k++)
         {
@@ -6350,6 +6401,8 @@ static void _SSFFSRUTOpenLanded(void)
         }
         SSFFSSimReadFaultAt(&_ssfFSRUTSim, (uint32_t)s * SSF_FSR_SECTOR_SIZE, 0,
                             SSF_FS_SIM_READ_FAULT_FAIL);
+        SSF_ASSERT(SSFFSSimReadFaultAdd(&_ssfFSRUTSim, (uint32_t)s * SSF_FSR_SECTOR_SIZE, 1u,
+                                        SSF_FS_SIM_READ_FAULT_FAIL, 0));
         SSF_ASSERT(_SSFFSRUTAppendRec(&vol, SSF_FSR_MAX_RECORD, false) ==
                    SSF_FSR_OUTCOME_DEVICE);
         SSF_ASSERT(vol.isHeadClosed);
@@ -9190,6 +9243,7 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTHeaderReadFail();
     _SSFFSRUTAppend();
     _SSFFSRUTAppendFail();
+    _SSFFSRUTAppendReadAgain();
     _SSFFSRUTReset();
     _SSFFSRUTResetFailedAppend();
     _SSFFSRUTReadBadPlaces();

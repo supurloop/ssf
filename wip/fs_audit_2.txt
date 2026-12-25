@@ -197,6 +197,9 @@ A4-02  Medium  P2  Torn slots that are already void fill Mount's two lost[] plac
   Where:    ssffs.c:1772-1777 _SSFFSMountLayout, SSF_FS_LOST_KEPT 2.
   Needs:    Two earlier cuts and a weak record. Arguably P3, which would make it High.
   Fix:      Skip slots whose status already reads void. A copy with this change read right.
+  Status:   FIXED 2026-12-25. Mount gives a lost slot that already reads void no place in lost[].
+            Test _SSFFSUTLostAfterVoid, mutant ssffs_AR05_lostvoid; s4 e1 2 0/1/2 read right. The
+            doc sentence and AR05's limit now say "not yet void".
 
 A5-01  Medium  P3  One decayed bit in the newest record's slot: after a Mount the older version
                    reads with OK
@@ -221,6 +224,9 @@ A5-04  Medium  P3  After one cut, Remove of the missing name leaves its entry st
   Rule:     ssffs.md TOO_MANY_FILES row and Timing text.
   Where:    ssffs.c _SSFFSRemoveMissing, _SSFFSReleaseTombs.
   Fix:      Clear the needed flag after the records are voided.
+  Status:   FIXED 2026-12-25. _SSFFSRemoveMissing runs _SSFFSReleaseTombs after the records are
+            void. Test _SSFFSUTRemoveMissingFrees, mutant ssffs_AR14_removemissing; s5 repro1:
+            write b OK at once.
 
 ssffsr
 
@@ -237,6 +243,10 @@ A6-02  Medium  P4  One failed read in the read-back verify fails the Append with
   Where:    ssffsr.c:263-280 _SSFFSRProgramVerify.
   What:     2,226 of 26,131 single read faults; 1,833 runs then held fewer records.
   Fix:      Read the chunk once more before returning false.
+  Status:   FIXED 2026-12-25. _SSFFSRProgramVerify reads a chunk that fails or differs once more.
+            Test _SSFFSRUTAppendReadAgain, mutant ssffsr_LR14_verify; s6 t_rf Append, 6 runs,
+            1,434 faults: all OK, none DEVICE. ssffs's verify is still a single read (not
+            audited: a failed write there is answered DEVICE and retried).
 
 Security
 

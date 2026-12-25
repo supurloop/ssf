@@ -1769,7 +1769,8 @@ static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
                 isLost = true;
                 lostSlots++;
                 lostRun++;
-                if (vol->lostCount < SSF_FS_LOST_KEPT)
+                /* One already void can never count again: it takes no place (A4-02) */
+                if ((vol->lostCount < SSF_FS_LOST_KEPT) && (_SSFFSIsSlotVoid(vol, i, k) == false))
                 {
                     vol->lost[vol->lostCount].sector = i;
                     vol->lost[vol->lostCount].slot = k;
@@ -5452,7 +5453,9 @@ static SSFFSOutcome_t _SSFFSVoidName(SSFFSVol_t *vol, int16_t f)
 /* --------------------------------------------------------------------------------------------- */
 /* Answers a Remove of nameStr, which has no current version; f is its entry or -1. A version of */
 /* it whose data failed the check at Mount may read whole later, so its records are voided first */
-/* (F4-02). Returns NOT_FOUND, or FULL or DEVICE if they cannot be.                              */
+/* (F4-02). With them void its deletion record may be needed no more: its entry is then freed   */
+/* here, not at the next erase or Mount (A5-04). Returns NOT_FOUND, or FULL or DEVICE if they    */
+/* cannot be voided.                                                                             */
 /* --------------------------------------------------------------------------------------------- */
 static SSFFSOutcome_t _SSFFSRemoveMissing(SSFFSVol_t *vol, const char *nameStr, int16_t f)
 {
@@ -5472,7 +5475,12 @@ static SSFFSOutcome_t _SSFFSRemoveMissing(SSFFSVol_t *vol, const char *nameStr, 
     if (result != SSF_FS_OUTCOME_OK) return result;
     /* A suspect entry only kept the name; any other still holds the name's deletion record */
     if (ent->flags & SSF_FS_ENTRY_SUSPECT) memset(ent, 0, sizeof(SSFFSEntry_t));
-    else ent->flags &= (uint8_t)((~SSF_FS_ENTRY_OLDER_VERSION) & 0xFFu);
+    else
+    {
+        ent->flags &= (uint8_t)((~SSF_FS_ENTRY_OLDER_VERSION) & 0xFFu);
+        /* No erase is running (_SSFFSVoidName finished them): the scan reads what Mount would */
+        _SSFFSReleaseTombs(vol);
+    }
     return SSF_FS_OUTCOME_NOT_FOUND;
 }
 

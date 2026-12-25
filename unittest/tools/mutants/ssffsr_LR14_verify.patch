@@ -1,0 +1,15 @@
+Control: A read-back that fails or differs is not read once more (A6-02).
+Entry: LR14
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -275,7 +275,7 @@ static bool _SSFFSRProgramVerify(void *c
+     for (done = 0; done < len; done += chunk)
+     {
+         chunk = SSF_MIN(len - done, sizeof(work));
+-        for (tries = 0; tries < 2u; tries++)
++        for (tries = 1; tries < 2u; tries++)
+         {
+             if (SSF_FSR_PORT_READ(ctx, offset + (uint32_t)done, work, chunk) &&
+                 (memcmp(work, &data[done], chunk) == 0)) break;

@@ -258,13 +258,15 @@ static bool _SSFFSRRecHdrDecode(const uint8_t *buf, size_t bufLen, SSFFSRRecHdr_
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if len bytes of data were programmed at offset and read back equal.              */
+/* Returns true if len bytes of data were programmed at offset and read back equal. A chunk that */
+/* fails to read or reads different is read once more: one bad read is not a bad program (LR14). */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSRProgramVerify(void *ctx, uint32_t offset, const uint8_t *data, size_t len)
 {
     uint8_t work[SSF_FSR_WORK_BUF_SIZE];
     size_t done;
     size_t chunk;
+    uint8_t tries;
 
     SSF_REQUIRE(data != NULL);
     SSF_REQUIRE((len > 0) && ((len % SSF_FSR_PROGRAM_UNIT) == 0));
@@ -273,8 +275,12 @@ static bool _SSFFSRProgramVerify(void *ctx, uint32_t offset, const uint8_t *data
     for (done = 0; done < len; done += chunk)
     {
         chunk = SSF_MIN(len - done, sizeof(work));
-        if (SSF_FSR_PORT_READ(ctx, offset + (uint32_t)done, work, chunk) == false) return false;
-        if (memcmp(work, &data[done], chunk) != 0) return false;
+        for (tries = 0; tries < 2u; tries++)
+        {
+            if (SSF_FSR_PORT_READ(ctx, offset + (uint32_t)done, work, chunk) &&
+                (memcmp(work, &data[done], chunk) == 0)) break;
+        }
+        if (tries == 2u) return false;
     }
     return true;
 }

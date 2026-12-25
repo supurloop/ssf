@@ -130,8 +130,9 @@ encryption. No heap.
   boot at most).
 - **Flash rules:** each program unit is programmed once between erases, so MCU flash with ECC and
   serial NOR with partial-page limits both work. One exception: a unit that a cut or failed program
-  left reading erased can be programmed again. Every program is read back, so a bad result is
-  `DEVICE`, never `OK`.
+  left reading erased can be programmed again. Every program is read back, and a read-back that
+  fails or differs is read once more, so a bad result is `DEVICE`, never `OK`, and one bad read
+  fails no call.
 - **Not for firmware images:** keep those in the bootloader's own raw slot.
 - **Damaged and crafted flash:** a cut, decay, a bad read or a port failure never makes a call
   trap, hang or reset; it comes back as an outcome. Flash written by an attacker never makes a

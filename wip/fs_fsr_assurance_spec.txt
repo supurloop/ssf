@@ -259,9 +259,10 @@ AR05 [D] Marginal records never win
        once: no read tells it from free space. A cut record, or its data, that reads whole at first
        and is lost later, also once reclaim has erased the older version (decision 23). An
        acknowledged change written over a weak bit in erased space, as AR01 says (decision 24).
-       More than two records lost at one Mount: the rest are voided only if they still read lost at
-       the first change. Both retirement marks of a sector cut, by two cuts, weak, and erased at one
-       Mount: changes stored there after it are lost if both read programmed later (decision 25).
+       More than two records lost at one Mount and not yet void (amended 2026-12-25, A4-02): the
+       rest are voided only if they still read lost at the first change. Both retirement marks of
+       a sector cut, by two cuts, weak, and erased at one Mount: changes stored there after it are
+       lost if both read programmed later (decision 25).
      Refuted by: an older content or removed file returned outside the limits.
 
 AR06 [D] Damaged content is detected

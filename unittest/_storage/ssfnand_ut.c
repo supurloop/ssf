@@ -77,9 +77,24 @@
 #define SSF_NAND_UT_STATE_FREE   (0u)
 #define SSF_NAND_UT_STATE_ERASED (6u)
 #define SSF_NAND_UT_STATE_LANDED (7u)
+#define SSF_NAND_UT_STATE_ACTIVE (1u)
+#define SSF_NAND_UT_STATE_STALE  (2u)
+#define SSF_NAND_UT_STATE_CUT    (8u)
+#define SSF_NAND_UT_NONE         (0xffffu)
 
-/* ssfnand.c's SSF_NAND_SECTOR_SUSPECT */
+/* ssfnand.c's SSF_NAND_SECTOR_SUSPECT, LOST, SCRUB and DECAYED */
 #define SSF_NAND_UT_SECTOR_SUSPECT (0x02u)
+#define SSF_NAND_UT_SECTOR_LOST    (0x01u)
+#define SSF_NAND_UT_SECTOR_SCRUB   (0x04u)
+#define SSF_NAND_UT_SECTOR_DECAYED (0x08u)
+
+/* Byte offsets of the fields of a page header copy (ssfnand.c's _SSFNANDEncodeHdr) */
+#define SSF_NAND_UT_HDR_KIND   (0u)
+#define SSF_NAND_UT_HDR_SECTOR (2u)
+#define SSF_NAND_UT_HDR_GEN    (4u)
+#define SSF_NAND_UT_HDR_OFFSET (8u)
+#define SSF_NAND_UT_HDR_LEN    (12u)
+#define SSF_NAND_UT_HDR_SIZE   (24u)
 
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test data                                                                                */
@@ -94,6 +109,10 @@ static uint8_t _ssfNANDUTNew[SSF_NAND_UT_MODEL_SIZE];
 static uint8_t _ssfNANDUTBuf[SSF_NAND_UT_P0_SIZE * 2u];
 static uint8_t _ssfNANDUTData[SSF_NAND_UT_P0_SIZE];
 static uint16_t _ssfNANDUTCursor[SSF_NAND_UT_SECTORS];   /* Next erased byte per sector */
+static uint8_t _ssfNANDUTCodewords = 2u;                 /* Of the unit test device */
+static bool _ssfNANDUTIsBitCount = true;                 /* The device reports corrected bits */
+static uint8_t _ssfNANDUTCraft[SSF_NAND_UT_PPB][SSF_NAND_UT_PAGE + SSF_NAND_UT_SPARE];
+static bool _ssfNANDUTCraftUsed[SSF_NAND_UT_PPB];
 static const SSFNANDPartConfig_t _ssfNANDUTParts[2] =
 {
     { SSF_NAND_UT_P0_SECTORS, SSF_NAND_UT_P0_SIZE },
@@ -101,7 +120,8 @@ static const SSFNANDPartConfig_t _ssfNANDUTParts[2] =
 };
 
 /* --------------------------------------------------------------------------------------------- */
-/* Sets geoOut and simGeoOut to the unit test device: 2 codewords of 256 + 8 bytes, 2 bits each. */
+/* Sets geoOut and simGeoOut to the unit test device: 2 codewords of 256 + 8 bytes, 2 bits each, */
+/* or the codewords and the bit count reporting a test has set.                                  */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFNANDUTGeo(SSFNANDGeometry_t *geoOut, SSFNANDSimGeometry_t *simGeoOut)
 {
@@ -112,7 +132,7 @@ static void _SSFNANDUTGeo(SSFNANDGeometry_t *geoOut, SSFNANDSimGeometry_t *simGe
         geoOut->pagesPerBlock = SSF_NAND_UT_PPB;
         geoOut->pageSize = SSF_NAND_UT_PAGE;
         geoOut->spareSize = SSF_NAND_UT_SPARE;
-        geoOut->codewords = 2;
+        geoOut->codewords = _ssfNANDUTCodewords;
         geoOut->bbmOffset = 0;
         geoOut->scrubBits = 2;
     }
@@ -123,10 +143,10 @@ static void _SSFNANDUTGeo(SSFNANDGeometry_t *geoOut, SSFNANDSimGeometry_t *simGe
         simGeoOut->pagesPerBlock = SSF_NAND_UT_PPB;
         simGeoOut->pageSize = SSF_NAND_UT_PAGE;
         simGeoOut->spareSize = SSF_NAND_UT_SPARE;
-        simGeoOut->codewords = 2;
+        simGeoOut->codewords = _ssfNANDUTCodewords;
         simGeoOut->eccBits = 2;
         simGeoOut->bbmOffset = 0;
-        simGeoOut->isBitCountReported = true;
+        simGeoOut->isBitCountReported = _ssfNANDUTIsBitCount;
     }
 }
 
@@ -171,6 +191,29 @@ static void _SSFNANDUTFresh(void)
     _SSFNANDUTSimInit();
     SSF_ASSERT(SSFNANDFormat(&_ssfNANDUTNand, &_ssfNANDUTSim, &geo, _ssfNANDUTParts, 2));
     SSF_ASSERT(_SSFNANDUTMount());
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Reads page page of block from the simulator into out, data then spare. Returns false if the   */
+/* read did not correct.                                                                         */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFNANDUTPageGet(uint16_t block, uint16_t page, uint8_t *out)
+{
+    SSFNANDEcc_t ecc = SSF_NAND_ECC_UNCORRECTABLE;
+
+    SSF_ASSERT(SSFNANDSimPageRead(&_ssfNANDUTSim, block, page, out, &out[SSF_NAND_UT_PAGE], &ecc,
+                                  NULL));
+    return ecc != SSF_NAND_ECC_UNCORRECTABLE;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if page page of block reads from the simulator as saved, data then spare.        */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFNANDUTPageIs(uint16_t block, uint16_t page, const uint8_t *saved)
+{
+    uint8_t now[SSF_NAND_UT_PAGE + SSF_NAND_UT_SPARE];
+
+    return _SSFNANDUTPageGet(block, page, now) && (memcmp(now, saved, sizeof(now)) == 0);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -321,6 +364,7 @@ static void _SSFNANDUTDBC(void)
     } while (0)
     SSF_NAND_UT_BAD_GEO(blockCount, 1);
     SSF_NAND_UT_BAD_GEO(blockCount, SSF_NAND_MAX_BLOCKS + 1u);
+    SSF_NAND_UT_BAD_GEO(blockCount, SSF_NAND_UT_SECTORS + SSF_NAND_SPARE_BLOCKS - 1u);
     SSF_NAND_UT_BAD_GEO(pagesPerBlock, 2);
     SSF_NAND_UT_BAD_GEO(pagesPerBlock, SSF_NAND_MAX_PAGES_PER_BLOCK + 1u);
     SSF_NAND_UT_BAD_GEO(pageSize, 511);
@@ -400,6 +444,8 @@ static void _SSFNANDUTDBC(void)
 static void _SSFNANDUTFormat(void)
 {
     SSFNANDGeometry_t geo;
+    SSFNANDSimCounters_t c0;
+    SSFNANDSimCounters_t c1;
     uint16_t b;
     uint16_t s;
 
@@ -438,8 +484,13 @@ static void _SSFNANDUTFormat(void)
     /* Format fails when the good blocks do not cover every sector plus the reserve */
     SSFNANDUnmount(&_ssfNANDUTNand);
     for (b = 10; b < 15u; b++) SSFNANDSimSetFactoryBad(&_ssfNANDUTSim, b);
+    SSFNANDSimGetCounters(&_ssfNANDUTSim, &c0);
     SSF_ASSERT(SSFNANDFormat(&_ssfNANDUTNand, &_ssfNANDUTSim, &geo, _ssfNANDUTParts, 2) ==
                false);
+
+    /* It is found before any erase: no block is erased (A3-10) */
+    SSFNANDSimGetCounters(&_ssfNANDUTSim, &c1);
+    SSF_ASSERT(c1.erases == c0.erases);
 
     /* Format fails when the port fails */
     _SSFNANDUTSimInit();
@@ -2048,14 +2099,10 @@ static void _SSFNANDUTRebootWear(void)
 static void _SSFNANDUTCommitReturns(void)
 {
     static uint8_t landed[SSF_NAND_UT_MODEL_SIZE];
-    uint8_t saved[SSF_NAND_UT_PAGE + SSF_NAND_UT_SPARE];
     uint8_t seed[SSF_PRNG_ENTROPY_SIZE];
-    uint8_t *raw;
     uint32_t cutAt;
-    uint32_t page;
     uint16_t taken;
     uint16_t b;
-    uint8_t state;
     uint8_t n;
     uint8_t s;
     bool isDone;
@@ -2092,21 +2139,14 @@ static void _SSFNANDUTCommitReturns(void)
                 SSF_ASSERT(taken < SSF_NAND_UT_BLOCKS);
 
                 /* The commit reads bad, or as erased, at this mount only */
-                page = ((uint32_t)taken * SSF_NAND_UT_PPB) + SSF_NAND_UT_P0_IMAGE;
-                raw = &_ssfNANDUTSimMem[page * sizeof(saved)];
-                memcpy(saved, raw, sizeof(saved));
-                state = _ssfNANDUTSim.pageState[page];
                 if ((n & 1u) == 0) _SSFNANDUTDecay(taken, SSF_NAND_UT_P0_IMAGE, true);
-                else
-                {
-                    memset(raw, 0xff, sizeof(saved));
-                    _ssfNANDUTSim.pageState[page] = 0;
-                }
+                SSFNANDSimReadFaultAt(&_ssfNANDUTSim, taken, SSF_NAND_UT_P0_IMAGE,
+                                      ((n & 1u) == 0) ? SSF_NAND_SIM_READ_FAULT_ECC :
+                                      SSF_NAND_SIM_READ_FAULT_ERASED, UINT32_MAX);
                 SSF_ASSERT(_SSFNANDUTMount());
                 SSF_ASSERT(_SSFNANDUTSectorIs(0, _ssfNANDUTModel));
-                _ssfNANDUTSim.errorCount = 0;
-                memcpy(raw, saved, sizeof(saved));
-                _ssfNANDUTSim.pageState[page] = state;
+                SSFNANDSimReadFaultAt(&_ssfNANDUTSim, taken, SSF_NAND_UT_P0_IMAGE,
+                                      SSF_NAND_SIM_READ_FAULT_ECC, 0);
 
                 /* Every other block more worn, so wear alone would pick it */
                 for (b = 0; b < SSF_NAND_UT_BLOCKS; b++)
@@ -2173,11 +2213,8 @@ static void _SSFNANDUTFirmOrder(void)
     static uint8_t landed[SSF_NAND_UT_MODEL_SIZE];
     static uint8_t shown[SSF_NAND_UT_MODEL_SIZE];
     uint8_t saved[SSF_NAND_UT_PAGE + SSF_NAND_UT_SPARE];
-    uint8_t *raw;
     uint32_t cutAt;
-    uint32_t page;
     uint16_t taken;
-    uint8_t state;
     uint8_t s;
     bool isDone;
 
@@ -2206,10 +2243,7 @@ static void _SSFNANDUTFirmOrder(void)
             SSF_ASSERT(taken < SSF_NAND_UT_BLOCKS);
 
             /* The commit reads bad at this mount */
-            page = ((uint32_t)taken * SSF_NAND_UT_PPB) + SSF_NAND_UT_P0_IMAGE;
-            raw = &_ssfNANDUTSimMem[page * sizeof(saved)];
-            memcpy(saved, raw, sizeof(saved));
-            state = _ssfNANDUTSim.pageState[page];
+            SSF_ASSERT(_SSFNANDUTPageGet(taken, SSF_NAND_UT_P0_IMAGE, saved));
             _SSFNANDUTDecay(taken, SSF_NAND_UT_P0_IMAGE, true);
             SSF_ASSERT(_SSFNANDUTMount());
             SSF_ASSERT(_SSFNANDUTSectorIs(1, _ssfNANDUTModel));
@@ -2218,8 +2252,8 @@ static void _SSFNANDUTFirmOrder(void)
             SSFNANDSimCutAt(&_ssfNANDUTSim, cutAt, SSF_NAND_SIM_CUT_TORN);
             if (_SSFNANDUTProgram(s, 700, 50, 3)) { isDone = true; continue; }
             SSFNANDSimPowerOn(&_ssfNANDUTSim);
-            _ssfNANDUTSim.errorCount = 0;
-            if (_ssfNANDUTSim.pageState[page] == state) memcpy(raw, saved, sizeof(saved));
+            SSFNANDSimReadFaultAt(&_ssfNANDUTSim, taken, SSF_NAND_UT_P0_IMAGE,
+                                  SSF_NAND_SIM_READ_FAULT_ECC, 0);
             SSF_ASSERT(_SSFNANDUTMount());
             memcpy(shown, _ssfNANDUTModel, sizeof(shown));
             if (_SSFNANDUTSectorIs(1, landed)) memcpy(shown, landed, sizeof(shown));
@@ -2229,12 +2263,10 @@ static void _SSFNANDUTFirmOrder(void)
 
             /* A write is acknowledged, the commit reads bad again: sector 1 is as shown */
             SSF_ASSERT(_SSFNANDUTProgram(0, 800, 20, 6));
-            if ((_ssfNANDUTSim.pageState[page] == state) &&
-                (memcmp(raw, saved, sizeof(saved)) == 0))        /* Not erased since */
+            if (_SSFNANDUTPageIs(taken, SSF_NAND_UT_P0_IMAGE, saved))   /* Not erased since */
             { _SSFNANDUTDecay(taken, SSF_NAND_UT_P0_IMAGE, true); }
             SSF_ASSERT(_SSFNANDUTMount());
             SSF_ASSERT(_SSFNANDUTSectorIs(1, shown));
-            _ssfNANDUTSim.errorCount = 0;
         }
         SSF_ASSERT(cutAt > (SSF_NAND_UT_P0_IMAGE + 2u));
     }
@@ -2278,7 +2310,8 @@ static void _SSFNANDUTEraseCommitReturns(void)
             SSF_ASSERT(_SSFNANDUTMount());
             SSF_ASSERT(_SSFNANDUTSectorIs(0, before));
             SSF_ASSERT(_ssfNANDUTNand.sector[0].block != taken);
-            _ssfNANDUTSim.errorCount = 0;         /* From here on it reads good */
+            /* From here on it reads good */
+            SSFNANDSimReadFaultAt(&_ssfNANDUTSim, taken, 0, SSF_NAND_SIM_READ_FAULT_ECC, 0);
 
             /* Its block is the most worn, so wear alone would leave it */
             _ssfNANDUTNand.eraseCount[taken] += 100u;
@@ -2791,30 +2824,79 @@ static void _SSFNANDUTRefine(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Crafts flash, first step: reads every page of block from the simulator into the craft buffer  */
+/* and notes which are used. The block must read without an uncorrectable page.                  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTCraftGet(uint16_t block)
+{
+    size_t i;
+    uint16_t p;
+
+    for (p = 0; p < SSF_NAND_UT_PPB; p++)
+    {
+        SSF_ASSERT(_SSFNANDUTPageGet(block, p, _ssfNANDUTCraft[p]));
+        for (i = 0; (i < sizeof(_ssfNANDUTCraft[p])) && (_ssfNANDUTCraft[p][i] == 0xffu); i++) { }
+        _ssfNANDUTCraftUsed[p] = (i < sizeof(_ssfNANDUTCraft[p]));
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Crafts flash, last step: erases block and programs the used pages of the craft buffer, as any */
+/* writer of the device could.                                                                   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTCraftPut(uint16_t block)
+{
+    uint16_t p;
+
+    SSF_ASSERT(SSFNANDSimBlockErase(&_ssfNANDUTSim, block));
+    for (p = 0; p < SSF_NAND_UT_PPB; p++)
+    {
+        if (_ssfNANDUTCraftUsed[p] == false) continue;
+        SSF_ASSERT(SSFNANDSimPageProgram(&_ssfNANDUTSim, block, p, _ssfNANDUTCraft[p], NULL));
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Sets the width bytes at byte at of both header copies of craft buffer page page to value,     */
+/* least significant byte first, with a valid header CRC.                                        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTCraftHdr(uint16_t page, uint8_t at, uint8_t width, uint32_t value)
+{
+    uint8_t *hdr;
+    uint16_t crc;
+    uint8_t i;
+    uint8_t k;
+
+    for (i = 0; i < 2u; i++)
+    {
+        /* Copy A at the page start; copy B at the last codeword's, or at the page end with one */
+        hdr = _ssfNANDUTCraft[page];
+        if (i != 0)
+        {
+            hdr = &hdr[(_ssfNANDUTCodewords == 1u) ? (SSF_NAND_UT_PAGE - SSF_NAND_UT_HDR_SIZE) :
+                       (SSF_NAND_UT_PAGE - (SSF_NAND_UT_PAGE / _ssfNANDUTCodewords))];
+        }
+        for (k = 0; k < width; k++) hdr[at + k] = (uint8_t)(value >> (8u * k));
+        crc = SSFCRC16(hdr, SSF_NAND_UT_HDR_SIZE - 2u, SSF_CRC16_INITIAL);
+        hdr[SSF_NAND_UT_HDR_SIZE - 2u] = (uint8_t)crc;
+        hdr[SSF_NAND_UT_HDR_SIZE - 1u] = (uint8_t)(crc >> 8);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Crafts flash: rewrites the generation in every header copy of block, with a valid header CRC. */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFNANDUTSetGen(uint16_t block, uint32_t generation)
 {
-    uint8_t *hdr;
-    uint16_t crc;
-    uint16_t i;
+    uint16_t p;
 
-    for (i = 0; i < (SSF_NAND_UT_PPB * 2u); i++)
+    _SSFNANDUTCraftGet(block);
+    for (p = 0; p < SSF_NAND_UT_PPB; p++)
     {
-        hdr = &_ssfNANDUTSimMem[((((size_t)block * SSF_NAND_UT_PPB) + (i >> 1)) *
-                                 (SSF_NAND_UT_PAGE + SSF_NAND_UT_SPARE)) + ((i & 1u) * 256u)];
-        crc = SSFCRC16(hdr, 22u, SSF_CRC16_INITIAL);
-        /* Is it a header copy? */
-        if ((hdr[22] != (uint8_t)crc) || (hdr[23] != (uint8_t)(crc >> 8))) continue;
-        /* Yes, change it */
-        hdr[4] = (uint8_t)generation;
-        hdr[5] = (uint8_t)(generation >> 8);
-        hdr[6] = (uint8_t)(generation >> 16);
-        hdr[7] = (uint8_t)(generation >> 24);
-        crc = SSFCRC16(hdr, 22u, SSF_CRC16_INITIAL);
-        hdr[22] = (uint8_t)crc;
-        hdr[23] = (uint8_t)(crc >> 8);
+        if (_ssfNANDUTCraftUsed[p])
+        { _SSFNANDUTCraftHdr(p, SSF_NAND_UT_HDR_GEN, 4u, generation); }
     }
+    _SSFNANDUTCraftPut(block);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3047,6 +3129,558 @@ static void _SSFNANDUTKeptGivenUp(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Leaves sector 0 with three one-page log records below an empty commit, in pages 1 to 3 of the */
+/* block returned.                                                                               */
+/* --------------------------------------------------------------------------------------------- */
+static uint16_t _SSFNANDUTThreeRecords(void)
+{
+    _SSFNANDUTFresh();
+    SSF_ASSERT(_SSFNANDUTProgram(0, 0, 10, 1));
+    SSF_ASSERT(_SSFNANDUTProgram(0, 10, 10, 2));
+    SSF_ASSERT(_SSFNANDUTProgram(0, 20, 10, 3));
+    SSF_ASSERT(_ssfNANDUTNand.sector[0].commitPage == 0);
+    SSF_ASSERT(_ssfNANDUTNand.sector[0].nextPage == 4u);
+    return _ssfNANDUTNand.sector[0].block;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Leaves sector 0 compacted once: an image of bytes [0, 200) and its commit in the block        */
+/* returned, above the block *oldOut that holds bytes [0, 100) alone.                            */
+/* --------------------------------------------------------------------------------------------- */
+static uint16_t _SSFNANDUTCompacted(uint16_t *oldOut)
+{
+    _SSFNANDUTFresh();
+    SSF_ASSERT(_SSFNANDUTProgram(0, 0, 100, 1));
+    *oldOut = _ssfNANDUTNand.sector[0].block;
+    SSF_ASSERT(_SSFNANDUTMount());
+    SSF_ASSERT(_SSFNANDUTProgram(0, 100, 100, 2));
+    SSF_ASSERT(_ssfNANDUTNand.sector[0].block != *oldOut);
+    SSF_ASSERT(_ssfNANDUTNand.sector[0].commitPage == SSF_NAND_UT_P0_IMAGE);
+    SSF_ASSERT(_ssfNANDUTNand.sector[0].nextPage == (SSF_NAND_UT_P0_IMAGE + 1u));
+    return _ssfNANDUTNand.sector[0].block;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests the header checks of Mount against crafted flash (A3-10). Each page has valid      */
+/* CRCs: a log page that names another sector or generation, or a length of 0 or past the        */
+/* payload, is a page with no header; a record continues only on the next page at the next       */
+/* offset; a payload that fails its CRC does not read; an image page of another generation does  */
+/* not read; a commit counts only with its partition's image length; a log page past a clean     */
+/* page proves no commit; of two commits with one generation the first block is the sector's.    */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTCrafted(void)
+{
+    static const uint8_t at[4] =
+    { SSF_NAND_UT_HDR_SECTOR, SSF_NAND_UT_HDR_GEN, SSF_NAND_UT_HDR_LEN, SSF_NAND_UT_HDR_LEN };
+    static const uint8_t width[4] = { 2u, 4u, 2u, 2u };
+    uint32_t value[4];
+    uint32_t g;
+    uint16_t block;
+    uint16_t old;
+    uint8_t n;
+
+    /* The middle one of three records is no log page of the sector: its page is a lost one */
+    for (n = 0; n < 4u; n++)
+    {
+        block = _SSFNANDUTThreeRecords();
+        value[0] = 1u;
+        value[1] = _ssfNANDUTNand.sector[0].generation + 1u;
+        value[2] = 0;
+        value[3] = SSF_NAND_UT_PAYLOAD + 1u;
+        _SSFNANDUTCraftGet(block);
+        _SSFNANDUTCraftHdr(2, at[n], width[n], value[n]);
+        _SSFNANDUTCraftPut(block);
+        SSF_ASSERT(_SSFNANDUTMount());
+        SSF_ASSERT(_ssfNANDUTNand.sector[0].block == block);
+        SSF_ASSERT((_ssfNANDUTNand.sector[0].flags & SSF_NAND_UT_SECTOR_LOST) != 0);
+        SSF_ASSERT(_SSFNANDUTReads(0, 0, 10));
+        SSF_ASSERT(_SSFNANDUTReads(0, 10, 1) == false);
+        SSF_ASSERT(_SSFNANDUTReads(0, 20, 10));
+    }
+
+    /* A payload byte of the last page differs, under an ECC result of OK: the page is dropped */
+    /* as a cut program is                                                                     */
+    block = _SSFNANDUTThreeRecords();
+    _SSFNANDUTCraftGet(block);
+    _ssfNANDUTCraft[3][24u + 2u] ^= 0x01u;
+    _SSFNANDUTCraftPut(block);
+    SSF_ASSERT(_SSFNANDUTMount());
+    memset(&_ssfNANDUTModel[20], 0xff, 10);
+    SSF_ASSERT(_SSFNANDUTSectorIs(0, _ssfNANDUTModel));
+
+    /* The second page of a record names an offset other than the next byte: no record */
+    _SSFNANDUTFresh();
+    SSF_ASSERT(_SSFNANDUTProgram(0, 0, 600, 1));
+    block = _ssfNANDUTNand.sector[0].block;
+    SSF_ASSERT(_ssfNANDUTNand.sector[0].nextPage == 3u);
+    _SSFNANDUTCraftGet(block);
+    _SSFNANDUTCraftHdr(2, SSF_NAND_UT_HDR_OFFSET, 4u, SSF_NAND_UT_PAYLOAD + 6u);
+    _SSFNANDUTCraftPut(block);
+    SSF_ASSERT(_SSFNANDUTMount());
+    memset(_ssfNANDUTModel, 0xff, 600);
+    SSF_ASSERT(_SSFNANDUTSectorIs(0, _ssfNANDUTModel));
+
+    /* The second page of a record is not the page after the first: no record */
+    _SSFNANDUTFresh();
+    SSF_ASSERT(_SSFNANDUTProgram(0, 0, 600, 1));
+    block = _ssfNANDUTNand.sector[0].block;
+    _SSFNANDUTCraftGet(block);
+    memcpy(_ssfNANDUTCraft[3], _ssfNANDUTCraft[2], sizeof(_ssfNANDUTCraft[3]));
+    _ssfNANDUTCraftUsed[3] = true;
+    _ssfNANDUTCraftUsed[2] = false;
+    _SSFNANDUTCraftPut(block);
+    SSF_ASSERT(_SSFNANDUTMount());
+    memset(_ssfNANDUTModel, 0xff, 600);
+    SSF_ASSERT(_SSFNANDUTSectorIs(0, _ssfNANDUTModel));
+
+    /* An image page of another generation does not read; the next one does */
+    block = _SSFNANDUTCompacted(&old);
+    g = _ssfNANDUTNand.sector[0].generation;
+    _SSFNANDUTCraftGet(block);
+    _SSFNANDUTCraftHdr(0, SSF_NAND_UT_HDR_GEN, 4u, g - 1u);
+    _SSFNANDUTCraftPut(block);
+    SSF_ASSERT(_SSFNANDUTMount());
+    SSF_ASSERT(_ssfNANDUTNand.sector[0].block == block);
+    SSF_ASSERT(_SSFNANDUTReads(0, 0, 10) == false);
+    SSF_ASSERT(_SSFNANDUTReads(0, SSF_NAND_UT_PAYLOAD, 10));
+
+    /* A commit whose length is not its partition's image pages is none: the older block stands */
+    block = _SSFNANDUTCompacted(&old);
+    _SSFNANDUTCraftGet(block);
+    _SSFNANDUTCraftHdr(SSF_NAND_UT_P0_IMAGE, SSF_NAND_UT_HDR_LEN, 2u, SSF_NAND_UT_P0_IMAGE - 1u);
+    _SSFNANDUTCraftPut(block);
+    SSF_ASSERT(_SSFNANDUTMount());
+    SSF_ASSERT(_ssfNANDUTNand.sector[0].block == old);
+
+    /* Nor is one that names a sector of the other partition, whose image is shorter */
+    block = _SSFNANDUTCompacted(&old);
+    _SSFNANDUTCraftGet(block);
+    _SSFNANDUTCraftHdr(SSF_NAND_UT_P0_IMAGE, SSF_NAND_UT_HDR_SECTOR, 2u, SSF_NAND_UT_P0_SECTORS);
+    _SSFNANDUTCraftPut(block);
+    SSF_ASSERT(_SSFNANDUTMount());
+    SSF_ASSERT(_ssfNANDUTNand.sector[0].block == old);
+    SSF_ASSERT(_ssfNANDUTNand.sector[SSF_NAND_UT_P0_SECTORS].block == SSF_NAND_UT_NONE);
+
+    /* No commit, and a log page past a clean page: the layer logs in page order, so the block */
+    /* held no commit that decayed. It is garbage and the sector reads erased                  */
+    block = _SSFNANDUTThreeRecords();
+    _SSFNANDUTCraftGet(block);
+    _SSFNANDUTCraftHdr(0, SSF_NAND_UT_HDR_KIND, 1u, (uint8_t)'X');
+    _ssfNANDUTCraftUsed[1] = false;
+    _SSFNANDUTCraftPut(block);
+    SSF_ASSERT(_SSFNANDUTMount());
+    SSF_ASSERT(_ssfNANDUTNand.sector[0].block == SSF_NAND_UT_NONE);
+    memset(_ssfNANDUTModel, 0xff, 30);
+    SSF_ASSERT(_SSFNANDUTSectorIs(0, _ssfNANDUTModel));
+
+    /* Two commits of a sector with one generation: the block Mount reads first is the sector's */
+    block = _SSFNANDUTCompacted(&old);
+    g = _ssfNANDUTNand.sector[0].generation;
+    _SSFNANDUTSetGen(block, g - 1u);
+    SSF_ASSERT(_SSFNANDUTMount());
+    SSF_ASSERT(_ssfNANDUTNand.sector[0].generation == (g - 1u));
+    SSF_ASSERT(_ssfNANDUTNand.sector[0].block == SSF_MIN(block, old));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests the bad-mark rule (A3-10): a mark with at most 3 bits clear over the layer's data  */
+/* is taken for flipped bits, one with 4 is a mark; a mark over a page 0 with no header, or over */
+/* a block with neither commit nor log, is a bad block's however few bits are clear.             */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTMarkBits(void)
+{
+    uint16_t block;
+    uint16_t old;
+    uint8_t k;
+
+    _SSFNANDUTFresh();
+    SSF_ASSERT(_SSFNANDUTProgram(0, 0, 100, 1));
+    block = _ssfNANDUTNand.sector[0].block;
+    for (k = 0; k < 3u; k++) _SSFNANDUTFlipMark(block, k);
+    SSF_ASSERT(_SSFNANDUTMount());
+    SSF_ASSERT(_ssfNANDUTNand.blockState[block] != SSF_NAND_UT_STATE_BAD);
+    _SSFNANDUTCheck();
+    _SSFNANDUTFlipMark(block, 3);
+    SSF_ASSERT(_SSFNANDUTMount());
+    SSF_ASSERT(_ssfNANDUTNand.blockState[block] == SSF_NAND_UT_STATE_BAD);
+    SSF_ASSERT(_ssfNANDUTNand.sector[0].block == SSF_NAND_UT_NONE);
+
+    /* Page 0 lost its header: bad, though a commit follows */
+    block = _SSFNANDUTCompacted(&old);
+    _SSFNANDUTDecay(block, 0, true);
+    _SSFNANDUTFlipMark(block, 3);
+    SSF_ASSERT(_SSFNANDUTMount());
+    SSF_ASSERT(_ssfNANDUTNand.blockState[block] == SSF_NAND_UT_STATE_BAD);
+    SSF_ASSERT(_ssfNANDUTNand.sector[0].block == old);
+
+    /* The image of a compaction cut at its commit, which was not begun: no commit, no log */
+    _SSFNANDUTFresh();
+    SSF_ASSERT(_SSFNANDUTProgram(0, 0, 500, 1));
+    SSF_ASSERT(_SSFNANDUTMount());
+    SSFNANDSimCutAt(&_ssfNANDUTSim, SSF_NAND_UT_P0_IMAGE + 1u, SSF_NAND_SIM_CUT_CLEAN);
+    SSF_ASSERT(_SSFNANDUTProgram(0, 500, 100, 2) == false);
+    SSFNANDSimPowerOn(&_ssfNANDUTSim);
+    SSF_ASSERT(_SSFNANDUTMount());
+    block = _SSFNANDUTTakenBlock();
+    SSF_ASSERT(_ssfNANDUTNand.blockState[block] != SSF_NAND_UT_STATE_BAD);
+    _SSFNANDUTFlipMark(block, 3);
+    SSF_ASSERT(_SSFNANDUTMount());
+    SSF_ASSERT(_ssfNANDUTNand.blockState[block] == SSF_NAND_UT_STATE_BAD);
+    _SSFNANDUTCheck();
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Leaves sector 0 decayed: its newest block, returned, has a commit that does not read below a  */
+/* log page, over the older block *oldOut.                                                       */
+/* --------------------------------------------------------------------------------------------- */
+static uint16_t _SSFNANDUTDecayed(uint16_t *oldOut)
+{
+    uint16_t block;
+
+    block = _SSFNANDUTCompacted(oldOut);
+    SSF_ASSERT(_SSFNANDUTProgram(0, 200, 100, 3));
+    _SSFNANDUTDecay(block, SSF_NAND_UT_P0_IMAGE, false);
+    SSF_ASSERT(_SSFNANDUTMount());
+    SSF_ASSERT(_ssfNANDUTNand.sector[0].block == block);
+    SSF_ASSERT((_ssfNANDUTNand.sector[0].flags & SSF_NAND_UT_SECTOR_DECAYED) != 0);
+    SSF_ASSERT(_ssfNANDUTNand.blockState[*oldOut] == SSF_NAND_UT_STATE_STALE);
+    return block;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Fails, in RAM, every block that is not a sector's nor one of the two given, so that the layer */
+/* has those alone to take.                                                                      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTLeave(uint16_t b0, uint16_t b1)
+{
+    uint16_t b;
+    uint16_t s;
+
+    for (b = 0; b < SSF_NAND_UT_BLOCKS; b++)
+    {
+        for (s = 0; (s < SSF_NAND_UT_SECTORS) && (_ssfNANDUTNand.sector[s].block != b); s++) { }
+        if ((s < SSF_NAND_UT_SECTORS) || (b == b0) || (b == b1)) continue;
+        _ssfNANDUTNand.blockState[b] = SSF_NAND_UT_STATE_FAILED;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the one landed block.                                                                 */
+/* --------------------------------------------------------------------------------------------- */
+static uint16_t _SSFNANDUTLandedBlock(void)
+{
+    uint16_t b;
+    uint16_t landed = SSF_NAND_UT_BLOCKS;
+
+    for (b = 0; b < SSF_NAND_UT_BLOCKS; b++)
+    {
+        if (_ssfNANDUTNand.blockState[b] != SSF_NAND_UT_STATE_LANDED) continue;
+        SSF_ASSERT(landed == SSF_NAND_UT_BLOCKS);
+        landed = b;
+    }
+    SSF_ASSERT(landed < SSF_NAND_UT_BLOCKS);
+    return landed;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests which block is taken and what becomes of a block (A3-10): a block whose log page   */
+/* failed is retired; a superseded block is stale; a failed erase by the task or of a cut block  */
+/* retires the block; the block under a decayed commit is not kept back; a landed block is used  */
+/* when no other is left, after a kept one; an active block named in a grown-bad map stays       */
+/* active; a weak sector with an empty commit alone gets a new empty commit.                     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTBlockUse(void)
+{
+    uint16_t block;
+    uint16_t old;
+    uint16_t landed;
+    uint16_t b;
+
+    /* A log page's program fails: the block is retired, and stays so over a mount */
+    _SSFNANDUTFresh();
+    SSF_ASSERT(_SSFNANDUTProgram(0, 0, 10, 1));
+    block = _ssfNANDUTNand.sector[0].block;
+    SSFNANDSimFailAt(&_ssfNANDUTSim, 0, SSF_NAND_SIM_FAIL_STATUS);
+    SSF_ASSERT(_SSFNANDUTProgram(0, 10, 10, 2));
+    SSF_ASSERT(_ssfNANDUTNand.sector[0].block != block);
+    SSF_ASSERT(_ssfNANDUTNand.blockState[block] == SSF_NAND_UT_STATE_FAILED);
+    SSF_ASSERT(_SSFNANDUTMount());
+    SSF_ASSERT(_ssfNANDUTNand.blockState[block] == SSF_NAND_UT_STATE_FAILED);
+    _SSFNANDUTCheck();
+
+    /* So is one whose log page reads back as written but does not correct */
+    _SSFNANDUTFresh();
+    SSF_ASSERT(_SSFNANDUTProgram(0, 0, 10, 1));
+    block = _ssfNANDUTNand.sector[0].block;
+    SSFNANDSimReadFaultAt(&_ssfNANDUTSim, block, _ssfNANDUTNand.sector[0].nextPage,
+                          SSF_NAND_SIM_READ_FAULT_ECC, 2u);
+    SSF_ASSERT(_SSFNANDUTProgram(0, 10, 10, 2));
+    SSF_ASSERT(_ssfNANDUTNand.blockState[block] == SSF_NAND_UT_STATE_FAILED);
+    _SSFNANDUTCheck();
+
+    /* A block a compaction supersedes is stale */
+    block = _SSFNANDUTCompacted(&old);
+    SSF_ASSERT(_ssfNANDUTNand.blockState[old] == SSF_NAND_UT_STATE_STALE);
+
+    /* The task's erase ahead fails: the block is failed, not erased */
+    _SSFNANDUTFresh();
+    SSFNANDSimFailAt(&_ssfNANDUTSim, 0, SSF_NAND_SIM_FAIL_STATUS);
+    SSF_ASSERT(SSFNANDTask(&_ssfNANDUTNand));
+    SSF_ASSERT(_SSFNANDUTFailedBlocks() == 1u);
+    for (b = 0; b < SSF_NAND_UT_BLOCKS; b++)
+    { SSF_ASSERT(_ssfNANDUTNand.blockState[b] != SSF_NAND_UT_STATE_ERASED); }
+    while (SSFNANDTask(&_ssfNANDUTNand)) { }
+    SSF_ASSERT(_SSFNANDUTProgram(0, 0, 10, 1));
+    _SSFNANDUTCheck();
+
+    /* An upper erase's commit, cut, reads erased with a corrected bit: its block may hold a */
+    /* commit and is erased before the next write; that erase fails and the block is failed  */
+    _SSFNANDUTFresh();
+    SSF_ASSERT(_SSFNANDUTProgram(0, 0, 10, 1));
+    SSFNANDSimCutAt(&_ssfNANDUTSim, 1u, SSF_NAND_SIM_CUT_NEARLY_ERASED);
+    SSF_ASSERT(_SSFNANDUTErase(0) == false);
+    SSFNANDSimPowerOn(&_ssfNANDUTSim);
+    SSF_ASSERT(_SSFNANDUTMount());
+    for (block = 0; _ssfNANDUTNand.blockState[block] != SSF_NAND_UT_STATE_CUT; block++)
+    { SSF_ASSERT(block < (SSF_NAND_UT_BLOCKS - 1u)); }
+    SSFNANDSimFailAt(&_ssfNANDUTSim, 0, SSF_NAND_SIM_FAIL_STATUS);
+    SSF_ASSERT(_SSFNANDUTProgram(1, 0, 10, 2));
+    SSF_ASSERT(_ssfNANDUTNand.blockState[block] == SSF_NAND_UT_STATE_FAILED);
+    _SSFNANDUTCheck();
+
+    /* The block under a decayed commit is not kept back: Mount does not go back to it. It is */
+    /* the least worn, and the next block taken                                                */
+    block = _SSFNANDUTDecayed(&old);
+    for (b = 0; b < SSF_NAND_UT_BLOCKS; b++)
+    { if (b != old) _ssfNANDUTNand.eraseCount[b] += 100u; }
+    SSF_ASSERT(_SSFNANDUTProgram(3, 0, 10, 4));
+    SSF_ASSERT(_ssfNANDUTNand.sector[3].block == old);
+    SSF_ASSERT(_ssfNANDUTNand.sector[0].block == block);
+
+    /* A landed block is used when no other block is left */
+    _SSFNANDUTFresh();
+    SSF_ASSERT(_SSFNANDUTProgram(0, 0, 500, 1));
+    SSF_ASSERT(_SSFNANDUTMount());
+    SSFNANDSimCutAt(&_ssfNANDUTSim, SSF_NAND_UT_P0_IMAGE + 1u, SSF_NAND_SIM_CUT_TORN);
+    SSF_ASSERT(_SSFNANDUTProgram(0, 500, 100, 2) == false);
+    SSFNANDSimPowerOn(&_ssfNANDUTSim);
+    SSF_ASSERT(_SSFNANDUTMount());
+    landed = _SSFNANDUTLandedBlock();
+    _SSFNANDUTLeave(landed, landed);
+    SSF_ASSERT(_SSFNANDUTProgram(0, 500, 100, 2));
+    SSF_ASSERT(_ssfNANDUTNand.sector[0].block == landed);
+    _SSFNANDUTCheck();
+
+    /* With a kept block (the one before sector 1's commit, the newest page) and a landed one */
+    /* (of sector 0's cut compaction) left, the kept one is taken first                        */
+    _SSFNANDUTFresh();
+    SSF_ASSERT(_SSFNANDUTProgram(0, 0, 500, 1));
+    SSF_ASSERT(_SSFNANDUTProgram(1, 0, 100, 4));
+    old = _ssfNANDUTNand.sector[1].block;
+    SSF_ASSERT(_SSFNANDUTMount());
+    SSF_ASSERT(_SSFNANDUTProgram(1, 100, 10, 5));
+    SSF_ASSERT(_ssfNANDUTNand.sector[1].block != old);
+    _ssfNANDUTNand.eraseCount[old] += 2u;         /* So that the cut compaction leaves it */
+    SSFNANDSimCutAt(&_ssfNANDUTSim, SSF_NAND_UT_P0_IMAGE + 1u, SSF_NAND_SIM_CUT_TORN);
+    SSF_ASSERT(_SSFNANDUTProgram(0, 500, 100, 2) == false);
+    SSFNANDSimPowerOn(&_ssfNANDUTSim);
+    SSF_ASSERT(_SSFNANDUTMount());
+    landed = _SSFNANDUTLandedBlock();
+    SSF_ASSERT(_ssfNANDUTNand.blockSector[landed] == 0);
+    SSF_ASSERT(_ssfNANDUTNand.blockState[old] == SSF_NAND_UT_STATE_STALE);
+    SSF_ASSERT(_ssfNANDUTNand.sector[1].olderBlock == old);
+    SSF_ASSERT(_ssfNANDUTNand.sector[1].nextPage == (_ssfNANDUTNand.sector[1].commitPage + 1u));
+    _SSFNANDUTLeave(landed, old);
+    SSF_ASSERT(_SSFNANDUTProgram(0, 500, 100, 2));
+    SSF_ASSERT(_ssfNANDUTNand.sector[0].block == old);
+    _SSFNANDUTCheck();
+
+    /* A block whose log page failed is in the grown-bad map of later commits. The block that */
+    /* took its data is lost, and Mount goes back to it: it stays active and keeps its data   */
+    _SSFNANDUTFresh();
+    SSF_ASSERT(_SSFNANDUTProgram(0, 0, 10, 1));
+    old = _ssfNANDUTNand.sector[0].block;
+    SSFNANDSimFailAt(&_ssfNANDUTSim, 0, SSF_NAND_SIM_FAIL_STATUS);
+    SSF_ASSERT(_SSFNANDUTProgram(0, 10, 10, 2));
+    block = _ssfNANDUTNand.sector[0].block;
+    SSF_ASSERT(_ssfNANDUTNand.sector[0].commitPage == SSF_NAND_UT_P0_IMAGE);
+    SSF_ASSERT(_SSFNANDUTProgram(1, 0, 10, 3));
+    _SSFNANDUTDecay(block, SSF_NAND_UT_P0_IMAGE, true);
+    SSF_ASSERT(_SSFNANDUTMount());
+    SSF_ASSERT(_ssfNANDUTNand.sector[0].block == old);
+    SSF_ASSERT(_ssfNANDUTNand.blockState[old] == SSF_NAND_UT_STATE_ACTIVE);
+    memset(&_ssfNANDUTModel[10], 0xff, 10);
+    SSF_ASSERT(_SSFNANDUTSectorIs(0, _ssfNANDUTModel));
+    SSF_ASSERT(_SSFNANDUTSectorIs(1, _ssfNANDUTModel));
+
+    /* A sector with an empty commit alone holds the newest page: the first write to another */
+    /* sector gives it a new empty commit, not an image                                      */
+    _SSFNANDUTFresh();
+    SSF_ASSERT(_SSFNANDUTProgram(0, 0, 10, 1));
+    SSF_ASSERT(_SSFNANDUTErase(0));
+    SSF_ASSERT(_SSFNANDUTMount());
+    block = _ssfNANDUTNand.sector[0].block;
+    SSF_ASSERT(_SSFNANDUTProgram(1, 0, 10, 2));
+    SSF_ASSERT(_ssfNANDUTNand.sector[0].block != block);
+    SSF_ASSERT(_ssfNANDUTNand.sector[0].commitPage == 0);
+    _SSFNANDUTCheck();
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if page 0 of block reads from the simulator erased with bits corrected.          */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFNANDUTIsBlank(uint16_t block)
+{
+    uint8_t now[SSF_NAND_UT_PAGE + SSF_NAND_UT_SPARE];
+    SSFNANDEcc_t ecc = SSF_NAND_ECC_UNCORRECTABLE;
+    size_t i;
+
+    SSF_ASSERT(SSFNANDSimPageRead(&_ssfNANDUTSim, block, 0, now, &now[SSF_NAND_UT_PAGE], &ecc,
+                                  NULL));
+    for (i = 0; (i < sizeof(now)) && (now[i] == 0xffu); i++) { }
+    return (i == sizeof(now)) && (ecc == SSF_NAND_ECC_CORRECTED);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests reads that must reach the device, and scrub marks (A3-10): the check of a cut      */
+/* record before an erase and the patrol are not answered from the page cache; a count that is   */
+/* not reported scrubs at any correction; a scrub that fails drops its mark; the task leaves a   */
+/* decayed sector alone; a page 0 that reads erased with a corrected bit is not a clean one.     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTDeviceReads(void)
+{
+    uint8_t saved[SSF_NAND_UT_BLOCKS];
+    uint32_t cutAt;
+    uint16_t block;
+    uint16_t old;
+    uint16_t b;
+    uint16_t seen = 0;
+    uint8_t i;
+
+    /* A cut record reads at the mount and is read by the upper volume: the page cache holds  */
+    /* it. It decays: an erase of its sector reads the device and asks for a new mount        */
+    _SSFNANDUTFresh();
+    SSF_ASSERT(_SSFNANDUTProgram(0, 0, 10, 1));
+    SSFNANDSimCutAt(&_ssfNANDUTSim, 0, SSF_NAND_SIM_CUT_MARGINAL);
+    SSF_ASSERT(_SSFNANDUTProgram(0, 10, 10, 2) == false);
+    SSFNANDSimPowerOn(&_ssfNANDUTSim);
+    SSF_ASSERT(_SSFNANDUTMount());
+    memcpy(&_ssfNANDUTModel[10], _ssfNANDUTData, 10);
+    SSF_ASSERT(_SSFNANDUTSectorIs(0, _ssfNANDUTModel));
+    SSFNANDSimAge(&_ssfNANDUTSim);
+    SSF_ASSERT(SSFNANDIsRemountNeeded(&_ssfNANDUTNand) == false);
+    SSF_ASSERT(_SSFNANDUTErase(0) == false);
+    SSF_ASSERT(SSFNANDIsRemountNeeded(&_ssfNANDUTNand));
+    memset(&_ssfNANDUTModel[10], 0xff, 10);
+    SSF_ASSERT(_SSFNANDUTMount());
+    _SSFNANDUTCheck();
+
+    /* The patrol reads a page the cache holds from the device: it finds the bits that came */
+    _SSFNANDUTFresh();
+    SSF_ASSERT(_SSFNANDUTProgram(0, 0, 10, 1));
+    block = _ssfNANDUTNand.sector[0].block;
+    while (SSFNANDTask(&_ssfNANDUTNand)) { }
+    _ssfNANDUTNand.patrolSector = 0;
+    _ssfNANDUTNand.patrolPage = 1u;
+    SSF_ASSERT(_SSFNANDUTSectorIs(0, _ssfNANDUTModel));
+    SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, 1, 30, 1));
+    SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, 1, 31, 2));
+    SSF_ASSERT(SSFNANDTask(&_ssfNANDUTNand));
+    SSF_ASSERT(_SSFNANDUTTaskMoves(0, 10u));
+    _SSFNANDUTCheck();
+
+    /* A device that does not report its corrected bits: one corrected bit marks the sector */
+    _ssfNANDUTIsBitCount = false;
+    _SSFNANDUTFresh();
+    SSF_ASSERT(_SSFNANDUTProgram(0, 0, 100, 1));
+    SSF_ASSERT(_SSFNANDUTProgram(1, 0, 10, 2));               /* Page cache: off sector 0 */
+    block = _ssfNANDUTNand.sector[0].block;
+    SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, 1, 30, 1));
+    SSF_ASSERT(_SSFNANDUTSectorIs(0, _ssfNANDUTModel));
+    SSF_ASSERT((_ssfNANDUTNand.sector[0].flags & SSF_NAND_UT_SECTOR_SCRUB) != 0);
+    SSF_ASSERT(_SSFNANDUTTaskMoves(0, 50u));
+    _SSFNANDUTCheck();
+    _ssfNANDUTIsBitCount = true;
+
+    /* A scrub that finds no block drops its mark: the task does not try at every step */
+    _SSFNANDUTFresh();
+    SSF_ASSERT(_SSFNANDUTProgram(0, 0, 100, 1));
+    SSF_ASSERT(_SSFNANDUTProgram(1, 0, 10, 2));               /* Page cache: off sector 0 */
+    block = _ssfNANDUTNand.sector[0].block;
+    SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, 1, 30, 1));
+    SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, 1, 31, 2));
+    SSF_ASSERT(_SSFNANDUTSectorIs(0, _ssfNANDUTModel));
+    SSF_ASSERT((_ssfNANDUTNand.sector[0].flags & SSF_NAND_UT_SECTOR_SCRUB) != 0);
+    _SSFNANDUTHoldBlocks(0, saved);
+    SSF_ASSERT(SSFNANDTask(&_ssfNANDUTNand));
+    SSF_ASSERT((_ssfNANDUTNand.sector[0].flags & SSF_NAND_UT_SECTOR_SCRUB) == 0);
+    SSF_ASSERT(_ssfNANDUTNand.sector[0].block == block);
+    _SSFNANDUTGiveBlocks(0, saved);
+    _SSFNANDUTCheck();
+
+    /* A decayed sector's block has two corrected bits in page 0: the patrol marks the sector, */
+    /* and the task does not compact it, which would write its image blank                     */
+    block = _SSFNANDUTDecayed(&old);
+    SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, 0, 300, 1));
+    SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, 0, 301, 2));
+    for (i = 0; i < 60u; i++) (void)SSFNANDTask(&_ssfNANDUTNand);
+    SSF_ASSERT((_ssfNANDUTNand.sector[0].flags & SSF_NAND_UT_SECTOR_SCRUB) != 0);
+    SSF_ASSERT((_ssfNANDUTNand.sector[0].flags & SSF_NAND_UT_SECTOR_DECAYED) != 0);
+    SSF_ASSERT(_ssfNANDUTNand.sector[0].block == block);
+
+    /* An upper erase is cut at each of its operations, and what the cut touched reads erased */
+    /* with a corrected bit: a block with such a page 0 is not a free one, as it may hold a   */
+    /* commit that reads later. It is erased before the next write (A3-07)                    */
+    for (cutAt = 0; ; cutAt++)
+    {
+        _SSFNANDUTFresh();
+        SSF_ASSERT(_SSFNANDUTProgram(0, 0, 10, 1));
+        SSFNANDSimCutAt(&_ssfNANDUTSim, cutAt, SSF_NAND_SIM_CUT_NEARLY_ERASED);
+        if (_SSFNANDUTErase(0)) break;
+        SSFNANDSimPowerOn(&_ssfNANDUTSim);
+        SSF_ASSERT(_SSFNANDUTMount());
+        for (b = 0; b < SSF_NAND_UT_BLOCKS; b++)
+        {
+            if (_SSFNANDUTIsBlank(b) == false) continue;
+            SSF_ASSERT(_ssfNANDUTNand.blockState[b] == SSF_NAND_UT_STATE_CUT);
+            seen++;
+        }
+        _SSFNANDUTCheck();
+    }
+    SSF_ASSERT((cutAt == 2u) && (seen == 2u));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a device with one codeword a page (A3-10): header copy B is then the last 24 bytes */
+/* of the page, not the start of a last codeword.                                                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTOneCodeword(void)
+{
+    uint16_t block;
+
+    _ssfNANDUTCodewords = 1u;
+    _SSFNANDUTBasic();
+    _SSFNANDUTCycles();
+    _SSFNANDUTCuts(SSF_NAND_SIM_CUT_TORN);
+    _SSFNANDUTFailures(SSF_NAND_SIM_FAIL_STATUS);
+    _SSFNANDUTTask();
+
+    /* A page that lost copy A and does not correct keeps its header in copy B: the last log */
+    /* page of a sector with a newer page elsewhere is a decayed one, and its bytes fail      */
+    _SSFNANDUTFresh();
+    SSF_ASSERT(_SSFNANDUTProgram(0, 0, 10, 1));
+    SSF_ASSERT(_SSFNANDUTProgram(0, 10, 10, 2));
+    SSF_ASSERT(_SSFNANDUTProgram(1, 0, 10, 3));
+    block = _ssfNANDUTNand.sector[0].block;
+    _SSFNANDUTDecay(block, 2, true);
+    SSF_ASSERT(_SSFNANDUTMount());
+    SSF_ASSERT(_SSFNANDUTReads(0, 0, 10));
+    SSF_ASSERT(_SSFNANDUTReads(0, 10, 10) == false);
+    SSF_ASSERT(_SSFNANDUTSectorIs(1, _ssfNANDUTModel));
+    _ssfNANDUTCodewords = 2u;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Performs unit tests for ssfnand's external interface.                                         */
 /* --------------------------------------------------------------------------------------------- */
 void SSFNANDUnitTest(void)
@@ -3091,6 +3725,11 @@ void SSFNANDUnitTest(void)
     _SSFNANDUTMarginalCommit(true);
     _SSFNANDUTKeptGivenUp();
     _SSFNANDUTLastGen();
+    _SSFNANDUTCrafted();
+    _SSFNANDUTMarkBits();
+    _SSFNANDUTBlockUse();
+    _SSFNANDUTDeviceReads();
+    _SSFNANDUTOneCodeword();
     _SSFNANDUTRefine();
     if (_ssfNANDUTNand.magic != 0) SSFNANDUnmount(&_ssfNANDUTNand);
     SSFNANDSimDeInit(&_ssfNANDUTSim);

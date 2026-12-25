@@ -1,0 +1,16 @@
+Control: A new name takes an entry that an erase freed while a hidden file was checked (A5-11).
+Entry: C10
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -3658,8 +3658,7 @@
+     }
+     /* No suspect could go. An erase finished on the way may have freed a deletion record's */
+     /* entry: it is taken, or the call would answer TOO_MANY_FILES with an entry free (A5-11) */
+-    f = _SSFFSFreeEntry(vol);
+-    return ((f >= 0) && ((vol->entry[f].flags & SSF_FS_ENTRY_SUSPECT) == 0)) ? f : -1;
++    return -1;
+ }
+ 
+ /* --------------------------------------------------------------------------------------------- */

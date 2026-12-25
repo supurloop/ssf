@@ -358,6 +358,8 @@ bool SSFNANDSimPageRead(void *ctx, uint16_t block, uint16_t page, uint8_t *dataO
     uint8_t state;
     bool isUncorrectable;
     bool isTransient;
+    bool isFaulted;
+    bool isErased;
 
     index = _SSFNANDSimIndex(sim, block, page);
     SSF_REQUIRE((dataOut != NULL) || (spareOut != NULL));
@@ -407,11 +409,31 @@ bool SSFNANDSimPageRead(void *ctx, uint16_t block, uint16_t page, uint8_t *dataO
         else sim->readEccStart--;
     }
 
+    /* Is a read fault armed on this page? */
+    isFaulted = false;
+    isErased = false;
+    if ((sim->readFaultCount > 0) && (sim->readFaultPage == index))
+    {
+        /* Yes, this read is one of them; the page keeps what it holds */
+        sim->readFaultCount--;
+        isFaulted = true;
+        if (sim->readFaultKind == SSF_NAND_SIM_READ_FAULT_ERASED) isErased = true;
+        else isUncorrectable = true;
+    }
+
     /* Copy the page out; uncorrectable data comes back with its bit errors */
     raw = _SSFNANDSimRaw(sim, index);
     if (dataOut != NULL) memcpy(dataOut, raw, sim->geo.pageSize);
     if (spareOut != NULL) memcpy(spareOut, &raw[sim->geo.pageSize], sim->geo.spareSize);
-    if (isUncorrectable)
+    if (isErased)
+    {
+        /* The read finds a clean erased page, whatever else is armed */
+        if (dataOut != NULL) memset(dataOut, 0xff, sim->geo.pageSize);
+        if (spareOut != NULL) memset(spareOut, 0xff, sim->geo.spareSize);
+        *eccOut = SSF_NAND_ECC_OK;
+        worst = 0;
+    }
+    else if (isUncorrectable)
     {
         for (i = 0; i < sim->errorCount; i++)
         {
@@ -445,6 +467,9 @@ bool SSFNANDSimPageRead(void *ctx, uint16_t block, uint16_t page, uint8_t *dataO
     }
     else *eccOut = SSF_NAND_ECC_OK;
     if (bitsOut != NULL) *bitsOut = worst;
+
+    /* The last read of a read fault: the page's bit errors end with it */
+    if (isFaulted && (sim->readFaultCount == 0)) _SSFNANDSimForgetErrors(sim, index, 1);
     return true;
 }
 
@@ -619,6 +644,29 @@ void SSFNANDSimReadEccFailAt(SSFNANDSim_t *sim, uint32_t readIndex, uint32_t cou
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Arms a read fault on block/page: its next count reads are of kind, whatever is programmed or  */
+/* erased meanwhile. After the last of them the page's injected bit errors are forgotten, so it  */
+/* reads what it holds. A count of 0 ends the fault at once, the same way. So does arming while  */
+/* a fault is armed: one page at a time.                                                         */
+/* --------------------------------------------------------------------------------------------- */
+void SSFNANDSimReadFaultAt(SSFNANDSim_t *sim, uint16_t block, uint16_t page,
+                           SSFNANDSimReadFault_t kind, uint32_t count)
+{
+    uint32_t index;
+
+    SSF_REQUIRE(sim != NULL);
+    SSF_REQUIRE(sim->magic == SSF_NAND_SIM_MAGIC);
+    index = _SSFNANDSimIndex(sim, block, page);
+    SSF_REQUIRE((kind > SSF_NAND_SIM_READ_FAULT_MIN) && (kind < SSF_NAND_SIM_READ_FAULT_MAX));
+
+    if (sim->readFaultCount > 0) _SSFNANDSimForgetErrors(sim, sim->readFaultPage, 1);
+    if (count == 0) _SSFNANDSimForgetErrors(sim, index, 1);
+    sim->readFaultPage = index;
+    sim->readFaultKind = kind;
+    sim->readFaultCount = count;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Restores power after a cut.                                                                   */
 /* --------------------------------------------------------------------------------------------- */
 void SSFNANDSimPowerOn(SSFNANDSim_t *sim)
@@ -659,7 +707,8 @@ bool SSFNANDSimFlipBit(SSFNANDSim_t *sim, uint16_t block, uint16_t page, uint16_
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Ages the device: every marginal page now reads uncorrectable.                                 */
+/* Ages the device: every marginal page is torn (a seeded part of its bits back to 1) and reads  */
+/* uncorrectable.                                                                                */
 /* --------------------------------------------------------------------------------------------- */
 void SSFNANDSimAge(SSFNANDSim_t *sim)
 {
@@ -673,7 +722,7 @@ void SSFNANDSimAge(SSFNANDSim_t *sim)
     for (i = 0; i < pages; i++)
     {
         if ((sim->pageState[i] & SSF_NAND_SIM_PAGE_MARGINAL) != 0)
-        { sim->pageState[i] = SSF_NAND_SIM_PAGE_USED | SSF_NAND_SIM_PAGE_TORN; }
+        { _SSFNANDSimTear(sim, i); }
     }
 }
 

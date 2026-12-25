@@ -7733,7 +7733,8 @@ static void _SSFFSRUTEncryptNonce(void)
     _SSFFSRUTCheckSameAsMount(&vol);
 
     /* Every record still in the window reads (none torn into a good-looking record); a tear */
-    /* found at Mount reads as CORRUPT or AUTH_FAIL (R04)                                     */
+    /* found at Mount reads as CORRUPT or AUTH_FAIL (R04), one with a unit that does not read */
+    /* as DEVICE first, once                                                                  */
     SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
     while (SSFFSRTell(&reader) < vol.endOffset)
     {
@@ -7743,6 +7744,11 @@ static void _SSFFSRUTEncryptNonce(void)
 
         if (SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &len, &outcome) == false)
         {
+            if (outcome == SSF_FSR_OUTCOME_DEVICE)
+            {
+                SSF_ASSERT(SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &len, &outcome) ==
+                           false);
+            }
             SSF_ASSERT((outcome == SSF_FSR_OUTCOME_END) || (outcome == SSF_FSR_OUTCOME_CORRUPT) ||
                        (outcome == SSF_FSR_OUTCOME_AUTH_FAIL));
         }

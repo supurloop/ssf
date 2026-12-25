@@ -55,6 +55,9 @@ typedef enum
     SSF_FS_SIM_CUT_PREFIX,             /* The cut op lands up to a seeded place, then nothing */
     SSF_FS_SIM_CUT_NEARLY_DONE,        /* The cut op lands except for 1 to 3 seeded bits */
     SSF_FS_SIM_CUT_UNREADABLE,         /* As TORN, and 1 to 3 seeded units of the op fail reads */
+    SSF_FS_SIM_CUT_CLEARS,             /* An erase cut clears seeded bits of the old content, as */
+                                       /* on a part that programs a sector before it erases it; */
+                                       /* a program cut is as TORN                               */
     SSF_FS_SIM_CUT_MAX
 } SSFFSSimCut_t;
 
@@ -72,6 +75,7 @@ typedef enum
     SSF_FS_SIM_FAIL_CLEAN,             /* The op returns false with no effect */
     SSF_FS_SIM_FAIL_LATE,              /* The op takes effect, then returns false */
     SSF_FS_SIM_FAIL_SILENT,            /* The op returns true with no effect */
+    SSF_FS_SIM_FAIL_TORN,              /* The op takes partial, seeded effect, then returns false */
     SSF_FS_SIM_FAIL_MAX
 } SSFFSSimFail_t;
 
@@ -83,6 +87,9 @@ typedef enum
 
 /* Most read faults one instance arms at once */
 #define SSF_FS_SIM_MAX_READ_FAULTS (8u)
+
+/* Most units SSFFSSimSetBadProgram() marks at once */
+#define SSF_FS_SIM_MAX_BAD_PROGRAM (8u)
 
 /* Sectors SSFFSSimSetBadErase() can mark: those below this */
 #define SSF_FS_SIM_MAX_BAD_ERASE (64u)
@@ -136,6 +143,11 @@ typedef struct
     uint16_t decayedCount;
     uint32_t marginal[SSF_FS_SIM_MAX_MARGINAL];   /* Byte offset x 8 + bit */
     uint16_t marginalCount;
+    uint8_t marginalHeld;              /* Bit i: the value marginal[i] reads while held */
+    bool isMarginalHeld;               /* Marginal bits keep one value until the next power on */
+    uint32_t badProgram[SSF_FS_SIM_MAX_BAD_PROGRAM];   /* Units whose every program fails */
+    uint8_t badProgramCount;
+    uint8_t *unitMap;                  /* A set bit: that unit was programmed since its erase */
     uint8_t badErase[SSF_FS_SIM_MAX_BAD_ERASE / 8u];   /* A set bit: that sector never erases */
     uint32_t eraseBusy;                /* Busy polls each erase start leaves in flight */
     uint32_t busyRemaining;
@@ -170,7 +182,10 @@ void SSFFSSimPowerOn(SSFFSSim_t *sim);
 void SSFFSSimFlipBit(SSFFSSim_t *sim, uint32_t offset, uint8_t bit);
 bool SSFFSSimSetUnreadable(SSFFSSim_t *sim, uint32_t offset);
 bool SSFFSSimSetBadErase(SSFFSSim_t *sim, uint32_t offset);
+bool SSFFSSimSetBadProgram(SSFFSSim_t *sim, uint32_t offset);
 bool SSFFSSimSetMarginal(SSFFSSim_t *sim, uint32_t offset, uint8_t bit);
+void SSFFSSimSetMarginalHold(SSFFSSim_t *sim, bool isHeld);
+void SSFFSSimTrackUnits(SSFFSSim_t *sim, uint8_t *mapOpt, size_t mapSize);
 void SSFFSSimGetGeometry(const SSFFSSim_t *sim, uint16_t *sectorCountOut, size_t *sectorSizeOut,
                          size_t *programUnitOut);
 void SSFFSSimGetCounters(const SSFFSSim_t *sim, SSFFSSimCounters_t *countersOut);

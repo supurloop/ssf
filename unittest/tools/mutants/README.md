@@ -68,7 +68,7 @@ survives is a missing test: write the test, show it failing on the mutant, then 
 
 ## By entry
 
-303 mutants cover 74 of the 76 entries. The unit tests catch 275; the tools catch 18 more. The
+304 mutants cover 74 of the 76 entries. The unit tests catch 276; the tools catch 18 more. The
 last column names the mutants that survive the unit tests; the sections after the table say
 why.
 
@@ -83,7 +83,7 @@ why.
 | C07 | Unmount writes nothing and is optional | 2 | 2 |  |
 | C08 | Flash rules | 7 | 7 |  |
 | C09 | Verified writes | 4 | 4 |  |
-| C10 | Damage does not stop the volume | 10 | 9 | `ssffs_C10_held` |
+| C10 | Damage does not stop the volume | 11 | 10 | `ssffs_C10_held` |
 | C11 | Build and volume compatibility | 6 | 6 |  |
 | C12 | Thread safety | 5 | 3 | `ssffs_C12_size`, `ssffsr_C12_stat` |
 | C13 | No heap, bounded RAM | 5 | 0 | `ssffs_C13_heap`, `ssffs_C13_static`, `ssffs_C13_stack`, `ssffsr_C13_vla`, `ssffsr_C13_rec` |

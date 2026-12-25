@@ -87,6 +87,15 @@ typedef enum
     SSF_NAND_SIM_FAIL_MAX
 } SSFNANDSimFail_t;
 
+/* What a read of the page with a read fault armed returns */
+typedef enum
+{
+    SSF_NAND_SIM_READ_FAULT_MIN = -1,
+    SSF_NAND_SIM_READ_FAULT_ECC,       /* UNCORRECTABLE, the data with the page's bit errors      */
+    SSF_NAND_SIM_READ_FAULT_ERASED,    /* All 0xFF with SSF_NAND_ECC_OK, as a clean erased page   */
+    SSF_NAND_SIM_READ_FAULT_MAX
+} SSFNANDSimReadFault_t;
+
 typedef struct
 {
     uint64_t reads;
@@ -127,6 +136,9 @@ typedef struct
     uint32_t readFailCount;
     uint32_t readEccStart;             /* Reads until readEccCount of them do not correct */
     uint32_t readEccCount;
+    uint32_t readFaultPage;            /* Page whose next readFaultCount reads are faulted */
+    uint32_t readFaultCount;
+    SSFNANDSimReadFault_t readFaultKind;
     bool isPoweredOff;
     uint32_t magic;
 } SSFNANDSim_t;
@@ -148,6 +160,8 @@ void SSFNANDSimCutAt(SSFNANDSim_t *sim, uint32_t opIndex, SSFNANDSimCut_t kind);
 void SSFNANDSimFailAt(SSFNANDSim_t *sim, uint32_t opIndex, SSFNANDSimFail_t kind);
 void SSFNANDSimReadFailAt(SSFNANDSim_t *sim, uint32_t readIndex, uint32_t count);
 void SSFNANDSimReadEccFailAt(SSFNANDSim_t *sim, uint32_t readIndex, uint32_t count);
+void SSFNANDSimReadFaultAt(SSFNANDSim_t *sim, uint16_t block, uint16_t page,
+                           SSFNANDSimReadFault_t kind, uint32_t count);
 void SSFNANDSimPowerOn(SSFNANDSim_t *sim);
 bool SSFNANDSimFlipBit(SSFNANDSim_t *sim, uint16_t block, uint16_t page, uint16_t offset,
                        uint8_t bit);

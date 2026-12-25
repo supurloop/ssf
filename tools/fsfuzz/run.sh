@@ -14,10 +14,15 @@
 #            decayed bit or unreadable unit); decayN (many, with cuts); rdfault (one-time read
 #            faults); forge (cuts, and records forged or copied elsewhere without the key while
 #            unmounted; encrypted only). decayN and rdfault accept any content ever written to
-#            the name
+#            the name. One fail history in four has a sector that from some step on never erases
+#            and one in four a program unit that never programs (content checks only from then
+#            on). Every history checks that no program unit is
+#            programmed twice between erases (C08); in every other one a marginal bit holds its
+#            value for a power cycle
 #   ssffsr:  1 cuts; 2 cuts and failures; 3 cuts and single decay events; 4 everything at once,
 #            and bits of a cut op that read either way on each read (safety checks only)
 #            In every mode one history in four has a sector that from some step on never erases
+#            The same C08 check and held marginal bits as ssffs
 #
 # Usage:  ./tools/fsfuzz/run.sh [-s SEED] [-n COUNT] [-j JOBS] [fs | fsr]
 #
@@ -37,7 +42,16 @@
 #   fsrfuzz:  --seed SEED --count 1 --ops OPS --mode MODE -v
 #
 # fsfuzz stops accepted below (-i), counted as warnings: ssffs.md documents each behaviour.
-#   TMF*           TOO_MANY_FILES until a reclaim or Mount
+#   TMFBUSY        TOO_MANY_FILES while an erase is in flight
+#   TMFEXCL, TMFPUMPX   with a sector excluded, also after reclaim, until the next Mount
+#   TMFHELD        a name hidden at Mount keeps its entry while a status unit of its record is
+#                  not erased (FS-44), until reclaim erases that sector
+#   TMFNOROOM      every sector holds data and a deletion record holds an entry (a reclaim whose
+#                  last program failed), until a file is removed
+#   TMFBADSEC      in a history with a sector that never erases or a unit that never programs:
+#                  removed names keep their entries through Mount and Reclaim
+#                  Any other TOO_MANY_FILES with an entry free fails: TMF, TMFPUMP (still after
+#                  reclaim), TMFMOUNT (still after Mount) (A5-06)
 #   RMFULL         a remove's FULL after a device failure; RMFULLPUMP and RMFULLMOUNT (still FULL
 #                  after reclaim and Mount) fail since FS-36
 #   RMHALFVOID     still FULL after reclaim or Mount because a cut half programmed a status unit
@@ -141,7 +155,7 @@ if [ -e "$out/log/build_failed" ]; then
 fi
 
 # One line per job: a log name, then the command
-accept=TMFBUSY,TMFPUMP,TMFMOUNT,TMF,RMFULL,RMHALFVOID,MAXW,TIMING,FMTMIX,RESIDUE
+accept=TMFBUSY,TMFEXCL,TMFPUMPX,TMFHELD,TMFNOROOM,TMFBADSEC,RMFULL,RMHALFVOID,MAXW,TIMING,FMTMIX,RESIDUE
 list() {
     if [ "$what" != fs ]; then
         for b in $fsr_names; do for m in 1 2 3 4; do

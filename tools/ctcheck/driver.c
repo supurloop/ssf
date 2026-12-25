@@ -44,8 +44,10 @@
 #define CT_FSR_FORGED_HEAD (24)
 #define CT_FSR_FORGED_HEADER (25)
 #define CT_FSR_FORGED_MOUNT (26)
+#define CT_FS_FORGED_DATA (27)
 #define CT_IS_FS (((CTCHECK_CASE >= CT_FS_MOUNT) && (CTCHECK_CASE <= CT_FS_REWRITE)) || \
-                  (CTCHECK_CASE == CT_FS_FORGED_SLOT) || (CTCHECK_CASE == CT_FS_FORGED_HEADER))
+                  (CTCHECK_CASE == CT_FS_FORGED_SLOT) || (CTCHECK_CASE == CT_FS_FORGED_HEADER) || \
+                  (CTCHECK_CASE == CT_FS_FORGED_DATA))
 #define CT_IS_FSR (((CTCHECK_CASE >= CT_FSR_MOUNT) && (CTCHECK_CASE <= CT_FSR_FORGED)) || \
                    ((CTCHECK_CASE >= CT_FSR_FORGED_HEAD) && (CTCHECK_CASE <= CT_FSR_FORGED_MOUNT)))
 
@@ -166,6 +168,9 @@ static uint8_t _ctData[CT_FS_LEN];
 static uint8_t _ctBuf[CT_FS_LEN + 16u];
 static size_t _ctLen;
 static const SSFAESSIVAD_t _ctAD = { (const uint8_t *)"f", 1u };
+#if CTCHECK_CASE == CT_FS_FORGED_DATA
+static SSFFSOutcome_t _ctOutcome;
+#endif
 
 /* Sets up candidate c's volume for case n of the measured calls; false if c is not used. */
 static bool _CTFsSetup(int c, int n)
@@ -226,6 +231,30 @@ static bool _CTFsSetup(int c, int n)
     }
     if ((i + CT_FS_LEN) > sizeof(_ctFsMem)) { printf("setup failed\n"); return false; }
     _ctFsMem[i + at[n]] ^= 0x01u;
+#elif CTCHECK_CASE == CT_FS_FORGED_DATA
+    /* Stored data forged with its CRC-32 kept: the keyed slot tag binds the data only by that */
+    /* CRC, which is linear, so the tag passes and ReadFile's SIV check runs on a forger's     */
+    /* bytes. Its path must not depend on where they differ (A7-02). One bit is flipped; the   */
+    /* next four bytes take the difference of the two CRC states back out.                     */
+    SSFAESSIVEncrypt(_ctFs.sivKey, sizeof(_ctFs.sivKey), &_ctAD, 1, _ctData, sizeof(_ctData), v,
+                     _ctBuf, sizeof(_ctBuf));
+    for (i = 0; (i + CT_FS_LEN) <= sizeof(_ctFsMem); i++)
+    {
+        if (memcmp(&_ctFsMem[i], _ctBuf, CT_FS_LEN) == 0) break;
+    }
+    if ((i + CT_FS_LEN) > sizeof(_ctFsMem)) { printf("setup failed\n"); return false; }
+    {
+        size_t p = i + ((at[n] <= (CT_FS_LEN - 5u)) ? at[n] : (CT_FS_LEN - 5u));
+        uint8_t was = _ctFsMem[p];
+        uint32_t d;
+        size_t j;
+
+        _ctFsMem[p] ^= 0x01u;
+        d = SSFCRC32(&was, 1, SSF_CRC32_INITIAL) ^ SSFCRC32(&_ctFsMem[p], 1, SSF_CRC32_INITIAL);
+        for (j = 0; j < 4u; j++) _ctFsMem[p + 1u + j] ^= (uint8_t)(d >> (8u * j));
+    }
+    if (SSFCRC32(&_ctFsMem[i], CT_FS_LEN, SSF_CRC32_INITIAL) !=
+        SSFCRC32(_ctBuf, CT_FS_LEN, SSF_CRC32_INITIAL)) { printf("setup failed\n"); return false; }
 #else
     (void)i;
     (void)n;
@@ -390,6 +419,10 @@ int main(void)
         ok &= SSFFSWriteFile(&_ctFs, "f", _ctData, sizeof(_ctData), NULL);
 #elif CTCHECK_CASE == CT_FS_READ
         ok &= SSFFSReadFile(&_ctFs, "f", _ctBuf, sizeof(_ctBuf), &_ctLen, NULL);
+#elif CTCHECK_CASE == CT_FS_FORGED_DATA
+        /* The forged data must get as far as the SIV check and fail there */
+        ok &= !SSFFSReadFile(&_ctFs, "f", _ctBuf, sizeof(_ctBuf), &_ctLen, &_ctOutcome);
+        ok &= (_ctOutcome == SSF_FS_OUTCOME_AUTH_FAIL);
 #elif CTCHECK_CASE == CT_FSR_MOUNT
         ok &= SSFFSRMount(&_ctFsr, &_ctSim, CT_FSR_SECTORS, _ctKey, sizeof(_ctKey), _ctSeed,
                           NULL);

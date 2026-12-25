@@ -46,6 +46,7 @@ injects power cuts, device failures, bit decay and read errors.
   | `SSF_FS_SIM_CUT_PREFIX` | Lands up to a seeded byte, that byte in part, then nothing | The same: the sector's start is erased, its end is not |
   | `SSF_FS_SIM_CUT_NEARLY_DONE` | Lands except for 1 to 3 seeded bits | The same: 1 to 3 bits stay 0 |
   | `SSF_FS_SIM_CUT_UNREADABLE` | As `TORN`, and 1 to 3 seeded units of it fail reads until the sector is erased (bad ECC) | The same, units anywhere in the sector |
+  | `SSF_FS_SIM_CUT_CLEARS` | As `TORN` | Clears about half of the sector's 1 bits and sets none, as a part that programs a sector to 0 before it erases it |
 
   The cut op returns `false` and the device stays off (every op and read returns `false`, no
   effect) until `SSFFSSimPowerOn()`; contents survive.
@@ -55,16 +56,27 @@ injects power cuts, device failures, bit decay and read errors.
   the same op.
 - **Bad sectors** ([`SSFFSSimSetBadErase()`](#ssffssimsetbaderase)): every erase of a marked sector
   fails with no effect. It counts as an op, so a cut still falls on it.
+- **Bad units** ([`SSFFSSimSetBadProgram()`](#ssffssimsetbadprogram)): every program that touches
+  a marked unit fails as `SSF_FS_SIM_FAIL_TORN` does, for good; an erase does not mend it. A cut or
+  an armed failure on the same op wins.
+- **Programmed once** ([`SSFFSSimTrackUnits()`](#ssffssimtrackunits)): with a map, a second
+  program of a unit between erases of its sector traps, also where the first left the unit reading
+  `0xFF`, which the byte rule above cannot see. Off by default.
 - **Decay:** a program may land on an erased byte that decayed (up to 8 tracked,
   `SSF_FS_SIM_MAX_DECAYED`).
 - **Marginal bits** ([`SSFFSSimSetMarginal()`](#ssffssimsetmarginal)): every read returns a
   marked bit as a seeded random 0 or 1 (up to 8 tracked, `SSF_FS_SIM_MAX_MARGINAL`); the stored
   byte does not change. A program of a 0 there or an erase of its sector settles it; a program of
   a 1 does not, as it does not touch a real cell. A program may land on a byte whose only 0 bits
-  are marginal.
-- **Not modelled:** a cut erase never clears a bit, though many NOR parts program a sector to 0
-  before they erase it; a failed read leaves `dataOut` as it was, though a real port may leave
-  other bytes in it.
+  are marginal. With [`SSFFSSimSetMarginalHold()`](#ssffssimsetmarginalhold) a marked bit reads one
+  value for a whole power cycle.
+- **Not modelled:** pages (a program that wraps or is split at a page boundary); a program or
+  erase that disturbs another unit or sector; decay that depends on wear or time (flip the bits
+  with [`SSFFSSimFlipBit()`](#ssffssimflipbit)); a read that returns stale data as success; a busy
+  program (only an erase can be in flight); a failed read leaves `dataOut` as it was, though a
+  real port may leave other bytes in it. A cut does not itself leave a marginal bit: mark one
+  after it with `SSFFSSimSetMarginal()`. A marginal bit at or above offset 2^29 - 1 (a device of
+  512 MB) cannot be marked.
 - **Deterministic:** torn patterns and marginal reads come from a PRNG seeded with zeros at init, or by
   `SSFFSSimSetSeed()`; a run is reproducible from its seed and op indexes.
 - **Counters:** an op cut other than clean counts; a clean cut, a `CLEAN` failure, or an op while
@@ -136,7 +148,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 3.9 KB | — | 700–710 B | — |
+| 5.0 KB | — | 700–710 B | — |
 
 - `SSFFSSim_t` is caller-owned: 400 bytes, plus the device memory and the optional
   erase-count array (4 bytes per sector).
@@ -170,7 +182,10 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | [`void SSFFSSimFlipBit(sim, offset, bit)`](#ssffssimflipbit) | Invert a stored bit |
 | [`bool SSFFSSimSetUnreadable(sim, offset)`](#ssffssimsetunreadable) | Make a unit fail reads |
 | [`bool SSFFSSimSetBadErase(sim, offset)`](#ssffssimsetbaderase) | Make a sector never erase again |
+| [`bool SSFFSSimSetBadProgram(sim, offset)`](#ssffssimsetbadprogram) | Make every program of a unit fail |
 | [`bool SSFFSSimSetMarginal(sim, offset, bit)`](#ssffssimsetmarginal) | Make a bit read either way at random |
+| [`void SSFFSSimSetMarginalHold(sim, isHeld)`](#ssffssimsetmarginalhold) | Make marginal bits hold a value for a power cycle |
+| [`void SSFFSSimTrackUnits(sim, mapOpt, mapSize)`](#ssffssimtrackunits) | Trap a unit programmed twice between erases |
 | [`void SSFFSSimGetGeometry(sim, sectorCountOut, sectorSizeOut, programUnitOut)`](#ssffssimgetgeometry) | Read back the geometry |
 | [`void SSFFSSimGetCounters(sim, countersOut)`](#ssffssimgetcounters) | Read the op counters |
 | [`void SSFFSSimResetCounters(sim)`](#ssffssimresetcounters) | Zero the op counters |
@@ -181,7 +196,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 |--------|------|-------------|
 | `SSFFSSim_t` | Struct | One simulated device; caller-owned, fields private |
 | `SSFFSSimCut_t` | Enum | Power-cut kind; see the [table](#cuts) |
-| `SSFFSSimFail_t` | Enum | `SSF_FS_SIM_FAIL_CLEAN` (the op returns `false` with no effect), `SSF_FS_SIM_FAIL_LATE` (the op takes effect, then returns `false`), `SSF_FS_SIM_FAIL_SILENT` (the op returns `true` with no effect) |
+| `SSFFSSimFail_t` | Enum | `SSF_FS_SIM_FAIL_CLEAN` (the op returns `false` with no effect), `SSF_FS_SIM_FAIL_LATE` (the op takes effect, then returns `false`), `SSF_FS_SIM_FAIL_SILENT` (the op returns `true` with no effect), `SSF_FS_SIM_FAIL_TORN` (the op takes the partial effect of a `SSF_FS_SIM_CUT_TORN` cut, then returns `false`; power stays on) |
 | `SSFFSSimReadFault_t` | Enum | `SSF_FS_SIM_READ_FAULT_FAIL` (the read returns `false`), `SSF_FS_SIM_READ_FAULT_FLIP` (the read returns the byte with one bit inverted) |
 | `SSFFSSimCounters_t` | Struct | `reads`, `bytesRead`, `programs`, `bytesProgrammed`, `erases`, `busyPolls` (busy answers), `busyWaits` (accesses that first completed an erase), `readFaults` (read faults that fired) |
 
@@ -428,7 +443,7 @@ successful ones. A cut on the same op overrides the failure.
 |-----------|-----------|------|-------------|
 | `sim` | in-out | `SSFFSSim_t *` | Initialized instance |
 | `opIndex` | in | `uint32_t` | 0 = the next op |
-| `kind` | in | `SSFFSSimFail_t` | `SSF_FS_SIM_FAIL_CLEAN`, `SSF_FS_SIM_FAIL_LATE` or `SSF_FS_SIM_FAIL_SILENT` |
+| `kind` | in | `SSFFSSimFail_t` | `SSF_FS_SIM_FAIL_CLEAN`, `SSF_FS_SIM_FAIL_LATE`, `SSF_FS_SIM_FAIL_SILENT` or `SSF_FS_SIM_FAIL_TORN` |
 
 **Returns:** nothing.
 
@@ -570,6 +585,27 @@ off; `SSFFSSimInit()` clears it.
 **Returns:** `true` if the sector is (now) marked; `false` if it is not one of the first
 `SSF_FS_SIM_MAX_BAD_ERASE` (64).
 
+<a id="ssffssimsetbadprogram"></a>
+
+### [↑](#functions) [`bool SSFFSSimSetBadProgram()`](#functions)
+
+```c
+bool SSFFSSimSetBadProgram(SSFFSSim_t *sim, uint32_t offset);
+```
+
+Makes every program that touches the program unit holding `offset` return `false` with a seeded
+part of its bits landed, for good, as on a worn or stuck cell. An erase does not mend it; a cut or
+an armed failure on the same op wins. Reads and erases still work. Not an op; works while off;
+`SSFFSSimInit()` clears it.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `sim` | in-out | `SSFFSSim_t *` | Initialized instance |
+| `offset` | in | `uint32_t` | Byte offset in the device |
+
+**Returns:** `true` if the unit is (now) marked; `false` if `SSF_FS_SIM_MAX_BAD_PROGRAM` (8)
+units are already marked.
+
 <a id="ssffssimsetmarginal"></a>
 
 ### [↑](#functions) [`bool SSFFSSimSetMarginal()`](#functions)
@@ -589,6 +625,49 @@ of a 0 there or an erase of its sector. Not an op; works while off.
 
 **Returns:** `true` if the bit is (now) marginal; `false` if `SSF_FS_SIM_MAX_MARGINAL` bits are
 already marked.
+
+<a id="ssffssimsetmarginalhold"></a>
+
+### [↑](#functions) [`void SSFFSSimSetMarginalHold()`](#functions)
+
+```c
+void SSFFSSimSetMarginalHold(SSFFSSim_t *sim, bool isHeld);
+```
+
+With `isHeld` each marginal bit reads one seeded value, drawn at this call and again at every
+`SSFFSSimPowerOn()`, as a weak cell that reads one way for a whole power cycle. Without (the
+default) every read draws again. Not an op; works while off; `SSFFSSimInit()` clears it.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `sim` | in-out | `SSFFSSim_t *` | Initialized instance |
+| `isHeld` | in | `bool` | `true`: one value per power cycle; `false`: a new value at every read |
+
+**Returns:** Nothing.
+
+<a id="ssffssimtrackunits"></a>
+
+### [↑](#functions) [`void SSFFSSimTrackUnits()`](#functions)
+
+```c
+void SSFFSSimTrackUnits(SSFFSSim_t *sim, uint8_t *mapOpt, size_t mapSize);
+```
+
+From now on traps (`SSF_REQUIRE`) a program of a unit that a program has landed in since the last
+erase of its sector, so a module that programs a unit twice is caught even where the first program
+wrote `0xFF`. A unit that reads erased is forgotten at the next simulated fault (a cut, failure,
+failed or altered read, flipped bit) or power-on: after one, a module may take it for an erased
+unit and program it. A program that reported failure, or whose unit does not read back as
+written, marks nothing. Not for a test that writes the device memory itself, which the map does
+not see. `SSFFSSimInit()` stops it.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `sim` | in-out | `SSFFSSim_t *` | Initialized instance |
+| `mapOpt` | in | `uint8_t *` | Caller-owned map, one bit per program unit, zeroed here; it must outlive the instance's use. `NULL` stops the check |
+| `mapSize` | in | `size_t` | Size of the map in bytes, at least the device's unit count / 8, rounded up. Ignored with `NULL` |
+
+**Returns:** Nothing.
 
 <a id="ssffssimgetgeometry"></a>
 

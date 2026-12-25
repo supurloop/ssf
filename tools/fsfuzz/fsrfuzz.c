@@ -35,7 +35,7 @@
 /* ------------------------------------------------------------------------------------------ */
 static uint64_t g_seed; static int g_mode = M_CLEAN; static bool g_verbose; static long g_opNo;
 static uint64_t g_rng;
-static uint8_t *g_mem; static SSFFSSim_t g_sim; static SSFFSRVol_t g_vol; static bool g_mounted;
+static uint8_t *g_mem; static uint8_t *g_units; static SSFFSSim_t g_sim; static SSFFSRVol_t g_vol; static bool g_mounted;
 static uint16_t g_n;
 static bool g_done; static bool g_failed; static bool g_inDecay; static bool g_everUnenc; static bool g_lastLenient = true; static bool g_strictCur; static bool g_strictDD;
 
@@ -643,9 +643,12 @@ static void InitDevice(void)
 {
     memset(&g_sim, 0, sizeof(g_sim)); g_isBad = false;
     SSFFSSimInit(&g_sim, g_mem, (size_t)MAXSECT * SS, g_n, SS, PU, NULL);
+    SSFFSSimTrackUnits(&g_sim, g_units, ((size_t)MAXSECT * SS / PU + 7u) / 8u);   /* C08, per unit */
     { uint8_t sd[SSF_PRNG_ENTROPY_SIZE]; uint64_t a = Mix(g_seed + 5u); size_t i;
       for (i = 0; i < sizeof(sd); i++) sd[i] = (uint8_t)(a >> (8u * (i & 7u)));
       SSFFSSimSetSeed(&g_sim, sd, sizeof(sd)); }
+    /* Every other seed a marginal bit holds one value for a power cycle (A1-06) */
+    SSFFSSimSetMarginalHold(&g_sim, (g_seed & 1u) == 0);
 }
 static bool FormatKey(int key, bool reuseSalt, SSFFSROutcome_t *oc)
 {
@@ -1290,7 +1293,7 @@ static void History(uint64_t seed, long nops)
         else if (r < 940)
         {
             if ((g_mode == M_FAIL) || (g_mode == M_CHAOS))
-            { uint32_t k = rnd(3) ? rnd(8) : rnd(30); SSFFSSimFail_t kind = (SSFFSSimFail_t)rnd(3);
+            { uint32_t k = rnd(3) ? rnd(8) : rnd(30); SSFFSSimFail_t kind = (SSFFSSimFail_t)rnd((uint32_t)SSF_FS_SIM_FAIL_MAX);
               (void)FailFired; SSFFSSimFailKindAt(&g_sim, k, kind); T("arm fail at %u kind %d", k, (int)kind); }
             else if (g_mode == M_EXACT) { if (rnd(3) == 0) OpReadFaultExact(); }
         }
@@ -1331,6 +1334,7 @@ int main(int argc, char **argv)
     }
     atexit(AtExit);
     g_mem = malloc((size_t)MAXSECT * SS);
+    g_units = malloc(((size_t)MAXSECT * SS / PU + 7u) / 8u);
     g_recs = malloc(sizeof(Rec) * MAXRECS); g_got = malloc(sizeof(Got) * MAXRECS);
     g_ea = malloc(sizeof(EA) * EA_CAP); g_ne = malloc(sizeof(NE) * NE_CAP);
     for (done = 0; done < count; done++)

@@ -3628,7 +3628,7 @@ static SSFFSOutcome_t _SSFFSVoidName(SSFFSVol_t *vol, int16_t f);
 /* and one that is back stays in use (FS-25). One whose name is held is not taken (FS-45). The   */
 /* records of one that still fails are voided before its entry goes: a weak bit may read right   */
 /* later, and flash would then hold one name more than the index, which fails Mount (A4-01). One */
-/* whose records cannot be voided is not taken.                                                  */
+/* whose records cannot be voided is not taken; an entry that came free meanwhile is (A5-11).    */
 /* --------------------------------------------------------------------------------------------- */
 static int16_t _SSFFSTakeEntry(SSFFSVol_t *vol)
 {
@@ -3656,7 +3656,10 @@ static int16_t _SSFFSTakeEntry(SSFFSVol_t *vol)
         memset(ent, 0, sizeof(SSFFSEntry_t));
         return (int16_t)e;
     }
-    return -1;
+    /* No suspect could go. An erase finished on the way may have freed a deletion record's */
+    /* entry: it is taken, or the call would answer TOO_MANY_FILES with an entry free (A5-11) */
+    f = _SSFFSFreeEntry(vol);
+    return ((f >= 0) && ((vol->entry[f].flags & SSF_FS_ENTRY_SUSPECT) == 0)) ? f : -1;
 }
 
 /* --------------------------------------------------------------------------------------------- */

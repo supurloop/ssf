@@ -1095,6 +1095,449 @@ static void _SSFFSSimUTFailKinds(size_t pu)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests the per-unit program record (C08): a unit takes one reported program between       */
+/* erases whatever its data, and a flip in a programmed byte exempts nothing (A1-01).            */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSSimUTTrackUnits(size_t pu)
+{
+    static uint8_t map[((SSF_FS_SIM_UT_MEM_SIZE / 1u) + 7u) / 8u];
+    SSFFSSim_t sim;
+    uint8_t ones[32];
+    uint8_t data[32];
+    size_t need = ((SSF_FS_SIM_UT_MEM_SIZE / pu) + 7u) / 8u;
+
+    memset(ones, 0xff, sizeof(ones));
+    _SSFFSSimUTInit(&sim, pu);
+    SSF_ASSERT_TEST(SSFFSSimTrackUnits(NULL, map, need));
+    SSF_ASSERT_TEST(SSFFSSimTrackUnits(&sim, map, need - 1u));
+
+    /* Untracked, a program of all 0xFF leaves no trace */
+    SSF_ASSERT(SSFFSSimProgram(&sim, 0, ones, 16));
+    SSF_ASSERT(SSFFSSimProgram(&sim, 0, ones, 16));
+
+    /* Tracked, the second program of a unit traps; its neighbours and an erase do not */
+    memset(map, 0xff, sizeof(map));
+    SSFFSSimTrackUnits(&sim, map, need);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 0, ones, 16));
+    SSF_ASSERT_TEST(SSFFSSimProgram(&sim, 0, ones, 16));
+    SSF_ASSERT_TEST(SSFFSSimProgram(&sim, 16u - pu, ones, pu));
+    SSF_ASSERT(SSFFSSimProgram(&sim, 16, ones, 16));
+    SSF_ASSERT(SSFFSSimProgram(&sim, SSF_FS_SIM_UT_SECTOR_SIZE, ones, 16));
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 0));
+    SSF_ASSERT(SSFFSSimProgram(&sim, 0, ones, 32));
+    SSF_ASSERT_TEST(SSFFSSimProgram(&sim, SSF_FS_SIM_UT_SECTOR_SIZE, ones, 16));
+
+    /* Reported programmed with no effect counts; reported failed, or cut, does not */
+    SSFFSSimFailKindAt(&sim, 0, SSF_FS_SIM_FAIL_SILENT);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 64, ones, 16));
+    SSF_ASSERT_TEST(SSFFSSimProgram(&sim, 64, ones, 16));
+    SSFFSSimFailKindAt(&sim, 0, SSF_FS_SIM_FAIL_LATE);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 96, ones, 16) == false);
+    SSFFSSimFailKindAt(&sim, 0, SSF_FS_SIM_FAIL_CLEAN);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 96, ones, 16) == false);
+    SSFFSSimCutAt(&sim, 0, SSF_FS_SIM_CUT_TORN);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 96, ones, 16) == false);
+    SSFFSSimPowerOn(&sim);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 96, ones, 16));
+    SSF_ASSERT_TEST(SSFFSSimProgram(&sim, 96, ones, 16));
+
+    /* An erase cut part way forgets its sector's units too */
+    SSFFSSimCutAt(&sim, 0, SSF_FS_SIM_CUT_SPARSE);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 0) == false);
+    SSFFSSimPowerOn(&sim);
+    SSF_ASSERT(_SSFFSSimUTAllEqual(_ssfFSSimUTMem, 128, 0xffu));
+    SSF_ASSERT(SSFFSSimProgram(&sim, 0, ones, 16));
+
+    /* Stopped, nothing is trapped */
+    SSFFSSimTrackUnits(&sim, NULL, 0);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 0, ones, 16));
+    SSFFSSimDeInit(&sim);
+
+    /* A 1 -> 0 flip in a byte that was programmed does not let its unit be programmed again; */
+    /* nor does a 0 -> 1 flip. One in an erased byte does                                    */
+    _SSFFSSimUTInit(&sim, pu);
+    memset(data, 0xff, sizeof(data));
+    data[0] = 0x7fu;
+    SSF_ASSERT(SSFFSSimProgram(&sim, 0, data, 16));
+    SSFFSSimFlipBit(&sim, 0, 0);
+    SSF_ASSERT_TEST(SSFFSSimProgram(&sim, 0, ones, 16));
+    SSFFSSimFlipBit(&sim, 0, 7);
+    SSF_ASSERT_TEST(SSFFSSimProgram(&sim, 0, ones, 16));
+    SSFFSSimFlipBit(&sim, 64, 3);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 64, ones, 16));
+
+    /* A cut program forgets the decay under it: the byte is then one a program touched */
+    SSFFSSimFlipBit(&sim, 128, 3);
+    SSFFSSimCutAt(&sim, 0, SSF_FS_SIM_CUT_TORN);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 128, ones, 16) == false);
+    SSFFSSimPowerOn(&sim);
+    SSF_ASSERT_TEST(SSFFSSimProgram(&sim, 128, ones, 16));
+    SSFFSSimDeInit(&sim);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that the per-unit program record forgets a unit that reads erased at every kind of */
+/* simulated fault and at power-on, and at nothing else: after a fault a module may take such a  */
+/* unit for an erased one and program it (C08's limit).                                          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSSimUTTrackFaults(size_t pu)
+{
+    static uint8_t map[((SSF_FS_SIM_UT_MEM_SIZE / 1u) + 7u) / 8u];
+    SSFFSSim_t sim;
+    uint8_t ones[16];
+    uint8_t buf[16];
+    uint8_t how;
+    uint8_t n;
+    const uint32_t far = 2u * SSF_FS_SIM_UT_SECTOR_SIZE;
+
+    memset(ones, 0xff, sizeof(ones));
+    _SSFFSSimUTInit(&sim, pu);
+    SSFFSSimTrackUnits(&sim, map, sizeof(map));
+    SSF_ASSERT(SSFFSSimProgram(&sim, 0, ones, 16));
+    for (how = 0; how < 9u; how++)
+    {
+        /* Reads, programs and erases that go well forget nothing */
+        SSF_ASSERT(SSFFSSimRead(&sim, 0, buf, 16));
+        SSF_ASSERT(SSFFSSimProgram(&sim, 64u + (16u * how), ones, 16));
+        SSF_ASSERT(SSFFSSimEraseStart(&sim, SSF_FS_SIM_UT_SECTOR_SIZE));
+        SSF_ASSERT_TEST(SSFFSSimProgram(&sim, 0, ones, 16));
+        switch (how)
+        {
+        case 0:
+            /* A read in an outage */
+            SSFFSSimReadOutageAt(&sim, 0, 1);
+            SSF_ASSERT(SSFFSSimRead(&sim, far, buf, 16) == false);
+            break;
+        case 1:
+            /* A read that fails */
+            SSFFSSimReadFaultAt(&sim, far, 0, SSF_FS_SIM_READ_FAULT_FAIL);
+            SSF_ASSERT(SSFFSSimRead(&sim, far, buf, 16) == false);
+            break;
+        case 2:
+            /* A read with a wrong bit */
+            SSF_ASSERT(SSFFSSimReadFaultAdd(&sim, far, 0, SSF_FS_SIM_READ_FAULT_FLIP, 2));
+            SSF_ASSERT(SSFFSSimRead(&sim, far, buf, 16));
+            SSF_ASSERT(buf[0] == 0xfbu);
+            break;
+        case 3:
+            /* A program that fails with no effect */
+            SSFFSSimFailKindAt(&sim, 0, SSF_FS_SIM_FAIL_CLEAN);
+            SSF_ASSERT(SSFFSSimProgram(&sim, far, ones, 16) == false);
+            break;
+        case 4:
+            /* An erase that fails */
+            SSFFSSimFailKindAt(&sim, 0, SSF_FS_SIM_FAIL_CLEAN);
+            SSF_ASSERT(SSFFSSimEraseStart(&sim, far) == false);
+            break;
+        case 5:
+            /* A flipped bit; the program over it does not read back as written, a fault too */
+            SSFFSSimFlipBit(&sim, far + 32u, 1);
+            SSF_ASSERT(SSFFSSimProgram(&sim, 0, ones, 16));
+            SSF_ASSERT_TEST(SSFFSSimProgram(&sim, 0, ones, 16));
+            SSF_ASSERT(SSFFSSimProgram(&sim, far + 32u, ones, 16));
+            break;
+        case 6:
+            /* Power off between ops, and on again */
+            SSFFSSimCutNow(&sim, SSF_FS_SIM_CUT_CLEAN);
+            SSFFSSimPowerOn(&sim);
+            break;
+        case 7:
+            /* A read of a marginal bit that came back wrong */
+            SSF_ASSERT(SSFFSSimSetMarginal(&sim, far + 64u, 0));
+            SSF_ASSERT_TEST(SSFFSSimProgram(&sim, 0, ones, 16));
+            do { SSF_ASSERT(SSFFSSimRead(&sim, far + 64u, buf, 1)); } while (buf[0] == 0xffu);
+            break;
+        default:
+            /* A read of an unreadable unit */
+            SSF_ASSERT(SSFFSSimSetUnreadable(&sim, far + 128u));
+            SSF_ASSERT_TEST(SSFFSSimProgram(&sim, 0, ones, 16));
+            SSF_ASSERT(SSFFSSimRead(&sim, far + 128u, buf, 16) == false);
+            break;
+        }
+        /* Forgotten: the unit takes a program again, once */
+        SSF_ASSERT(SSFFSSimProgram(&sim, 0, ones, 16));
+        SSF_ASSERT_TEST(SSFFSSimProgram(&sim, 0, ones, 16));
+    }
+
+    /* An erase that fails part way with power on: a unit it left reading erased is one again */
+    memset(buf, 0xff, sizeof(buf));
+    buf[0] = 0xfeu;
+    for (how = 0; how < 16u; how++)
+    { SSF_ASSERT(SSFFSSimProgram(&sim, far + 256u + (16u * how), buf, 16)); }
+    SSFFSSimFailKindAt(&sim, 0, SSF_FS_SIM_FAIL_TORN);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, far) == false);
+    n = 0;
+    for (how = 0; how < 16u; how++)
+    {
+        if (_ssfFSSimUTMem[far + 256u + (16u * how)] != 0xffu) continue;
+        SSF_ASSERT(SSFFSSimProgram(&sim, far + 256u + (16u * how), ones, 16));
+        n++;
+    }
+    SSF_ASSERT((n > 0u) && (n < 16u));
+    SSFFSSimDeInit(&sim);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests the faults added for A1-02, A1-03 and A1-06: a unit that fails every program, a    */
+/* failure with part of its bits landed and power on, an erase cut that clears bits, and         */
+/* marginal bits that hold one value for a power cycle.                                          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSSimUTMoreFaults(size_t pu)
+{
+    SSFFSSim_t sim;
+    SSFFSSimCounters_t counters;
+    uint8_t data[128];
+    uint8_t old[SSF_FS_SIM_UT_SECTOR_SIZE];
+    uint8_t buf[4];
+    uint32_t i;
+    uint32_t cleared;
+    uint32_t set;
+    uint32_t highs;
+    uint8_t v;
+    bool isSame;
+
+    memset(data, 0xa5, sizeof(data));
+    SSF_ASSERT_TEST(SSFFSSimSetBadProgram(NULL, 0));
+    _SSFFSSimUTInit(&sim, pu);
+    SSF_ASSERT_TEST(SSFFSSimSetBadProgram(&sim, SSF_FS_SIM_UT_MEM_SIZE));
+
+    /* A torn failure lands part of the bits the op would clear and no other; power stays on */
+    SSFFSSimFailKindAt(&sim, 0, SSF_FS_SIM_FAIL_TORN);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 0, data, sizeof(data)) == false);
+    for (i = 0, cleared = 0; i < sizeof(data); i++)
+    {
+        SSF_ASSERT((_ssfFSSimUTMem[i] & data[i]) == data[i]);
+        cleared += 8u - _SSFFSSimUTBits(&_ssfFSSimUTMem[i], 1);
+    }
+    SSF_ASSERT((cleared > 0) && (cleared < (4u * sizeof(data))));
+    SSFFSSimGetCounters(&sim, &counters);
+    SSF_ASSERT((counters.programs == 1u) && (counters.bytesProgrammed == sizeof(data)));
+    SSF_ASSERT(SSFFSSimProgram(&sim, 256, data, 16));
+    SSF_ASSERT(SSFFSSimRead(&sim, 256, buf, 4) && (buf[0] == 0xa5u));
+
+    /* So does a torn failure of an erase: some of the sector's 0 bits are set */
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 0));
+    memset(old, 0, sizeof(old));
+    for (i = 0; i < sizeof(old); i += 64u) SSF_ASSERT(SSFFSSimProgram(&sim, i, old, 64));
+    SSFFSSimFailKindAt(&sim, 0, SSF_FS_SIM_FAIL_TORN);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 0) == false);
+    set = _SSFFSSimUTBits(_ssfFSSimUTMem, SSF_FS_SIM_UT_SECTOR_SIZE);
+    SSF_ASSERT((set > 0) && (set < (8u * SSF_FS_SIM_UT_SECTOR_SIZE)));
+    SSF_ASSERT(_ssfFSSimUTEraseCounts[0] == 2u);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 0));
+    SSF_ASSERT(_SSFFSSimUTAllEqual(_ssfFSSimUTMem, SSF_FS_SIM_UT_SECTOR_SIZE, 0xffu));
+
+    /* A unit that fails every program: any program that touches it, also after an erase; */
+    /* its neighbours program                                                               */
+    SSF_ASSERT(SSFFSSimSetBadProgram(&sim, 64u + (pu - 1u)));
+    SSF_ASSERT(SSFFSSimSetBadProgram(&sim, 64u));
+    for (i = 0; i < 3u; i++)
+    {
+        SSF_ASSERT(SSFFSSimProgram(&sim, 64, data, 16) == false);
+        SSF_ASSERT(SSFFSSimRead(&sim, 64, buf, 4));
+        SSF_ASSERT(SSFFSSimProgram(&sim, 80, data, 16));
+        SSF_ASSERT(SSFFSSimProgram(&sim, 48, data, 16));
+        SSF_ASSERT(SSFFSSimEraseStart(&sim, 0));
+    }
+    for (i = 1; i < SSF_FS_SIM_MAX_BAD_PROGRAM; i++)
+    { SSF_ASSERT(SSFFSSimSetBadProgram(&sim, 256u + (i * 16u))); }
+    SSF_ASSERT(SSFFSSimSetBadProgram(&sim, 400) == false);
+    SSF_ASSERT(SSFFSSimSetBadProgram(&sim, 64));
+    /* A cut on such a unit is still a cut */
+    SSFFSSimCutAt(&sim, 0, SSF_FS_SIM_CUT_CLEAN);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 64, data, 16) == false);
+    SSF_ASSERT(SSFFSSimRead(&sim, 0, buf, 4) == false);
+    SSFFSSimPowerOn(&sim);
+    SSF_ASSERT(_SSFFSSimUTAllEqual(&_ssfFSSimUTMem[64], 16, 0xffu));
+    SSFFSSimDeInit(&sim);
+
+    /* An erase cut that clears bits sets none; a program cut of that kind is torn */
+    _SSFFSSimUTInit(&sim, pu);
+    for (i = 0; i < SSF_FS_SIM_UT_SECTOR_SIZE; i += sizeof(data))
+    { SSF_ASSERT(SSFFSSimProgram(&sim, i, data, sizeof(data))); }
+    SSFFSSimCutAt(&sim, 0, SSF_FS_SIM_CUT_CLEARS);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 0) == false);
+    for (i = 0, cleared = 0; i < SSF_FS_SIM_UT_SECTOR_SIZE; i++)
+    {
+        SSF_ASSERT((_ssfFSSimUTMem[i] & 0x5au) == 0);
+        if (_ssfFSSimUTMem[i] != 0xa5u) cleared++;
+    }
+    SSF_ASSERT(cleared > (SSF_FS_SIM_UT_SECTOR_SIZE / 2u));
+    SSF_ASSERT(SSFFSSimRead(&sim, 0, buf, 4) == false);
+    SSFFSSimPowerOn(&sim);
+    SSFFSSimCutAt(&sim, 0, SSF_FS_SIM_CUT_CLEARS);
+    SSF_ASSERT(SSFFSSimProgram(&sim, SSF_FS_SIM_UT_SECTOR_SIZE, data, sizeof(data)) == false);
+    for (i = 0, cleared = 0; i < sizeof(data); i++)
+    {
+        v = _ssfFSSimUTMem[SSF_FS_SIM_UT_SECTOR_SIZE + i];
+        SSF_ASSERT((v & data[i]) == data[i]);
+        if (v != 0xffu) cleared++;
+    }
+    SSF_ASSERT((cleared > 0) && (cleared < sizeof(data)));
+    SSFFSSimPowerOn(&sim);
+    SSFFSSimDeInit(&sim);
+
+    /* A held marginal bit reads one value for a power cycle, and both over many; not held, */
+    /* reads differ within one                                                              */
+    _SSFFSSimUTInit(&sim, pu);
+    SSF_ASSERT_TEST(SSFFSSimSetMarginalHold(NULL, true));
+    SSFFSSimSetMarginalHold(&sim, true);
+    SSF_ASSERT(SSFFSSimSetMarginal(&sim, 5, 2));
+    SSF_ASSERT(SSFFSSimSetMarginal(&sim, 9, 0));
+    for (i = 0, highs = 0; i < 64u; i++)
+    {
+        SSF_ASSERT(SSFFSSimRead(&sim, 5, &v, 1));
+        for (set = 0; set < 20u; set++)
+        { SSF_ASSERT(SSFFSSimRead(&sim, 5, buf, 1) && (buf[0] == v)); }
+        if ((v & 0x04u) != 0) highs++;
+        SSF_ASSERT((v | 0x04u) == 0xffu);
+        SSFFSSimCutNow(&sim, SSF_FS_SIM_CUT_CLEAN);
+        SSFFSSimPowerOn(&sim);
+    }
+    SSF_ASSERT((highs > 8u) && (highs < 56u));
+    /* The bit a program of 0 settles is gone; the other keeps its own value */
+    memset(data, 0xff, sizeof(data));
+    data[5] = 0xfbu;
+    for (i = 0, v = 0; (i < 64u) && (v != 0xffu); i++)
+    {
+        SSFFSSimCutNow(&sim, SSF_FS_SIM_CUT_CLEAN);
+        SSFFSSimPowerOn(&sim);
+        SSF_ASSERT(SSFFSSimRead(&sim, 9, &v, 1));
+    }
+    SSF_ASSERT(v == 0xffu);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 0, data, 16));
+    for (i = 0; i < 20u; i++)
+    {
+        SSF_ASSERT(SSFFSSimRead(&sim, 5, buf, 1) && (buf[0] == 0xfbu));
+        SSF_ASSERT(SSFFSSimRead(&sim, 9, buf, 1) && (buf[0] == v));
+    }
+    SSFFSSimSetMarginalHold(&sim, false);
+    SSF_ASSERT(SSFFSSimRead(&sim, 9, &v, 1));
+    for (i = 0, isSame = true; i < 64u; i++)
+    { SSF_ASSERT(SSFFSSimRead(&sim, 9, buf, 1)); if (buf[0] != v) isSame = false; }
+    SSF_ASSERT(isSame == false);
+    SSFFSSimDeInit(&sim);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests documented behaviours that no other case pinned (A1-07).                           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSSimUTPinned(size_t pu)
+{
+    static uint8_t mem[65u * 16u];
+    SSFFSSim_t sim;
+    SSFFSSimCounters_t counters;
+    uint8_t seed[SSF_PRNG_ENTROPY_SIZE];
+    uint8_t data[128];
+    uint8_t buf[32];
+    uint32_t i;
+    uint32_t n;
+    uint32_t partial = 0;
+    uint8_t kind;
+
+    memset(seed, 0, sizeof(seed));
+    memset(data, 0xa5, sizeof(data));
+
+    /* A torn or sparse program cut clears no bit the program would leave set; a torn erase */
+    /* cut clears none at all                                                              */
+    for (kind = 0; kind < 2u; kind++)
+    {
+        for (n = 0; n < 8u; n++)
+        {
+            _SSFFSSimUTInit(&sim, pu);
+            seed[0] = (uint8_t)n;
+            SSFFSSimSetSeed(&sim, seed, sizeof(seed));
+            SSFFSSimCutAt(&sim, 0, (kind == 0) ? SSF_FS_SIM_CUT_TORN : SSF_FS_SIM_CUT_SPARSE);
+            SSF_ASSERT(SSFFSSimProgram(&sim, 0, data, sizeof(data)) == false);
+            for (i = 0; i < sizeof(data); i++)
+            { SSF_ASSERT((_ssfFSSimUTMem[i] & data[i]) == data[i]); }
+            /* A cut that takes effect counts as a program */
+            SSFFSSimGetCounters(&sim, &counters);
+            SSF_ASSERT((counters.programs == 1u) && (counters.bytesProgrammed == sizeof(data)));
+            SSFFSSimPowerOn(&sim);
+            SSF_ASSERT(SSFFSSimEraseStart(&sim, 0));
+            for (i = 0; i < 512u; i += sizeof(data))
+            { SSF_ASSERT(SSFFSSimProgram(&sim, i, data, sizeof(data))); }
+            SSFFSSimCutAt(&sim, 0, SSF_FS_SIM_CUT_TORN);
+            SSF_ASSERT(SSFFSSimEraseStart(&sim, 0) == false);
+            for (i = 0; i < 512u; i++) SSF_ASSERT((_ssfFSSimUTMem[i] & 0xa5u) == 0xa5u);
+            SSFFSSimPowerOn(&sim);
+            SSFFSSimDeInit(&sim);
+        }
+    }
+
+    /* A clean cut and a clean failure of a program count nothing */
+    _SSFFSSimUTInit(&sim, pu);
+    SSFFSSimCutAt(&sim, 0, SSF_FS_SIM_CUT_CLEAN);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 0, data, 16) == false);
+    SSFFSSimPowerOn(&sim);
+    SSFFSSimFailAt(&sim, 0);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 0, data, 16) == false);
+    SSFFSSimGetCounters(&sim, &counters);
+    SSF_ASSERT((counters.programs == 0) && (counters.bytesProgrammed == 0));
+    SSFFSSimDeInit(&sim);
+
+    /* A prefix cut lands the byte at the cut in part: in some seed it is neither old nor new */
+    memset(data, 0, sizeof(data));
+    for (n = 0; n < 32u; n++)
+    {
+        _SSFFSSimUTInit(&sim, pu);
+        seed[0] = (uint8_t)n;
+        SSFFSSimSetSeed(&sim, seed, sizeof(seed));
+        SSFFSSimCutAt(&sim, 0, SSF_FS_SIM_CUT_PREFIX);
+        SSF_ASSERT(SSFFSSimProgram(&sim, 0, data, sizeof(data)) == false);
+        for (i = 0; (i < sizeof(data)) && (_ssfFSSimUTMem[i] == 0); i++) { }
+        if ((i < sizeof(data)) && (_ssfFSSimUTMem[i] != 0xffu)) partial++;
+        for (i++; i < sizeof(data); i++) SSF_ASSERT(_ssfFSSimUTMem[i] == 0xffu);
+        SSFFSSimPowerOn(&sim);
+        SSFFSSimDeInit(&sim);
+    }
+    SSF_ASSERT(partial > 8u);
+
+    /* A read that starts inside an unreadable unit fails; an erase clears its own sector's */
+    /* marks only; a failed read leaves the buffer alone                                    */
+    _SSFFSSimUTInit(&sim, pu);
+    SSF_ASSERT(SSFFSSimSetUnreadable(&sim, 32));
+    SSF_ASSERT(SSFFSSimSetUnreadable(&sim, SSF_FS_SIM_UT_SECTOR_SIZE + 32u));
+    memset(buf, 0x33, sizeof(buf));
+    SSF_ASSERT(SSFFSSimRead(&sim, 32u + (pu - 1u), buf, 1) == false);
+    SSF_ASSERT(SSFFSSimRead(&sim, 32u + pu, buf, 1));
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 0));
+    SSF_ASSERT(SSFFSSimRead(&sim, 32, buf, 16));
+    SSF_ASSERT(SSFFSSimRead(&sim, SSF_FS_SIM_UT_SECTOR_SIZE + 32u, buf, 1) == false);
+    memset(buf, 0x33, sizeof(buf));
+    SSFFSSimReadFaultAt(&sim, 4, 0, SSF_FS_SIM_READ_FAULT_FAIL);
+    SSF_ASSERT(SSFFSSimRead(&sim, 0, buf, 16) == false);
+    SSF_ASSERT(_SSFFSSimUTAllEqual(buf, sizeof(buf), 0x33u));
+    SSFFSSimDeInit(&sim);
+
+    /* A program past the device traps on its range, with erased memory beyond it too */
+    memset(&sim, 0, sizeof(sim));
+    memset(_ssfFSSimUTMem, 0xff, sizeof(_ssfFSSimUTMem));
+    SSFFSSimInit(&sim, _ssfFSSimUTMem, sizeof(_ssfFSSimUTMem), SSF_FS_SIM_UT_SECTORS - 1u,
+                 SSF_FS_SIM_UT_SECTOR_SIZE, pu, NULL);
+    memset(data, 0xa5, sizeof(data));
+    i = (SSF_FS_SIM_UT_SECTORS - 1u) * SSF_FS_SIM_UT_SECTOR_SIZE;
+    SSF_ASSERT_TEST(SSFFSSimProgram(&sim, i - 16u, data, 32));
+    SSF_ASSERT_TEST(SSFFSSimProgram(&sim, i, data, 16));
+    SSF_ASSERT(SSFFSSimProgram(&sim, i - 16u, data, 16));
+    SSF_ASSERT(_ssfFSSimUTMem[i] == 0xffu);
+    SSFFSSimDeInit(&sim);
+
+    /* A device over 4 GB is refused before its memory is touched */
+    memset(&sim, 0, sizeof(sim));
+    SSF_ASSERT_TEST(SSFFSSimInit(&sim, mem, SIZE_MAX, 65535u, 65536u + 16u, 16, NULL));
+
+    /* Only the first SSF_FS_SIM_MAX_BAD_ERASE sectors take a bad erase mark */
+    SSFFSSimInit(&sim, mem, sizeof(mem), 65u, 16u, pu, NULL);
+    SSF_ASSERT(SSFFSSimSetBadErase(&sim, (SSF_FS_SIM_MAX_BAD_ERASE - 1u) * 16u));
+    SSF_ASSERT(SSFFSSimSetBadErase(&sim, SSF_FS_SIM_MAX_BAD_ERASE * 16u) == false);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, (SSF_FS_SIM_MAX_BAD_ERASE - 1u) * 16u) == false);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, SSF_FS_SIM_MAX_BAD_ERASE * 16u));
+    SSFFSSimDeInit(&sim);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests the strict NOR flash simulator.                                                    */
 /* --------------------------------------------------------------------------------------------- */
 void SSFFSSimUnitTest(void)
@@ -1119,5 +1562,13 @@ void SSFFSSimUnitTest(void)
     _SSFFSSimUTBusy(16);
     _SSFFSSimUTFailKinds(1);
     _SSFFSSimUTFailKinds(16);
+    _SSFFSSimUTTrackUnits(1);
+    _SSFFSSimUTTrackUnits(16);
+    _SSFFSSimUTTrackFaults(1);
+    _SSFFSSimUTTrackFaults(16);
+    _SSFFSSimUTMoreFaults(1);
+    _SSFFSSimUTMoreFaults(16);
+    _SSFFSSimUTPinned(1);
+    _SSFFSSimUTPinned(16);
 }
 #endif /* SSF_CONFIG_FSSIM_UNIT_TEST */

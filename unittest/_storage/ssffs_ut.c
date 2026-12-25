@@ -3413,6 +3413,60 @@ static void _SSFFSUTHiddenVoided(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests a new name with the index full, one entry held by a hidden file whose record       */
+/* cannot be voided (a half programmed status unit, FS-44) and one by a deletion record whose    */
+/* older record is in a sector with its erase in flight (A5-11): the check of the hidden file    */
+/* waits for the erase, which frees the deletion record's entry, and the new name takes it. It   */
+/* got TOO_MANY_FILES with that entry free.                                                      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTTakeFreedEntry(void)
+{
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    char name[SSF_FS_NAME_MAX_LEN + 1];
+    uint8_t *status;
+    uint32_t seq = 1;
+    uint16_t n;
+    uint16_t k;
+    uint8_t tries;
+    bool isMore;
+
+    _SSFFSUTFormatted();
+    /* "t": an older record alone in sector 1, its deletion records in sector 2 */
+    _SSFFSUTAddFile(1, "t", seq++, 10);
+    _SSFFSUTAddTomb(2, "t", seq);
+    _SSFFSUTAddTomb(2, "t", seq);
+    seq++;
+    for (n = 0; n < (SSF_FS_MAX_FILES - 2u); n++)
+    {
+        _SSFFSUTName(name, 'n', n);
+        _SSFFSUTAddFile((uint16_t)(3u + (n % (SSF_FS_UT_SECTORS - 3u))), name, seq++, 1);
+    }
+    /* "z": hidden by its data, one bit of its status unit programmed */
+    k = _ssfFSUTSlotNext[0];
+    _SSFFSUTAddFile(0, "z", seq++, 20);
+    _SSFFSUTCorruptData(0, k);
+    status = _SSFFSUTSlotPtr(0, k) + SSF_FS_SLOT_PROG_SIZE;
+    status[0] = 0xfeu;
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+    _SSFFSUTCheckAbsent(&vol, "z");
+    _SSFFSUTCheckAbsent(&vol, "t");
+    for (n = 0; n < SSF_FS_MAX_FILES; n++) SSF_ASSERT(vol.entry[n].flags != 0u);
+
+    /* The erase of sector 1 is started and stays in flight */
+    SSFFSSimSetEraseBusy(&_ssfFSUTSim, 50u);
+    for (tries = 0; (tries < 4u) && (vol.sector[1].state != SSF_FS_SECTOR_ERASING); tries++)
+    { SSF_ASSERT(SSFFSReclaim(&vol, &isMore, &outcome)); }
+    SSF_ASSERT(vol.sector[1].state == SSF_FS_SECTOR_ERASING);
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "p", 10, 5, SSF_FS_OUTCOME_OK));
+    SSFFSSimSetEraseBusy(&_ssfFSUTSim, 0);
+    SSF_ASSERT(status[0] == 0xfeu);
+    _SSFFSUTCheckRead(&vol, "p", 10, 5, SSF_FS_OUTCOME_OK);
+    _SSFFSUTCheckAbsent(&vol, "z");
+    SSFFSUnmount(&vol);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests that slots lost to earlier cuts and already void do not use up the lost records a  */
 /* Mount remembers: a cut record after them, lost at Mount, is still voided by the first change  */
 /* when its weak bit reads right by then (A4-02).                                                */
@@ -13741,6 +13795,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTRemoveWear();
     _SSFFSUTSlotDecayAtMount();
     _SSFFSUTHiddenVoided();
+    _SSFFSUTTakeFreedEntry();
     _SSFFSUTVoidExtIndex();
     _SSFFSUTClaimMendsTomb();
     _SSFFSUTLostInUse();

@@ -409,24 +409,109 @@ A8-06  P5  ssfnand.md Usage example traps when called again after an upper Mount
 
 Simulators
 A1-01  P2  ssffssim does not trap two kinds of second program (C08, T03).
+       FIXED 2026-12-25: SSFFSSimTrackUnits() keeps one bit per unit and traps a second program
+       between erases, also over a unit left reading 0xFF; a flip is tracked as decay only in a
+       byte that read 0xFF. A unit that reads erased is forgotten at any simulated fault or
+       power-on (C08's limit: ssffs voids a status unit again that a failed void left erased).
+       fsfuzz and fsrfuzz turn it on: 348 jobs, 0 trapped. _SSFFSSimUTTrackUnits,
+       _SSFFSSimUTTrackFaults.
 A1-02  P3  ssffssim cannot make, and does not list: a lasting program failure, a failure with part
        of the bits landed and power on, a cut that leaves a marginal bit.
+       FIXED 2026-12-25: SSFFSSimSetBadProgram() (a unit whose programs always fail) and
+       SSF_FS_SIM_FAIL_TORN (part of the bits, power on); ssffs's failure sweeps and both fuzzers
+       draw the new kind, and one ssffs fail history in four has a unit that never programs. A cut
+       does not itself leave a marginal bit: listed in ssffssim.md (SSFFSSimSetMarginal after the
+       cut, as fsfuzz's weak mode does). _SSFFSSimUTMoreFaults.
 A1-03  P4  "A cut erase that clears bits" has no test and no argument (T03).
+       FIXED 2026-12-25: SSF_FS_SIM_CUT_CLEARS; every "kind < SSF_FS_SIM_CUT_MAX" sweep of the ssffs
+       and ssffsr unit tests and the fuzzers' cuts now run it. T03 reworded.
 A1-04  P3  ssfnandsim lists nothing it cannot make: a transient uncorrectable read, a cut page that
        reads clean, a miscorrection. These are the faults behind the Highs.
+       FIXED 2026-12-25: a "Not modelled" list in ssfnandsim.md; SSFNANDSimReadFaultAt() makes a
+       page read uncorrectable, or erased, a number of times and then good; SSFNANDSimAge() tears
+       the marginal pages; the ssfnand unit test's writes to simulator fields are replaced by
+       simulator calls (one is left: the bad-block mark byte, which the simulator's ECC covers).
 A1-06  P3  ssffssim draws a marginal bit again at every read, so "one way for a whole boot" is rare.
+       FIXED 2026-12-25: SSFFSSimSetMarginalHold(): one value per power cycle. Every other fuzz
+       seed runs with it.
 
 Test and tool gaps
 A8-07  No test or tool runs ssffs or ssffsr over ssfnand with a read fault of any kind. Four faults
        planted in the layer's cut guard pass the only end-to-end test.
+       FIXED 2026-12-25: ssfnand_upper_main.c runs both modules over the layer with a marginal
+       cut page (Age), a page that reads uncorrectable or erased and good later, failed reads,
+       one bad read, correctable flips, and a page past the ECC, each against a model. The four
+       planted faults fail both binaries (/var/tmp/a807/plants.sh); the fourth only at a few cut
+       points, one of which the default stride includes. Not seen to fail: the erased-then-good
+       mode and the upper-level checks of the lost-page history. Three more plants in the layer
+       survive end to end (port-down flag never set, compaction marks an image page bad, Firm
+       skips CUT blocks); the ssfnand unit test covers those. Found A8-11 and A8-12, below.
 A5-06  fsfuzz run.sh accepts every unexpected TOO_MANY_FILES class; no ssffs history has a sector
        that never erases.
+       FIXED 2026-12-25: accepted classes are TMFBUSY (erase in flight), TMFEXCL and TMFPUMPX
+       (sector excluded), TMFHELD, TMFNOROOM and TMFBADSEC, each with its condition checked on the
+       index and the flash image; TMF, TMFPUMP and TMFMOUNT fail. One ssffs fail history in four
+       has a sector that never erases. The strict classes found A5-11 (fixed) and A5-12 and A5-13
+       (documented), below.
 A7-02  ctcheck leaves out ReadFile's SIV tag check on a wrong ground (forged data does reach it).
+       FIXED 2026-12-25: case fs-forged-data (data forged with its CRC-32 kept; ReadFile must end
+       AUTH_FAIL); passes on both cores, fails on a branch planted on the recomputed tag. The
+       wrong exclusion is gone from the tool's text.
 A8-08  fsportcheck passes a port that answers reads of erased sectors without the device (A8-03).
+       FIXED 2026-12-25: the "cannot see" list in ssffs.md names a read answered true without the
+       device.
 A3-10  ssfnand unit test misses 38 of 124 planted faults (one codeword per page is never run).
+       FIXED 2026-12-25: 120 of 125 killed (was 86); one codeword per page is run. Left: a
+       read-back that passes ECC with other data (not modelled), a cache kept over an erase and a
+       flag left after a failed Mount (equivalent), the order of two sectors with the same last
+       sequence (no rule says which), a map check no build can reach below about 3,600 blocks.
+       _SSFNANDUTCrafted, _SSFNANDUTMarkBits, _SSFNANDUTBlockUse, _SSFNANDUTDeviceReads,
+       _SSFNANDUTOneCodeword. /var/tmp/ssf-fsfix/mut/mut3.py.
 A2-05  ssfcfg unit test misses 14 of 30.
+       FIXED 2026-12-25: 30 of 30 killed (was 16), with a second copy of the module compiled over
+       a strict NOR model in the test (program is AND, one header and one data program per erase,
+       bounds). /var/tmp/ssf-fsfix/mut/mut_cfg.py.
 A1-07  ssffssim unit test misses 15 of 80.
+       FIXED 2026-12-25: of the reviewer's 80, 76 killed, 3 no longer apply and their equivalents
+       are killed, setmarg-limit survives (needs a 512 MB device; listed in ssffssim.md). Of 39
+       faults planted in the new code 37 are killed; 2 are equivalent (a bad unit given by an
+       unaligned offset; forgetting units that do not read erased, which the byte rule traps).
 A1-08  ssfnandsim unit test misses 3 of 74.
+       FIXED 2026-12-25: the 3 are killed, and tear-notused, which is not equivalent; with 17
+       faults planted in the new code, 90 of 91 (spare-null-not-ff is equivalent).
+
+Found while fixing the Lows (2026-12-25)
+A5-11  P3  ssffs: a new name got TOO_MANY_FILES with an entry free. The check of a hidden file
+       whose record cannot be voided waits for an erase in flight, which frees a deletion record's
+       entry; the claim did not look again. One call; the next one succeeded.
+       FIXED 2026-12-25: _SSFFSTakeEntry takes the freed entry. _SSFFSUTTakeFreedEntry, mutant
+       ssffs_C10_freed. Found by fsfuzz p16s512 fail seed 84 once A5-06 was strict.
+A5-12  P2  ssffs: a name hidden at Mount keeps its entry while a status unit of its record is half
+       programmed or unreadable (it cannot be voided, FS-44), until reclaim erases that sector;
+       a new name gets TOO_MANY_FILES meanwhile, through Mount.
+       DOCUMENTED 2026-12-25 (TOO_MANY_FILES row); fsfuzz class TMFHELD checks the condition. A
+       claim could reclaim that sector itself: not done.
+A5-13  P2  ssffs: when the last program of a reclaim fails (the obsolete mark) and every sector
+       then holds data, in practice on 2 sectors, the next Mount uses the source records, the
+       copies take the room, and no reclaim has a destination: deletion records keep their
+       entries and writes get FULL until a file is removed (checked: a Remove frees it) or the
+       volume is formatted.
+       DOCUMENTED 2026-12-25 (TOO_MANY_FILES row); fsfuzz class TMFNOROOM checks the condition.
+       Using the copies at Mount would need proof they were verified: not done.
+A8-11  OPEN, not rated  ssffs over ssfnand: an acknowledged WriteFile is lost when a page of
+       free space is past the ECC. The layer keeps a program over an unreadable image page
+       readable until the sector's next compaction (ssfnand.md, lines 99 to 102), so ssffs's
+       read-back passes. Fresh volume, write "a" 100 bytes, remount, 5 bits flipped in one free
+       image page, write "a" 2,475 bytes: OK; ReadFile then gives OLDER_VERSION with the 100
+       bytes. A new file written so is NOT_FOUND after a remount. ssffs.md (damaged free space:
+       written only where the slot reads blank, else DEVICE once) promises otherwise.
+       /var/tmp/a807/rep: ./rep.sh rep1.c rep1 && ./rep1 3 2475 0. The end-to-end test leaves
+       the case out (_NUPLooseFiles).
+A8-12  OPEN, not rated  over ssfnand: a cut log page that reads clean erased at a Mount and good
+       at a later one brings the cut op back over writes acknowledged since (a cut Remove hid a
+       file written after it). No document promises anything for this fault and ssfnandsim.md
+       lists it as not modelled by itself; the uncorrectable-then-good case passes. Decide:
+       defect or out of scope. /var/tmp/a807 (dbg.sh, NUP_FAULT_FIRST=94 at PU 1, mode 1).
 
 ====================================================================================================
 INFO

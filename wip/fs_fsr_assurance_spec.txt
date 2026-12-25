@@ -89,8 +89,8 @@ F01  None: any sequence of valid calls.
 F02  Power cut: at any instant, between operations or within a program or an erase, any number of
      times, also while recovering. A cut operation may leave any subset of its bits changed,
      including none, a prefix, scattered bits, or all but a few; and may leave a unit unreadable.
-F03  Device failure: a program or erase reports failure with no effect, reports failure though it
-     took effect, or reports success with no effect. Once or lasting.
+F03  Device failure: a program or erase reports failure with no effect or part of it, reports
+     failure though it took effect, or reports success with no effect. Once or lasting.
 F04  One decay event: one stored bit flipped either way, or one program unit unreadable, anywhere
      in the volume, not repaired.
 F05  Many decay events.
@@ -795,7 +795,12 @@ T02  Configurations. Evidence covers: program unit 1 and 16 at least, with 2, 4 
      support on and off; 32-bit and 64-bit, little and big endian.
 T03  Faults. The simulator can produce every class F02 to F07 and every shape F02 names, and traps
      every break of C08. What it cannot produce is listed, and has a targeted test or an argument.
-     Listed (ssffssim.md): a cut erase that clears bits; a failed read that writes to the buffer.
+     Listed (ssffssim.md): pages; an op that disturbs another unit or sector; decay by wear or
+     time; stale data read as success; a busy program; a failed read that writes to the buffer. A
+     cut erase that clears bits is produced (SSF_FS_SIM_CUT_CLEARS), as are a unit whose programs
+     always fail and a failed program with part of its bits landed. C08 is trapped per unit with
+     SSFFSSimTrackUnits(), which the fuzzers turn on; a unit that reads erased is forgotten at a
+     simulated fault (C08's limit).
 T04  Cuts. Each call that writes is cut at every operation index it has, in each shape, from each
      state that changes its path (fresh, full, reserve in use, erase in flight, after a failure,
      during recovery), followed by Mount, a full check, and further use.

@@ -50,6 +50,7 @@ typedef struct { uint64_t ops, cuts, fails, flips, devs, warns, mounts, erases, 
 
 /* ---- globals ---- */
 static uint8_t gMem[MAXSEC * SS];
+static uint8_t gUnits[((MAXSEC * SS) / SSF_FS_PROGRAM_UNIT + 7u) / 8u];   /* C08, per unit */
 static uint32_t gEC[MAXSEC];
 static SSFFSSim_t gSim;
 static SSFFSVol_t gVol;
@@ -75,6 +76,7 @@ static bool gFormatPending;
 static bool gFormatResolving;
 static int gFlavour;
 static uint32_t gOp;
+static bool gBadSector;        /* A sector never erases, or a unit never programs, again in this history */
 static void dumpVol(const char *why);
 static const uint8_t *keyOpt(void);
 static size_t keyLen(void);
@@ -254,6 +256,8 @@ static int findHist(const Name *nm, const uint8_t *buf, size_t len)
 
 static bool isStrict(void)
 {
+    /* With a sector that never erases, room and outcome estimates do not hold: content checks only */
+    if (gBadSector) return false;
     if (gMode == M_CUT || gMode == M_FAIL || gMode == M_NONE || gMode == M_FORGE) return true;
     return !gInjected;
 }
@@ -563,7 +567,7 @@ static bool devOK(void)
 {
     SSFFSStat_t st;
 
-    if (gSim.isPoweredOff || gCredit) return true;
+    if (gSim.isPoweredOff || gCredit || gBadSector) return true;
     /* An excluded sector stays unused until the next Mount: DEVICE may repeat until then */
     if (gMounted) { SSFFSStat(&gVol, &st); if (st.excludedSectors > 0) return true; }
     if (gMode == M_WEAK || gMode == M_DECAY1 || gMode == M_DECAYN || gMode == M_RDFAULT) return gInjected;
@@ -597,6 +601,46 @@ static void dumpVol(const char *why)
             else tr("      slot %u: invalid", k);
         }
     }
+}
+
+/* TOO_MANY_FILES conditions ssffs.md states, checked on the index and the flash image (A5-06).  */
+/* Held: a name hidden at Mount keeps its entry while a record of it has a status unit that is   */
+/* not erased, so it cannot be voided (FS-44), until reclaim erases that sector.                 */
+static bool tmfHeld(void)
+{
+    int q, e;
+    for (e = 0; e < (int)SSF_FS_MAX_FILES; e++)
+    {
+        if ((gVol.entry[e].flags & SSF_FS_ENTRY_SUSPECT) == 0) continue;
+        for (q = 0; q < gNSec; q++)
+        {
+            uint32_t k, z, base = (uint32_t)q * SS; SSFFSSlot_t sl;
+            for (k = 0; SSF_FS_HEADER_REGION + (k + 1u) * SSF_FS_SLOT_REGION <= SS; k++)
+            {
+                const uint8_t *p = &gMem[base + SSF_FS_HEADER_REGION + k * SSF_FS_SLOT_REGION];
+                if (!_SSFFSSlotDecodeForTest(p, SSF_FS_SLOT_SIZE, &sl) || (sl.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) ||
+                    strcmp(sl.name, gVol.entry[e].name) != 0) continue;
+                for (z = 0; z < SSF_FS_PROGRAM_UNIT; z++) { if (p[SSF_FS_SLOT_PROG_SIZE + z] != 0xff) return true; }
+            }
+        }
+    }
+    return false;
+}
+/* No room: every sector holds data and an entry is held by a deletion record alone, so no       */
+/* reclaim can release it until a file is removed (a reclaim whose last program failed).         */
+static bool tmfNoRoom(void)
+{
+    int q, e; bool held = false;
+    for (q = 0; q < gNSec; q++) { if (gVol.sector[q].state != SSF_FS_SECTOR_DATA) return false; }
+    for (e = 0; e < (int)SSF_FS_MAX_FILES; e++)
+    { if ((gVol.entry[e].flags & (SSF_FS_ENTRY_TOMB_NEEDED | SSF_FS_ENTRY_HAS_CURRENT)) == SSF_FS_ENTRY_TOMB_NEEDED) held = true; }
+    return held;
+}
+static const char *tmfClass(const char *other)
+{
+    /* A sector whose erase keeps failing holds entries through Mount and Reclaim */
+    if (gBadSector) return "TMFBADSEC";
+    return tmfHeld() ? "TMFHELD" : (tmfNoRoom() ? "TMFNOROOM" : other);
 }
 
 /* Flash image: number of sectors holding a valid header, not counting one whose erase is in flight */
@@ -699,7 +743,10 @@ static void opWrite(int n, uint32_t len, uint32_t seed)
                 {
                     int q; bool erasing = gSim.isErasing;
                     for (q = 0; q < gNSec; q++) { if (gVol.sector[q].state == SSF_FS_SECTOR_ERASING) erasing = true; }
-                    fail(erasing ? "TMFBUSY" : "TMF", "write %s TOO_MANY_FILES with %u files (existed %d, erase in flight %d)", nm->name, st.fileCount, existed, erasing);
+                    /* The classes ssffs.md states, each with its condition: an erase in flight, a sector */
+                    /* excluded (until the next Mount), a hidden name held, no room to reclaim. Any other */
+                    /* is a failure (A5-06)                                                               */
+                    fail(erasing ? "TMFBUSY" : ((st.excludedSectors > 0) ? "TMFEXCL" : tmfClass("TMF")), "write %s TOO_MANY_FILES with %u files (existed %d, erase in flight %d, excluded %u)", nm->name, st.fileCount, existed, erasing, st.excludedSectors);
                 }
                 if (clean && depth == 0 && isStrict())
                 {
@@ -713,12 +760,12 @@ static void opWrite(int n, uint32_t len, uint32_t seed)
                     if (!r && oc == SSF_FS_OUTCOME_TOO_MANY_FILES && !gSim.isPoweredOff)
                     {
                         dumpVol("TOO_MANY_FILES after pump");
-                        fail("TMFPUMP", "write %s still TOO_MANY_FILES with %u files after pumping Reclaim dry (cuts so far %llu, fails fired %llu)", nm->name, s2.fileCount, (unsigned long long)gSt.cuts, (unsigned long long)gSt.fails);
+                        fail((s2.excludedSectors > 0) ? "TMFPUMPX" : tmfClass("TMFPUMP"), "write %s still TOO_MANY_FILES with %u files after pumping Reclaim dry (cuts so far %llu, fails fired %llu)", nm->name, s2.fileCount, (unsigned long long)gSt.cuts, (unsigned long long)gSt.fails);
                         SSFFSUnmount(&gVol); gMounted = false; mountChecked();
                         dumpVol("right after remount");
                         r = SSFFSWriteFile(&gVol, nm->name, gData, len, &oc);
                         tr("  TMF retry after remount -> %d %s", r, ocName(oc));
-                        if (!r && oc == SSF_FS_OUTCOME_TOO_MANY_FILES) { dumpVol("TOO_MANY_FILES after remount"); fail("TMFMOUNT", "write %s still TOO_MANY_FILES after remount", nm->name); }
+                        if (!r && oc == SSF_FS_OUTCOME_TOO_MANY_FILES) { dumpVol("TOO_MANY_FILES after remount"); fail(tmfClass("TMFMOUNT"), "write %s still TOO_MANY_FILES after remount", nm->name); }
                     }
                     if (r) { nm->cur = nw; nm->hasAlt = false; nm->olderOk = false; }
                     else if (gSim.isPoweredOff) { nm->alt = nw; nm->hasAlt = true; nm->olderOk = true; depth = 0; recover(); return; }
@@ -1166,12 +1213,30 @@ static void inject(void)
             tr("ARM cut at +%u kind %d", k, kind);
         }
     }
+    /* One fail history in four has a sector that from some step on never erases (A5-06); drawn */
+    /* from the seed alone, so the other histories keep their steps                             */
+    if (gMode == M_FAIL && (gSeed % 4u) == 3u && gOp == 40u + (uint32_t)(gSeed % 97u) && !gBadSector)
+    {
+        uint32_t bs = (uint32_t)((gSeed / 4u) % (uint64_t)gNSec);
+        (void)SSFFSSimSetBadErase(&gSim, bs * SS);
+        gBadSector = true;
+        tr("sector %u never erases again", bs);
+    }
+    /* Another one in four has a program unit whose programs always fail from some step on */
+    /* (A1-02); the same oracle as with the sector                                         */
+    if (gMode == M_FAIL && (gSeed % 4u) == 1u && gOp == 40u + (uint32_t)(gSeed % 97u) && !gBadSector)
+    {
+        uint32_t bu = (uint32_t)((gSeed * 2654435761ull) % ((uint64_t)gNSec * SS));
+        (void)SSFFSSimSetBadProgram(&gSim, bu);
+        gBadSector = true;
+        tr("the unit at %u never programs again", bu);
+    }
     if (gMode == M_FAIL)
     {
         if (!gSim.isFailArmed && rnd(10) == 0)
         {
             k = (rnd(4) == 0) ? rnd(60) : rnd(7);
-            kind = (int)rnd(3);
+            kind = (int)rnd((uint32_t)SSF_FS_SIM_FAIL_MAX);
             SSFFSSimFailKindAt(&gSim, k, (SSFFSSimFail_t)kind);
             tr("ARM fail at +%u kind %d", k, kind);
         }
@@ -1237,9 +1302,13 @@ static void history(void)
     makeNames();
     memset(&gSim, 0, sizeof(gSim));
     SSFFSSimInit(&gSim, gMem, sizeof(gMem), (uint16_t)gNSec, SS, SSF_FS_PROGRAM_UNIT, gEC);
+    SSFFSSimTrackUnits(&gSim, gUnits, sizeof(gUnits));
+    gBadSector = false;
     memset(simSeed, 0, sizeof(simSeed));
     memcpy(simSeed, &gSeed, sizeof(gSeed));
     SSFFSSimSetSeed(&gSim, simSeed, sizeof(simSeed));
+    /* Every other seed a marginal bit holds one value for a power cycle (A1-06) */
+    SSFFSSimSetMarginalHold(&gSim, (gSeed & 1u) == 0);
     busy = (rnd(3) == 0) ? 1u + rnd(4) : 0u;
     gFlavour = (int)rnd(3);
     if (gForceBusy >= 0) busy = (uint32_t)gForceBusy;
@@ -1295,7 +1364,7 @@ static void history(void)
             SSFFSSimCutNow(&gSim, (SSFFSSimCut_t)kind);
             recover();
         }
-        else if (r < 980 && (gMode == M_CUT || gMode == M_FAIL)) opFormat(false);
+        else if (r < 980 && (gMode == M_CUT || gMode == M_FAIL) && !gBadSector) opFormat(false);
         else { tr("CHECKLIST"); checkList(); }
         if ((gOp % 37u) == 36u) { tr("VERIFY(periodic)"); verifyAll(false); }
     }

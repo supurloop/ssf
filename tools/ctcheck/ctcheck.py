@@ -39,6 +39,8 @@ Cases (the name selects it on the command line):
                                  one up to a byte that differs per secret (spec LS09).
   fs-forged-slot,                SSFFSMount over a slot, or over both header copies of a sector,
   fs-forged-header               whose tag is forged that way, CRC rewritten (AS08).
+  fs-forged-data                 SSFFSReadFile over stored data forged with its CRC-32 kept, so
+                                 the keyed slot tag passes and the SIV check fails (AS08).
   fsr-forged-head,               SSFFSRMount over a forged head header; a reader's first read
   fsr-forged-header,             through a forged header of an older sector; SSFFSRMount over a
   fsr-forged-mount               forged last record. CRCs rewritten as a forger would (LS09).
@@ -51,8 +53,7 @@ Cases (the name selects it on the command line):
 
 Not covered: internal ssfbn / ssffe25519 functions (wip/ct_branch_audit.txt has the method),
 the key check value compares of ssffs and ssffsr (the value is stored in the clear in every
-header), ReadFile's SIV tag check (forged data fails the keyed slot tag first),
-ECDSA sign with SSF_ECDSA_CONFIG_VERIFY_AFTER_SIGN 1 (its verify runs on public data, which
+header), ECDSA sign with SSF_ECDSA_CONFIG_VERIFY_AFTER_SIGN 1 (its verify runs on public data, which
 the comparison would not exclude), memory access patterns seen by a cache, operand-dependent
 instruction timing (such as an early-terminating multiply or divide), and secrets not tried.
 
@@ -90,7 +91,7 @@ CASES = collections.OrderedDict([
     ('fs-mount', 14), ('fs-write', 15), ('fs-read', 16), ('fs-rewrite', 17), ('fsr-mount', 18),
     ('fsr-append', 19), ('fsr-read', 20), ('fsr-forged', 21),
     ('fs-forged-slot', 22), ('fs-forged-header', 23), ('fsr-forged-head', 24),
-    ('fsr-forged-header', 25), ('fsr-forged-mount', 26),
+    ('fsr-forged-header', 25), ('fsr-forged-mount', 26), ('fs-forged-data', 27),
 ])
 
 # Name -> (callee, caller): the trace from callee's entry until control is back in caller is

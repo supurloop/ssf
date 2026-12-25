@@ -44,7 +44,7 @@ factory bad blocks and worn blocks.
   | `SSF_NAND_SIM_CUT_CLEAN` | No effect; the page may still be programmed | No effect |
   | `SSF_NAND_SIM_CUT_TORN` | Part lands; the page reads uncorrectable | Each programmed page, seeded: kept, erased, or torn (uncorrectable) |
   | `SSF_NAND_SIM_CUT_NEARLY_ERASED` | The page reads erased, with 1 bit corrected | Every page reads erased, with 1 bit corrected |
-  | `SSF_NAND_SIM_CUT_MARGINAL` | Lands and reads good until [`SSFNANDSimAge()`](#ssfnandsimage), then uncorrectable | As `NEARLY_ERASED` |
+  | `SSF_NAND_SIM_CUT_MARGINAL` | Lands and reads good until [`SSFNANDSimAge()`](#ssfnandsimage), then torn: part of its bits back to 1, uncorrectable | As `NEARLY_ERASED` |
 
   Every kind but `CLEAN` uses the page: it may not be programmed again until its block is
   erased. Every erase kind but `CLEAN` leaves the erase incomplete: the block must be erased
@@ -60,16 +60,39 @@ factory bad blocks and worn blocks.
   `false`, as from a bus that does not answer.
 - **Reads that do not correct** ([`SSFNANDSimReadEccFailAt()`](#ssfnandsimreadeccfailat)):
   reads of sound pages that report `UNCORRECTABLE` with wrong bits, then read as before.
+- **Read faults on one page** ([`SSFNANDSimReadFaultAt()`](#ssfnandsimreadfaultat)): a page
+  that reads uncorrectable, or erased, a number of times and then reads what it holds, as a
+  page that is bad at one mount and good at the next.
 - **Armed faults persist:** a cut or failure nothing reaches keeps counting down through later
   ops. A cut wins over a failure on the same op, and the failure is spent.
 - **Bit errors** ([`SSFNANDSimFlipBit()`](#ssfnandsimflipbit)): up to
-  `SSF_NAND_SIM_MAX_ERRORS`, kept until the page is programmed or its block erased. A read
+  `SSF_NAND_SIM_MAX_ERRORS`, kept until the page is programmed, its block is erased or a read
+  fault on the page ends. A read
   returns corrected data while every codeword has at most `eccBits` errors, and the raw data
   with the flips otherwise.
 - **Deterministic:** torn content comes from a PRNG seeded with zeros at init, or by
   `SSFNANDSimSetSeed()`.
 - **Counters:** an op that changes the device counts; a clean cut, or an op while off, does not.
 - **Threads:** no lock; serialize the calls.
+- **Not modelled.** What a real device can do and the simulator cannot:
+  - ECC that corrects wrongly: a read reports `OK` or `CORRECTED` only with the data as
+    programmed. Wrong data always comes with `UNCORRECTABLE`.
+  - Errors that come by themselves. There is no read disturb, retention loss or wear: a page
+    has bit errors only after `SSFNANDSimFlipBit()`, and a block fails only after
+    `SSFNANDSimSetWorn()` or an armed failure. Erase counts change nothing.
+  - A read result that changes by itself. A page reads the same until a call changes it; a
+    result that comes and goes needs `SSFNANDSimReadEccFailAt()` or
+    `SSFNANDSimReadFaultAt()`.
+  - A cut page that reads clean erased by itself. A `CLEAN` cut leaves the page programmable
+    and a `NEARLY_ERASED` one always shows 1 corrected bit, in codeword 0. Only an `ERASED`
+    read fault makes a used page read all `0xFF` with `OK`.
+  - A torn page that passes ECC. A torn page always reads `UNCORRECTABLE`, never `OK` or
+    `CORRECTED` with part of its data.
+  - A bad-block mark outside the ECC. The whole spare area is in the codewords, so a flipped
+    bit of the mark byte is corrected like any other and a read never shows it.
+  - Effects on neighbours. A program, cut or failure changes only its page and an erase only
+    its block: no program disturb.
+  - Factory marks other than `0x00` in page 0 of the block.
 
 <!-- doccheck: include ssfnandsim.h -->
 ```c
@@ -126,9 +149,9 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 3.0 KB | — | 632 B | — |
+| 3.2 KB | — | 630–650 B | — |
 
-- `SSFNANDSim_t` is caller-owned: 272 bytes at the defaults, plus the device memory
+- `SSFNANDSim_t` is caller-owned: 304 bytes at the defaults, plus the device memory
   ([`SSFNANDSimMemSize()`](#ssfnandsimmemsize)) and the optional erase-count array (4 bytes per
   block).
 
@@ -153,9 +176,10 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | [`void SSFNANDSimFailAt(sim, opIndex, kind)`](#ssfnandsimfailat) | Arm a device failure |
 | [`void SSFNANDSimReadFailAt(sim, readIndex, count)`](#ssfnandsimreadfailat) | Make page reads fail |
 | [`void SSFNANDSimReadEccFailAt(sim, readIndex, count)`](#ssfnandsimreadeccfailat) | Make page reads not correct |
+| [`void SSFNANDSimReadFaultAt(sim, block, page, kind, count)`](#ssfnandsimreadfaultat) | Make one page read bad, or erased, a number of times |
 | [`void SSFNANDSimPowerOn(sim)`](#ssfnandsimpoweron) | Restore power after a cut |
 | [`bool SSFNANDSimFlipBit(sim, block, page, offset, bit)`](#ssfnandsimflipbit) | Add a bit error |
-| [`void SSFNANDSimAge(sim)`](#ssfnandsimage) | Make marginal pages fail |
+| [`void SSFNANDSimAge(sim)`](#ssfnandsimage) | Tear marginal pages |
 | [`void SSFNANDSimSetFactoryBad(sim, block)`](#ssfnandsimsetfactorybad) | Mark a block factory bad |
 | [`void SSFNANDSimSetWorn(sim, block)`](#ssfnandsimsetworn) | Make a block fail every op |
 | [`void SSFNANDSimGetGeometry(sim, geoOut)`](#ssfnandsimgetgeometry) | Read back the geometry |
@@ -173,6 +197,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | `SSFNANDSim_t` | Struct | One simulated device; caller-owned, fields private |
 | `SSFNANDSimCut_t` | Enum | Power-cut kind; see the [table](#cuts) |
 | `SSFNANDSimFail_t` | Enum | `SSF_NAND_SIM_FAIL_STATUS` (returns `false`; as a `TORN` cut of the op), `SSF_NAND_SIM_FAIL_LATE` (the op completes, then returns `false`), `SSF_NAND_SIM_FAIL_SILENT` (returns `true`; a program lands torn, an erase completes but later programs into the block land torn until it is erased again) |
+| `SSFNANDSimReadFault_t` | Enum | What a faulted read returns: `SSF_NAND_SIM_READ_FAULT_ECC` (`UNCORRECTABLE`, the data with the page's bit errors), `SSF_NAND_SIM_READ_FAULT_ERASED` (all `0xFF` with `OK`, as a clean erased page) |
 | `SSFNANDSimCounters_t` | Struct | `reads`, `programs`, `erases`, `corrected` (reads that reported `CORRECTED`), `uncorrectable` (reads that reported `UNCORRECTABLE`) |
 
 <a id="function-reference"></a>
@@ -390,6 +415,35 @@ once the run ends. The reads are counted, as `reads` and as `uncorrectable`.
 
 **Returns:** nothing.
 
+<a id="ssfnandsimreadfaultat"></a>
+
+### [↑](#functions) [`void SSFNANDSimReadFaultAt()`](#functions)
+
+```c
+void SSFNANDSimReadFaultAt(SSFNANDSim_t *sim, uint16_t block, uint16_t page,
+                           SSFNANDSimReadFault_t kind, uint32_t count);
+```
+
+Arms a read fault on one page: its next `count` reads are of `kind`, then it reads what it
+holds. An `ECC` read reports `SSF_NAND_ECC_UNCORRECTABLE` and returns the page with its bit
+errors ([`SSFNANDSimFlipBit()`](#ssfnandsimflipbit)), or as stored if it has none; it counts
+as `reads` and as `uncorrectable`. An `ERASED` read returns all `0xFF` with `SSF_NAND_ECC_OK`
+and 0 bits, whatever the page holds and whatever else is armed; it counts as `reads` only, and
+the page stays used. When the fault ends the page's bit errors are forgotten. Only reads that
+return `true` count. A program of the page or an erase of its block does not end the fault.
+One fault at a time: arming ends the fault already armed, on whatever page. Tests a page that
+reads bad, or erased, at one mount and good at the next.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `sim` | in-out | `SSFNANDSim_t *` | Initialized instance |
+| `block` | in | `uint16_t` | Less than `blockCount` |
+| `page` | in | `uint16_t` | Less than `pagesPerBlock` |
+| `kind` | in | `SSFNANDSimReadFault_t` | `SSF_NAND_SIM_READ_FAULT_ECC` or `SSF_NAND_SIM_READ_FAULT_ERASED` |
+| `count` | in | `uint32_t` | Reads of the page that are faulted; 0 ends a fault now, and the page's bit errors are forgotten |
+
+**Returns:** nothing.
+
 <a id="ssfnandsimpoweron"></a>
 
 ### [↑](#functions) [`void SSFNANDSimPowerOn()`](#functions)
@@ -437,7 +491,9 @@ tracked.
 void SSFNANDSimAge(SSFNANDSim_t *sim);
 ```
 
-Ages the device: every page a `MARGINAL` cut left now reads uncorrectable.
+Ages the device: every page a `MARGINAL` cut left is torn, as by a `TORN` cut. A seeded part
+of its bits goes back to 1 and it reads uncorrectable, with data that is not what was
+programmed.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

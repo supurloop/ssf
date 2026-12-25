@@ -21,9 +21,9 @@ Cases (the name selects it on the command line):
   x25519                         SSFX25519ComputeSecret
   ed25519-pub, ed25519-sign      SSFEd25519PubKeyFromSeed, SSFEd25519Sign. Sign's verify-after-
                                  sign runs on the public signature and key, so the trace from
-                                 SSFEd25519Verify's entry until control is back in
-                                 SSFEd25519Sign is not compared. If a compiler inlines Verify
-                                 into Sign, the case fails (no false pass).
+                                 _SSFEd25519VerifyCore's entry until control is back in
+                                 SSFEd25519Sign is not compared. If a compiler inlines the
+                                 verify into Sign, the case fails (no false pass).
   poly1305                       SSFPoly1305Mac, secret key
   aesgcm                         SSFAESGCMEncrypt, secret key
   ctmemeq                        SSFCryptCTMemEq, equal and unequal inputs
@@ -96,7 +96,7 @@ CASES = collections.OrderedDict([
 
 # Name -> (callee, caller): the trace from callee's entry until control is back in caller is
 # public-data work and is not compared.
-SKIPS = {'ed25519-sign': ('SSFEd25519Verify', 'SSFEd25519Sign')}
+SKIPS = {'ed25519-sign': ('_SSFEd25519VerifyCore', 'SSFEd25519Sign')}
 
 # Core -> (qemu -cpu name, clang target triple prefix).
 CPUS = {
@@ -212,6 +212,11 @@ def _compare(elf, trace, skip):
     start, end = syms['MarkStart'][0], syms['MarkEnd'][0]
     skipAt, back = None, None
     if skip is not None:
+        # An inlined or renamed function has no symbol: nothing would be skipped
+        missing = [n for n in skip if n not in syms]
+        if missing:
+            trace.read()
+            return False, 'no symbol %s: the skipped call cannot be found' % ' '.join(missing)
         skipAt = syms[skip[0]][0]
         back = (syms[skip[1]][0], syms[skip[1]][0] + syms[skip[1]][1])
     skipping = False

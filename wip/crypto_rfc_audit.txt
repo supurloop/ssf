@@ -81,7 +81,8 @@ Medium, in suggested order of work
 Both parts: 137 findings: 1 High, 25 Medium, 61 Low, 50 Info.
 Status 2026-12-24: every High, Medium and Low finding is fixed or documented (Low: 30aaa6fe to
 89b86a4a, and three by earlier commits). The Info findings are done too (a0b5853c to 5a5aa521),
-except R18-02 and R18-03, which are in ssffsr and ssffs: for the file system work.
+except R18-03, which is in ssffs: a format decision. R18-02 was fixed by the file system work
+(47838433).
 Commits 253fe739 and d5a852f1 changed ssffs and ssffsr after the frozen copy. Their diffs touch no key,
 tag, nonce or seed code, and the slice 18 findings still apply; they were not reviewed further.
 
@@ -1246,9 +1247,11 @@ R18-01  DOCUMENTED (89b86a4a)  Low  [experiment] [recheck: docs and RFCs read]
   Fix:      Say so at both keyOpt rows and in ssfhkdf.md.
   Done:     Stated at both keyOpt rows and in ssfhkdf.md.
 
-R18-02  Info  [experiment] [recheck: reproduced] ssffsr.md:551 gives SSF_FSR_SEED_SIZE as 16 by default.
+R18-02  FIXED (47838433)  Info  [experiment] [recheck: reproduced] ssffsr.md:551 gives SSF_FSR_SEED_SIZE as 16 by default.
             It is 32 in the default build. SSFFSRMount takes no seed length, so a caller who hard-codes
             16 has 16 bytes read past the array. The doc's example uses the constant and is right.
+  Done:     The constants row gives 32 with the default crypto options and 16 without P-384 and
+            RSA-4096, and says to size the buffer with the macro; the seedOpt row names the macro.
 R18-03  Info  [experiment] [recheck: code read] ssffs: the slot tag covers the data's CRC-32 but not its
             SIV tag, and the SIV covers the name only. Older data of the same file, length and CRC-32
             can be put under a newer slot. The data is genuine, so this is rollback, which the doc

@@ -46,8 +46,8 @@ no heap.
   volumes count on what they read, so before the first program or erase after a mount, on any
   partition, the layer rewrites the sector that holds the newest page (every page carries a
   sequence number), and any sector whose last page does not read or whose compaction was cut at
-  its commit. One rewrite per boot that writes is usual; after 2^32 - 1 page programs, one for each
-  sector.
+  its commit. A sector whose last page does not read goes first. One rewrite per boot that
+  writes is usual; after 2^32 - 1 page programs, one for each sector.
 - **If that page failed first**, programs and erases return `false`, reads go on, and
   [`SSFNANDIsRemountNeeded()`](#ssfnandisremountneeded) returns `true`: unmount the volumes and
   the layer and mount them again. The cut program is then gone and the data from before it stands.
@@ -78,6 +78,10 @@ no heap.
   every call and in Mount, so one read that does not correct loses nothing. Only a page that
   fails both reads counts as unreadable, and it is read again the next time it is needed.
   A read returns `false` for bytes that cannot be read, never wrong data.
+- **A port that stops answering:** once a port read has returned `false`, every upper read
+  returns `false`, also of erased sectors that need no page, until a page read answers again.
+  So an upper Mount sees a device that does not answer, and returns its `DEVICE` outcome,
+  not a damaged volume.
   If a compaction meets such bytes, the new block marks their image pages unreadable and
   writes continue. A program over such a page is logged after the compaction, so it reads back,
   but the next compaction of the sector makes it unreadable with the rest of the page. Erase the
@@ -93,7 +97,11 @@ no heap.
   reads and programs of the whole sector return `false` until it is erased. If nothing was
   logged after that commit, it cannot be told from one a power cut tore, and the sector reads
   as before its last compaction or erase, or as erased if that block is gone. Scrubbing and the
-  patrol are the guard, so pump the task. A sector takes 2^32 - 2 compactions and erases; then, or
+  patrol are the guard, so pump the task. A sector's last log page that decays past ECC
+  reads `false` after a mount, as any log page does, if its header still reads and another
+  sector holds a newer page. If its header is gone too, or it is the newest page of the whole
+  device, it cannot be told from a cut program: the mount drops it and its bytes read as
+  before that program. A sector takes 2^32 - 2 compactions and erases; then, or
   on flash crafted to look so, its writes and erases return `false` until a new Format.
 - **Threads:** with `SSF_CONFIG_ENABLE_THREAD_SUPPORT` each mounted instance has one lock,
   held for each whole call, port calls included. Volumes on different partitions of one
@@ -315,7 +323,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 7.8 KB | — | 504 B | — |
+| 8.2 KB | — | 520 B | — |
 
 - Peak stack excludes the port's calls; with `ssfnandsim` as the port it is 1.0 KB. An upper
   volume's peak stack adds `SSFNANDProgram()`'s. Mount's frame holds
@@ -469,7 +477,7 @@ image, else reads `0xFF`. May span sectors.
 | `len` | in | `size_t` | ≥ 1; `offset + len` within the partition |
 
 **Returns:** `true` if read; `false` if a byte cannot be read (uncorrectable, lost, or the port
-failed).
+failed), or if the last port read failed and the port still does not answer.
 
 <a id="ssfnandprogram"></a>
 

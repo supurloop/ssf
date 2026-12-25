@@ -121,6 +121,13 @@ A3-03  High  P3  ssfnand: a decayed last log page is dropped in silence as if a 
   Impact:   The acknowledged program in that page is gone; reads return true with the older bytes.
   Evidence: s3 d2: 6 of 6. Rechecked.
   Fix:      Use the sequence number to tell a decayed last page from a cut one, and read false.
+  Status:   FIXED 2026-12-24. Mount indexes a last log page that does not read when its header
+            reads and another sector's last page has a higher sequence: it decayed, and its bytes
+            read false. _SSFNANDFirm rewrites sectors that end in a cut page first, so a cut page
+            is never older than another sector's. Left as a declared limit (ssfnand.md): header
+            gone too, or the newest page of the device. Tests: _SSFNANDUTLastDecay,
+            _SSFNANDUTCutTwice (each fails on the old code). s3 d2, 3 seeds: 1 of 6, 1 of 4 and
+            1 of 8 last pages still silent (the newest page of all), was 6 of 6.
 
 A8-03  High  P3  Over ssfnand: when the NAND port stops answering, ssffsr Mount returns
                  NOT_FORMATTED, not DEVICE
@@ -137,6 +144,11 @@ A8-03  High  P3  Over ssfnand: when the NAND port stops answering, ssffsr Mount 
   Evidence: s8 hA outfs, recipe, outmount. Rechecked (outfs, recipe).
   Fix:      In ssfnand, make a read of a sector with no block touch the device, or fail while the
             port fails. Add the case to ssfnand_upper_main.c.
+  Status:   FIXED 2026-12-24. After a port read fails, SSFNANDRead reads that page again first and
+            returns false while it fails, whatever the sector. Test: _SSFNANDUTPortDown. s8 hA
+            outfs: ssffsr Mount DEVICE 582 of 582; recipe (3 runs): log formatted 0 times;
+            outmount (2 seeds): 0 mounted with records hidden, 0 lost later. The case for
+            ssfnand_upper_main.c stays open with A8-07.
 
 ====================================================================================================
 MEDIUM

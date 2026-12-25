@@ -132,6 +132,7 @@ typedef struct SSFNAND
     bool isReadValid;
     bool isPortFailed;                 /* A port read failed since last cleared */
     bool isRemountNeeded;              /* No writes until a new mount (F2-11) */
+    bool isPortDown;                   /* The last port read failed, of readBlock/readPage */
     uint32_t sequence;                 /* Highest page sequence written or read */
     SSFNANDEcc_t readEcc;              /* ECC result of the last port read */
     uint16_t patrolSector;             /* Next page the task's patrol reads (plan 10.3) */

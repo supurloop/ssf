@@ -563,7 +563,7 @@ so the formatting build can still read every file.
 | `SSF_FS_MIN_EXTENT` | `256` | Smallest file piece started in a partly used sector; `SSF_FS_MAX_FILE_SIZE / SSF_FS_MIN_EXTENT + 2` must be at most 255 |
 | `SSF_FS_WORK_BUF_SIZE` | `64` | Stack work buffer, a multiple of the program unit; larger is faster |
 | `SSF_FS_ENABLE_ENCRYPTION` | `0` | `1` compiles in [encryption](#encryption) (`1` in the unit-test build) |
-| `SSF_FS_STACK_WIPE_SIZE` | `2560`, plus 4 for each byte of `SSF_FS_WORK_BUF_SIZE` over 64, 24 for each file of `SSF_FS_MAX_FILES` over 32 and 16 for each extent a file can have over 5 | Dead stack zeroed at the end of calls that use a key, a multiple of 8 up to 65536; `0` turns it off (see [Resources](#resources)) |
+| `SSF_FS_STACK_WIPE_SIZE` | `2560`, plus 4 for each byte of `SSF_FS_WORK_BUF_SIZE` over 64, 24 for each file of `SSF_FS_MAX_FILES` over 32 and 16 for each extent a file can have over 5 | Dead stack zeroed at the end of calls that use a key, a multiple of 8 up to 65536, where the default stops too (about 2,650 files); `0` turns it off (see [Resources](#resources)) |
 | `SSF_FS_ENABLE_STORAGE_SIM` | `1` | `1` uses [`ssffssim`](ssffssim.md) as the port; `0` the [`SSF_FS_PORT_*` macros](#porting) |
 | `SSF_FS_SIM_MAX_UNREADABLE` | `8` | `ssffssim` only: units it can mark unreadable at once |
 | `SSF_FS_EXHAUSTIVE_UNIT_TEST` | `0` | Unit test only: `1` runs the decay test on every bit (slow) |

@@ -1,0 +1,17 @@
+Control: Mount checks the last record with the length of a header after it that does not fit (A6-03).
+Entry: C04
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -865,9 +865,9 @@ static void _SSFFSRScanHead(SSFFSRVol_t
+         if (_SSFFSRReadRecHdr(vol, base + pos, &next, &isErased) == false)
+         { isTorn = (isErased == false); break; }
+         /* rec stays the last record's: one that does not fit must not lend it a length (A6-03) */
++        rec = next;
+         size = SSF_FSR_RECORD_SIZE((uint32_t)next.length, _SSFFSRCheckSize(vol));
+         if (size > (SSF_FSR_SECTOR_SIZE - pos)) { isTorn = true; break; }
+-        rec = next;
+         isLast = true;
+         lastPos = pos;
+         isLastGood = false;

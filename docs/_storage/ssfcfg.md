@@ -57,8 +57,8 @@ Options are in [`_opt/ssfcfg_opt.h`](../../_opt/ssfcfg_opt.h).
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `SSF_CFG_MAX_STORAGE_SIZE` | `4096` | Bytes in one erasable NV sector, 17 to 65536 (not checked below 17) |
-| `SSF_CFG_WRITE_CHECK_CHUNK_SIZE` | `32` | Stack buffer for the unchanged-data check; lower to save stack. 1 to 65535 (not checked: with `0` or 65536 an unchanged write never returns). |
+| `SSF_CFG_MAX_STORAGE_SIZE` | `4096` | Bytes in one erasable NV sector, 17 to 65536 (else a compile error) |
+| `SSF_CFG_WRITE_CHECK_CHUNK_SIZE` | `32` | Stack buffer for the unchanged-data check; lower to save stack. 1 to 65535 (else a compile error). |
 | `SSF_CFG_ENABLE_STORAGE_RAM` | `1` | `1`: RAM-simulated storage (tests). `0`: hardware via the port macros below. |
 | `SSF_CFG_MAX_SECTORS` | `3` | Number of sectors, so of `dataId_t` values, for any storage |
 | `SSF_CFG_TYPEDEF_STRUCT` | `typedef struct` | Add a packed attribute to the internal header if needed |
@@ -163,7 +163,8 @@ SSFCfgInit();
 void SSFCfgDeInit(void);  /* compiled only when SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1 */
 ```
 
-De-initializes the module mutex. `Read`/`Write` then assert until the next `Init`.
+De-initializes the module mutex. `Read`/`Write` then assert until the next `Init`. `Init` and
+`DeInit` are not thread safe themselves: neither may overlap any other `ssfcfg` call.
 
 **Returns:** nothing.
 

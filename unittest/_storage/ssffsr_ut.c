@@ -1320,6 +1320,40 @@ static void _SSFFSRUTMountTorn(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests a record header with a good CRC and a length that does not fit its sector, after a */
+/* good record in the volume's last sector (A6-03): Mount checks the good record with its own    */
+/* length, reads nothing past the volume, and keeps the record.                                  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTMountLongHeader(void)
+{
+    SSFFSRVol_t vol;
+    SSFFSRRecHdr_t hdr;
+    uint8_t raw[SSF_FSR_ROUND_UP_PU(SSF_FSR_REC_HDR_SIZE)];
+    uint32_t p1;
+    uint8_t n;
+
+    for (n = 0; n < 2u; n++)
+    {
+        _SSFFSRUTSimInit();
+        _SSFFSRUTPutHeader(SSF_FSR_UT_SECTORS - 1u, 1, 0);
+        p1 = _SSFFSRUTPutDataRec(SSF_FSR_UT_SECTORS - 1u, SSF_FSR_RECORD_AREA, 10u, 0x61u);
+        hdr.length = (n == 0) ? 0xffffu : (uint16_t)(SSF_FSR_SECTOR_SIZE - p1 - 1u);
+        hdr.type = SSF_FSR_REC_TYPE_DATA;
+        hdr.consumer = 0;
+        memset(raw, 0xff, sizeof(raw));
+        _SSFFSRRecHdrEncodeForTest(&hdr, raw, SSF_FSR_REC_HDR_SIZE);
+        SSF_ASSERT(_SSFFSRRecHdrDecodeForTest(raw, SSF_FSR_REC_HDR_SIZE, &hdr));
+        SSF_ASSERT(SSFFSSimProgram(&_ssfFSRUTSim,
+                                   ((SSF_FSR_UT_SECTORS - 1u) * SSF_FSR_SECTOR_SIZE) + p1, raw,
+                                   sizeof(raw)));
+        SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+        _SSFFSRUTCheckLast(&vol, 0, SSF_FSR_UT_LEN(10u));
+        SSFFSRUnmount(&vol);
+    }
+    _SSFFSRUTSimDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests a log with a record longer than SSF_FSR_MAX_RECORD, from a build with a larger one */
 /* (F6-01): what follows it in its sector stays, and only a buffer of the maximum passes it.     */
 /* --------------------------------------------------------------------------------------------- */
@@ -6433,9 +6467,12 @@ static void _SSFFSRUTOpenLanded(void)
     _SSFFSRUTSimDeInit();
 }
 
+static uint64_t _ssfFSRUTFreeTearsTo;  /* Records that end at or before it may read CORRUPT */
+
 /* --------------------------------------------------------------------------------------------- */
 /* Reads vol from the oldest record to the end: every record reads, but for at most maxTears     */
-/* CORRUPT, each after at most one DEVICE if units do not read. Returns the number of records.   */
+/* CORRUPT, each after at most one DEVICE if units do not read. Records up to                    */
+/* _ssfFSRUTFreeTearsTo are not counted. Returns the number of records.                          */
 /* --------------------------------------------------------------------------------------------- */
 static uint32_t _SSFFSRUTReadAll(SSFFSRVol_t *vol, uint32_t maxTears)
 {
@@ -6463,6 +6500,7 @@ static uint32_t _SSFFSRUTReadAll(SSFFSRVol_t *vol, uint32_t maxTears)
             }
             SSF_ASSERT((outcome == SSF_FSR_OUTCOME_CORRUPT) ||
                        (outcome == SSF_FSR_OUTCOME_AUTH_FAIL));
+            if (SSFFSRTell(&reader) <= _ssfFSRUTFreeTearsTo) continue;
             tears++;
             SSF_ASSERT(tears <= maxTears);
             continue;
@@ -6588,7 +6626,12 @@ static void _SSFFSRUTBadSector(void)
                 /* The records of the old head are still there, and the log goes on */
                 SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
                 SSF_ASSERT((vol.startOffset < last) && (vol.endOffset >= last));
+                /* The cut may be in the erase of the oldest sector, done early past the bad one: */
+                /* with its header whole its records read CORRUPT (F7-03; LR19 limit)             */
+                _ssfFSRUTFreeTearsTo = vol.startOffset +
+                                       (SSF_FSR_SECTOR_SIZE - SSF_FSR_RECORD_AREA);
                 SSF_ASSERT(_SSFFSRUTReadAll(&vol, (vol.endOffset > last) ? 1u : 0) > 0);
+                _ssfFSRUTFreeTearsTo = 0;
                 last = vol.endOffset;
                 while (vol.startOffset <= last) _SSFFSRUTAppendRec(&vol, len, true);
                 SSF_ASSERT(_SSFFSRUTReadAll(&vol, 0) > 0);
@@ -9233,6 +9276,7 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTFormatRestart();
     _SSFFSRUTMount();
     _SSFFSRUTMountTorn();
+    _SSFFSRUTMountLongHeader();
     _SSFFSRUTLongerRecord();
     _SSFFSRUTMountService();
     _SSFFSRUTMountServiceRead();

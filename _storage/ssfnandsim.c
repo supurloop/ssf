@@ -349,12 +349,12 @@ bool SSFNANDSimPageRead(void *ctx, uint16_t block, uint16_t page, uint8_t *dataO
                         uint8_t *spareOut, SSFNANDEcc_t *eccOut, uint8_t *bitsOut)
 {
     SSFNANDSim_t *sim = _SSFNANDSimFromCtx(ctx);
-    uint8_t cw[SSF_NAND_SIM_MAX_CODEWORDS];
+    uint16_t cw[SSF_NAND_SIM_MAX_CODEWORDS];   /* SSF_NAND_SIM_MAX_ERRORS is at most 65535 */
     uint32_t index;
     const uint8_t *raw;
     uint16_t i;
     uint16_t off;
-    uint8_t worst = 0;
+    uint16_t worst = 0;
     uint8_t state;
     bool isUncorrectable;
     bool isTransient;

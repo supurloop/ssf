@@ -51,8 +51,13 @@ SSF_CFG_TYPEDEF_STRUCT SSFCfgHeader
 } SSFCfgHeader_t;
 
 #define SSF_CFG_STORAGE_LIMIT (65536ul)
-#if SSF_CFG_MAX_STORAGE_SIZE > SSF_CFG_STORAGE_LIMIT
-#error SSF_CFG_MAX_STORAGE_SIZE must be <= SSF_CFG_STORAGE_LIMIT
+/* A sector holds the 16-byte header and at least 1 data byte: a smaller one wraps the data limit */
+#if (SSF_CFG_MAX_STORAGE_SIZE < 17) || (SSF_CFG_MAX_STORAGE_SIZE > SSF_CFG_STORAGE_LIMIT)
+#error SSF_CFG_MAX_STORAGE_SIZE must be 17 to SSF_CFG_STORAGE_LIMIT
+#endif
+/* The chunk length is a uint16_t: 0 or 65536 never ends the unchanged check */
+#if (SSF_CFG_WRITE_CHECK_CHUNK_SIZE < 1) || (SSF_CFG_WRITE_CHECK_CHUNK_SIZE > 65535)
+#error SSF_CFG_WRITE_CHECK_CHUNK_SIZE must be 1 to 65535
 #endif
 #define SSF_MAX_CFG_DATA_SIZE (SSF_CFG_MAX_STORAGE_SIZE - sizeof(SSFCfgHeader_t))
 #define SSF_CFG_MAGIC (0x52504F57ul)

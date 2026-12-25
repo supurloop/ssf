@@ -1768,7 +1768,8 @@ bool SSFNANDProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len)
     SSFNAND_t *nand = part->nand;
     uint16_t s;
     uint32_t within;
-    bool isOK;
+    bool isOK = false;
+    bool isUnwritten;
 
     SSF_REQUIRE(data != NULL);
     SSF_REQUIRE(len > 0);
@@ -1777,12 +1778,13 @@ bool SSFNANDProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len)
     SSF_REQUIRE(((uint64_t)within + len) <= part->sectorSize);
     s = (uint16_t)(part->firstSector + (offset / part->sectorSize));
 
-    /* Checked unlocked: only this partition's volume, under its own lock, changes sector s */
-    SSF_REQUIRE(_SSFNANDIsUnwritten(nand, s, within, (uint32_t)len));
-
+    /* Checked under the lock: the task or another partition's write may compact sector s and */
+    /* rewrite its index entries at any time (A3-08). Asserted after the release                */
     SSF_NAND_THREAD_SYNC_ACQUIRE(nand);
-    isOK = _SSFNANDProgramBody(nand, s, within, data, (uint32_t)len);
+    isUnwritten = _SSFNANDIsUnwritten(nand, s, within, (uint32_t)len);
+    if (isUnwritten) isOK = _SSFNANDProgramBody(nand, s, within, data, (uint32_t)len);
     SSF_NAND_THREAD_SYNC_RELEASE(nand);
+    SSF_REQUIRE(isUnwritten);
     return isOK;
 }
 

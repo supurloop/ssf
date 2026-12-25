@@ -68,7 +68,7 @@ survives is a missing test: write the test, show it failing on the mutant, then 
 
 ## By entry
 
-297 mutants cover 74 of the 76 entries. The unit tests catch 269; the tools catch 18 more. The
+298 mutants cover 74 of the 76 entries. The unit tests catch 270; the tools catch 18 more. The
 last column names the mutants that survive the unit tests; the sections after the table say
 why.
 
@@ -77,7 +77,7 @@ why.
 | C01 | Outcome contract | 8 | 8 |  |
 | C02 | Misuse traps | 12 | 12 |  |
 | C03 | No trap, hang or reset from damage | 2 | 2 |  |
-| C04 | Memory safety against any flash contents | 6 | 4 | `ssffs_C04_rd`, `ssffsr_C04_fit` |
+| C04 | Memory safety against any flash contents | 7 | 5 | `ssffs_C04_rd`, `ssffsr_C04_fit` |
 | C05 | Mount writes nothing | 2 | 2 |  |
 | C06 | Failed Mount is clean | 2 | 2 |  |
 | C07 | Unmount writes nothing and is optional | 2 | 2 |  |

@@ -335,18 +335,30 @@ One or two lines each. Details in the slice reports.
 Memory safety, crafted flash only (P1)
 A4-03  ssffs.c:5372 _SSFFSIsVoidTarget indexes ext[] with an index from flash: a read up to 660
        bytes past the volume object (C04). Same as F8-09 of the earlier audit; now shown reachable.
+       FIXED 2026-12-26: an index at or past SSF_FS_MAX_EXTENTS is group 1. Test
+       _SSFFSUTVoidExtIndex (fails under UBSan before).
 A6-03  ssffsr.c:857 _SSFFSRScanHead takes the record header before its fit test: Mount reads up to
        64 KB past the volume, on encrypted volumes too (C04). Fix: one line moved; tested on a copy.
+       FIXED 2026-12-26: the header is kept only once it fits. Test _SSFFSRUTMountLongHeader (the
+       simulator trapped the read past the volume before).
 A3-09  ssfnand: one forged commit page retires every free block.
+       DOCUMENTED 2026-12-26: ssfnand.md Known limits, "Crafted flash" (no key at this layer; a
+       code change would not stop a forged newest commit).
 
 Memory safety, configuration or misuse
 A6-04  P4  ssffsr.md says SSF_FSR_SEED_SIZE is "16 by default"; it is 32 with the default crypto
        options. A buffer sized by the number is read 16 bytes past its end.
+       FIXED 2026-12-26 (doc): the constants row gives 32 and 16 and says to size by the macro.
 A2-06  P1  ssfcfg: no #error for a sector under 16 bytes or a check chunk of 0 or 65536 (memory
        error or endless loop). Same as F3-05.
+       FIXED 2026-12-26: #error for both options; 9 cases in tools/fsbuildcheck.
 A1-05  P2  ssfnandsim: 256 errors in a codeword wrap to OK when SSF_NAND_SIM_MAX_ERRORS >= 256.
+       FIXED 2026-12-26: counted in 16 bits; test in ssfnandsim_ut.c, run in a build with 300.
 A3-08  P5  ssfnand: SSFNANDProgram checks the written state outside the lock (data race). = F2-08.
+       FIXED 2026-12-26: checked under the lock, asserted after its release. s3 d7 under
+       ThreadSanitizer: 0 reports (was 4).
 A2-07  P1  ssfcfg: DeInit overlapping a call.
+       FIXED 2026-12-26 (doc): Init and DeInit may not overlap any other ssfcfg call.
 
 Wrong or missing outcomes
 A5-05  P4  ssffs: TOO_MANY_FILES after an erase failure, or with room after a Mount, is not in the

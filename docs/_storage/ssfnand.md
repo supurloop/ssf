@@ -113,6 +113,11 @@ no heap.
   device, it cannot be told from a cut program: the mount drops it and its bytes read as
   before that program. A sector takes 2^32 - 2 compactions and erases; then, or
   on flash crafted to look so, its writes and erases return `false` until a new Format.
+- **Crafted flash:** the layer has no key; its CRCs find damage, not forgery. Someone who can
+  write the device can change what a sector reads, and with one commit page that marks every
+  block retired can make every write and erase return `false` until a new Format. Data that
+  must resist this is kept in an encrypted `ssffs` or `ssffsr` volume above the layer, which
+  detects changed data; it cannot keep writes working.
 - **Threads:** with `SSF_CONFIG_ENABLE_THREAD_SUPPORT` each mounted instance has one lock,
   held for each whole call, port calls included. Volumes on different partitions of one
   instance need no other lock. The port must still lock a bus shared with other users.

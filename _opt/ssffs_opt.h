@@ -59,11 +59,14 @@ extern "C" {
 /* grows with what lies above the frames that hold them: the work buffer (F8-03), Mount's 24    */
 /* bytes for each file over 32 and the 12 bytes for each extent of a file over 5 (A7-01).       */
 /* SSF_FS_MAX_EXTENTS is ssffs.h's, derived from the options; it is known where this is used.   */
+/* The default stops at the option's limit, 65536 (about 2,650 files).                          */
 #ifndef SSF_FS_STACK_WIPE_SIZE
-#define SSF_FS_STACK_WIPE_SIZE \
-    (2560u + ((SSF_FS_WORK_BUF_SIZE > 64u) ? (((SSF_FS_WORK_BUF_SIZE - 63u) / 2u) * 8u) : 0u) + \
+#define SSF_FS_STACK_WIPE_WANT \
+    (2560ul + ((SSF_FS_WORK_BUF_SIZE > 64u) ? (((SSF_FS_WORK_BUF_SIZE - 63u) / 2u) * 8u) : 0u) + \
      ((SSF_FS_MAX_FILES > 32u) ? ((SSF_FS_MAX_FILES - 32u) * 24u) : 0u) + \
      ((SSF_FS_MAX_EXTENTS > 5u) ? ((SSF_FS_MAX_EXTENTS - 5u) * 16u) : 0u))
+#define SSF_FS_STACK_WIPE_SIZE \
+    ((SSF_FS_STACK_WIPE_WANT > 65536ul) ? 65536ul : SSF_FS_STACK_WIPE_WANT)
 #endif
 
 /* 1 to run the decay unit test on every bit of its volume (slow), else 0 */

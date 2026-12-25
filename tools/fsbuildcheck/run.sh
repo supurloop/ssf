@@ -1,7 +1,8 @@
 #!/bin/sh
-# Build checks of ssffs and ssffsr options (spec C11): each #error guard in _opt/ssffs_opt.h,
-# _opt/ssffsr_opt.h, ssffs.c, ssffsr.c and ssffsr.h fails the build for a value just past its
-# limit, with its own message, and a value at the limit compiles. Compiles only (-fsyntax-only).
+# Build checks of ssffs, ssffsr and ssfcfg options (spec C11): each #error guard in
+# _opt/ssffs_opt.h, _opt/ssffsr_opt.h, ssffs.c, ssffsr.c, ssffsr.h and ssfcfg.c fails the build
+# for a value just past its limit, with its own message, and a value at the limit compiles.
+# Compiles only (-fsyntax-only).
 #
 # Usage:  tools/fsbuildcheck/run.sh
 # Exit:   0 if every case is as listed; 1 otherwise, each wrong case listed with the output.
@@ -79,6 +80,17 @@ case_ ssffs "SSF_FS_MAX_EXTENTS (derived from the options) must be at most 32" \
     -DSSF_FS_SECTOR_SIZE=512 -DSSF_FS_MAX_FILE_SIZE=9470
 case_ ssffs "SSF_FS_MAX_FILE_SIZE + SSF_FS_TAG_SIZE must fit" -DSSF_FS_MAX_FILE_SIZE=16777200 \
     -DSSF_FS_SECTOR_SIZE=65536 -DSSF_FS_MIN_EXTENT=65535
+
+# ssfcfg: sector size, unchanged-check chunk (A2-06)
+case_ ssfcfg ok -DSSF_CFG_MAX_STORAGE_SIZE=17
+case_ ssfcfg "SSF_CFG_MAX_STORAGE_SIZE must be" -DSSF_CFG_MAX_STORAGE_SIZE=16
+case_ ssfcfg "SSF_CFG_MAX_STORAGE_SIZE must be" -DSSF_CFG_MAX_STORAGE_SIZE=8
+case_ ssfcfg ok -DSSF_CFG_MAX_STORAGE_SIZE=65536
+case_ ssfcfg "SSF_CFG_MAX_STORAGE_SIZE must be" -DSSF_CFG_MAX_STORAGE_SIZE=65537
+case_ ssfcfg ok -DSSF_CFG_WRITE_CHECK_CHUNK_SIZE=1
+case_ ssfcfg "SSF_CFG_WRITE_CHECK_CHUNK_SIZE must be" -DSSF_CFG_WRITE_CHECK_CHUNK_SIZE=0
+case_ ssfcfg ok -DSSF_CFG_WRITE_CHECK_CHUNK_SIZE=65535
+case_ ssfcfg "SSF_CFG_WRITE_CHECK_CHUNK_SIZE must be" -DSSF_CFG_WRITE_CHECK_CHUNK_SIZE=65536
 
 # ssffsr: program unit, sector size, record size, buffer, consumers, flags
 case_ ssffsr ok -DSSF_FSR_PROGRAM_UNIT=16

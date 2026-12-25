@@ -3225,6 +3225,48 @@ static void _SSFFSUTSlotDecayAtMount(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests Remove of a hidden name with a crafted record whose extent index is past the       */
+/* index's extents (A4-03): nothing outside the volume object is read (a sanitizer build shows   */
+/* it), and both records are voided.                                                             */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTVoidExtIndex(void)
+{
+    SSFFSVol_t vol;
+    SSFFSSlot_t slot;
+    SSFFSOutcome_t outcome;
+    uint8_t data[16];
+    uint16_t k;
+    uint16_t x;
+
+    for (x = SSF_FS_MAX_EXTENTS; x < 255u; x += (uint16_t)(254u - SSF_FS_MAX_EXTENTS))
+    {
+        _SSFFSUTFormatted();
+        /* The newest version of "x" fails its data check: the name is kept as a suspect */
+        k = _ssfFSUTSlotNext[0];
+        _SSFFSUTAddFile(0, "x", 5, sizeof(data));
+        _SSFFSUTCorruptData(0, k);
+        /* A second record of it: sequence 0, as the suspect entry has, and a far extent index */
+        memset(data, 0x33, sizeof(data));
+        memset(&slot, 0, sizeof(slot));
+        slot.name[0] = 'x';
+        slot.extCount = 255u;
+        slot.extIndex = (uint8_t)x;
+        slot.length = sizeof(data);
+        slot.offset = _SSFFSUTAddData(0, data, sizeof(data));
+        slot.extCRC = SSFCRC32(data, sizeof(data), SSF_CRC32_INITIAL);
+        (void)_SSFFSUTAddSlot(0, &slot);
+        SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+        _SSFFSUTCheckAbsent(&vol, "x");
+        outcome = SSF_FS_OUTCOME_MAX;
+        SSF_ASSERT(SSFFSRemove(&vol, "x", &outcome) && (outcome == SSF_FS_OUTCOME_NOT_FOUND));
+        _SSFFSUTCheckStatus(0, k, 0x00u);
+        _SSFFSUTCheckStatus(0, (uint16_t)(k + 1u), 0x00u);
+        SSFFSUnmount(&vol);
+        if (SSF_FS_MAX_EXTENTS >= 254u) break;
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests a new file hidden at Mount by a weak bit in its data, with the index full (A4-01): */
 /* its record is voided before flash can hold one name more than the index, or Mount would fail  */
 /* TOO_MANY_FILES once the bit reads right. Face 0: the hidden name keeps a suspect entry, which */
@@ -13617,6 +13659,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTRemoveWear();
     _SSFFSUTSlotDecayAtMount();
     _SSFFSUTHiddenVoided();
+    _SSFFSUTVoidExtIndex();
     _SSFFSUTLostInUse();
     _SSFFSUTRemoveCutData();
     _SSFFSUTFormatCutFull();

@@ -458,6 +458,17 @@ static void _SSFNANDSimUTEcc(bool isBitCountReported)
     SSF_ASSERT(_SSFNANDSimUTRead(&sim, 1, 0, NULL) == SSF_NAND_ECC_OK);
     SSF_ASSERT(_SSFNANDSimUTOutIsErased());
 
+#if SSF_NAND_SIM_MAX_ERRORS >= 256
+    /* 256 and 257 errors in one codeword are uncorrectable: the count does not wrap (A1-05) */
+    for (i = 0; i < 257u; i++)
+    {
+        SSF_ASSERT(SSFNANDSimFlipBit(&sim, 1, 0, (uint16_t)(i / 8u), (uint8_t)(i % 8u)));
+        if (i >= 255u)
+        { SSF_ASSERT(_SSFNANDSimUTRead(&sim, 1, 0, NULL) == SSF_NAND_ECC_UNCORRECTABLE); }
+    }
+    SSF_ASSERT(SSFNANDSimBlockErase(&sim, 1));
+#endif
+
     /* The error list is bounded: FlipBit returns false when full */
     for (i = 0; i < SSF_NAND_SIM_MAX_ERRORS; i++)
     { SSF_ASSERT(SSFNANDSimFlipBit(&sim, 2, 0, (uint16_t)i, 0)); }

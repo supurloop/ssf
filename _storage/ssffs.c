@@ -5450,7 +5450,9 @@ static bool _SSFFSIsVoidTarget(SSFFSVol_t *vol, int16_t f, uint16_t i, uint16_t 
     if ((_SSFFSReadSlot(vol, i, k, &slot) == false) ||
         (slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) || (strcmp(slot.name, ent->name) != 0))
     { return false; }
-    if (slot.sequence != ent->current.sequence) group = 1u;
+    /* An extent index from flash is below its slot's count, not the index's (A4-03) */
+    if ((slot.sequence != ent->current.sequence) || (slot.extIndex >= SSF_FS_MAX_EXTENTS))
+    { group = 1u; }
     else if ((ent->current.ext[slot.extIndex].sector == i) &&
              (ent->current.ext[slot.extIndex].slot == k)) group = 3u;
     else group = 2u;

@@ -864,9 +864,10 @@ static void _SSFFSRScanHead(SSFFSRVol_t *vol)
         /* Erased header: the end; anything else must be a record that fits the sector */
         if (_SSFFSRReadRecHdr(vol, base + pos, &next, &isErased) == false)
         { isTorn = (isErased == false); break; }
-        rec = next;
-        size = SSF_FSR_RECORD_SIZE((uint32_t)rec.length, _SSFFSRCheckSize(vol));
+        /* rec stays the last record's: one that does not fit must not lend it a length (A6-03) */
+        size = SSF_FSR_RECORD_SIZE((uint32_t)next.length, _SSFFSRCheckSize(vol));
         if (size > (SSF_FSR_SECTOR_SIZE - pos)) { isTorn = true; break; }
+        rec = next;
         isLast = true;
         lastPos = pos;
         isLastGood = false;

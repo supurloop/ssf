@@ -579,7 +579,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 9.6–12.0 KB | — | 1.1–2.9 KB | — |
+| 9.7–12.2 KB | — | 1.1–2.9 KB | — |
 
 - **Levers:** low end without encryption and one consumer; high end with encryption and 4.
 - **Peak Stack** is ssffsr's own; add the port's program call. Without encryption the peak is
@@ -622,7 +622,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 |--------|------|-------------|
 | `SSF_FSR_KEY_SIZE` | Constant | `32`, the volume key size |
 | `SSF_FSR_SALT_SIZE` | Constant | `16`, the random salt a keyed Format takes |
-| `SSF_FSR_SEED_SIZE` | Constant | `SSF_PRNG_ENTROPY_SIZE` (16 by default), the random seed a keyed Mount takes |
+| `SSF_FSR_SEED_SIZE` | Constant | `SSF_PRNG_ENTROPY_SIZE`: 32 with the default crypto options, 16 without P-384 and RSA-4096. The random seed a keyed Mount takes: size the buffer with the macro, Mount reads that many bytes |
 | `SSF_FSR_TAG_SIZE` | Constant | `16`, the tag stored with each encrypted record |
 | `SSF_FSR_ENC_CHECK_SIZE` | Constant | `24`, the tag and the 8-byte nonce after each encrypted record's payload |
 | `SSF_FSR_MIN_SECTORS` | Constant | `3`, the smallest volume |

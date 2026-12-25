@@ -369,7 +369,9 @@ encrypted and unencrypted volumes can coexist.
     `OK`, or come back after a remove (if both its deletion records are voided), with no sign of it.
     Altered headers can make Mount fail with `KEY` or `MISMATCH`, or `SSFFSFormat()` with
     `MISMATCH`.
-  - Replay of genuine older records at the place they were written (no rollback protection). A
+  - Replay of genuine older records at the place they were written (no rollback protection).
+    A record and its data are tied by a CRC-32 only: older genuine content of the same name,
+    length and CRC-32 can also be put under a newer record, and reads `OK`. A
     header copied from another volume under the same key, at the same sector, counts as a
     reformat if its generation is newer, or equal in sector 0: the files here are then gone.
   - A Mount without the key: it checks no tags (see the example).

@@ -498,20 +498,37 @@ A5-13  P2  ssffs: when the last program of a reclaim fails (the obsolete mark) a
        volume is formatted.
        DOCUMENTED 2026-12-25 (TOO_MANY_FILES row); fsfuzz class TMFNOROOM checks the condition.
        Using the copies at Mount would need proof they were verified: not done.
-A8-11  OPEN, not rated  ssffs over ssfnand: an acknowledged WriteFile is lost when a page of
-       free space is past the ECC. The layer keeps a program over an unreadable image page
-       readable until the sector's next compaction (ssfnand.md, lines 99 to 102), so ssffs's
-       read-back passes. Fresh volume, write "a" 100 bytes, remount, 5 bits flipped in one free
-       image page, write "a" 2,475 bytes: OK; ReadFile then gives OLDER_VERSION with the 100
-       bytes. A new file written so is NOT_FOUND after a remount. ssffs.md (damaged free space:
-       written only where the slot reads blank, else DEVICE once) promises otherwise.
-       /var/tmp/a807/rep: ./rep.sh rep1.c rep1 && ./rep1 3 2475 0. The end-to-end test leaves
-       the case out (_NUPLooseFiles).
+A8-11  FIXED 2026-12-25  ssffs over ssfnand: an acknowledged WriteFile is lost when a page of
+       free space is past the ECC. The layer kept a program over an unreadable image page
+       readable until the sector's next compaction, so ssffs's read-back passed. Fresh volume,
+       write "a" 100 bytes, remount, 5 bits flipped in one free image page, write "a" 2,475
+       bytes: OK; ReadFile then gave OLDER_VERSION with the 100 bytes.
+       Fix (ssfnand.c): SSFNANDProgram reads the bytes' place first and returns false, with
+       nothing written, where it does not read; a compaction that finds the page unreadable
+       only then finishes without the program, which is refused (was: logged after it). The
+       upper module gets DEVICE and writes elsewhere: the reproduction now gives DEVICE twice,
+       then OK, and the 2,475 bytes read. Tried first and dropped: keeping the sector from
+       being compacted (no program lost, but ssffs then got DEVICE on every write for good;
+       /var/tmp/a807/a811_optC.patch).
+       Left, documented (ssfnand.md, unreadable data): a record logged over part of a page that
+       read then, and stopped reading before the sector's next compaction, goes unreadable
+       with the page. ssffs.md: DEVICE can come more than once for such a page.
+       Tests: _SSFNANDUTProgramBad (rewritten), _SSFNANDUTLostKept (a program over readable
+       image bytes of a lost sector); ssfnand-upper: _NUPLooseFiles strict again, and one
+       pinned lost-page history that fails over the old layer at both program units (the
+       default strides missed it; every page passes now). 7 planted faults, all caught.
+       /var/tmp/a807/rep: ./rep.sh rep3.c rep3 && ./rep3 3 2475 0.
 A8-12  OPEN, not rated  over ssfnand: a cut log page that reads clean erased at a Mount and good
        at a later one brings the cut op back over writes acknowledged since (a cut Remove hid a
        file written after it). No document promises anything for this fault and ssfnandsim.md
        lists it as not modelled by itself; the uncorrectable-then-good case passes. Decide:
        defect or out of scope. /var/tmp/a807 (dbg.sh, NUP_FAULT_FIRST=94 at PU 1, mode 1).
+
+A8-13  OPEN, not rated  ssfnand: a block whose log page program failed is not retired when the
+       compaction that follows fails too (no block left): it is made active again and reused
+       after the next compaction (_SSFNANDProgramBody; DR07 retires it). Two faults. Seen
+       while fixing A8-11: a planted fault there survives, and after the last case of
+       _SSFNANDUTAfterFailure no block is failed.
 
 ====================================================================================================
 INFO

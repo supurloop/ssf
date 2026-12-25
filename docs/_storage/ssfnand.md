@@ -86,14 +86,16 @@ no heap.
   every call and in Mount, so one read that does not correct loses nothing. Only a page that
   fails both reads counts as unreadable, and it is read again the next time it is needed.
   A read returns `false` for bytes that cannot be read, never wrong data.
+  A program with a byte in an image page that does not read returns `false` and writes nothing,
+  so the upper module writes elsewhere: the layer keeps no data it would later give up.
+  If a compaction meets such bytes, the new block marks their image pages unreadable and
+  writes to the sector's other pages continue. A record logged over part of a page that read
+  then, and stopped reading before the sector's next compaction, becomes unreadable with the
+  rest of that page at the compaction. Erase the sector to clear it.
 - **A port that stops answering:** once a port read has returned `false`, every upper read
   returns `false`, also of erased sectors that need no page, until a page read answers again.
   So an upper Mount sees a device that does not answer, and returns its `DEVICE` outcome,
   not a damaged volume.
-  If a compaction meets such bytes, the new block marks their image pages unreadable and
-  writes continue. A program over such a page is logged after the compaction, so it reads back,
-  but the next compaction of the sector makes it unreadable with the rest of the page. Erase the
-  sector to clear it.
 - **A lost log page:** if a mount finds a log page of a sector, not its last, with neither copy
   of its header readable, the layer cannot tell which bytes that page held. Bytes of the sector
   that hold data still read; every byte that reads erased (`0xFF`) and that no other log page
@@ -558,9 +560,9 @@ bool SSFNANDProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len)
 ```
 
 Upper port program: writes the bytes as one log record, or by compacting the sector with them
-when the log is full, the sector is suspect after a mount or a failure, or a page fails; over
-[unreadable data](#notes) it does both. Returns
-once the data is on NAND and read back. The bytes must not have been programmed since the
+when the log is full, the sector is suspect after a mount or a failure, or a page fails. Returns
+once the data is on NAND and read back. The bytes' place is read first: over
+[unreadable data](#notes) nothing is written. The bytes must not have been programmed since the
 sector's last erase. That is checked (`SSF_REQUIRE`) only against the sector's log: over bytes a
 compaction has moved into the image, the program returns `true` and changes them.
 
@@ -571,8 +573,9 @@ compaction has moved into the image, the program returns `true` and changes them
 | `data` | in | `const uint8_t *` | `len` bytes. Non-`NULL`. |
 | `len` | in | `size_t` | ≥ 1; the bytes within one sector |
 
-**Returns:** `true` if programmed; `false` if no block could take it (none left, the port failed,
-or no log room for a program over unreadable data), with the old data still in place; if a
+**Returns:** `true` if programmed; `false` if no block could take it (none left or the port
+failed), with the old data still in place; if a byte's place does not read (erase the sector
+first, or write elsewhere); if a
 [new mount is needed](#ssfnandisremountneeded); or if the sector's commit page or one of its log
 pages was lost (erase it first). Failed bytes may be programmed again, with any data; if nothing more is written to the
 sector, they may appear after a remount.

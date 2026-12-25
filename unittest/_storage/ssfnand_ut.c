@@ -88,6 +88,9 @@
 #define SSF_NAND_UT_SECTOR_SCRUB   (0x04u)
 #define SSF_NAND_UT_SECTOR_DECAYED (0x08u)
 
+/* ssfnand.c's SSF_NAND_READ_TRIES */
+#define SSF_NAND_UT_READ_TRIES     (2u)
+
 /* Byte offsets of the fields of a page header copy (ssfnand.c's _SSFNANDEncodeHdr) */
 #define SSF_NAND_UT_HDR_KIND   (0u)
 #define SSF_NAND_UT_HDR_SECTOR (2u)
@@ -1089,7 +1092,14 @@ static void _SSFNANDUTLostKept(void)
         SSF_ASSERT(_SSFNANDUTReads(0, 500, 1) == false);
         SSF_ASSERT(_SSFNANDUTReads(0, 150, 1) == false);
         SSF_ASSERT(_ssfNANDUTNand.sector[0].block == block);
-        if (n == 0u) SSF_ASSERT(_SSFNANDUTProgram(0, 700, 10, 7) == false);
+        if (n == 0u)
+        {
+            /* Over bytes that look erased, and over image bytes that read */
+            SSF_ASSERT(_SSFNANDUTProgram(0, 700, 10, 7) == false);
+            for (i = 0; _ssfNANDUTModel[i] == 0xffu; i++) { }
+            SSF_ASSERT(i < 100u);
+            SSF_ASSERT(_SSFNANDUTProgram(0, i, 1, 7) == false);
+        }
         if (n == 1u) SSF_ASSERT(_SSFNANDUTProgram(1, 100, 10, 8));
         if (n == 2u) { for (k = 0; k < 50u; k++) (void)SSFNANDTask(&_ssfNANDUTNand); }
         if (n == 3u) SSF_ASSERT(_SSFNANDUTMount());
@@ -2349,33 +2359,97 @@ static void _SSFNANDUTBadPage(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Unit tests programs over an image page that does not read (NAND-2): one that returned true    */
-/* reads back, one that a cut stopped is not there in part, and one with no room fails.          */
+/* Asserts that programs with a byte in sector 0's image page 0 are refused and write nothing,   */
+/* that its other bytes read as the model, and that sector 1 does.                               */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTPageRefuses(void)
+{
+    SSFNANDSimCounters_t c0;
+    SSFNANDSimCounters_t c1;
+
+    SSFNANDSimGetCounters(&_ssfNANDUTSim, &c0);
+    SSF_ASSERT(_SSFNANDUTProgram(0, 200, 50, 4) == false);
+    SSF_ASSERT(_SSFNANDUTProgram(0, SSF_NAND_UT_PAYLOAD - 1u, 1, 4) == false);
+    SSF_ASSERT(_SSFNANDUTProgram(0, 400, 200, 4) == false);
+    SSFNANDSimGetCounters(&_ssfNANDUTSim, &c1);
+    SSF_ASSERT((c0.programs == c1.programs) && (c0.erases == c1.erases));
+    SSF_ASSERT(_SSFNANDUTReads(0, 200, 1) == false);
+    SSF_ASSERT(_SSFNANDUTReads(0, SSF_NAND_UT_PAYLOAD, SSF_NAND_UT_P0_SIZE - SSF_NAND_UT_PAYLOAD));
+    SSF_ASSERT(_SSFNANDUTSectorIs(1, _ssfNANDUTModel));
+    SSF_ASSERT(SSFNANDIsRemountNeeded(&_ssfNANDUTNand) == false);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests programs over an image page that does not read (A8-11): they return false and      */
+/* write nothing, as logged bytes would read back and then be given up with the page when the    */
+/* sector is next compacted. The rest of the sector takes programs, with a cut or a failure at   */
+/* each op, and an erase clears the page.                                                        */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFNANDUTProgramBad(void)
 {
-    static const SSFNANDPartConfig_t pc[1] = { { 1u, 6u * SSF_NAND_UT_PAYLOAD } };
-    SSFNANDGeometry_t geo;
-    SSFNANDPart_t *part;
     uint32_t op;
+    uint32_t refused;
+    uint16_t block;
     uint8_t kind;
+    uint8_t bad;
     uint8_t i;
     bool isDone;
 
-    /* In the page */
+    /* A page that is marked: refused now, after programs beside it that fill the log and */
+    /* compact the sector, and after a mount                                              */
     _SSFNANDUTBadPage();
-    SSF_ASSERT(_SSFNANDUTProgram(0, 200, 50, 4));
-    for (i = 0; i < 2u; i++)
+    SSF_ASSERT(_SSFNANDUTProgram(0, 200, 50, 4) == false);  /* The mounted sector is rewritten */
+    for (i = 0; i < 3u; i++)
     {
-        SSF_ASSERT(_SSFNANDUTReads(0, 200, 50));
-        SSF_ASSERT(_SSFNANDUTReads(0, 100, 1) == false);
-        SSF_ASSERT(_SSFNANDUTReads(0, SSF_NAND_UT_PAYLOAD,
-                                   SSF_NAND_UT_P0_SIZE - SSF_NAND_UT_PAYLOAD));
-        SSF_ASSERT(_SSFNANDUTSectorIs(1, _ssfNANDUTModel));
-        SSF_ASSERT(_SSFNANDUTMount());
+        _SSFNANDUTPageRefuses();
+        if (i == 0u)
+        {
+            block = _ssfNANDUTNand.sector[0].block;
+            _SSFNANDUTFillLog(0, SSF_NAND_UT_PAYLOAD + 20u, 6);
+            SSF_ASSERT(_SSFNANDUTProgram(0, 800, 10, 30));
+            SSF_ASSERT(_ssfNANDUTNand.sector[0].block != block);
+        }
+        if (i == 1u) SSF_ASSERT(_SSFNANDUTMount());
+    }
+    SSF_ASSERT(_SSFNANDUTErase(0));
+    SSF_ASSERT(_SSFNANDUTProgram(0, 200, 50, 7));
+    _SSFNANDUTCheck();
+
+    /* A page that stopped reading and is not marked yet: the sector has an image, read in */
+    /* full at the mount, and room in its log                                               */
+    _SSFNANDUTFresh();
+    SSF_ASSERT(_SSFNANDUTProgram(0, 0, 100, 1));
+    SSF_ASSERT(_SSFNANDUTMount());
+    SSF_ASSERT(_SSFNANDUTProgram(0, 950, 50, 3));           /* Rewritten: an image, one record */
+    SSF_ASSERT(_ssfNANDUTNand.sector[0].commitPage == SSF_NAND_UT_P0_IMAGE);
+    SSF_ASSERT(_SSFNANDUTProgram(0, 600, 10, 5));
+    _SSFNANDUTDecay(_ssfNANDUTNand.sector[0].block, 0, false);
+    for (i = 0; i < 3u; i++)
+    {
+        _SSFNANDUTPageRefuses();
+        if (i == 0u)
+        {
+            /* The compaction marks the page: none of its bytes read, as before (ND17) */
+            _SSFNANDUTFillLog(0, 610, 6);
+            SSF_ASSERT(_SSFNANDUTProgram(0, 800, 10, 30));
+            SSF_ASSERT((_ssfNANDUTNand.sector[0].imageBad[0] & 1u) != 0);
+        }
+        if (i == 1u) SSF_ASSERT(_SSFNANDUTMount());
     }
 
-    /* Across it and the next, with a cut at each op: all of the program or none of it */
+    /* A program that starts on a page that reads and ends on one that does not */
+    _SSFNANDUTFresh();
+    SSF_ASSERT(_SSFNANDUTProgram(0, 0, 100, 1));
+    SSF_ASSERT(_SSFNANDUTMount());
+    SSF_ASSERT(_SSFNANDUTProgram(0, 950, 50, 3));
+    SSF_ASSERT(_SSFNANDUTProgram(0, 300, 10, 5));
+    _SSFNANDUTDecay(_ssfNANDUTNand.sector[0].block, 1, false);
+    SSF_ASSERT(_SSFNANDUTProgram(0, 400, 200, 4) == false);
+    SSF_ASSERT(_SSFNANDUTProgram(0, 400, 50, 4));
+    SSF_ASSERT(_SSFNANDUTReads(0, 0, SSF_NAND_UT_PAYLOAD));
+    SSF_ASSERT(_SSFNANDUTReads(0, SSF_NAND_UT_PAYLOAD, 1) == false);
+
+    /* Beside the page, with a cut at each op: all of the program or none of it */
     for (kind = SSF_NAND_SIM_CUT_CLEAN; kind <= SSF_NAND_SIM_CUT_TORN; kind++)
     {
         isDone = false;
@@ -2384,18 +2458,20 @@ static void _SSFNANDUTProgramBad(void)
             SSF_ASSERT(op < 20u);
             _SSFNANDUTBadPage();
             SSFNANDSimCutAt(&_ssfNANDUTSim, op, (SSFNANDSimCut_t)kind);
-            isDone = _SSFNANDUTProgram(0, 400, 500, 5);
+            isDone = _SSFNANDUTProgram(0, 470, 400, 5);
             if (isDone == false)
             {
                 SSFNANDSimPowerOn(&_ssfNANDUTSim);
                 SSF_ASSERT(_SSFNANDUTMount());
                 SSF_ASSERT(_SSFNANDUTReads(0, SSF_NAND_UT_PAYLOAD,
                                            SSF_NAND_UT_P0_SIZE - SSF_NAND_UT_PAYLOAD));
-                SSF_ASSERT(_SSFNANDUTProgram(0, 400, 500, 5));
+                SSF_ASSERT(_SSFNANDUTProgram(0, 470, 400, 5));
             }
-            SSF_ASSERT(_SSFNANDUTReads(0, 400, SSF_NAND_UT_P0_SIZE - 400u));
+            SSF_ASSERT(_SSFNANDUTReads(0, SSF_NAND_UT_PAYLOAD,
+                                       SSF_NAND_UT_P0_SIZE - SSF_NAND_UT_PAYLOAD));
+            SSF_ASSERT(_SSFNANDUTReads(0, 200, 1) == false);
         }
-        SSF_ASSERT(op > 6u);                                /* An erase, 4 pages, 2 of log */
+        SSF_ASSERT(op > 4u);                                /* An erase, 3 pages, a commit */
     }
 
     /* With a failure at each op: another block takes it */
@@ -2405,37 +2481,52 @@ static void _SSFNANDUTProgramBad(void)
         {
             _SSFNANDUTBadPage();
             SSFNANDSimFailAt(&_ssfNANDUTSim, op, (SSFNANDSimFail_t)kind);
-            SSF_ASSERT(_SSFNANDUTProgram(0, 400, 500, 5));
+            SSF_ASSERT(_SSFNANDUTProgram(0, 470, 400, 5));
             for (i = 0; i < 2u; i++)
             {
-                SSF_ASSERT(_SSFNANDUTReads(0, 400, SSF_NAND_UT_P0_SIZE - 400u));
+                SSF_ASSERT(_SSFNANDUTReads(0, SSF_NAND_UT_PAYLOAD,
+                                           SSF_NAND_UT_P0_SIZE - SSF_NAND_UT_PAYLOAD));
+                SSF_ASSERT(_SSFNANDUTReads(0, 200, 1) == false);
                 SSF_ASSERT(_SSFNANDUTMount());
             }
         }
     }
 
-    /* No room: six image pages and a commit leave one log page, the program needs two */
-    _SSFNANDUTGeo(&geo, NULL);
-    SSFNANDUnmount(&_ssfNANDUTNand);
-    _SSFNANDUTSimInit();
-    SSF_ASSERT(SSFNANDFormat(&_ssfNANDUTNand, &_ssfNANDUTSim, &geo, pc, 1));
-    SSF_ASSERT(SSFNANDMount(&_ssfNANDUTNand, &_ssfNANDUTSim, &geo, pc, 1));
-    part = SSFNANDGetPart(&_ssfNANDUTNand, 0);
-    _SSFNANDUTFill(1);
-    SSF_ASSERT(SSFNANDProgram(part, 0, _ssfNANDUTData, 100));
-    SSF_ASSERT(SSFNANDProgram(part, 2000, _ssfNANDUTData, 100));
-    _SSFNANDUTDecay(_ssfNANDUTNand.sector[0].block, 1, false);
-    SSFNANDUnmount(&_ssfNANDUTNand);
-    SSF_ASSERT(SSFNANDMount(&_ssfNANDUTNand, &_ssfNANDUTSim, &geo, pc, 1));
-    SSF_ASSERT(SSFNANDProgram(part, 300, _ssfNANDUTData, 600) == false);
-    SSF_ASSERT(SSFNANDRead(part, 2000, _ssfNANDUTBuf, 100));
-    SSF_ASSERT(memcmp(_ssfNANDUTBuf, _ssfNANDUTData, 100) == 0);
-
-    /* One page of log is enough for a smaller one */
-    SSF_ASSERT(SSFNANDProgram(part, 300, _ssfNANDUTData, SSF_NAND_UT_PAYLOAD));
-    SSF_ASSERT(SSFNANDRead(part, 300, _ssfNANDUTBuf, SSF_NAND_UT_PAYLOAD));
-    SSF_ASSERT(memcmp(_ssfNANDUTBuf, _ssfNANDUTData, SSF_NAND_UT_PAYLOAD) == 0);
-    SSFNANDUnmount(&_ssfNANDUTNand);
+    /* A page that does not read for a while, from each read on. Its own: the program is */
+    /* refused and not there, when it is checked or when the sector is compacted for it, */
+    /* and taken once the page reads again. Another's: that page is marked (ND17) and    */
+    /* the program is whole                                                               */
+    /* The same when the log has room and the record's page fails, which compacts too  */
+    refused = 0;
+    for (op = 0; op < 24u; op++)
+    {
+        _SSFNANDUTFresh();
+        SSF_ASSERT(_SSFNANDUTProgram(0, 0, 100, 1));
+        SSF_ASSERT(_SSFNANDUTMount());
+        SSF_ASSERT(_SSFNANDUTProgram(0, 950, 50, 3));
+        if (op < 12u) _SSFNANDUTFillLog(0, 600, 6);
+        else SSFNANDSimFailAt(&_ssfNANDUTSim, 0, SSF_NAND_SIM_FAIL_STATUS);
+        SSFNANDSimReadEccFailAt(&_ssfNANDUTSim, op % 12u, SSF_NAND_UT_READ_TRIES);
+        isDone = _SSFNANDUTProgram(0, 500, 50, 5);
+        SSFNANDSimReadEccFailAt(&_ssfNANDUTSim, 0, 0);
+        bad = _ssfNANDUTNand.sector[0].imageBad[0];
+        SSF_ASSERT((bad & 0xfau) == 0);
+        if (isDone == false)
+        {
+            SSF_ASSERT(bad == 0);
+            refused++;
+        }
+        for (i = 0; i < 3u; i++)
+        {
+            SSF_ASSERT(_SSFNANDUTReads(0, 0, 100) == ((bad & 1u) == 0));
+            SSF_ASSERT(_SSFNANDUTReads(0, 500, 50));
+            SSF_ASSERT(_SSFNANDUTReads(0, 950, 50) == ((bad & 4u) == 0));
+            SSF_ASSERT(_SSFNANDUTSectorIs(1, _ssfNANDUTModel));
+            if ((i == 0u) && (isDone == false)) SSF_ASSERT(_SSFNANDUTProgram(0, 500, 50, 5));
+            if (i == 1u) SSF_ASSERT(_SSFNANDUTMount());
+        }
+    }
+    SSF_ASSERT(refused >= 4u);
 }
 
 /* --------------------------------------------------------------------------------------------- */

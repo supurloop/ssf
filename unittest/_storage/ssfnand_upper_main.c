@@ -55,6 +55,8 @@
 #define NUP_FAULT_FIRST_DEFAULT (29u)
 #define NUP_OUTAGE_STRIDE_DEFAULT (211u)
 #define NUP_PAGE_STRIDE_DEFAULT (13u)
+#define NUP_PIN_SEG (9u)
+#define NUP_PIN_PAGE (51u)
 #else
 #define NUP_PAGE (2048u)
 #define NUP_SPARE (64u)
@@ -65,6 +67,8 @@
 #define NUP_FAULT_FIRST_DEFAULT (65u)
 #define NUP_OUTAGE_STRIDE_DEFAULT (2003u)
 #define NUP_PAGE_STRIDE_DEFAULT (211u)
+#define NUP_PIN_SEG (7u)
+#define NUP_PIN_PAGE (406u)
 #endif
 
 /* Faults go at every NUP_STRIDE-th NAND op; build with -DNUP_STRIDE=1 for every op (passed      */
@@ -80,7 +84,9 @@
 /* 29 s and 152 s at -O2). The defaults keep the run short. Their cut points take in one whose   */
 /* next NAND write is an upper erase with no program before it (keyed, the segment from stream   */
 /* op 72, NAND op 60 at program unit 16; from 60, op 231 at 1): few points are, and only they    */
-/* show an upper erase that does not rewrite the cut sector first.                               */
+/* show an upper erase that does not rewrite the cut sector first. The page histories take in    */
+/* one more, page NUP_PIN_PAGE lost in segment NUP_PIN_SEG: a file is then written where the     */
+/* lost page was, which the layer must refuse (A8-11; unkeyed at program unit 16, keyed at 1).   */
 #ifndef NUP_FAULT_STRIDE
 #define NUP_FAULT_STRIDE NUP_FAULT_STRIDE_DEFAULT
 #endif
@@ -1097,7 +1103,7 @@ static uint32_t _NUPRunFlips(uint32_t seed)
 /* Lost page history: checks every file as mounted. A file may be gone, unreadable, older or     */
 /* back, but what it reads is a version once written to it, whole (ssffs.md, on SLC NAND: decay  */
 /* reaches further; ssfnand.md: a read never returns wrong data). One written or removed since   */
-/* the loss never reads OK as anything but that.                                                 */
+/* the loss is as that call left it (ssfnand.md, unreadable data: no program is taken there).    */
 /* --------------------------------------------------------------------------------------------- */
 static void _NUPLooseFiles(void)
 {
@@ -1120,11 +1126,11 @@ static void _NUPLooseFiles(void)
             _NUPFill(tag, readLen);
             SSF_ASSERT(memcmp(_nupBuf, _nupData, readLen) == 0);
 
-            /* Left out (A8-07, reported): a write acknowledged after the loss can read back   */
-            /* OLDER_VERSION at once, or fail or be gone after a remount, when its record went */
-            /* where the lost page was (ssfnand.md, unreadable data). Only OK is held to it    */
-            SSF_ASSERT((_nupIsSure[f] == false) || (outcome != SSF_FS_OUTCOME_OK) ||
-                       (_nupPresent[f] && (tag == _nupFileTag[f])));
+            /* A write acknowledged after the loss reads OK as written: the layer takes no */
+            /* program where the lost page was (A8-11)                                      */
+            SSF_ASSERT((_nupIsSure[f] == false) ||
+                       ((outcome == SSF_FS_OUTCOME_OK) && _nupPresent[f] &&
+                        (tag == _nupFileTag[f])));
         }
         else
         {
@@ -1132,6 +1138,8 @@ static void _NUPLooseFiles(void)
                        (outcome == SSF_FS_OUTCOME_CORRUPT) ||
                        (outcome == SSF_FS_OUTCOME_DEVICE) ||
                        (_nupIsKeyed && (outcome == SSF_FS_OUTCOME_AUTH_FAIL)));
+            SSF_ASSERT((_nupIsSure[f] == false) ||
+                       ((outcome == SSF_FS_OUTCOME_NOT_FOUND) && (_nupPresent[f] == false)));
         }
     }
 }
@@ -1320,6 +1328,7 @@ static uint32_t _NUPRunFaults(bool isKeyed)
             lost++;
             acked += r;
         }
+        if (seg == NUP_PIN_SEG) (void)_NUPRunLostPage(NUP_PIN_PAGE, NUP_PIN_PAGE % NUP_CODEWORDS);
         if (_nupSnapB.ops == UINT32_MAX) break;
         _nupSnapA = _nupSnapB;
         memcpy(_nupMemA, _nupMemB, NUP_MEM);

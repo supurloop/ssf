@@ -474,7 +474,9 @@ example in `_opt/ssffs_opt.h`):
     copies of a header or deletion record. One such page can cost several files (5 of 6 seen),
     give an earlier version with `OK`, or bring a removed file back; a lost commit page costs the
     sector's files. The "at most one file" of [Bit decay](#notes) holds on NOR only. Pump
-    [`SSFNANDTask()`](ssfnand.md#ssfnandtask).
+    [`SSFNANDTask()`](ssfnand.md#ssfnandtask). A write that meets such a page in free space
+    returns `DEVICE`, as for [damaged free space](#notes), but can do so more than once (twice
+    seen) before the record goes to another sector.
   - *`DEVICE` on every write* after a power cut can mean the layer asks for a remount: check
     [`SSFNANDIsRemountNeeded()`](ssfnand.md#ssfnandisremountneeded) and mount the layer and its
     volumes again, as in its [Usage](ssfnand.md#usage). Trying the call again, or mounting only

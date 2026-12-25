@@ -518,11 +518,29 @@ A8-11  FIXED 2026-12-25  ssffs over ssfnand: an acknowledged WriteFile is lost w
        pinned lost-page history that fails over the old layer at both program units (the
        default strides missed it; every page passes now). 7 planted faults, all caught.
        /var/tmp/a807/rep: ./rep.sh rep3.c rep3 && ./rep3 3 2475 0.
-A8-12  OPEN, not rated  over ssfnand: a cut log page that reads clean erased at a Mount and good
-       at a later one brings the cut op back over writes acknowledged since (a cut Remove hid a
-       file written after it). No document promises anything for this fault and ssfnandsim.md
-       lists it as not modelled by itself; the uncorrectable-then-good case passes. Decide:
-       defect or out of scope. /var/tmp/a807 (dbg.sh, NUP_FAULT_FIRST=94 at PU 1, mode 1).
+A8-12  Low, P1  FIXED 2026-12-25  over ssfnand: a cut log page that reads clean erased at a
+       Mount and good at a later one brings the cut op back over writes acknowledged since (a
+       cut Remove hid a file written after it).
+       Examined: the page's sector must not be written between the two mounts (a sector that
+       is written after a mount is rewritten first, which already covers it), while other
+       sectors take acknowledged writes. Measured: 1 of 1,598 such histories loses data (1 of
+       402 at program unit 1 with large pages; none of 1,196 at program unit 16).
+       Rated P1: every programmed cell of a cut page must read erased with no ECC event and
+       later read as valid data; loss of acknowledged data at P1 is Low.
+       Fix (the user's choice of three): session floors. Each commit carries the page sequence
+       its mount began from and those of the 3 writing mounts before (16 bytes after the
+       grown-bad map). Mount leaves out a sector's last log page whose sequence is above the
+       floor of a mount later than its block's, and marks the sector for rewrite before the
+       next program. Sound because a log page is always written in the session that committed
+       its block. Limits in ssfnand.md: hidden through more than 4 writing mounts with no
+       commit of the first 4 left; the end of the page sequence.
+       Tests: _SSFNANDUTHidden (hidden 1, 2 and 4 sessions, with every block reused in each;
+       a page the mount saw stays), _SSFNANDUTSeenKept (cut at each op of the first write
+       after a mount); the upper test checks the erased-then-good history strictly and pins
+       the failing one (program unit 1, segment 8, op 94). All fail on the old layer.
+       Mutants: 17 of 19 for the new code killed; the two left are guards nothing reaches
+       (the mount-only test in the scan; the geometry bound, as config-no-map-fit).
+       NAND fuzzer unchanged: modes 1, 9, 81: 0; 17: 7 of 800; 89: 8 of 800.
 
 A8-13  Low, P2  FIXED 2026-12-25  ssfnand: a block whose log page program failed was not
        retired when the compaction that followed failed too (no free block, or a port read

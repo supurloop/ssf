@@ -449,6 +449,26 @@ ND18 Suspect sectors and the task (ND04 b, ND12 b; for N04).   DECIDED 2026-12-1
      read at their mount, in other sectors too, so ND04's rewrite of each sector at its own
      first write came too late. Format change: a new Format is needed.
 
+ND19 A cut log page that a mount reads as clean erased (A8-12 of wip/fs_audit_2.txt).
+                                                              DECIDED 2026-12-25: (a)
+     The page may read good at a later mount, after writes to other sectors were
+     acknowledged; its sector, if not written since, then shows the cut program.
+     (a) Session floors: every commit's payload carries, after the grown-bad map, the page
+         sequence its mount began from and those of the 3 writing mounts before (4 x 4
+         bytes, highest first; 0 where none). Mount collects the 4 highest over all commits
+         that read. A sector's last log page whose sequence is above a collected floor that
+         is itself above the floor of the sector's own commit was seen by no mount: it is
+         left out as a cut program's, and the sector is rewritten before the next program
+         or erase. No extra programs. Sound because a log page is written in the session
+         that committed its block (ND04 b: the first program of a sector after a mount
+         moves it). Limits: hidden through more than 4 writing mounts with no commit of the
+         first 4 left; the end of the page sequence.
+     (b) Seal: program an empty log page into every sector after each mount. Complete, but
+         one program per sector per boot and a compaction per sector every P boots.
+     (c) Out of scope, documented.
+     Chosen (a) by the user. The geometry bound becomes B / 8 + 16 + P / 8 <= payload.
+     Format change: a new Format is needed.
+
 5. SIZING (to fill once ND05, ND09, ND10 are decided)
 -----------------------------------------------------
   RAM  = two page buffers 2 x (S + O) (ND09) + block table (B x ~8 B: state, erase count, sector, generation)

@@ -76,6 +76,7 @@
 
 #define SSF_NAND_GEN_MAX       (0xfffffffeul)   /* Last generation, so that the next never wraps */
 #define SSF_NAND_SEQ_MAX       (0xfffffffful)   /* The page sequence stops here */
+#define SSF_NAND_FLOORS_SIZE   (SSF_NAND_FLOORS * 4u) /* Of the floors in a commit's payload */
 #define SSF_NAND_KEEP_WEAR     (1000u)     /* A kept block is used if this much less worn */
 
 /* Block states */
@@ -177,9 +178,11 @@ static uint16_t _SSFNANDCheckConfig(const SSFNANDGeometry_t *geo,
     SSF_REQUIRE((geo->spareSize >= 1u) && (geo->spareSize <= SSF_NAND_MAX_SPARE_SIZE));
     SSF_REQUIRE(geo->bbmOffset < geo->spareSize);
 
-    /* A commit's payload holds the grown-bad map and the marked image pages (ND16, ND17) */
+    /* A commit's payload holds the grown-bad map, the session floors and the marked image */
+    /* pages (ND16, A8-12, ND17)                                                            */
     payload = (uint32_t)geo->pageSize - (2u * SSF_NAND_HDR_SIZE);
-    SSF_REQUIRE((((geo->blockCount + 7u) / 8u) + ((geo->pagesPerBlock + 7u) / 8u)) <= payload);
+    SSF_REQUIRE((((geo->blockCount + 7u) / 8u) + SSF_NAND_FLOORS_SIZE +
+                 ((geo->pagesPerBlock + 7u) / 8u)) <= payload);
 
     /* Each sector's image plus a commit page and at least one log page fit a block */
     for (i = 0; i < partCount; i++)
@@ -447,14 +450,57 @@ static void _SSFNANDFinishPage(SSFNAND_t *nand, SSFNANDHdr_t *hdr)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Adds session floor f to nand's floors: the highest ones, each once, highest first. A place    */
+/* not yet used holds 0, the floor of the first mount after Format.                              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDFloorAdd(SSFNAND_t *nand, uint32_t f)
+{
+    uint32_t t;
+    uint8_t i;
+
+    for (i = 0; i < SSF_NAND_FLOORS; i++)
+    {
+        if (nand->floors[i] == f) return;
+        if (f > nand->floors[i])
+        {
+            t = nand->floors[i];
+            nand->floors[i] = f;
+            f = t;
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if no mount can have seen a log page of sector s with page sequence sequence: a  */
+/* mount after the one that committed s's block wrote, and began below it. Such a page is one a  */
+/* power cut left that read erased then (A8-12): what it holds was never acknowledged, and       */
+/* writes acknowledged since count on the sector without it. A log page is written in the        */
+/* session that committed its block, as the first program of a sector after a mount moves it to  */
+/* a new one: so a page that was seen is at or below every later floor.                          */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFNANDIsUnseen(const SSFNAND_t *nand, uint16_t s, uint32_t sequence)
+{
+    uint32_t own = nand->sector[s].floor;
+    uint8_t i;
+
+    for (i = 0; i < SSF_NAND_FLOORS; i++)
+    {
+        if ((nand->floors[i] > own) && (nand->floors[i] < sequence)) return true;
+    }
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Builds a commit page for a block of image pages imagePages (0: empty) whose marked pages are  */
-/* bits of imageBad (ND17); the payload also carries the grown-bad map (ND16).                   */
+/* bits of imageBad (ND17); the payload also carries the grown-bad map (ND16) and the session    */
+/* floors, this mount's first (A8-12).                                                           */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFNANDBuildCommit(SSFNAND_t *nand, SSFNANDHdr_t *hdr, uint16_t imagePages,
                                 const uint8_t *imageBad)
 {
     uint32_t mapSize = ((uint32_t)nand->geo.blockCount + 7u) / 8u;
     uint16_t b;
+    uint8_t i;
 
     memset(nand->writeBuf, 0xff, nand->geo.pageSize);
     memset(nand->writeBuf, 0, mapSize);
@@ -463,7 +509,14 @@ static void _SSFNANDBuildCommit(SSFNAND_t *nand, SSFNANDHdr_t *hdr, uint16_t ima
         if (nand->blockState[b] == SSF_NAND_BLOCK_FAILED)
         { nand->writeBuf[b / 8u] |= (uint8_t)(1u << (b % 8u)); }
     }
-    memcpy(&nand->writeBuf[mapSize], imageBad, (imagePages + 7u) / 8u);
+    for (i = 0; i < SSF_NAND_FLOORS; i++)
+    {
+        nand->writeBuf[mapSize + (4u * i)] = (uint8_t)nand->floors[i];
+        nand->writeBuf[mapSize + (4u * i) + 1u] = (uint8_t)(nand->floors[i] >> 8);
+        nand->writeBuf[mapSize + (4u * i) + 2u] = (uint8_t)(nand->floors[i] >> 16);
+        nand->writeBuf[mapSize + (4u * i) + 3u] = (uint8_t)(nand->floors[i] >> 24);
+    }
+    memcpy(&nand->writeBuf[mapSize + SSF_NAND_FLOORS_SIZE], imageBad, (imagePages + 7u) / 8u);
     hdr->kind = SSF_NAND_KIND_COMMIT;
     hdr->flags = (imagePages == 0) ? SSF_NAND_FLAG_EMPTY : 0;
     hdr->len = imagePages;
@@ -685,6 +738,7 @@ static void _SSFNANDAssign(SSFNAND_t *nand, uint16_t s, uint16_t b, uint32_t g,
     sec->generation = g;
     sec->commitPage = imagePages;
     sec->nextPage = (uint16_t)(imagePages + 1u);
+    sec->floor = nand->floors[0];
     sec->flags = 0;
     memcpy(sec->imageBad, imageBad, sizeof(sec->imageBad));
     memset(nand->logLen[s], 0, sizeof(nand->logLen[s]));
@@ -771,9 +825,17 @@ static bool _SSFNANDScanLog(SSFNAND_t *nand, uint16_t s, bool isLastCut)
         held.isHeld = true;
     }
 
-    /* The next free page is the one after the highest used page (DR02) */
+    /* The next free page is the one after the highest used page (DR02). A last page that no */
+    /* mount can have seen is a cut program's too, though it reads (A8-12): the sector is     */
+    /* rewritten before any other program, as one that ends in a cut program is               */
     if (held.isHeld)
     {
+        if (isLastCut && _SSFNANDIsLogHdr(nand, s, held.kind, &held.hdr) &&
+            _SSFNANDIsUnseen(nand, s, held.hdr.sequence))
+        {
+            held.kind = SSF_NAND_PAGE_NOHDR;
+            sec->flags |= SSF_NAND_SECTOR_WEAK;
+        }
         _SSFNANDScanPage(nand, s, &rec, held.page, held.kind, &held.hdr, isLastCut, true);
         sec->nextPage = (uint16_t)(held.page + 1u);
     }
@@ -1445,13 +1507,28 @@ static void _SSFNANDMountCommit(SSFNAND_t *nand, uint16_t b, const SSFNANDHdr_t 
                                 uint16_t cp, bool isDecayed, uint8_t *failed, uint32_t mapSize)
 {
     SSFNANDSector_t *sec;
+    uint32_t floor = 0;
+    uint32_t f;
     uint32_t j;
 
-    /* A commit: its grown-bad map counts (ND16); the highest generation per sector is   */
-    /* active, the rest stale (DR05), also if its commit decayed: never an older one      */
+    /* A commit: its grown-bad map and session floors count (ND16, A8-12); the highest   */
+    /* generation per sector is active, the rest stale (DR05), also if its commit decayed: */
+    /* never an older one                                                                 */
     if (isDecayed == false)
     {
         for (j = 0; j < mapSize; j++) failed[j] |= _SSFNANDPayloadByte(nand, nand->readBuf, j);
+        for (j = SSF_NAND_FLOORS; j > 0; j--)
+        {
+            f = (uint32_t)_SSFNANDPayloadByte(nand, nand->readBuf, mapSize + (4u * (j - 1u))) |
+                ((uint32_t)_SSFNANDPayloadByte(nand, nand->readBuf,
+                                               mapSize + (4u * (j - 1u)) + 1u) << 8) |
+                ((uint32_t)_SSFNANDPayloadByte(nand, nand->readBuf,
+                                               mapSize + (4u * (j - 1u)) + 2u) << 16) |
+                ((uint32_t)_SSFNANDPayloadByte(nand, nand->readBuf,
+                                               mapSize + (4u * (j - 1u)) + 3u) << 24);
+            _SSFNANDFloorAdd(nand, f);
+            floor = f;
+        }
         nand->eraseCount[b] = hdr->offset;
     }
     nand->blockSector[b] = hdr->sector;
@@ -1469,13 +1546,17 @@ static void _SSFNANDMountCommit(SSFNAND_t *nand, uint16_t b, const SSFNANDHdr_t 
         nand->blockState[b] = SSF_NAND_BLOCK_ACTIVE;
         sec->block = b;
         sec->generation = hdr->generation;
+        sec->floor = floor;
         sec->flags = isDecayed ? SSF_NAND_SECTOR_DECAYED : 0;
         sec->commitPage = isDecayed ? 0 : cp;
         sec->nextPage = (uint16_t)(sec->commitPage + 1u);
         memset(sec->imageBad, 0, sizeof(sec->imageBad));
         if (isDecayed) return;
         for (j = 0; j < ((cp + 7u) / 8u); j++)
-        { sec->imageBad[j] = _SSFNANDPayloadByte(nand, nand->readBuf, mapSize + j); }
+        {
+            sec->imageBad[j] = _SSFNANDPayloadByte(nand, nand->readBuf,
+                                                   mapSize + SSF_NAND_FLOORS_SIZE + j);
+        }
     }
     else if ((sec->olderBlock == SSF_NAND_NONE) || (hdr->generation > sec->olderGeneration))
     {
@@ -1723,6 +1804,10 @@ bool SSFNANDMount(SSFNAND_t *nand, void *portCtx, const SSFNANDGeometry_t *geo,
         memset(nand, 0, sizeof(SSFNAND_t));
         return false;
     }
+
+    /* This session's floor: every page a later mount finds above it, in a block committed */
+    /* before this mount, this mount did not see (A8-12)                                    */
+    _SSFNANDFloorAdd(nand, nand->sequence);
 
     for (i = 0; i < partCount; i++) nand->part[i].magic = SSF_NAND_PART_MAGIC;
     SSF_NAND_THREAD_SYNC_INIT(nand);

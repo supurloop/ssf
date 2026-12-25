@@ -69,6 +69,8 @@
 #define NUP_PAGE_STRIDE_DEFAULT (211u)
 #define NUP_PIN_SEG (7u)
 #define NUP_PIN_PAGE (406u)
+#define NUP_HIDE_SEG (8u)
+#define NUP_HIDE_OP (94u)
 #endif
 
 /* Faults go at every NUP_STRIDE-th NAND op; build with -DNUP_STRIDE=1 for every op (passed      */
@@ -87,6 +89,9 @@
 /* show an upper erase that does not rewrite the cut sector first. The page histories take in    */
 /* one more, page NUP_PIN_PAGE lost in segment NUP_PIN_SEG: a file is then written where the     */
 /* lost page was, which the layer must refuse (A8-11; unkeyed at program unit 16, keyed at 1).   */
+/* The cut page histories take in one more at program unit 1, NAND op NUP_HIDE_OP of segment     */
+/* NUP_HIDE_SEG, unkeyed: a cut Remove whose page reads erased at the mount and good at the      */
+/* next, after a write of the same file that goes to another sector (A8-12).                     */
 #ifndef NUP_FAULT_STRIDE
 #define NUP_FAULT_STRIDE NUP_FAULT_STRIDE_DEFAULT
 #endif
@@ -706,22 +711,6 @@ static void _NUPStruckCheck(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Checks the struck op's file as mounted: as the model, or as after that op; adopts the one     */
-/* seen.                                                                                         */
-/* --------------------------------------------------------------------------------------------- */
-static void _NUPLateCheck(void)
-{
-    const NUPOp_t *op = &_nupStruck.op;
-
-    if (op->kind == NUP_WRITE)
-    {
-        _nupIsOlderOK[op->file] = true;
-        _NUPCheckFile(op->file, true, true, op->len, (uint16_t)_nupStruck.i);
-    }
-    else if (op->kind == NUP_REMOVE) _NUPCheckFile(op->file, true, false, 0, 0);
-}
-
-/* --------------------------------------------------------------------------------------------- */
 /* Runs the stream from snapshot A into a cut of kind at NAND program/erase op rel of the        */
 /* segment; the op cut is noted as struck and *iOut is its index. The device is left off.        */
 /* --------------------------------------------------------------------------------------------- */
@@ -852,10 +841,11 @@ static void _NUPRunMarginal(uint32_t rel, uint32_t lag, uint8_t how)
 /* --------------------------------------------------------------------------------------------- */
 /* A cut page that comes and goes (SSFNANDSimReadFaultAt): a cut at NAND op rel of the segment   */
 /* lands its page. Mode 0, 1: the page reads uncorrectable, erased at the mount and good after   */
-/* lag more stream ops. Mode 2: it reads at the mount, uncorrectable after lag ops and good      */
-/* again once a write has failed on it; that write must ask for a remount and fail again when    */
-/* tried again, and the remount must give all the mount before gave. Until an op has written     */
-/* NAND the cut op may read as before or after it; from then on nothing acknowledged may change. */
+/* lag more stream ops; once an op has written NAND the cut op stays as that mount showed it     */
+/* (A8-12). Mode 2: it reads at the mount, uncorrectable after lag ops and good again once a     */
+/* write has failed on it; that write must ask for a remount and fail again when tried again,    */
+/* and the remount must give all the mount before gave. Until an op has written NAND the cut op  */
+/* may read as before or after it; from then on nothing acknowledged may change.                 */
 /* The fault ends when the page's block is erased: the page is then another one. Returns false   */
 /* if the cut op was not the program of one page.                                                */
 /* --------------------------------------------------------------------------------------------- */
@@ -915,10 +905,6 @@ static bool _NUPRunComeAndGo(uint32_t rel, uint32_t lag, uint8_t mode)
     SSFNANDSimReadFaultAt(&_nupSim, xb, xp, kind, 0);
     _NUPMount();
     if (isFirm == false) _NUPStruckCheck();
-
-    /* Left out (A8-07, reported): a cut page that read erased at a mount, not uncorrectable, */
-    /* and reads later brings the cut op back over what was acknowledged since               */
-    else if (mode == 1u) _NUPLateCheck();
     _NUPCheck();
     return true;
 }
@@ -1331,6 +1317,10 @@ static uint32_t _NUPRunFaults(bool isKeyed)
             acked += r;
         }
         if (seg == NUP_PIN_SEG) (void)_NUPRunLostPage(NUP_PIN_PAGE, NUP_PIN_PAGE % NUP_CODEWORDS);
+#ifdef NUP_HIDE_SEG
+        if ((seg == NUP_HIDE_SEG) && (NUP_HIDE_OP < _nupSegOps))
+        { (void)_NUPRunComeAndGo(NUP_HIDE_OP, 1u, 1u); }
+#endif
         if (_nupSnapB.ops == UINT32_MAX) break;
         _nupSnapA = _nupSnapB;
         memcpy(_nupMemA, _nupMemB, NUP_MEM);

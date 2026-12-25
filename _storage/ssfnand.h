@@ -95,6 +95,10 @@ typedef struct
     uint32_t magic;
 } SSFNANDPart_t;
 
+/* Session floors a commit page carries: the page sequence each of the last mounts that wrote */
+/* began from (A8-12)                                                                          */
+#define SSF_NAND_FLOORS (4u)
+
 /* Per virtual sector state; fields private */
 typedef struct
 {
@@ -105,6 +109,7 @@ typedef struct
     uint16_t olderBlock;               /* Mount's second newest, SSF_NAND_NONE if none */
     uint16_t commitPage;               /* Page of the active block's commit */
     uint16_t nextPage;                 /* Next free page of the active block */
+    uint32_t floor;                    /* Session floor of the active block's commit (A8-12) */
     uint8_t flags;
     uint8_t imageBad[(SSF_NAND_MAX_PAGES_PER_BLOCK + 7u) / 8u]; /* Marked image pages (ND17) */
 } SSFNANDSector_t;
@@ -134,6 +139,7 @@ typedef struct SSFNAND
     bool isRemountNeeded;              /* No writes until a new mount (F2-11) */
     bool isPortDown;                   /* The last port read failed, of readBlock/readPage */
     uint32_t sequence;                 /* Highest page sequence written or read */
+    uint32_t floors[SSF_NAND_FLOORS];  /* Newest session floors, this mount's first (A8-12) */
     SSFNANDEcc_t readEcc;              /* ECC result of the last port read */
     uint16_t patrolSector;             /* Next page the task's patrol reads (plan 10.3) */
     uint16_t patrolPage;

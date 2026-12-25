@@ -65,6 +65,13 @@ no heap.
   sector: before the first program or erase after a mount, every block whose first page is used
   and has no header is erased. If a cut tears that erase and the commit reads afterwards, the
   sector reads erased, or its reads fail until it is erased (three faults).
+- **A cut log page that reads erased at Mount** may read good at a later one, after writes to
+  other sectors were acknowledged. Each commit therefore carries the page sequence its mount
+  began from, with those of the 3 mounts that wrote before it. A last log page above the start
+  of a mount later than its block's was seen by no mount: Mount leaves it out, and the sector is
+  rewritten before the next program or erase, so the cut program stays undone. Not covered: a
+  page that reads erased through more than 4 mounts that wrote, once no commit of the first 4
+  is left; and a page cut after the page sequence has run out.
 - **Bad blocks:** factory-marked blocks are never erased or programmed. A mark with at most 3
   bits clear on a block holding the layer's data is taken as flipped bits, and the block is used;
   on any other block it costs the block until the bits read set again. A block whose erase,
@@ -379,7 +386,7 @@ Options are in [`_opt/ssfnand_opt.h`](../../_opt/ssfnand_opt.h). The `MAX` optio
 | Option | Default | Description |
 |--------|---------|-------------|
 | `SSF_NAND_ENABLE_STORAGE_SIM` | `1` | `1` uses [`ssfnandsim`](ssfnandsim.md) as the port; `0` the [`SSF_NAND_PORT_*` macros](#porting) |
-| `SSF_NAND_MAX_BLOCKS` | `1024` | Most blocks one instance manages, 2 to 65534; 7 bytes each. A device's `blockCount` is also bound by its page: `blockCount / 8 + pagesPerBlock / 8` (each rounded up) must be at most `pageSize - 48`, or Format and Mount trap: 15936 blocks at 2048-byte pages and 64 pages per block, 3680 at 512 and 32 |
+| `SSF_NAND_MAX_BLOCKS` | `1024` | Most blocks one instance manages, 2 to 65534; 7 bytes each. A device's `blockCount` is also bound by its page: `blockCount / 8 + pagesPerBlock / 8` (each rounded up) must be at most `pageSize - 64`, or Format and Mount trap: 15808 blocks at 2048-byte pages and 64 pages per block, 3552 at 512 and 32 |
 | `SSF_NAND_MAX_PAGES_PER_BLOCK` | `64` | Most pages per block, 3 to 65535; 6 bytes per page per virtual sector (the log index) |
 | `SSF_NAND_MAX_PAGE_SIZE` | `2048` | Largest page data size, 512 to 16384; two page buffers |
 | `SSF_NAND_MAX_SPARE_SIZE` | `64` | Largest spare size, 1 to 2048; two page buffers |
@@ -397,15 +404,15 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 8.4 KB | — | 520 B | — |
+| 8.7 KB | — | 520 B | — |
 
 - Peak stack excludes the port's calls; with `ssfnandsim` as the port it is 1.0 KB. An upper
   volume's peak stack adds `SSFNANDProgram()`'s. Mount's frame holds
   `SSF_NAND_MAX_BLOCKS / 8` bytes of it.
-- `SSFNAND_t` is caller-owned: about 90 + 2 x (`SSF_NAND_MAX_PAGE_SIZE` +
-  `SSF_NAND_MAX_SPARE_SIZE`) + 7 x `SSF_NAND_MAX_BLOCKS` + `SSF_NAND_MAX_SECTORS` x (24 +
-  6.125 x `SSF_NAND_MAX_PAGES_PER_BLOCK`) bytes, plus a mutex with thread support: 24.2 KB at
-  the defaults, 7.9 KB with 64 blocks and 8 sectors.
+- `SSFNAND_t` is caller-owned: about 110 + 2 x (`SSF_NAND_MAX_PAGE_SIZE` +
+  `SSF_NAND_MAX_SPARE_SIZE`) + 7 x `SSF_NAND_MAX_BLOCKS` + `SSF_NAND_MAX_SECTORS` x (28 +
+  6.125 x `SSF_NAND_MAX_PAGES_PER_BLOCK`) bytes, plus a mutex with thread support: 24.4 KB at
+  the defaults, 8.0 KB with 64 blocks and 8 sectors.
 
 <a id="api-summary"></a>
 

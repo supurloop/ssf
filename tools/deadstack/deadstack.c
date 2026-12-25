@@ -63,7 +63,7 @@
 #define DS_WORDS (1ul << 17)                 /* Table of 32-bit words, a power of 2 */
 #define DS_LOG (4096u)                       /* Most AES blocks in one call */
 #define DS_RUNS (2u)                         /* Passes, each with its own secrets */
-#define DS_CALLS (40u)                       /* Most scanned calls in one pass */
+#define DS_CALLS (48u)                       /* Most scanned calls in one pass */
 /* Single words count only if the modules wipe the stack at the end of each call */
 #define DS_IS_STRICT ((SSF_FS_STACK_WIPE_SIZE > 0u) && (SSF_FSR_STACK_WIPE_SIZE > 0u))
 #define DS_RECORD ((SSF_FSR_MAX_RECORD < 300u) ? SSF_FSR_MAX_RECORD : 300u)
@@ -587,6 +587,12 @@ static void _DSFsQuery(void)
     SSFFSStat(&_dsFs, &_dsStat);
 }
 static void _DSFsReclaim(void) { (void)SSFFSReclaim(&_dsFs, &_dsMore, &_dsFsOut); }
+static void _DSFsWriteB(void)
+{ (void)SSFFSWriteFile(&_dsFs, "b", _dsData, 700, &_dsFsOut); }
+static void _DSFsStat(void) { SSFFSStat(&_dsFs, &_dsStat); }
+static void _DSFsReadB(void)
+{ (void)SSFFSReadFile(&_dsFs, "b", _dsRead, sizeof(_dsRead), &_dsLen, &_dsFsOut); }
+static void _DSFsRemoveB(void) { (void)SSFFSRemove(&_dsFs, "b", &_dsFsOut); }
 static void _DSFsRemove(void) { (void)SSFFSRemove(&_dsFs, "a", &_dsFsOut); }
 static void _DSFsUnmount(void) { SSFFSUnmount(&_dsFs); }
 static void _DSFsrFormat(void)
@@ -687,6 +693,22 @@ static void _DSPass(uint32_t x)
         _DSFsWriteSmall();
     }
     _DSRun("ssffs Reclaim", _DSFsReclaim);
+    /* A write cut in its slot: Mount finds a lost slot, so it and the calls after it check   */
+    /* slot tags of that sector below their deepest frames (A7-01)                             */
+    _DSFsWriteB();
+    SSFFSSimCutAt(&_dsFsSim, 0, SSF_FS_SIM_CUT_TORN);
+    (void)SSFFSWriteFile(&_dsFs, "b", _dsData, 901, &_dsFsOut);
+    SSFFSSimPowerOn(&_dsFsSim);
+    memset(&_dsFs, 0, sizeof(_dsFs));
+    _DSRun("ssffs Mount after cut", _DSFsMount);
+    if ((_dsFsOut != SSF_FS_OUTCOME_OK) || (_dsFs.lostCount == 0))
+    { printf("FAIL\tssffs Mount after cut: no lost slot\n"); }
+    _DSRun("ssffs Stat after cut", _DSFsStat);
+    _DSRun("ssffs ReadFile after cut", _DSFsReadB);
+    _DSRun("ssffs WriteFile after cut", _DSFsWriteB);
+    _DSRun("ssffs WriteFile a after cut", _DSFsWrite);
+    _DSRun("ssffs Reclaim after cut", _DSFsReclaim);
+    _DSRun("ssffs Remove after cut", _DSFsRemoveB);
     /* A wrong key in RAM makes ReadFile give AUTH_FAIL */
     _dsFs.sivKey[0] ^= 1u;
     _DSRun("ssffs ReadFile AUTH_FAIL", _DSFsRead);

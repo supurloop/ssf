@@ -87,8 +87,11 @@ no heap.
   but the next compaction of the sector makes it unreadable with the rest of the page. Erase the
   sector to clear it.
 - **Wear leveling:** dynamic. Every compaction and upper erase takes the least-erased free block of
-  the whole device that is not kept (see power cuts). After a reboot, blocks that were erased and
-  not yet used lose their counts and go first.
+  the whole device that is not kept (see power cuts). A block's count is stored with its commit,
+  so a block erased ahead and not yet used, or cut before its commit, has none at the next mount:
+  it takes the lowest count read, is erased again before use, and the task's erase ahead of it
+  is lost. With reboots every 20 to 1,000 programs and the task pumped, the most worn block
+  stays within about 1.2 times the mean.
 - **Erases:** [`SSFNANDEraseStart()`](#ssfnanderasestart) is done when it returns, and
   [`SSFNANDIsBusy()`](#ssfnandisbusy) is always `false`. Pump the task in idle time so
   compactions and upper erases find blocks erased ahead (`SSF_NAND_PRE_ERASED`). Without the

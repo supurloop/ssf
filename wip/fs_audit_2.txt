@@ -167,6 +167,12 @@ A3-05  Medium  P5  ssfnand: with the task pumped, reboots concentrate wear on a 
   What:     Blocks erased ahead lose their counts at a reboot. Most worn block at 2.7 to 5.3 times
             the mean (slice 8 measured 522 against a mean of 85).
   Fix:      Keep the erase count of a block erased ahead, or choose it first after a mount.
+  Status:   FIXED 2026-12-25. Mount gives a block whose count it did not read the lowest count
+            read, not 0. Test _SSFNANDUTRebootWear. s3 d5, 200,000 programs: most worn against
+            mean 1.0, 1.1, 1.2 at a reboot every 1000, 100, 20 (was 2.7, 3.5, 5.3); 1.5 and 1.4
+            at every 5 and every 1. The mean or the highest count instead starved unused blocks
+            (median 1 erase). The erase ahead is still lost at a reboot (25 % more erases at a
+            reboot every 20).
 
 A8-04  Medium  P3  Over ssfnand one decay event is a page: several files or dozens of records
   Rule:     AR08 (one file), LR10, AR07, C10; ssffs.md "Bit decay damages at most one file".
@@ -219,6 +225,12 @@ A5-03  Medium  P4  With the index full, each remove costs a sector erase
   What:     1 erase for each write and remove pair against about 0.05: a 20-fold loss of flash
             life. No fault needed: files in use plus one equal SSF_FS_MAX_FILES.
   Fix:      Release the entry without an erase, or document the cost and advise spare entries.
+  Status:   DOCUMENTED 2026-12-25 (ssffs.md "Wear of removes", SSF_FS_MAX_FILES row), with test
+            _SSFFSUTRemoveWear: 40 pairs cost 39 erases with 1 spare entry, 9 to 17 with 4, 0 for a
+            name used again. Releasing in place was tried and dropped: a cut in a void whose bits
+            later read erased brings the record back, its name needs an entry given away, and
+            Mount fails TOO_MANY_FILES (fsfuzz p4s1k weak s4 e1 seed 94). Copy of the attempt:
+            /var/tmp/ssf-fsfix/fz/ssffs_inplace_attempt.c.
 
 A5-04  Medium  P3  After one cut, Remove of the missing name leaves its entry stuck until Mount
   Rule:     ssffs.md TOO_MANY_FILES row and Timing text.
@@ -260,6 +272,10 @@ A7-01  Medium  P4  ssffs: the stack wipe is too short when Mount checks a slot t
             RAM, who is outside the spec's attacker models. tools/deadstack cannot see it (its
             Mount scenario is an empty volume). Not rerun by me; the option and frame were read.
   Fix:      Add 24 bytes a file above 32 and the extent term; add a Mount-after-cut scenario.
+  Status:   FIXED 2026-12-25. Default wipe 2560 (clang -O0 on x86-64 needs it at the defaults) plus
+            24 a file over 32 and 16 an extent over 5. tools/deadstack: 7 scenarios after a cut
+            write, a "big" build (128 files, 31 extents) and DEFS; 250 builds pass, 32 new hits
+            with the old default. Also clean at 6 other option sets. Peak stack unchanged.
 
 ssfcfg
 
@@ -268,6 +284,9 @@ A2-01  Medium  P4  The Read example writes defaults on any INVALID, so one wrong
   Rule:     ssfcfg.md example (264); P10.
   What:     20,000 of 20,000 boots with one wrong bit in the read. Rechecked.
   Fix:      Read again in the example, or in SSFCfgRead, before INVALID is believed.
+  Status:   FIXED 2026-12-25. SSFCfgRead reads a block that does not check once more. Test
+            _SSFCfgUTReadAgain (test-only hook _ssfCfgReadFaultForTest); s2 t2 (a): 0 of 20,000
+            boots replaced. Doc says so; the example is unchanged.
 
 A2-02  Medium  P3  A block left marginal by a cut passes both documented checks and is lost later
   Rule:     Undeclared (F07). ssfcfg.md:30-32 and :192-194 understate it.

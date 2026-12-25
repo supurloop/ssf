@@ -26,7 +26,8 @@ sector. Writes of unchanged data are skipped; reads return the stored version fo
   means "not found".
 - Data per ID is at most `SSF_MAX_CFG_DATA_SIZE` bytes: `SSF_CFG_MAX_STORAGE_SIZE` minus the
   internal 16-byte header.
-- A CRC-32 covers the header (length, version, ID) and the data.
+- A CRC-32 covers the header (length, version, ID) and the data. A read that fails the check is
+  made once more before the block counts as not found.
 - A write erases the sector before programming it, so power loss during a write can lose both the
   old and the new block; the next read then returns `SSF_CFG_DATA_VERSION_INVALID`. Keep defaults
   to fall back on.
@@ -226,7 +227,9 @@ if (SSFCfgWrite(cfg, 2u, MY_CFG_ID, MY_CFG_VER) == false)
 dataVersion_t SSFCfgRead(uint8_t *dataOut, uint16_t *dataLenOut, size_t dataSize, dataId_t dataId);
 ```
 
-Reads the block for `dataId` into `dataOut` and checks the CRC of its header and data.
+Reads the block for `dataId` into `dataOut` and checks the CRC of its header and data. A block
+that does not check is read once more, so one wrong read does not make a good block read as not
+found.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

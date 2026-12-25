@@ -56,10 +56,14 @@ extern "C" {
 
 /* Bytes of dead stack an encrypted volume's calls zero before they return, 0 to not zero any: */
 /* compilers spill key words that no wipe in the source can name (FS-38). A multiple of 8. It   */
-/* grows with the work buffer, which lies above the frames that hold them (F8-03).             */
+/* grows with what lies above the frames that hold them: the work buffer (F8-03), Mount's 24    */
+/* bytes for each file over 32 and the 12 bytes for each extent of a file over 5 (A7-01).       */
+/* SSF_FS_MAX_EXTENTS is ssffs.h's, derived from the options; it is known where this is used.   */
 #ifndef SSF_FS_STACK_WIPE_SIZE
 #define SSF_FS_STACK_WIPE_SIZE \
-    (2304u + ((SSF_FS_WORK_BUF_SIZE > 64u) ? (((SSF_FS_WORK_BUF_SIZE - 63u) / 2u) * 8u) : 0u))
+    (2560u + ((SSF_FS_WORK_BUF_SIZE > 64u) ? (((SSF_FS_WORK_BUF_SIZE - 63u) / 2u) * 8u) : 0u) + \
+     ((SSF_FS_MAX_FILES > 32u) ? ((SSF_FS_MAX_FILES - 32u) * 24u) : 0u) + \
+     ((SSF_FS_MAX_EXTENTS > 5u) ? ((SSF_FS_MAX_EXTENTS - 5u) * 16u) : 0u))
 #endif
 
 /* 1 to run the decay unit test on every bit of its volume (slow), else 0 */

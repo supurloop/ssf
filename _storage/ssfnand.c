@@ -1453,6 +1453,30 @@ static void _SSFNANDMountCommit(SSFNAND_t *nand, uint16_t b, const SSFNANDHdr_t 
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Gives every good block whose erase count Mount did not read (erased ahead and not yet used,   */
+/* cut before its commit, or its commit decayed) the lowest count read. It still goes first, as  */
+/* a block never used should, but its count no longer starts again from 0 at each boot, which    */
+/* made the same few blocks take the erases (A3-05). A committed block's count is at least 1:    */
+/* it was erased first.                                                                          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDMountCounts(SSFNAND_t *nand)
+{
+    uint32_t least = 0;
+    uint16_t b;
+
+    for (b = 0; b < nand->geo.blockCount; b++)
+    {
+        if ((nand->eraseCount[b] != 0) && ((least == 0) || (nand->eraseCount[b] < least)))
+        { least = nand->eraseCount[b]; }
+    }
+    for (b = 0; b < nand->geo.blockCount; b++)
+    {
+        if ((nand->eraseCount[b] == 0) && (nand->blockState[b] != SSF_NAND_BLOCK_BAD))
+        { nand->eraseCount[b] = least; }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Classifies block b at Mount: bad, free, garbage, or a commit, recorded by                     */
 /* _SSFNANDMountCommit(). Returns false if a port read failed.                                   */
 /* --------------------------------------------------------------------------------------------- */
@@ -1640,6 +1664,7 @@ bool SSFNANDMount(SSFNAND_t *nand, void *portCtx, const SSFNANDGeometry_t *geo,
 
     /* Grown bad blocks are never allocated again; an active block keeps its data */
     if (isOK) _SSFNANDMountFailed(nand, failed);
+    if (isOK) _SSFNANDMountCounts(nand);
 
     /* Each active block's log; its last used page is suspect (ND04 b, plan 10.1) */
     for (s = 0; isOK && (s < total); s++)

@@ -59,6 +59,7 @@ dataVersion_t SSFCfgRead(uint8_t *dataOut, uint16_t *dataLenOut, size_t dataSize
 /* Unit test                                                                                     */
 /* --------------------------------------------------------------------------------------------- */
 #if SSF_CONFIG_CFG_UNIT_TEST == 1
+extern uint32_t _ssfCfgReadFaultForTest;
 void SSFCfgUnitTest(void);
 #endif /* SSF_CONFIG_CFG_UNIT_TEST */
 

@@ -112,6 +112,38 @@ static void _SSFCfgUTFlippedBit(void)
         SSF_ASSERT((inLen == sizeof(data)) && (memcmp(in, data, sizeof(data)) == 0));
     }
 }
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that one wrong read of the header or of the data does not make a good block read   */
+/* as not found (A2-01), and that a blank or damaged block still does.                           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFCfgUTReadAgain(void)
+{
+    uint8_t data[40];
+    uint8_t in[64];
+    uint16_t inLen;
+    uint8_t n;
+    uint8_t i;
+
+    for (i = 0; i < sizeof(data); i++) data[i] = (uint8_t)(i + 3u);
+    (void)SSFCfgWrite(data, sizeof(data), 0, 9);
+    for (n = 1; n <= 2u; n++)
+    {
+        /* Read n of the call is wrong once: 1 the header, 2 the data */
+        memset(in, 0, sizeof(in));
+        inLen = 0;
+        _ssfCfgReadFaultForTest = n;
+        SSF_ASSERT(SSFCfgRead(in, &inLen, sizeof(in), 0) == 9);
+        SSF_ASSERT(_ssfCfgReadFaultForTest == 0);
+        SSF_ASSERT((inLen == sizeof(data)) && (memcmp(in, data, sizeof(data)) == 0));
+    }
+
+    /* Damage on the storage reads the same twice: not found */
+    _ssfCfgStorageRAM[0][SSF_CFG_UT_HEADER_SIZE] ^= 0x01u;
+    SSF_ASSERT(SSFCfgRead(in, &inLen, sizeof(in), 0) == SSF_CFG_DATA_VERSION_INVALID);
+    memset(_ssfCfgStorageRAM[0], 0xff, SSF_CFG_MAX_STORAGE_SIZE);
+    SSF_ASSERT(SSFCfgRead(in, &inLen, sizeof(in), 0) == SSF_CFG_DATA_VERSION_INVALID);
+}
 #endif /* SSF_CFG_ENABLE_STORAGE_RAM */
 
 /* --------------------------------------------------------------------------------------------- */
@@ -279,6 +311,7 @@ void SSFCfgUnitTest(void)
 
     _SSFCfgUTSameCRC();
     _SSFCfgUTFlippedBit();
+    _SSFCfgUTReadAgain();
 
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
     SSF_ASSERT_TEST(SSFCfgInit());

@@ -9,6 +9,9 @@
 #                 even single words of a key, and of AES states that give one (FS-38).
 #                 off ("no wipe"): the options at 0. Finds 8-byte pieces of a secret, so a wipe
 #                 missing in the source is not hidden by the one at the end of the call.
+#                 big: on, at program unit 1, with 128 files and 31 extents a file, which put
+#                 Mount's and WriteFile's key use deeper: the default size must grow with the
+#                 options (A7-01).
 # Every hit (a secret left on the stack after a public call returns) must be in known.txt, and
 # every line of known.txt must still occur, so a fix shows up as a failure until its line is
 # removed. A missing compiler or qemu-arm is skipped, and said.
@@ -21,6 +24,7 @@
 #         WIPE   a stack wipe size for the "on" builds, to see what a shorter one leaves and how
 #                deep (8 for nearly none)
 #         KEEP   a directory to leave the outputs in
+#         DEFS   more -D options for the modules, to scan another configuration
 # Exit:   0 if every build's hits are exactly its known ones and each found what was planted.
 set -eu
 
@@ -108,10 +112,15 @@ size=""
 if [ "$5" = nowipe ]; then
     name="$name no wipe"
     size=0
+elif [ "$5" = big ]; then
+    name="$name big"
+    def="$def -DSSF_FS_MAX_FILES=128 -DSSF_FS_MAX_FILE_SIZE=118000 -DSSF_FS_MIN_EXTENT=512"
+    size=${WIPE:-}
 else
     size=${WIPE:-}
 fi
 [ -z "$size" ] || def="$def -DSSF_FS_STACK_WIPE_SIZE=${size}u -DSSF_FSR_STACK_WIPE_SIZE=${size}u"
+def="$def ${DEFS:-}"
 echo "$name" > "$b.name"
 if [ ! -e "$d/failed" ] &&
    $cc $def -c "$work/src/ssffs.c" -o "$b.o/ssffs.o" > "$b.log" 2>&1 &&
@@ -126,7 +135,7 @@ else
 fi
 EOF
 
-export root here work
+export root here work DEFS WIPE
 
 for core in $cores; do for c in gcc clang; do
     need=$c
@@ -141,6 +150,7 @@ done; done
 xargs -P "$jobs" -n 3 sh "$work/deps.sh" < "$work/list"
 while read -r l; do
     for u in 1 16; do echo "$l $u wipe"; echo "$l $u nowipe"; done
+    echo "$l 1 big"
 done < "$work/list" | xargs -P "$jobs" -n 5 sh "$work/one.sh"
 
 bad=0

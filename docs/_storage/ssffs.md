@@ -68,6 +68,14 @@ encryption; no heap.
   or erased first), so cuts never leave the volume `NOT_FORMATTED` or bring back the one before
   the last Format; if none can get one, the erase waits and reclaim returns `DEVICE`. Wear leveling is dynamic only: sectors holding
   only unchanging files are not erased.
+- **Wear of removes:** a removed file's index entry stays in use until the sector that held its
+  records is erased; voiding them in place instead could, after a cut, let one read whole again
+  and need an entry the index no longer has. When a new name finds no free entry, a sector is
+  erased to free one. Names written once and removed therefore cost one erase for every *spare*
+  removes, *spare* being the index entries no file uses: an erase for each remove with one spare
+  entry, one in four with four. A name that is written again costs none, unless its entry is the
+  only spare one and `SSFFSReclaim()` runs after the remove. Use the same names again, or give
+  `SSF_FS_MAX_FILES` spare entries.
 - **Timing** with `SSFFSReclaim()` run until `moreWork` is `false` between calls:
   - A write that fits `SSFFSStat()`'s `freeBytes` starts no erase and waits for none.
   - A Remove, or a write that fits, programs at most one sector's relocation plus its own
@@ -534,12 +542,12 @@ so the formatting build can still read every file.
 | `SSF_FS_SECTOR_SIZE` | `4096` | Erase sector size: 512 to 65536, a multiple of the program unit. A file may have at most 32 extents, so `(SSF_FS_MAX_FILE_SIZE + 16) / (SSF_FS_SECTOR_SIZE - H - R)` must be under 31 (`H`, `R`: [Sizing a volume](#ex-sizing)): with 512 the default file size does not build, and the largest is 9469, or 7423 at program unit 16. |
 | `SSF_FS_PROGRAM_UNIT` | `1` | Smallest program unit: 1, 2, 4, 8 or 16 bytes |
 | `SSF_FS_MAX_SECTORS` | `32` | Most sectors in a volume; 16 bytes each in `SSFFSVol_t` and on `SSFFSStat()`'s stack |
-| `SSF_FS_MAX_FILES` | `32` | Most files in a volume, 1 to 32767; sizes the RAM index in `SSFFSVol_t`, and adds 24 bytes each to Mount's stack (1.0 KB for its largest frame at 32, 6.2 KB at 256) |
+| `SSF_FS_MAX_FILES` | `32` | Most files in a volume, 1 to 32767; sizes the RAM index in `SSFFSVol_t`, and adds 24 bytes each to Mount's stack (1.0 KB for its largest frame at 32, 6.2 KB at 256). Leave spare entries if files are removed ([wear of removes](#notes)) |
 | `SSF_FS_MAX_FILE_SIZE` | `12288` | Largest file in bytes; also sizes each index entry. Stored by Format (see above). |
 | `SSF_FS_MIN_EXTENT` | `256` | Smallest file piece started in a partly used sector; `SSF_FS_MAX_FILE_SIZE / SSF_FS_MIN_EXTENT + 2` must be at most 255 |
 | `SSF_FS_WORK_BUF_SIZE` | `64` | Stack work buffer, a multiple of the program unit; larger is faster |
 | `SSF_FS_ENABLE_ENCRYPTION` | `0` | `1` compiles in [encryption](#encryption) (`1` in the unit-test build) |
-| `SSF_FS_STACK_WIPE_SIZE` | `2304`, plus 4 for each byte of `SSF_FS_WORK_BUF_SIZE` over 64 | Dead stack zeroed at the end of calls that use a key, a multiple of 8 up to 65536; `0` turns it off (see [Resources](#resources)) |
+| `SSF_FS_STACK_WIPE_SIZE` | `2560`, plus 4 for each byte of `SSF_FS_WORK_BUF_SIZE` over 64, 24 for each file of `SSF_FS_MAX_FILES` over 32 and 16 for each extent a file can have over 5 | Dead stack zeroed at the end of calls that use a key, a multiple of 8 up to 65536; `0` turns it off (see [Resources](#resources)) |
 | `SSF_FS_ENABLE_STORAGE_SIM` | `1` | `1` uses [`ssffssim`](ssffssim.md) as the port; `0` the [`SSF_FS_PORT_*` macros](#porting) |
 | `SSF_FS_SIM_MAX_UNREADABLE` | `8` | `ssffssim` only: units it can mark unreadable at once |
 | `SSF_FS_EXHAUSTIVE_UNIT_TEST` | `0` | Unit test only: `1` runs the decay test on every bit (slow) |
@@ -562,9 +570,13 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
   recursion or a VLA.
 - **Stack wipe** (`SSF_FS_STACK_WIPE_SIZE`, encrypted volumes only): the default covers gcc and
   clang `-O0` to `-Os` on Cortex-M0+, M3, M4F and M33 and x86-64, and XC32 v4.45 `-O0` to `-O2`;
-  1792 did not. It does not raise the module's peak, which Mount sets, but every call that uses a
-  key then needs at least about 2.4 KB, more with a larger work buffer (6.1 KB at 1,024). Cost: about 3,600 instructions a call on Cortex-M4 and 100
-  bytes of flash. For another compiler or core, run `tools/deadstack/run.sh` with it.
+  1792 did not. It grows with the options that put key use deeper: the work buffer, the files of
+  the index and the extents of a file; `tools/deadstack/run.sh` scans a Mount and the calls after
+  a cut write, also at 128 files and 31 extents. It does not raise the module's peak, which Mount
+  sets, but every call that uses a key then needs at least about 2.7 KB, more with a larger work
+  buffer (6.5 KB at 1,024). An explicit size is needed above about 2,600 files (the default would
+  pass 65536). Cost: about 4,000 instructions a call on Cortex-M4 and 100 bytes of flash. For
+  another compiler, core or set of options, run `tools/deadstack/run.sh` with it (`DEFS`).
 - `SSFFSVol_t` is caller-owned: about 52 + 96 x `SSF_FS_MAX_FILES` + 16 x `SSF_FS_MAX_SECTORS`
   bytes with default sizes, plus 120 with encryption and a mutex with thread support (880 B to
   3.7 KB).

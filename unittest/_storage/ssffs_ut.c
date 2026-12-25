@@ -3109,6 +3109,47 @@ static void _SSFFSUTRemoveMissingFrees(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests the documented wear of removes (A5-03, T11): a removed file's index entry is held  */
+/* until a sector erase releases it, so names written once and removed cost one erase for each   */
+/* "spare" removes, spare being the entries no file uses; a name used again costs none.          */
+/* how 0: fresh names, 1 spare entry; 1: fresh names, 4 spare; 2: one name, 1 spare.             */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTRemoveWear(void)
+{
+    static const uint16_t spares[] = { 1u, 4u, 1u };
+    SSFFSVol_t vol;
+    SSFFSSimCounters_t counters;
+    char name[SSF_FS_NAME_MAX_LEN + 1];
+    uint16_t n;
+    uint8_t how;
+    const uint16_t pairs = 40u;
+
+    for (how = 0; how < 3u; how++)
+    {
+        _SSFFSUTFresh(&vol, SSF_FS_UT_SECTORS);
+        for (n = 0; (n + spares[how]) < SSF_FS_MAX_FILES; n++)
+        {
+            _SSFFSUTName(name, 'n', n);
+            SSF_ASSERT(_SSFFSUTWrite(&vol, name, 8u, (uint8_t)n, SSF_FS_OUTCOME_OK));
+        }
+        SSFFSSimResetCounters(&_ssfFSUTSim);
+        for (n = 0; n < pairs; n++)
+        {
+            _SSFFSUTName(name, 't', (how == 2u) ? 0u : n);
+            SSF_ASSERT(_SSFFSUTWrite(&vol, name, 20u, (uint8_t)n, SSF_FS_OUTCOME_OK));
+            SSF_ASSERT(SSFFSRemove(&vol, name, NULL));
+        }
+        SSFFSSimGetCounters(&_ssfFSUTSim, &counters);
+        if (how == 0u) SSF_ASSERT((counters.erases >= (pairs - 2u)) && (counters.erases <= pairs));
+        else if (how == 1u)
+        { SSF_ASSERT((counters.erases >= ((pairs / 4u) - 2u)) && (counters.erases <= (pairs / 2u))); }
+        else SSF_ASSERT(counters.erases == 0);
+        SSF_ASSERT(_SSFFSCheckForTest(&vol));
+        SSFFSUnmount(&vol);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests that slots lost to earlier cuts and already void do not use up the lost records a  */
 /* Mount remembers: a cut record after them, lost at Mount, is still voided by the first change  */
 /* when its weak bit reads right by then (A4-02).                                                */
@@ -13433,6 +13474,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTLostStaysLost();
     _SSFFSUTLostAfterVoid();
     _SSFFSUTRemoveMissingFrees();
+    _SSFFSUTRemoveWear();
     _SSFFSUTLostInUse();
     _SSFFSUTRemoveCutData();
     _SSFFSUTFormatCutFull();

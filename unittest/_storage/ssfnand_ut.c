@@ -1889,6 +1889,39 @@ static void _SSFNANDUTPortDown(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests the wear spread over reboots with the task pumped (A3-05): a block erased ahead    */
+/* and not yet used has no count at the next mount; it is not taken as the least worn block,     */
+/* so the same few blocks are not erased at every boot.                                          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTRebootWear(void)
+{
+    uint32_t step;
+    uint32_t r = 4321u;
+    uint32_t maxCount = 0;
+    uint64_t total = 0;
+    uint16_t s;
+    uint16_t b;
+
+    _SSFNANDUTFresh();
+    for (step = 0; step < 4000u; step++)
+    {
+        r = (r * 1103515245u) + 12345u;
+        s = (uint16_t)((r >> 16) % SSF_NAND_UT_SECTORS);
+        _SSFNANDUTAppend(s, 20u + ((r >> 4) % 40u), (uint8_t)step);
+        (void)SSFNANDTask(&_ssfNANDUTNand);
+        if ((step % 20u) == 19u) SSF_ASSERT(_SSFNANDUTMount());
+    }
+    _SSFNANDUTCheck();
+    for (b = 0; b < SSF_NAND_UT_BLOCKS; b++)
+    {
+        total += _ssfNANDUTEraseCounts[b];
+        if (_ssfNANDUTEraseCounts[b] > maxCount) maxCount = _ssfNANDUTEraseCounts[b];
+    }
+    /* The most worn block is within half again of the mean */
+    SSF_ASSERT(((uint64_t)maxCount * SSF_NAND_UT_BLOCKS * 2u) <= (total * 3u));
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests a compaction's commit, cut, that reads bad at one mount and good at the next       */
 /* (F2-03): its block is not erased before the sector has a newer commit, as a cut in that erase */
 /* could leave the commit over image pages that are gone, and it never beats a newer program.    */
@@ -2590,6 +2623,8 @@ static bool _SSFNANDUTCutCompact(uint32_t cutAt, bool isFirst, uint8_t *old)
         SSF_ASSERT(_SSFNANDUTMount());
     }
     memcpy(old, _ssfNANDUTModel, sizeof(_ssfNANDUTModel));
+    /* A block without a count has the lowest one read (A3-05): block 0 must not tie and win */
+    if (isFirst == false) _ssfNANDUTNand.eraseCount[0] += 10u;
     SSFNANDSimCutAt(&_ssfNANDUTSim, cutAt, SSF_NAND_SIM_CUT_MARGINAL);
     if (_SSFNANDUTProgram(2, 300, 50, 9)) return false;
     SSFNANDSimPowerOn(&_ssfNANDUTSim);
@@ -2784,6 +2819,7 @@ void SSFNANDUnitTest(void)
     _SSFNANDUTLastDecay();
     _SSFNANDUTCutTwice();
     _SSFNANDUTPortDown();
+    _SSFNANDUTRebootWear();
     _SSFNANDUTCommitReturns();
     _SSFNANDUTProgramBad();
     _SSFNANDUTCommitDecay();

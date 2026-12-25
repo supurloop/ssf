@@ -64,6 +64,25 @@ SSF_CFG_TYPEDEF_STRUCT SSFCfgHeader
 uint8_t _ssfCfgStorageRAM[SSF_CFG_MAX_SECTORS][SSF_CFG_MAX_STORAGE_SIZE];
 #endif
 
+#define SSF_CFG_READ_TRIES (2u) /* Reads of a block before it counts as not valid */
+
+#if SSF_CONFIG_CFG_UNIT_TEST == 1
+/* Test hook: the n-th storage read from now (1 = the next) returns its first byte with bit 0    */
+/* inverted, once; 0 = none. The storage is not changed: one wrong read.                         */
+uint32_t _ssfCfgReadFaultForTest;
+#define SSF_CFG_READ(data, dataSize, dataId, dataOffset) do { \
+    SSF_CFG_READ_STORAGE(data, dataSize, dataId, dataOffset); \
+    if ((_ssfCfgReadFaultForTest != 0) && ((dataSize) > 0)) \
+    { \
+        _ssfCfgReadFaultForTest--; \
+        if (_ssfCfgReadFaultForTest == 0) ((uint8_t *)(data))[0] ^= 0x01u; \
+    } \
+} while (0)
+#else
+#define SSF_CFG_READ(data, dataSize, dataId, dataOffset) \
+    SSF_CFG_READ_STORAGE(data, dataSize, dataId, dataOffset)
+#endif /* SSF_CONFIG_CFG_UNIT_TEST */
+
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
 bool _ssfcfgIsInited;
 SSF_CFG_THREAD_SYNC_DECLARATION;
@@ -175,12 +194,14 @@ _ssfcfgReadExit:
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns SSF_CFG_DATA_VERSION_INVALID if cfg bad, else version with dataOut and dataLenOut     */
-/* set.                                                                                          */
+/* set. A block that does not check is read once more: one wrong read is not a bad block, and    */
+/* callers answer "not found" by writing defaults over it (A2-01).                               */
 /* --------------------------------------------------------------------------------------------- */
 dataVersion_t SSFCfgRead(uint8_t *dataOut, uint16_t *dataLenOut, size_t dataSize, dataId_t dataId)
 {
     SSFCfgHeader_t header;
     dataVersion_t dataVersion = SSF_CFG_DATA_VERSION_INVALID;
+    uint8_t tries;
 
     SSF_REQUIRE(dataOut != NULL);
     SSF_REQUIRE(dataLenOut != NULL);
@@ -191,25 +212,29 @@ dataVersion_t SSFCfgRead(uint8_t *dataOut, uint16_t *dataLenOut, size_t dataSize
     SSF_CFG_THREAD_SYNC_ACQUIRE();
 #endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT */
 
-    /* Read Header */
-    SSF_CFG_READ_STORAGE((uint8_t *)&header, sizeof(header), dataId, 0);
-
-    /* Is header OK? */
-    if ((header.dataLen <= SSF_MAX_CFG_DATA_SIZE) &&
-        (header.dataLen <= dataSize) &&
-        (header.dataId == dataId) &&
-        (header.dataVersion >= 0) &&
-        (header.magic == SSF_CFG_MAGIC))
+    for (tries = 0; (tries < SSF_CFG_READ_TRIES) && (dataVersion == SSF_CFG_DATA_VERSION_INVALID);
+         tries++)
     {
-        /* Yes, read data */
-        SSF_CFG_READ_STORAGE(dataOut, header.dataLen, dataId, sizeof(header));
+        /* Read Header */
+        SSF_CFG_READ((uint8_t *)&header, sizeof(header), dataId, 0);
 
-        /* Does the CRC of the header and data match? */
-        if (_SSFCfgCRC(&header, dataOut) == header.crc)
+        /* Is header OK? */
+        if ((header.dataLen <= SSF_MAX_CFG_DATA_SIZE) &&
+            (header.dataLen <= dataSize) &&
+            (header.dataId == dataId) &&
+            (header.dataVersion >= 0) &&
+            (header.magic == SSF_CFG_MAGIC))
         {
-            /* Yes, report back that valid data has been read */
-            *dataLenOut = header.dataLen;
-            dataVersion = header.dataVersion;
+            /* Yes, read data */
+            SSF_CFG_READ(dataOut, header.dataLen, dataId, sizeof(header));
+
+            /* Does the CRC of the header and data match? */
+            if (_SSFCfgCRC(&header, dataOut) == header.crc)
+            {
+                /* Yes, report back that valid data has been read */
+                *dataLenOut = header.dataLen;
+                dataVersion = header.dataVersion;
+            }
         }
     }
 
@@ -218,4 +243,3 @@ dataVersion_t SSFCfgRead(uint8_t *dataOut, uint16_t *dataLenOut, size_t dataSize
 #endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT */
     return dataVersion;
 }
-

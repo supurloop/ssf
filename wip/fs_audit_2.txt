@@ -181,6 +181,8 @@ A8-04  Medium  P3  Over ssfnand one decay event is a page: several files or doze
             documents declare its own behaviour; the upper documents promise the NOR reach.
   Fix:      State the reach on NAND in ssffs.md and ssffsr.md. Say in the spec whether AR and LR
             apply over ssfnand (today: out of scope, so NAND has no stated guarantee).
+  Status:   DOCUMENTED 2026-12-25. ssffs.md and ssffsr.md "On SLC NAND" state the reach of one
+            lost page and of a lost commit page; the spec's scope note says AR and LR hold on NOR.
 
 A8-05  Medium  P3  "Remount needed" is not handled by the upper documents or the Usage example
   Rule:     ssfnand.md:51-53 against ssffs.md DEVICE row ("mount again") and ssffsr.md ("try again").
@@ -188,6 +190,9 @@ A8-05  Medium  P3  "Remount needed" is not handled by the upper documents or the
             volumes and the layer are unmounted and mounted. 26 to 98 of about 1,200 cut points.
             No data lost; the recipe in ssfnand.md recovered every time.
   Fix:      Add the check to the Usage example and one sentence to the two DEVICE rows.
+  Status:   FIXED 2026-12-25 (documents). AppStorageRecover is in ssfnand.md's Usage example;
+            both DEVICE rows and both "On SLC NAND" notes point to it. A8-06 (the example's
+            init leaves the layer mounted on failure) is still open.
 
 ssffs
 
@@ -213,12 +218,23 @@ A5-01  Medium  P3  One decayed bit in the newest record's slot: after a Mount th
   What:     472 of 472 slot bits, keyed volumes too. Found while mounted it gives OLDER_VERSION.
   Fix:      At Mount, flag the file when a slot fails both reads but its name matches an entry.
             Or declare it in AR07 and ssffs.md.
+  Status:   FIXED 2026-12-25. Mount corrects one wrong bit of a lost slot to learn its name
+            and sequence (_SSFFSMountFlagLost) and flags the file OLDER_VERSION if the record is
+            newer than the index version; the slot stays lost, a forged one names no file. Left
+            and declared in AR07: two or more wrong bits, an unreadable unit, and a Mount after
+            the first change voided the slot give the previous version with OK. A write cut one
+            bit short of a whole slot now reads OLDER_VERSION too. Test _SSFFSUTSlotDecayAtMount;
+            mutant ssffs_AR07_slotflag.
 
 A5-02  Medium  P3  A sector that stops erasing holds index entries for good
   Rule:     AR17 ("its loss costs no file"; limits name 2-sector volumes only).
   What:     Removed names with records in that sector keep their entries. New names get
             TOO_MANY_FILES with room, through Mount and Reclaim. No file lost.
   Fix:      Void those records in place and release the entry.
+  Status:   DOCUMENTED 2026-12-25, not changed in code. Voiding in place is what failed Mount
+            in A5-03 (a cut void can read whole later, and its name then needs an entry already
+            given away), and _SSFFSVoidName refuses it for an excluded sector for that reason.
+            AR17 limit, the TOO_MANY_FILES row and excludedSectors now state the case.
 
 A5-03  Medium  P4  With the index full, each remove costs a sector erase
   Rule:     Undeclared. T11.
@@ -248,6 +264,9 @@ A6-01  Medium  P3  A cut erase-ahead costs a sector of history at each such boot
   What:     The window is the whole erase (150 ms to 2 s), after Append returned true. Records
             kept, 8 sectors: 1189, 992, 795, 598, 401, 204, 7.
   Fix:      Name it in the note and in LR02. A design change is needed to remove the repeat.
+  Status:   DOCUMENTED 2026-12-25. ssffsr.md Durability and LR02 name the cut erase-ahead, its
+            window and the sectorCount - 2 boots; the advice is to keep power until SSFFSRTask
+            reports no more work. The repeat itself is not removed (no design change).
 
 A6-02  Medium  P4  One failed read in the read-back verify fails the Append with DEVICE, and the
                    retry can drop the oldest sector
@@ -293,6 +312,9 @@ A2-02  Medium  P3  A block left marginal by a cut passes both documented checks 
   What:     Read returns the new version, Write of the same data reprograms nothing. High by the
             letter of the scale; Medium because the document already sends such data to ssffs.
   Fix:      Document it and give a way to force a rewrite.
+  Status:   FIXED 2026-12-25. New SSFCfgRewrite() erases and writes also when the block is
+            unchanged; ssfcfg.md Notes and SSFCfgWrite say that neither check finds a marginal
+            block and when to call it. Test _SSFCfgUTRewrite.
 
 ====================================================================================================
 LOW

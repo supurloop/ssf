@@ -31,6 +31,12 @@ sector. Writes of unchanged data are skipped; reads return the stored version fo
 - A write erases the sector before programming it, so power loss during a write can lose both the
   old and the new block; the next read then returns `SSF_CFG_DATA_VERSION_INVALID`. Keep defaults
   to fall back on.
+- A power cut late in a write, or early in its erase, can also leave a block that reads whole
+  now and does not later: a cell left marginal changes its value with time or temperature. Neither
+  a read nor [`SSFCfgWrite()`](#ssfcfgwrite) of the same data finds this, and that write programs
+  nothing. If the device may have reset during a write (a brown-out reset, or a flag of your own
+  set before the write and cleared after it), store the block again with
+  [`SSFCfgRewrite()`](#ssfcfgrewrite).
 - **When to use [`ssffs`](ssffs.md) instead:** each changed write erases the same sector, with no
   wear levelling; there is no second copy; and the data is stored in clear, with a CRC that finds
   damage but proves nothing about who wrote it. For data that must survive a cut, changes often,
@@ -96,7 +102,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 440–470 B | 4.0–12 KB | 100–120 B | — |
+| 500–540 B | 4.0–12 KB | 130–140 B | — |
 
 - **Static RAM:** only RAM storage uses any: `SSF_CFG_MAX_SECTORS` × `SSF_CFG_MAX_STORAGE_SIZE`.
 
@@ -113,6 +119,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | [`void SSFCfgInit()`](#ssfcfginit) | Initialize (thread-safe builds only) |
 | [`void SSFCfgDeInit()`](#ssfcfgdeinit) | De-initialize (thread-safe builds only) |
 | [`bool SSFCfgWrite(data, dataLen, dataId, dataVersion)`](#ssfcfgwrite) | Write a block unless unchanged |
+| [`void SSFCfgRewrite(data, dataLen, dataId, dataVersion)`](#ssfcfgrewrite) | Erase and write a block, changed or not |
 | [`dataVersion_t SSFCfgRead(dataOut, dataLenOut, dataSize, dataId)`](#ssfcfgread) | Read a block and its version |
 
 ### Definitions
@@ -192,7 +199,8 @@ already holds exactly that, to save flash wear.
 **Returns:** `true` if the erase and writes were made; `false` if unchanged (nothing written).
 Invalid arguments trap via `SSF_REQUIRE`. The port macros report no failure, so `true` does not
 prove that the data is stored: check with [`SSFCfgRead()`](#ssfcfgread), or call again, which
-returns `false` once it is. After a failed erase or write the old data may be gone too.
+returns `false` once it is. Neither check finds a block that a power cut left marginal
+([Notes](#notes)). After a failed erase or write the old data may be gone too.
 
 **Example:**
 
@@ -214,6 +222,50 @@ if (SSFCfgWrite(cfg, 2u, MY_CFG_ID, MY_CFG_VER))
 if (SSFCfgWrite(cfg, 2u, MY_CFG_ID, MY_CFG_VER) == false)
 {
     /* unchanged, nothing written */
+}
+```
+
+---
+
+<a id="ssfcfgrewrite"></a>
+
+### [↑](#functions) [`void SSFCfgRewrite()`](#functions)
+
+```c
+void SSFCfgRewrite(uint8_t *data, uint16_t dataLen, dataId_t dataId, dataVersion_t dataVersion);
+```
+
+Erases and rewrites the sector for `dataId` with `data`, `dataVersion` and a CRC, also when it
+already holds exactly that. Use it after a reset that may have cut a write: the block can read
+whole and still hold marginal cells ([Notes](#notes)). Each call costs an erase; use
+[`SSFCfgWrite()`](#ssfcfgwrite) otherwise.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `data` | in | `uint8_t *` | Data. Non-`NULL`. |
+| `dataLen` | in | `uint16_t` | Data length, `0` to `SSF_MAX_CFG_DATA_SIZE` |
+| `dataId` | in | `dataId_t` | Block ID, `< SSF_CFG_MAX_SECTORS` |
+| `dataVersion` | in | `dataVersion_t` | Version. `>= 0`. |
+
+**Returns:** nothing. Invalid arguments trap via `SSF_REQUIRE`. As with
+[`SSFCfgWrite()`](#ssfcfgwrite), the port macros report no failure: check with
+[`SSFCfgRead()`](#ssfcfgread).
+
+**Example:**
+
+<!-- doccheck: body -->
+```c
+#define MY_CFG_ID  (0u)
+#define MY_CFG_VER (1u)
+
+uint8_t cfg[32];
+uint16_t cfgLen;
+bool wasResetInWrite = true; /* From your reset cause or your own flag */
+
+/* The block reads whole, but a write may have been cut: store it again */
+if (wasResetInWrite && (SSFCfgRead(cfg, &cfgLen, sizeof(cfg), MY_CFG_ID) == MY_CFG_VER))
+{
+    SSFCfgRewrite(cfg, cfgLen, MY_CFG_ID, MY_CFG_VER);
 }
 ```
 

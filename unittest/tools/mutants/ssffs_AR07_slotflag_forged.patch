@@ -1,0 +1,16 @@
+Control: A lost slot that is not authentic still flags the file it names (A5-01).
+Entry: AR07
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -2364,8 +2364,7 @@ static SSF_NOINLINE void _SSFFSMountFlag
+             if ((diff != 0u) && ((diff & (diff - 1u)) == 0u)) _SSFFSSetCRC(body, SSF_FS_SLOT_SIZE);
+             /* A forged slot names no file */
+             if ((_SSFFSSlotDecode(body, SSF_FS_SLOT_SIZE, &slot) == false) ||
+-                (slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) ||
+-                (_SSFFSIsSlotAuthentic(vol, i, k, body) == false)) continue;
++                (slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE)) continue;
+             f = _SSFFSFind(vol, slot.name);
+             if (f < 0) continue;
+             ent = &vol->entry[f];

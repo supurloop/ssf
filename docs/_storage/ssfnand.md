@@ -50,7 +50,8 @@ no heap.
   writes is usual; after 2^32 - 1 page programs, one for each sector.
 - **If that page failed first**, programs and erases return `false`, reads go on, and
   [`SSFNANDIsRemountNeeded()`](#ssfnandisremountneeded) returns `true`: unmount the volumes and
-  the layer and mount them again. The cut program is then gone and the data from before it stands.
+  the layer and mount them again ([Usage](#usage)). The cut program is then gone and the data
+  from before it stands. The upper volumes report it only as `DEVICE` on every write.
 - **Until that rewrite**, if the newest page is a commit, the block before it is kept: should
   the commit fail, the next mount goes back to it. It is used earlier only if no other block is
   left or the others have over 1000 erases more. [`SSFNANDTask()`](#ssfnandtask) may then erase
@@ -147,7 +148,22 @@ void AppStorageIdle(void)
 {
     (void)SSFNANDTask(&_appNand);
 }
+
+/* After an ssffs or ssffsr call returned DEVICE: if the layer asks for it, mounts all three */
+/* again. Returns true if the call is worth trying again.                                    */
+bool AppStorageRecover(void)
+{
+    if (SSFNANDIsRemountNeeded(&_appNand) == false) return false;
+    SSFFSUnmount(&_appFS);
+    SSFFSRUnmount(&_appFSR);
+    SSFNANDUnmount(&_appNand);
+    return AppStorageInit();
+}
 ```
+
+Call `AppStorageRecover()` whenever an upper write, remove or append returns `DEVICE`: after a
+power cut that left the newest page marginal, every program and erase fails until this remount
+([Notes](#notes)), and trying the upper call again does not clear it.
 
 Each upper module calls the layer through its port macros, with its `_ENABLE_STORAGE_SIM`
 option set to `0`. The simplest build is one wrapper file per module, compiled in place of the

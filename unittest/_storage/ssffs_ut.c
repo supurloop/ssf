@@ -1357,9 +1357,16 @@ static void _SSFFSUTMountVersions(void)
     SSF_ASSERT(vol.nextSequence == 3);
     SSFFSUnmount(&vol);
 
-    /* Newest slot torn: its name is unknown, so no OLDER_VERSION */
+    /* One wrong bit in the newest slot: its name is still known, so OLDER_VERSION (A5-01) */
     _SSFFSUTCorruptData(1, 0);
     *_SSFFSUTSlotPtr(1, 0) ^= 0x80u;
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+    _SSFFSUTCheckSize(&vol, "f", 10, SSF_FS_OUTCOME_OLDER_VERSION);
+    SSFFSUnmount(&vol);
+
+    /* Newest slot torn: its name is unknown, so no OLDER_VERSION */
+    _SSFFSUTSlotPtr(1, 0)[1] ^= 0x80u;
+    _SSFFSUTSlotPtr(1, 0)[30] ^= 0x41u;
     SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
     _SSFFSUTCheckSize(&vol, "f", 10, SSF_FS_OUTCOME_OK);
     SSFFSUnmount(&vol);
@@ -2566,9 +2573,10 @@ static void _SSFFSUTErasingFallback(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Asserts an image-built nameStr (byte j = fill + j) reads back len bytes OK.                   */
+/* Asserts an image-built nameStr (byte j = fill + j) reads back len bytes with outcome expect.  */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSUTCheckImageFile(SSFFSVol_t *vol, const char *nameStr, size_t len, uint8_t fill)
+static void _SSFFSUTCheckImageFileAs(SSFFSVol_t *vol, const char *nameStr, size_t len,
+                                     uint8_t fill, SSFFSOutcome_t expect)
 {
     SSFFSOutcome_t outcome = SSF_FS_OUTCOME_MAX;
     size_t readLen = 0x5a5au;
@@ -2576,8 +2584,16 @@ static void _SSFFSUTCheckImageFile(SSFFSVol_t *vol, const char *nameStr, size_t 
 
     SSF_ASSERT(SSFFSReadFile(vol, nameStr, _ssfFSUTRead, SSF_FS_MAX_FILE_SIZE, &readLen,
                              &outcome));
-    SSF_ASSERT((outcome == SSF_FS_OUTCOME_OK) && (readLen == len));
+    SSF_ASSERT((outcome == expect) && (readLen == len));
     for (j = 0; j < len; j++) SSF_ASSERT(_ssfFSUTRead[j] == (uint8_t)(fill + j));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Asserts an image-built nameStr (byte j = fill + j) reads back len bytes OK.                   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTCheckImageFile(SSFFSVol_t *vol, const char *nameStr, size_t len, uint8_t fill)
+{
+    _SSFFSUTCheckImageFileAs(vol, nameStr, len, fill, SSF_FS_OUTCOME_OK);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -2794,7 +2810,8 @@ static void _SSFFSUTZeroLive(void)
 #define SSF_FS_UT_OUTAGE_LASTING (0xfffffffful)
 #define SSF_FS_UT_OUTAGE_SHORT (40u)     /* Reads: one that ends within a call is shorter */
 #define SSF_FS_UT_WEAK_BYTE (24u)      /* Slot byte the weak bit is in: the name's first */
-#define SSF_FS_UT_WEAK_MASK (0x02u)    /* A 0 bit of 'a' (0x61) */
+/* Two 0 bits of 'a' (0x61): with one bit wrong Mount still learns the name (A5-01) */
+#define SSF_FS_UT_WEAK_MASK (0x06u)
 
 /* --------------------------------------------------------------------------------------------- */
 /* Sets (isWeak) or clears the weak bit of slot k of sector i: a 0 bit of a slot cut in its      */
@@ -3147,6 +3164,64 @@ static void _SSFFSUTRemoveWear(void)
         SSF_ASSERT(_SSFFSCheckForTest(&vol));
         SSFFSUnmount(&vol);
     }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests one decayed bit in the slot of a file's newest record, found by a Mount (A5-01):   */
+/* the previous version reads with OLDER_VERSION, never OK, as when the bit is in its data, and  */
+/* Size says so too. A bit in the previous version's slot leaves the newest with OK. Each slot   */
+/* byte, plain and keyed.                                                                        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTSlotDecayAtMount(void)
+{
+    const uint8_t *saved = _ssfFSUTKeyOpt;
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    size_t len;
+    uint32_t at;
+    uint16_t byte;
+    uint8_t keyed;
+    uint8_t older;
+
+    for (keyed = 0; keyed < 2u; keyed++)
+    {
+        _ssfFSUTKeyOpt = (keyed != 0u) ? _ssfFSUTKey : NULL;
+        for (older = 0; older < 2u; older++)
+        {
+            for (byte = 0; byte < SSF_FS_SLOT_SIZE; byte++)
+            {
+                _SSFFSUTFresh(&vol, SSF_FS_UT_SECTORS);
+                SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 100, 1, SSF_FS_OUTCOME_OK));
+                SSF_ASSERT(_SSFFSUTWrite(&vol, "b", 30, 3, SSF_FS_OUTCOME_OK));
+                SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 200, 2, SSF_FS_OUTCOME_OK));
+                at = (uint32_t)(_SSFFSUTSlotPtr(0, (older != 0u) ? 0u : 2u) - _ssfFSUTMem);
+                SSFFSUnmount(&vol);
+                SSFFSSimFlipBit(&_ssfFSUTSim, at + byte, (uint8_t)(byte % 8u));
+                _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
+                outcome = SSF_FS_OUTCOME_MAX;
+                len = 0;
+                SSF_ASSERT(SSFFSSize(&vol, "a", &len, &outcome));
+                if (older != 0u)
+                {
+                    SSF_ASSERT((outcome == SSF_FS_OUTCOME_OK) && (len == 200u));
+                    _SSFFSUTCheckRead(&vol, "a", 200, 2, SSF_FS_OUTCOME_OK);
+                }
+                else
+                {
+                    SSF_ASSERT((outcome == SSF_FS_OUTCOME_OLDER_VERSION) && (len == 100u));
+                    _SSFFSUTCheckRead(&vol, "a", 100, 1, SSF_FS_OUTCOME_OLDER_VERSION);
+                }
+                _SSFFSUTCheckRead(&vol, "b", 30, 3, SSF_FS_OUTCOME_OK);
+                /* A write of the file ends it, over a Mount too */
+                SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 50, 4, SSF_FS_OUTCOME_OK));
+                SSFFSUnmount(&vol);
+                _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
+                _SSFFSUTCheckRead(&vol, "a", 50, 4, SSF_FS_OUTCOME_OK);
+                SSFFSUnmount(&vol);
+            }
+        }
+    }
+    _ssfFSUTKeyOpt = saved;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -8073,7 +8148,7 @@ static void _SSFFSUTVoidWeak(bool isRemount)
     p = _SSFFSUTSlotPtr(loc.sector, loc.slot) + 9u;
     *p ^= 0x04u;
     _SSFFSUTRemountRaw(&vol, SSF_FS_UT_OUTAGE_SECTORS);
-    _SSFFSUTCheckSize(&vol, "x", 60, SSF_FS_OUTCOME_OK);
+    _SSFFSUTCheckSize(&vol, "x", 60, SSF_FS_OUTCOME_OLDER_VERSION);
     _SSFFSUTNextSector(&vol, loc.sector);
     SSF_ASSERT(SSFFSRemove(&vol, "x", NULL));
     SSF_ASSERT(_SSFFSUTTombsOf("x") > 0);
@@ -13475,6 +13550,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTLostAfterVoid();
     _SSFFSUTRemoveMissingFrees();
     _SSFFSUTRemoveWear();
+    _SSFFSUTSlotDecayAtMount();
     _SSFFSUTLostInUse();
     _SSFFSUTRemoveCutData();
     _SSFFSUTFormatCutFull();

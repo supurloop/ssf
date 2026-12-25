@@ -42,7 +42,8 @@ encryption; no heap.
   file's slot or data decayed (it fails its check on two reads), it uses an intact copy of it
   in another sector if one is there (a power cut during an earlier reclaim can leave one);
   otherwise it drops that version and goes on: the file reads its previous version
-  (`OLDER_VERSION`), as a read or a remount finds, or is gone (`NOT_FOUND`) if it has none. Reclaim also drops the previous version when it lies
+  (`OLDER_VERSION`), as a read or a remount finds, or is gone (`NOT_FOUND`) if it has none. A
+  write cut one bit short of a whole slot reads the same way at the next Mount. Reclaim also drops the previous version when it lies
   in the sector being reclaimed and does not fit the step's destination. A deletion record
   with no readable copy left is written again from the index. One with a single copy left, as
   a cut or a failed program in `Remove` leaves it, is written again by `SSFFSReclaim()`
@@ -150,14 +151,14 @@ encryption; no heap.
   |---------|-------------|---------|
   | `OK` | all | Done |
   | `UNCHANGED` | `WriteFile`, `Reclaim` (true) | Data already stored / nothing reclaimed; no flash activity, except that a `WriteFile` may void cut records |
-  | `OLDER_VERSION` | `ReadFile`, `Size` (true) | Newest version unreadable; an earlier one used: the one just before it, or an older one if reclaim has erased that. `Size` reports it once a `ReadFile` or Mount has found the damage. Until the file is written or removed; a later Mount reports `OK` once reclaim has erased the lost version's records. |
+  | `OLDER_VERSION` | `ReadFile`, `Size` (true) | Newest version unreadable; an earlier one used: the one just before it, or an older one if reclaim has erased that. `Size` reports it once a `ReadFile` or Mount has found the damage. Mount finds it in the newest record's data, and in its slot when one bit of the slot is wrong; with more of the slot wrong or unreadable Mount cannot tell whose record it was, and the earlier version reads `OK`. Until the file is written or removed; a later Mount reports `OK` once reclaim has erased the lost version's records, or once the first write or remove after a Mount has marked a damaged slot void. |
   | `NOT_FOUND` | `ReadFile`, `Size`, `ListNext` (false); `Remove` (true) | No such file (`ListNext`: no more files) |
   | `FULL` | `WriteFile`, `Remove` (false) | No space even after reclaim. `Remove` only when a cut, device failure or decay left a record of the file partly marked void (one bit cleared, or its mark unreadable), until reclaim moves that record; Mount does not clear it, and with no erased sector to spare reclaim may not move it until other files are removed or rewritten. Other files' removes are not affected. After an erase failure, until the next Mount: see `DEVICE`. |
-  | `TOO_MANY_FILES` | `WriteFile`, `Mount` (false) | Index already holds `SSF_FS_MAX_FILES` files, a file a bad read hid at Mount included once it reads good again. Also a name dropped or not written because its record read wrong, while flash may still hold that record: with a sector excluded, until the next Mount. `Mount`: more than `SSF_FS_MAX_FILES` names have a file or a needed deletion record; names with neither, such as old deletion records, never count. |
+  | `TOO_MANY_FILES` | `WriteFile`, `Mount` (false) | Index already holds `SSF_FS_MAX_FILES` files, a file a bad read hid at Mount included once it reads good again. Also a name dropped or not written because its record read wrong, while flash may still hold that record: with a sector excluded, until the next Mount. Also while a sector's erase keeps failing: each removed name with older records in that sector keeps its entry, through Mount and Reclaim, until the sector erases or the volume is formatted; no file is lost. `Mount`: more than `SSF_FS_MAX_FILES` names have a file or a needed deletion record; names with neither, such as old deletion records, never count. |
   | `BUF_TOO_SMALL` | `ReadFile` (false) | Nothing copied; `*readLen` is the file size |
   | `CORRUPT` | `ReadFile` (false) | File content lost; other files unaffected. Until the next Mount, which leaves the file out (`NOT_FOUND`); meanwhile `Size` gives `OK` with the lost version's size. |
   | `AUTH_FAIL` | `ReadFile` (false) | Encrypted file failed authentication; buffer zeroed |
-  | `DEVICE` | `Format`, `Mount`, `ReadFile`, `WriteFile`, `Remove`, `Reclaim` (false) | Program or erase failed (read-back verify included). `Mount`, `ReadFile`, `Format`: the [flash is not answering](#not-answering); nothing written or lost: try again, never format on it. `WriteFile`, `Remove`: the change is not made, now or after the next Mount (a write or remove whose record reads back as Mount reads it is `OK`, even if its program reported an error). One exception: a record that is whole but reads wrong twice in that check gives `DEVICE`, and the file can show it later. A failed `WriteFile` can leave the file reading `OLDER_VERSION`, as Mount would. Or the 64-bit write counter is used up (nothing written; read the files, format). After an erase failure, writes, reclaims and removes that have to mark records void can keep returning `DEVICE`, or writes `FULL`, until the next Mount (most likely with 2 sectors); mount again to retry the sector. |
+  | `DEVICE` | `Format`, `Mount`, `ReadFile`, `WriteFile`, `Remove`, `Reclaim` (false) | Program or erase failed (read-back verify included). `Mount`, `ReadFile`, `Format`: the [flash is not answering](#not-answering); nothing written or lost: try again, never format on it. `WriteFile`, `Remove`: the change is not made, now or after the next Mount (a write or remove whose record reads back as Mount reads it is `OK`, even if its program reported an error). One exception: a record that is whole but reads wrong twice in that check gives `DEVICE`, and the file can show it later. A failed `WriteFile` can leave the file reading `OLDER_VERSION`, as Mount would. Or the 64-bit write counter is used up (nothing written; read the files, format). After an erase failure, writes, reclaims and removes that have to mark records void can keep returning `DEVICE`, or writes `FULL`, until the next Mount (most likely with 2 sectors); mount again to retry the sector. Over [`ssfnand`](ssfnand.md), first see whether the [layer needs a remount](ssfnand.md#ssfnandisremountneeded): until then every write returns `DEVICE`. |
   | `NOT_FORMATTED` | `Mount` (false) | No valid sector header, though at least one could be read |
   | `MISMATCH` | `Mount` (false) | Formatted with another geometry or format version, or with a larger `SSF_FS_MAX_FILE_SIZE` than this build's |
   | `MISMATCH` | `Format` (false) | Format generation counter exhausted |
@@ -460,7 +461,17 @@ example in `_opt/ssffs_opt.h`):
   injection on the part. A pass covers the paths it ran, not the port.
 - **On SLC NAND:** use [`ssfnand`](ssfnand.md) as the port. Each sector is a virtual sector of
   the layer, so `SSF_FS_SECTOR_SIZE` need not match the NAND block; options for NAND are in its
-  [NAND profile](ssfnand.md#ex-profile).
+  [NAND profile](ssfnand.md#ex-profile). Two things differ from NOR:
+  - *Decay reaches further.* The layer's ECC corrects weak bits and its task scrubs them, but a
+    page that goes past the ECC is lost whole, and one NAND page holds several slots and both
+    copies of a header or deletion record. One such page can cost several files (5 of 6 seen),
+    give an earlier version with `OK`, or bring a removed file back; a lost commit page costs the
+    sector's files. The "at most one file" of [Bit decay](#notes) holds on NOR only. Pump
+    [`SSFNANDTask()`](ssfnand.md#ssfnandtask).
+  - *`DEVICE` on every write* after a power cut can mean the layer asks for a remount: check
+    [`SSFNANDIsRemountNeeded()`](ssfnand.md#ssfnandisremountneeded) and mount the layer and its
+    volumes again, as in its [Usage](ssfnand.md#usage). Trying the call again, or mounting only
+    the volume, does not clear it. No data is lost.
 
 <!-- doccheck: include ssffs.h -->
 ```c
@@ -561,7 +572,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 19.1–21.5 KB | — | 1.1–2.9 KB | — |
+| 19.4–21.8 KB | — | 1.1–2.9 KB | — |
 
 - Low end: no encryption, 4 sectors, 8 files. High end: encryption, 32 sectors, 32 files.
   Encryption adds about 2.3 KB here plus its dependencies.
@@ -725,7 +736,7 @@ Fills `*statOut`:
 | `fileCount`, `maxFiles` | Files on the volume, and `SSF_FS_MAX_FILES` |
 | `minEraseCount`, `maxEraseCount` | Lowest and highest sector erase counts |
 | `needsEraseSectors` | Sectors waiting for erase |
-| `excludedSectors` | Sectors whose erase failed or that hold a live record reclaim could not read, unused until the next Mount; growth means the device is wearing out |
+| `excludedSectors` | Sectors whose erase failed or that hold a live record reclaim could not read, unused until the next Mount; growth means the device is wearing out. While a sector's erase keeps failing, names removed from it keep their index entries (see `TOO_MANY_FILES`) |
 | `encrypted` | `true` on an encrypted volume |
 
 | Parameter | Direction | Type | Description |

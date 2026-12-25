@@ -144,6 +144,39 @@ static void _SSFCfgUTReadAgain(void)
     memset(_ssfCfgStorageRAM[0], 0xff, SSF_CFG_MAX_STORAGE_SIZE);
     SSF_ASSERT(SSFCfgRead(in, &inLen, sizeof(in), 0) == SSF_CFG_DATA_VERSION_INVALID);
 }
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that SSFCfgRewrite() erases and programs a block that already holds the same data  */
+/* (A2-02), which SSFCfgWrite() leaves as it is, and that it stores new data.                    */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFCfgUTRewrite(void)
+{
+    uint8_t data[40];
+    uint8_t in[64];
+    uint16_t inLen;
+    uint8_t i;
+
+    for (i = 0; i < sizeof(data); i++) data[i] = (uint8_t)(i + 7u);
+    (void)SSFCfgWrite(data, sizeof(data), 0, 4);
+    /* A mark past the block shows an erase of the sector */
+    _ssfCfgStorageRAM[0][SSF_CFG_MAX_STORAGE_SIZE - 1u] = 0x00u;
+    SSF_ASSERT(SSFCfgWrite(data, sizeof(data), 0, 4) == false);
+    SSF_ASSERT(_ssfCfgStorageRAM[0][SSF_CFG_MAX_STORAGE_SIZE - 1u] == 0x00u);
+    SSFCfgRewrite(data, sizeof(data), 0, 4);
+    SSF_ASSERT(_ssfCfgStorageRAM[0][SSF_CFG_MAX_STORAGE_SIZE - 1u] == 0xffu);
+    SSF_ASSERT(SSFCfgRead(in, &inLen, sizeof(in), 0) == 4);
+    SSF_ASSERT((inLen == sizeof(data)) && (memcmp(in, data, sizeof(data)) == 0));
+    SSF_ASSERT(SSFCfgWrite(data, sizeof(data), 0, 4) == false);
+
+    /* New data and version */
+    data[0] ^= 0xffu;
+    SSFCfgRewrite(data, sizeof(data) - 1u, 0, 5);
+    SSF_ASSERT(SSFCfgRead(in, &inLen, sizeof(in), 0) == 5);
+    SSF_ASSERT((inLen == (sizeof(data) - 1u)) && (memcmp(in, data, inLen) == 0));
+    SSF_ASSERT_TEST(SSFCfgRewrite(NULL, 1, 0, 0));
+    SSF_ASSERT_TEST(SSFCfgRewrite(data, 1, SSF_CFG_MAX_SECTORS, 0));
+    SSF_ASSERT_TEST(SSFCfgRewrite(data, 1, 0, -1));
+}
 #endif /* SSF_CFG_ENABLE_STORAGE_RAM */
 
 /* --------------------------------------------------------------------------------------------- */
@@ -312,6 +345,7 @@ void SSFCfgUnitTest(void)
     _SSFCfgUTSameCRC();
     _SSFCfgUTFlippedBit();
     _SSFCfgUTReadAgain();
+    _SSFCfgUTRewrite();
 
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
     SSF_ASSERT_TEST(SSFCfgInit());

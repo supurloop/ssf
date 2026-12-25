@@ -2329,6 +2329,55 @@ static SSFFSOutcome_t _SSFFSMountIndex(SSFFSVol_t *vol)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Flags OLDER_VERSION each file whose index version is older than a record of it that Mount     */
+/* found lost to one wrong bit (A5-01): a decayed bit in the slot of the newest record must not  */
+/* give the version before it with OK. The slot is read with that bit corrected only to learn    */
+/* its name and sequence; it stays lost.                                                         */
+/* --------------------------------------------------------------------------------------------- */
+static SSF_NOINLINE void _SSFFSMountFlagLost(SSFFSVol_t *vol)
+{
+    uint8_t body[SSF_FS_SLOT_PROG_SIZE];
+    SSFFSSlot_t slot;
+    SSFFSEntry_t *ent;
+    uint32_t diff;
+    uint16_t i;
+    uint16_t k;
+    int16_t f;
+
+    SSF_REQUIRE(vol != NULL);
+
+    /* Did every slot decode? */
+    if (vol->isLostOwed == false) return;
+    for (i = 0; i < vol->sectorCount; i++)
+    {
+        if (vol->sector[i].state != SSF_FS_SECTOR_DATA) continue;
+        for (k = 0; k < vol->sector[i].slotCount; k++)
+        {
+            /* Is the slot whole or void, or unreadable? */
+            if (_SSFFSReadSlot(vol, i, k, &slot) || _SSFFSIsSlotVoid(vol, i, k) ||
+                (_SSFFSRead(vol, SSF_FS_SLOT_OFFSET(i, k), body, sizeof(body)) == false))
+            { continue; }
+            _SSFFSSlotFixBit(body);
+            /* One wrong bit of the CRC itself is left by the fix: set the CRC right */
+            diff = SSF_GETU32LE(&body[SSF_FS_SLOT_SIZE - 4u]) ^
+                   SSFCRC32(body, SSF_FS_SLOT_SIZE - 4u, SSF_CRC32_INITIAL);
+            if ((diff != 0u) && ((diff & (diff - 1u)) == 0u)) _SSFFSSetCRC(body, SSF_FS_SLOT_SIZE);
+            /* A forged slot names no file */
+            if ((_SSFFSSlotDecode(body, SSF_FS_SLOT_SIZE, &slot) == false) ||
+                (slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) ||
+                (_SSFFSIsSlotAuthentic(vol, i, k, body) == false)) continue;
+            f = _SSFFSFind(vol, slot.name);
+            if (f < 0) continue;
+            ent = &vol->entry[f];
+            /* Is it newer than the version the index has? */
+            if ((ent->flags & SSF_FS_ENTRY_HAS_CURRENT) &&
+                (slot.sequence > ent->current.sequence))
+            { ent->flags |= SSF_FS_ENTRY_OLDER_VERSION; }
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Subtracts bytes from sec's liveBytes, stopping at 0.                                          */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSSubLive(SSFFSSector_t *sec, uint32_t bytes)
@@ -4795,7 +4844,11 @@ bool SSFFSMount(SSFFSVol_t *vol, void *ctxOpt, uint16_t sectorCount, const uint8
         /* Yes, lay out the data sectors and build the index */
         _SSFFSMountLayout(vol);
         outcome = _SSFFSMountIndex(vol);
-        if (outcome == SSF_FS_OUTCOME_OK) _SSFFSCountLive(vol);
+        if (outcome == SSF_FS_OUTCOME_OK)
+        {
+            _SSFFSMountFlagLost(vol);
+            _SSFFSCountLive(vol);
+        }
     }
     /* Did the flash stop answering on the way? What was not read would count as lost, and a */
     /* later reclaim would erase it (FS-29, FS-34)                                           */

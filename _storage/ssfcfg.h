@@ -53,6 +53,7 @@ void SSFCfgInit(void);
 void SSFCfgDeInit(void);
 #endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT */
 bool SSFCfgWrite(uint8_t *data, uint16_t dataLen, dataId_t dataId, dataVersion_t dataVersion);
+void SSFCfgRewrite(uint8_t *data, uint16_t dataLen, dataId_t dataId, dataVersion_t dataVersion);
 dataVersion_t SSFCfgRead(uint8_t *dataOut, uint16_t *dataLenOut, size_t dataSize, dataId_t dataId);
 
 /* --------------------------------------------------------------------------------------------- */

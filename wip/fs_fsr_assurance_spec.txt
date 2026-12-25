@@ -284,7 +284,11 @@ AR07 [D] Fallback to the previous version
        with the newest version's length. Reclaim may have dropped the previous version; then
        ReadFile gives CORRUPT (Size still OK with the lost version's length) until the next Mount,
        which gives OK without the file (NOT_FOUND). A later Mount reports OK for the previous
-       version once the lost version's records are erased.
+       version once the lost version's records are erased. Damage in the newest record's slot,
+       not its data: Mount gives OLDER_VERSION when one bit of the slot is wrong (it then still
+       learns the name); with two or more bits wrong or a unit unreadable it gives the previous
+       version with OK, and so does a Mount after the first WriteFile or Remove has voided the
+       slot (amended 2026-12-25, A5-01).
      Refuted by: OK with the older content while the newer version's records are still found; a
        fallback that exists and is not used.
 
@@ -368,7 +372,11 @@ AR17 [D] Worn sectors are fenced off and reported
      Shall: a sector whose erase failed is not used until the next Mount, its loss costs no file,
        and Stat reports it in excludedSectors.
      Under: F03.
-     Limits: with 2 sectors, writes may return FULL or DEVICE until the next Mount.
+     Limits: with 2 sectors, writes may return FULL or DEVICE until the next Mount. While the
+       sector's erase keeps failing, each removed name with older records in it keeps its index
+       entry, through Mount and Reclaim: new names can get TOO_MANY_FILES with fewer than
+       SSF_FS_MAX_FILES files. Voiding those records in place is not done: a cut in it can let
+       one read whole later and fail Mount (amended 2026-12-25, A5-02).
      Refuted by: a record placed in an excluded sector; a file lost with it.
 
 AR18 [D] Counter exhaustion is safe
@@ -502,7 +510,11 @@ LR02 [D] Atomic append
      Under: F02.
      Limits: a cut in the record's first program, which holds its header, ends the sector: in a full
        ring the next Append then drops the oldest one early. About sectorCount such cuts in a row,
-       with little appended between, can empty the log (decision 19).
+       with little appended between, can empty the log (decision 19). A cut in the erase-ahead
+       that follows a sector's opening, after Append has returned, does the same at the next
+       Mount, and the Append after it starts the next erase-ahead: sectorCount - 2 such boots
+       in a row leave only their own records. The window is the whole erase (amended
+       2026-12-25, A6-01).
      Refuted by: a partial record read as OK; an earlier record lost (except by LR06).
 
 LR03 [D] Records read back exactly, in order
@@ -955,4 +967,7 @@ DECISIONS (the owner's)
 OUT OF SCOPE
 =====================================================================================================
 ssfnand, ssfcfg and the crypto modules have their own interfaces; here they count only as the port or
-as primitives. Functional behaviour with no bearing on security or reliability is left to the docs.
+as primitives. The AR and LR entries hold on NOR flash. Over ssfnand the reach of one decay event is
+a NAND page or a sector, not one file or record (AR07, AR08, LR10 and C10 do not hold as written),
+and a write's DEVICE may ask for a remount of the layer; ssfnand.md and the "On SLC NAND" notes of
+ssffs.md and ssffsr.md state both (amended 2026-12-25, A8-04, A8-05). Functional behaviour with no bearing on security or reliability is left to the docs.

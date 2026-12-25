@@ -1,0 +1,16 @@
+Control: A lost record older than the index version flags the file (A5-01).
+Entry: AR07
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -2370,8 +2370,7 @@ static SSF_NOINLINE void _SSFFSMountFlag
+             if (f < 0) continue;
+             ent = &vol->entry[f];
+             /* Is it newer than the version the index has? */
+-            if ((ent->flags & SSF_FS_ENTRY_HAS_CURRENT) &&
+-                (slot.sequence > ent->current.sequence))
++            if (ent->flags & SSF_FS_ENTRY_HAS_CURRENT)
+             { ent->flags |= SSF_FS_ENTRY_OLDER_VERSION; }
+         }
+     }

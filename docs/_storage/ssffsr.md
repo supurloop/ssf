@@ -71,7 +71,13 @@ encryption. No heap.
   logged between, can empty the log: about `sectorCount` such cuts in a row. Log less at boot, or
   wait for the supply to be stable first.
   The erase-ahead a call started may still be running: Unmount does not wait for it, and the
-  next open erases a spare that a cut left unfinished.
+  next open erases a spare that a cut left unfinished. A cut during that erase costs no record
+  at once, but the next Mount gives up the rest of the newest sector, so in a full ring the next
+  Append drops the oldest sector early, and starts the next erase-ahead: the same exposure
+  again. The window is the whole erase (about 150 ms typical, 2 s at most for 64 KB), after the
+  Append that opened the sector has returned. Power that fails in it boot after boot empties the
+  log but for the records of those boots in `sectorCount` - 2 boots. After the first Append of
+  a boot, keep power up until [`SSFFSRTask()`](#ssffsrtask) reports no more work.
 - **Weak bits after a cut:** a cut at the very end of a header's program can leave a bit that reads
   programmed at the next Mount and erased later. The header then reads good, so records are appended
   after it, and they are lost when the bit changes: the rest of that sector for a record header, all
@@ -151,7 +157,7 @@ encryption. No heap.
   | `LOST` | `ReadRecord` (false) | The reader's record was dropped (ring or `Reset`); the reader moved to the oldest record. |
   | `CORRUPT` | `ReadRecord` (false) | A record or the rest of a sector failed its checks, or a record is longer than `SSF_FSR_MAX_RECORD` and `bufOut`, and was skipped; `*recordLen` is 0. The buffer is zeroed for a bad or too long data record, and left as it was for a bad record header, sector header or service record. |
   | `AUTH_FAIL` | `ReadRecord` (false) | An encrypted record failed authentication and was skipped; `*recordLen` is 0. The buffer is zeroed, or for a service record left as it was. |
-  | `DEVICE` | `Format`, `Mount`, `Append`, `Reset`, `Service`, `Task`, `ReadRecord` (false) | A program or erase failed (read-back verify included): try again; a bad sector is passed over. `Mount`, `Format`: the flash is not answering; nothing written: try again, never format on it. `Append`: the record is not confirmed; it may still appear after a remount. `Task`: the spare did not read back erased; the next sector open erases it again. `ReadRecord`: a read failed; the record was not passed. |
+  | `DEVICE` | `Format`, `Mount`, `Append`, `Reset`, `Service`, `Task`, `ReadRecord` (false) | A program or erase failed (read-back verify included): try again; a bad sector is passed over. Over [`ssfnand`](ssfnand.md), first see whether the [layer needs a remount](ssfnand.md#ssfnandisremountneeded): until then every write returns `DEVICE`. `Mount`, `Format`: the flash is not answering; nothing written: try again, never format on it. `Append`: the record is not confirmed; it may still appear after a remount. `Task`: the spare did not read back erased; the next sector open erases it again. `ReadRecord`: a read failed; the record was not passed. |
   | `NOT_FORMATTED` | `Mount` (false) | No valid sector header. |
   | `MISMATCH` | `Mount`, `Format`, `Append`, `Reset`, `Service` (false) | `Mount`: another geometry or format version, or a crafted header. `Append`, `Reset`, `Service`: counters exhausted, which honest flash never reaches; format again. `Format`: counters exhausted and the salt is already on flash; format with a new salt. |
   | `KEY` | `Mount` (false) | Key missing for an encrypted volume, wrong, or given for an unencrypted one. With the right key, the flash was altered: never mount without the key. |
@@ -462,7 +468,17 @@ example in `_opt/ssffsr_opt.h`):
   catches and what it cannot see is as [for ssffs](ssffs.md#notes).
 - **On SLC NAND:** use [`ssfnand`](ssfnand.md) as the port. Each sector is a virtual sector of
   the layer, so `SSF_FSR_SECTOR_SIZE` need not match the NAND block; options for NAND are in its
-  [NAND profile](ssfnand.md#ex-profile).
+  [NAND profile](ssfnand.md#ex-profile). Two things differ from NOR:
+  - *Decay reaches further.* The layer's ECC corrects weak bits and its task scrubs them, but a
+    page that goes past the ECC is lost whole: every record in it (up to 50 seen in one page),
+    not one, and without a `CORRUPT` for each. A lost commit page costs the sector's records,
+    with no `LOST` to show for the newest ones; where it held the only header, Mount returns
+    `NOT_FORMATTED`. The reach given under [Bit decay](#notes) holds on NOR only. Pump
+    [`SSFNANDTask()`](ssfnand.md#ssfnandtask).
+  - *`DEVICE` on every write* after a power cut can mean the layer asks for a remount: check
+    [`SSFNANDIsRemountNeeded()`](ssfnand.md#ssfnandisremountneeded) and mount the layer and its
+    volumes again, as in its [Usage](ssfnand.md#usage). Trying the call again does not clear
+    it. No data is lost.
 
 <!-- doccheck: include ssffsr.h -->
 ```c

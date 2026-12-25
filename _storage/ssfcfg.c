@@ -125,9 +125,11 @@ static uint32_t _SSFCfgCRC(const SSFCfgHeader_t *header, const uint8_t *data)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if data written to storage, else false if data matched existing storage.         */
+/* Returns true if data written to storage, else false if not isAlways and data matched existing */
+/* storage.                                                                                      */
 /* --------------------------------------------------------------------------------------------- */
-bool SSFCfgWrite(uint8_t *data, uint16_t dataLen, dataId_t dataId, dataVersion_t dataVersion)
+static bool _SSFCfgWrite(uint8_t *data, uint16_t dataLen, dataId_t dataId,
+                         dataVersion_t dataVersion, bool isAlways)
 {
     SSFCfgHeader_t header;
     SSFCfgHeader_t stored;
@@ -156,8 +158,8 @@ bool SSFCfgWrite(uint8_t *data, uint16_t dataLen, dataId_t dataId, dataVersion_t
     header.crc = _SSFCfgCRC(&header, data);
 
     /* Is the same header, and so length, version and CRC, already stored? */
-    SSF_CFG_READ_STORAGE((uint8_t *)&stored, sizeof(stored), dataId, offset);
-    if (memcmp(&stored, &header, sizeof(header)) == 0)
+    if (isAlways == false) SSF_CFG_READ_STORAGE((uint8_t *)&stored, sizeof(stored), dataId, offset);
+    if ((isAlways == false) && (memcmp(&stored, &header, sizeof(header)) == 0))
     {
         /* Yes, compare the data in chunks; equal CRCs would not prove equal data */
         remainingLen = dataLen;
@@ -193,7 +195,23 @@ _ssfcfgReadExit:
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns SSF_CFG_DATA_VERSION_INVALID if cfg bad, else version with dataOut and dataLenOut     */
+/* Returns true if data written to storage, else false if data matched existing storage.         */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFCfgWrite(uint8_t *data, uint16_t dataLen, dataId_t dataId, dataVersion_t dataVersion)
+{
+    return _SSFCfgWrite(data, dataLen, dataId, dataVersion, false);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Erases and writes data to storage, also if it matches existing storage: a block that a power  */
+/* cut left with marginal cells reads whole now and may not later, and SSFCfgWrite() would leave */
+/* it as it is (A2-02).                                                                          */
+/* --------------------------------------------------------------------------------------------- */
+void SSFCfgRewrite(uint8_t *data, uint16_t dataLen, dataId_t dataId, dataVersion_t dataVersion)
+{
+    (void)_SSFCfgWrite(data, dataLen, dataId, dataVersion, true);
+}
+
 /* set. A block that does not check is read once more: one wrong read is not a bad block, and    */
 /* callers answer "not found" by writing defaults over it (A2-01).                               */
 /* --------------------------------------------------------------------------------------------- */

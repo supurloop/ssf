@@ -4,15 +4,15 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -4130,7 +4130,6 @@ bool SSFFSMount(SSFFSVol_t *vol, void *c
-         /* Yes, lay out the data sectors and build the index */
-         _SSFFSMountLayout(vol);
-         outcome = _SSFFSMountIndex(vol);
--        if (outcome == SSF_FS_OUTCOME_OK) _SSFFSCountLive(vol);
+@@ -4847,7 +4847,6 @@ bool SSFFSMount(SSFFSVol_t *vol, void *c
+         if (outcome == SSF_FS_OUTCOME_OK)
+         {
+             _SSFFSMountFlagLost(vol);
+-            _SSFFSCountLive(vol);
+         }
      }
      /* Did the flash stop answering on the way? What was not read would count as lost, and a */
-     /* later reclaim would erase it (FS-29, FS-34)                                           */
-@@ -4144,6 +4143,7 @@ bool SSFFSMount(SSFFSVol_t *vol, void *c
+@@ -4863,6 +4862,7 @@ bool SSFFSMount(SSFFSVol_t *vol, void *c
          _SSFFSSetOutcome(outcomeOutOpt, outcome);
          return false;
      }

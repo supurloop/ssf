@@ -940,8 +940,10 @@ static SSFFSOutcome_t _SSFFSFormatSectors(void *ctxOpt, uint16_t sectorCount,
     uint32_t maxEraseCount;
     uint32_t newGen;
     uint16_t empties = 0;
+    uint16_t headers = 0;
     uint16_t i;
     uint8_t pass;
+    bool hasHeader;
     bool isBlank[SSF_FS_MAX_SECTORS];
 
     SSF_REQUIRE((sectorCount >= SSF_FS_MIN_SECTORS) && (sectorCount <= SSF_FS_MAX_SECTORS));
@@ -977,7 +979,10 @@ static SSFFSOutcome_t _SSFFSFormatSectors(void *ctxOpt, uint16_t sectorCount,
     }
 
     /* Pass 3: erase until two sectors are empty, in the order of their ranks; reclaim erases */
-    /* the rest                                                                               */
+    /* the rest. A sector that holds the only header waits for another to have one, whatever  */
+    /* their ranks: a cut in its erase would leave NOT_FORMATTED (A4-04)                       */
+    for (i = 0; i < sectorCount; i++)
+    { if (_SSFFSReadAnyHeader(ctxOpt, NULL, i, &hdr, NULL)) headers++; }
     for (pass = 0; (pass < 5u) && (empties < 2u); pass++)
     {
         for (i = 0; (i < sectorCount) && (empties < 2u); i++)
@@ -985,13 +990,16 @@ static SSFFSOutcome_t _SSFFSFormatSectors(void *ctxOpt, uint16_t sectorCount,
             /* Does the sector already have a new header? */
             if (isBlank[i] || (_SSFFSReadHeader(ctxOpt, i, &hdr) && (hdr.generation == newGen)))
             { continue; }
+            hasHeader = _SSFFSReadAnyHeader(ctxOpt, NULL, i, &hdr, NULL);
             /* Are other sectors taken first? */
-            if (_SSFFSFormatRank(ctxOpt, i, maxGen) > pass) continue;
+            if ((hasHeader && (headers == 1u)) || (_SSFFSFormatRank(ctxOpt, i, maxGen) > pass))
+            { continue; }
             if (_SSFFSFormatSector(ctxOpt, i, sectorCount, newGen, maxEraseCount, recKeyOpt,
                                    kcvOpt, saltOpt, true) == false)
             {
                 return SSF_FS_OUTCOME_DEVICE;
             }
+            if (hasHeader == false) headers++;
             empties++;
         }
     }
@@ -5152,6 +5160,10 @@ static int16_t _SSFFSClaimEntry(SSFFSVol_t *vol, SSFFSOutcome_t *outcomeOut)
         if ((result == SSF_FS_OUTCOME_UNCHANGED) &&
             (_SSFFSIsAnyNeedsErase(vol) || _SSFFSIsReleaseStuck(vol)))
         { result = _SSFFSSpaceStep(vol, true); }
+        /* Still none? A deletion record that a cut left with one copy counts as two in its */
+        /* sector, which may then be too full to reclaim: the pair is made again elsewhere  */
+        /* (A5-05)                                                                          */
+        if (result == SSF_FS_OUTCOME_UNCHANGED) result = _SSFFSMendStep(vol, true);
         if (result == SSF_FS_OUTCOME_UNCHANGED) break;
         if (result != SSF_FS_OUTCOME_OK)
         {

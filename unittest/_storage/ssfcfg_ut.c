@@ -146,6 +146,31 @@ static void _SSFCfgUTReadAgain(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests that one wrong read of the header or of the data in an unchanged SSFCfgWrite()     */
+/* does not erase and rewrite the block (A2-04), and that changed data still is written.         */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFCfgUTUnchangedReadAgain(void)
+{
+    uint8_t data[40];
+    uint8_t n;
+    uint8_t i;
+
+    for (i = 0; i < sizeof(data); i++) data[i] = (uint8_t)(i + 5u);
+    (void)SSFCfgWrite(data, sizeof(data), 0, 9);
+    for (n = 1; n <= 3u; n++)
+    {
+        /* Read n of the call is wrong once: 1 the header, 2 and 3 a data chunk */
+        _ssfCfgReadFaultForTest = n;
+        SSF_ASSERT(SSFCfgWrite(data, sizeof(data), 0, 9) == false);
+        SSF_ASSERT(_ssfCfgReadFaultForTest == 0);
+    }
+    data[39] ^= 0x10u;
+    SSF_ASSERT(SSFCfgWrite(data, sizeof(data), 0, 9));
+    SSF_ASSERT(SSFCfgWrite(data, sizeof(data), 0, 9) == false);
+    SSF_ASSERT(SSFCfgWrite(data, sizeof(data), 0, 10));
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests that SSFCfgRewrite() erases and programs a block that already holds the same data  */
 /* (A2-02), which SSFCfgWrite() leaves as it is, and that it stores new data.                    */
 /* --------------------------------------------------------------------------------------------- */
@@ -345,6 +370,7 @@ void SSFCfgUnitTest(void)
     _SSFCfgUTSameCRC();
     _SSFCfgUTFlippedBit();
     _SSFCfgUTReadAgain();
+    _SSFCfgUTUnchangedReadAgain();
     _SSFCfgUTRewrite();
 
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1

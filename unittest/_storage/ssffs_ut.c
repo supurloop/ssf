@@ -978,6 +978,47 @@ static void _SSFFSUTFormatCutTwice(void)
     SSFFSSimDeInit(&_ssfFSUTSim);
     _ssfFSUTSimUp = false;
 }
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests Format of 2 sectors where one holds the only header and the other has none, with a */
+/* header unit that does not read, as a cut Format leaves it (A4-04): the sector with no header  */
+/* gets its header first, so a cut at each op leaves a volume that mounts.                       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTFormatOnlyHeader(void)
+{
+    SSFFSOutcome_t outcome;
+    SSFFSVol_t vol;
+    uint32_t k;
+    uint16_t only;
+    SSFFSSimCut_t kind;
+    bool isDone;
+
+    for (only = 0; only < 2u; only++)
+    {
+        for (kind = SSF_FS_SIM_CUT_CLEAN; kind < SSF_FS_SIM_CUT_MAX; kind++)
+        {
+            for (k = 0, isDone = false; isDone == false; k++)
+            {
+                SSF_ASSERT(k < 20u);
+                _SSFFSUTSimInit();
+                SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, 2, NULL, 0, NULL, &outcome));
+                memset(&_ssfFSUTMem[(size_t)(1u - only) * SSF_FS_SECTOR_SIZE], 0xff,
+                       SSF_FS_SECTOR_SIZE);
+                SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSUTSim,
+                                                 (1u - only) * SSF_FS_SECTOR_SIZE));
+                SSFFSSimCutAt(&_ssfFSUTSim, k, kind);
+                isDone = SSFFSFormat(&_ssfFSUTSim, 2, NULL, 0, NULL, &outcome);
+                SSFFSSimPowerOn(&_ssfFSUTSim);
+                outcome = SSF_FS_OUTCOME_MAX;
+                (void)SSFFSMount(&vol, &_ssfFSUTSim, 2, NULL, 0, &outcome);
+                SSF_ASSERT(outcome != SSF_FS_OUTCOME_NOT_FORMATTED);
+                if (outcome == SSF_FS_OUTCOME_OK) SSFFSUnmount(&vol);
+            }
+        }
+    }
+    SSFFSSimDeInit(&_ssfFSUTSim);
+    _ssfFSUTSimUp = false;
+}
 #endif /* SSF_FS_ENABLE_STORAGE_SIM */
 
 #if SSF_FS_ENABLE_STORAGE_SIM == 1
@@ -3222,6 +3263,46 @@ static void _SSFFSUTSlotDecayAtMount(void)
         }
     }
     _ssfFSUTKeyOpt = saved;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a new name on a full index whose one free-able entry is held by a deletion record  */
+/* that a cut left with one copy, in a sector too full to reclaim while both copies count        */
+/* (A5-05): the write makes the pair again elsewhere first, then frees the entry. It is not      */
+/* refused with TOO_MANY_FILES.                                                                  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTClaimMendsTomb(void)
+{
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    char name[SSF_FS_NAME_MAX_LEN + 1];
+    const uint32_t cap = SSF_FS_SECTOR_SIZE - SSF_FS_HEADER_REGION;
+    uint16_t n;
+
+    _SSFFSUTFormatted();
+    /* Sector 0: the removed file's record, one copy of its deletion record, and a file that */
+    /* fills the rest but for the missing copy's place                                        */
+    _SSFFSUTAddFile(0, "t", 1, SSF_FS_PROGRAM_UNIT);
+    _SSFFSUTAddTomb(0, "t", 2);
+    _SSFFSUTAddFile(0, "b", 3, cap - (3u * SSF_FS_SLOT_REGION) - SSF_FS_PROGRAM_UNIT);
+    for (n = 0; n < (SSF_FS_MAX_FILES - 2u); n++)
+    {
+        _SSFFSUTName(name, 'm', n);
+        _SSFFSUTAddFile((uint16_t)(1u + (n % 2u)), name, 4u + n, 1);
+    }
+    _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
+    /* With both copies counted the sector cannot be reclaimed; with the pair elsewhere it can */
+    SSF_ASSERT((vol.sector[0].liveBytes + SSF_FS_SLOT_REGION) > cap);
+    SSF_ASSERT((vol.sector[0].liveBytes - SSF_FS_SLOT_REGION) <= cap);
+    outcome = SSF_FS_OUTCOME_MAX;
+    SSF_ASSERT(SSFFSWriteFile(&vol, "new", (const uint8_t *)"abc", 3, &outcome));
+    SSF_ASSERT(outcome == SSF_FS_OUTCOME_OK);
+    _SSFFSUTCheckAbsent(&vol, "t");
+    SSFFSUnmount(&vol);
+    _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
+    _SSFFSUTCheckAbsent(&vol, "t");
+    _SSFFSUTCheckSize(&vol, "new", 3, SSF_FS_OUTCOME_OK);
+    SSFFSUnmount(&vol);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -13625,6 +13706,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTFormatCut();
     _SSFFSUTFormatCutNoHeader();
     _SSFFSUTFormatCutTwice();
+    _SSFFSUTFormatOnlyHeader();
     _SSFFSUTMountDBC();
 #endif
 #if SSF_FS_UT_STD
@@ -13660,6 +13742,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTSlotDecayAtMount();
     _SSFFSUTHiddenVoided();
     _SSFFSUTVoidExtIndex();
+    _SSFFSUTClaimMendsTomb();
     _SSFFSUTLostInUse();
     _SSFFSUTRemoveCutData();
     _SSFFSUTFormatCutFull();

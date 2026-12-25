@@ -4081,16 +4081,13 @@ static bool _SSFFSRUTMountFlipOnce(const SSFFSRVol_t *ref, uint32_t at, uint32_t
     SSFFSSimGetCounters(&_ssfFSRUTSim, &counters);
     SSF_ASSERT((counters.programs == 0) && (counters.erases == 0));
 
-    /* A blank tail that reads not blank may close the head early: no record is behind it */
+    /* One wrong read of the blank tail does not close the head: in a full ring that would cost */
+    /* the oldest sector at the next Append (A6-05)                                              */
     SSF_ASSERT((vol.head == ref->head) && (vol.headSequence == ref->headSequence) &&
                (vol.windowCount == ref->windowCount) && (vol.startOffset == ref->startOffset) &&
                (vol.endOffset == ref->endOffset) && (vol.headPos == ref->headPos) &&
-               (vol.lastOffset == ref->lastOffset) && (vol.isHeadClosed || !ref->isHeadClosed));
+               (vol.lastOffset == ref->lastOffset) && (vol.isHeadClosed == ref->isHeadClosed));
     SSF_ASSERT(memcmp(vol.serviceCursor, ref->serviceCursor, sizeof(vol.serviceCursor)) == 0);
-    /* It must: the weak bits of a tear can read blank the second time */
-    if ((counters.readFaults != 0) &&
-        (at >= (((uint32_t)ref->head * SSF_FSR_SECTOR_SIZE) + ref->headPos)) &&
-        (at < (((uint32_t)ref->head + 1u) * SSF_FSR_SECTOR_SIZE))) SSF_ASSERT(vol.isHeadClosed);
     SSFFSRUnmount(&vol);
 
     /* Was the fault not used? Disarm it with reads of its byte */
@@ -4215,6 +4212,33 @@ static void _SSFFSRUTMountTearMisread(void)
                 faults++;
             }
             SSF_ASSERT(skip > 0u);
+        }
+
+        /* A weak bit that reads 0 on the first and third reads of it only: a header that reads */
+        /* erased once in between is not the end of the log (LR14)                              */
+        for (off = 0; off < size; off += 3u)
+        {
+            _SSFFSRUTFreshVolume(&vol);
+            _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(40u), true);
+            head = vol.head;
+            at = ((uint32_t)head * SSF_FSR_SECTOR_SIZE) + vol.headPos + off;
+            SSFFSRUnmount(&vol);
+            SSFFSSimFlipBit(&_ssfFSRUTSim, at, (uint8_t)(off & 7u));
+            SSFFSSimResetCounters(&_ssfFSRUTSim);
+            for (skip = 1u; skip <= SSF_FS_SIM_MAX_READ_FAULTS + 1u; skip++)
+            {
+                if (skip == 2u) continue;
+                SSF_ASSERT(SSFFSSimReadFaultAdd(&_ssfFSRUTSim, at, skip,
+                                                SSF_FS_SIM_READ_FAULT_FLIP,
+                                                (uint8_t)(off & 7u)));
+            }
+            SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+            _ssfFSRUTSim.isReadFaultArmed = false;
+            _ssfFSRUTSim.readFaultCount = 0;
+            SSF_ASSERT(vol.isHeadClosed && (vol.head == head));
+            _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(100u), true);
+            SSF_ASSERT(vol.head != head);
+            SSFFSRUnmount(&vol);
         }
     }
     SSF_ASSERT(faults > 20u);

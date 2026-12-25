@@ -1,0 +1,14 @@
+Control: A new name's claim of an entry rebuilds a deletion record's lost copy, which frees its sector's victim (A5-05).
+Entry: C10
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -5163,7 +5163,6 @@ static int16_t _SSFFSClaimEntry(SSFFSVol
+         /* Still none? A deletion record that a cut left with one copy counts as two in its */
+         /* sector, which may then be too full to reclaim: the pair is made again elsewhere  */
+         /* (A5-05)                                                                          */
+-        if (result == SSF_FS_OUTCOME_UNCHANGED) result = _SSFFSMendStep(vol, true);
+         if (result == SSF_FS_OUTCOME_UNCHANGED) break;
+         if (result != SSF_FS_OUTCOME_OK)
+         {

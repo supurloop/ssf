@@ -86,6 +86,9 @@
 #define SSF_NAND_BLOCK_BAD     (4u)        /* Factory bad mark (DR08): never erased */
 #define SSF_NAND_BLOCK_FAILED  (5u)        /* An erase or program failed (DR07, ND16) */
 #define SSF_NAND_BLOCK_ERASED  (6u)        /* Erased this mount, not yet used (plan 9.3) */
+#define SSF_NAND_BLOCK_CUT     (8u)        /* Mount found its page 0 used with no header: it  */
+                                           /* may be a cut commit, of an upper erase, that     */
+                                           /* reads later. Erased before any program (A3-07)   */
 #define SSF_NAND_BLOCK_LANDED  (7u)        /* Its commit's read-back failed at the port, or   */
                                            /* Mount found it bad (F2-03), so it may be its      */
                                            /* sector's newest: erased only if no other block is */
@@ -103,6 +106,9 @@
                                            /* cut may have left marginal, or has a landed block */
                                            /* (F2-03): rewritten before any other program or    */
                                            /* erase (F2-11)                                     */
+#define SSF_NAND_SECTOR_NEWEST  (0x20u)    /* Mounted, weak: it holds the newest page that    */
+                                           /* reads; rewritten after the other weak ones       */
+                                           /* (A3-06)                                          */
 #define SSF_NAND_SECTOR_REWRITE (SSF_NAND_SECTOR_SUSPECT | SSF_NAND_SECTOR_SCRUB)
 
 /* What a page read holds (readKind) */
@@ -683,7 +689,7 @@ static void _SSFNANDAssign(SSFNAND_t *nand, uint16_t s, uint16_t b, uint32_t g,
 /* --------------------------------------------------------------------------------------------- */
 /* Gives sector s a fresh block committed empty with a new generation (plan 8.4). A block whose  */
 /* commit fails is marked failed and another taken. Returns false when no block is left or a     */
-/* port read fails (the taken block stays garbage).                                              */
+/* port read fails (the taken block is then landed).                                             */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDAlloc(SSFNAND_t *nand, uint16_t s)
 {
@@ -718,8 +724,15 @@ static bool _SSFNANDAlloc(SSFNAND_t *nand, uint16_t s)
         /* The commit may have landed: log no more below it if this returns false */
         sec->flags |= SSF_NAND_SECTOR_SUSPECT;
 
-        /* A port failure is not the block's: give up rather than try, and fail, every block */
-        if (nand->isPortFailed) return false;
+        /* A port failure is not the block's: give up rather than try, and fail, every block. */
+        /* The commit may be the newest on NAND: an erase cut later could leave it over pages */
+        /* that do not read, so the block waits for a verified newer commit (A3-07)           */
+        if (nand->isPortFailed)
+        {
+            nand->blockState[b] = SSF_NAND_BLOCK_LANDED;
+            nand->blockSector[b] = s;
+            return false;
+        }
         nand->blockState[b] = SSF_NAND_BLOCK_FAILED;
     }
 }
@@ -1064,6 +1077,7 @@ static bool _SSFNANDCompact(SSFNAND_t *nand, uint16_t s, uint32_t within, const 
 static bool _SSFNANDFirm(SSFNAND_t *nand, uint16_t but)
 {
     SSFNANDSector_t *sec;
+    uint16_t b;
     uint16_t s;
     uint8_t pass;
     bool isCut;
@@ -1072,9 +1086,22 @@ static bool _SSFNANDFirm(SSFNAND_t *nand, uint16_t but)
 
     if (nand->isRemountNeeded) return false;
 
-    /* First the sectors that end in a cut program, but too: while one is left no other sector */
-    /* takes a newer page, which is how a mount tells a cut last page from a decayed one       */
-    for (pass = 0; isOK && (pass < 2u); pass++)
+    /* First of all the blocks that may hold a cut commit with no header: erased, they hold none */
+    /* (A3-07). One whose erase fails is failed, and is not erased again                         */
+    for (b = 0; b < nand->geo.blockCount; b++)
+    {
+        if (nand->blockState[b] != SSF_NAND_BLOCK_CUT) continue;
+        if (_SSFNANDErase(nand, b)) nand->blockState[b] = SSF_NAND_BLOCK_ERASED;
+        else if (nand->isPortFailed) return false;
+    }
+
+    /* Then the sectors that end in a cut program, but too: while one is left no other sector */
+    /* takes a newer page, which is how a mount tells a cut last page from a decayed one. Then */
+    /* those whose last page does not read or that have a landed block, but too; last the one  */
+    /* with the newest page that reads. A page that does not read may read at the next mount:  */
+    /* its sector is then the one with the newest page, and still rewritten, unless another    */
+    /* sector took a newer page before a second cut (A3-06)                                    */
+    for (pass = 0; isOK && (pass < 3u); pass++)
     {
         for (s = 0; isOK && (s < nand->sectorCount); s++)
         {
@@ -1087,7 +1114,9 @@ static bool _SSFNANDFirm(SSFNAND_t *nand, uint16_t but)
             isCut = (sec->nextPage > (sec->commitPage + 1u)) &&
                     (nand->logLen[s][sec->nextPage - 1u] == 0);
             if (isCut != (pass == 0)) continue;
-            if ((pass != 0) && (s == but)) continue;
+            if ((pass != 0) && (((sec->flags & SSF_NAND_SECTOR_NEWEST) != 0) != (pass == 2u)))
+            { continue; }
+            if ((pass == 2u) && (s == but)) continue;
 
             /* An empty commit alone: a new one does, else the sector is compacted */
             if ((sec->commitPage == 0) && (sec->nextPage == 1u)) isOK = _SSFNANDAlloc(nand, s);
@@ -1566,7 +1595,7 @@ static bool _SSFNANDMountWeak(SSFNAND_t *nand)
         }
     }
     if (isSeqEnd) return true;
-    if (newest != NULL) newest->flags |= SSF_NAND_SECTOR_WEAK;
+    if (newest != NULL) newest->flags |= (SSF_NAND_SECTOR_WEAK | SSF_NAND_SECTOR_NEWEST);
 
     /* Each last page that does not read: cut, or decayed? */
     for (s = 0; s < nand->sectorCount; s++)
@@ -1592,8 +1621,9 @@ static bool _SSFNANDMountWeak(SSFNAND_t *nand)
 /* Finds the garbage blocks that hold a compaction newer than their sector's data, with a commit */
 /* that a cut left unreadable. That commit may read later, so new generations go above it, and   */
 /* the block is landed: were its erase cut too, the commit could stay over image pages that are  */
-/* gone. The sector is rewritten first, which frees the block (F2-03). Returns false if a port   */
-/* read failed.                                                                                  */
+/* gone. The sector is rewritten first, which frees the block (F2-03). So is the commit of an    */
+/* upper erase, at page 0; one with no header left names no sector, and its block is erased      */
+/* first of all (A3-07). Returns false if a port read failed.                                    */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDMountLanded(SSFNAND_t *nand)
 {
@@ -1608,20 +1638,29 @@ static bool _SSFNANDMountLanded(SSFNAND_t *nand)
     {
         if (nand->blockState[b] != SSF_NAND_BLOCK_GARBAGE) continue;
         if (_SSFNANDReadPage(nand, b, 0, &kind, &hdr) == false) return false;
-        if ((kind < SSF_NAND_PAGE_HDR) || (hdr.kind != SSF_NAND_KIND_IMAGE) ||
+        /* Is page 0 used with no header? It may be the commit of an upper erase that a cut left */
+        /* unreadable: were it to read at a later mount, its sector would read erased after      */
+        /* writes that were acknowledged. The first program or erase erases the block (A3-07)    */
+        if (kind < SSF_NAND_PAGE_HDR) { nand->blockState[b] = SSF_NAND_BLOCK_CUT; continue; }
+        if (((hdr.kind != SSF_NAND_KIND_IMAGE) && (hdr.kind != SSF_NAND_KIND_COMMIT)) ||
             (hdr.sector >= nand->sectorCount)) continue;
         sec = &nand->sector[hdr.sector];
         if ((sec->block != SSF_NAND_NONE) && (hdr.generation <= sec->generation)) continue;
 
-        /* Is the commit page blank? A cut one may read so too, but the image before it is whole */
+        /* An image page: is the commit page blank? A cut one may read so too, but the image    */
+        /* before it is whole. A commit at page 0 is an upper erase's, cut, with its header     */
+        /* whole (A3-07)                                                                        */
         img = _SSFNANDPartOf(nand, hdr.sector)->imagePages;
-        if (_SSFNANDReadPage(nand, b, img, &kind, &other) == false) return false;
-        if (kind == SSF_NAND_PAGE_CLEAN)
+        if (hdr.kind == SSF_NAND_KIND_IMAGE)
         {
-            /* Yes, was its program never begun? Then the block is garbage for good */
-            if (_SSFNANDReadPage(nand, b, (uint16_t)(img - 1u), &kind, &other) == false)
-            { return false; }
-            if (kind != SSF_NAND_PAGE_GOOD) continue;
+            if (_SSFNANDReadPage(nand, b, img, &kind, &other) == false) return false;
+            if (kind == SSF_NAND_PAGE_CLEAN)
+            {
+                /* Yes, was its program never begun? Then the block is garbage for good */
+                if (_SSFNANDReadPage(nand, b, (uint16_t)(img - 1u), &kind, &other) == false)
+                { return false; }
+                if (kind != SSF_NAND_PAGE_GOOD) continue;
+            }
         }
         if (hdr.generation >= sec->nextGeneration) sec->nextGeneration = hdr.generation + 1u;
         nand->blockState[b] = SSF_NAND_BLOCK_LANDED;

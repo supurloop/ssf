@@ -68,7 +68,7 @@ survives is a missing test: write the test, show it failing on the mutant, then 
 
 ## By entry
 
-298 mutants cover 74 of the 76 entries. The unit tests catch 270; the tools catch 18 more. The
+303 mutants cover 74 of the 76 entries. The unit tests catch 275; the tools catch 18 more. The
 last column names the mutants that survive the unit tests; the sections after the table say
 why.
 
@@ -83,7 +83,7 @@ why.
 | C07 | Unmount writes nothing and is optional | 2 | 2 |  |
 | C08 | Flash rules | 7 | 7 |  |
 | C09 | Verified writes | 4 | 4 |  |
-| C10 | Damage does not stop the volume | 9 | 8 | `ssffs_C10_held` |
+| C10 | Damage does not stop the volume | 10 | 9 | `ssffs_C10_held` |
 | C11 | Build and volume compatibility | 6 | 6 |  |
 | C12 | Thread safety | 5 | 3 | `ssffs_C12_size`, `ssffsr_C12_stat` |
 | C13 | No heap, bounded RAM | 5 | 0 | `ssffs_C13_heap`, `ssffs_C13_static`, `ssffs_C13_stack`, `ssffsr_C13_vla`, `ssffsr_C13_rec` |
@@ -100,7 +100,7 @@ why.
 | AR09 | The volume stays mountable | 2 | 2 |  |
 | AR10 | Reclaim loses nothing | 7 | 7 |  |
 | AR11 | Deletion lasts | 16 | 15 | `ssffs_AR05_AR11_noretired` |
-| AR12 | Format is all or nothing | 3 | 3 |  |
+| AR12 | Format is all or nothing | 4 | 4 |  |
 | AR13 | Too large, too many, too full are refused whole | 2 | 2 |  |
 | AR14 | Space promises hold | 7 | 7 |  |
 | AR15 | Unchanged write costs nothing | 2 | 2 |  |
@@ -124,7 +124,7 @@ why.
 | LR03 | Records read back exactly, in order | 5 | 5 |  |
 | LR04 | Failed append | 1 | 1 |  |
 | LR05 | Offsets only increase | 3 | 3 |  |
-| LR06 | Bounded, oldest-first loss in the ring | 3 | 3 |  |
+| LR06 | Bounded, oldest-first loss in the ring | 6 | 6 |  |
 | LR07 | At-least-once service | 3 | 3 |  |
 | LR08 | A cursor is always a record boundary | 2 | 2 |  |
 | LR09 | Damaged data is detected | 2 | 2 |  |

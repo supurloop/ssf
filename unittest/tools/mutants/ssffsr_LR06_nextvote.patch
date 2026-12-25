@@ -1,0 +1,15 @@
+Control: Mount takes the sector after the head as written with no header only on two reads that agree (A6-05).
+Entry: LR06
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1200,7 +1200,7 @@ static bool _SSFFSRMountIsMisread(SSFFSR
+                (h->sequence > vol->headSequence);
+     }
+     /* Is it written with no header? Two of three reads decide (A6-05) */
+-    if (_SSFFSRIsBlankVoted(vol, SSF_FSR_SECTOR_OFFSET(j), SSF_FSR_HEADER_SIZE) == false)
++    if (_SSFFSRIsBlank(vol, vol->ctx, SSF_FSR_SECTOR_OFFSET(j), SSF_FSR_HEADER_SIZE) == false)
+     {
+         /* Yes, is the header after it newer than the head? */
+         j = (uint16_t)((j + 1u) % vol->sectorCount);

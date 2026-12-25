@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -719,7 +719,7 @@ static bool _SSFFSRReadRecHdr(SSFFSRVol_
+@@ -782,7 +782,7 @@ static bool _SSFFSRReadRecHdr(SSFFSRVol_
+     if (_SSFFSRRecHdrDecode(buf, sizeof(buf), recOut)) return true;
      isErased = _SSFFSRIsErased(buf, sizeof(buf));
      if (isErasedOutOpt != NULL) *isErasedOutOpt = isErased;
-     /* Erased only on the second read is no end: the weak bits of a tear can read so once */
--    return (isErased == false) &&
-+    return false && (isErased == false) &&
-            _SSFFSRReadAgain(vol, vol->ctx, offset, buf, sizeof(buf)) &&
-            _SSFFSRRecHdrDecode(buf, sizeof(buf), recOut);
- }
+-    if (isErased || (_SSFFSRReadAgain(vol, vol->ctx, offset, buf, sizeof(buf)) == false))
++    if (true || isErased || (_SSFFSRReadAgain(vol, vol->ctx, offset, buf, sizeof(buf)) == false))
+     { return false; }
+     if (_SSFFSRRecHdrDecode(buf, sizeof(buf), recOut)) return true;
+     /* Erased only on the second read is no end: the weak bits of a tear can read so once. On */

@@ -129,8 +129,9 @@ encryption. No heap.
   The exception is a record header read as all `0xFF`, which looks like the end of the log and is
   not read again: the records from there on are hidden until the next Mount, and if one was a
   service record and the log is written meanwhile, its cursor stays back.
-  The blank end of the newest sector is read twice and must be blank both times: a wrong read there
-  only closes that sector early. In any other call a wrong read counts as decay.
+  The blank end of the newest sector, a header there that does not decode and the written state
+  of the sector after it are decided by two reads that agree, of up to three: closing the newest
+  sector on one wrong read would cost a full ring its oldest sector at the next append. In any other call a wrong read counts as decay.
 - **Wear:** strict rotation wears a volume's good sectors equally; volumes are not levelled against
   each other. The first sector open after each Mount erases the spare again (one extra erase per
   boot at most).
@@ -579,7 +580,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 9.7–12.2 KB | — | 1.1–2.9 KB | — |
+| 9.8–12.3 KB | — | 1.1–2.9 KB | — |
 
 - **Levers:** low end without encryption and one consumer; high end with encryption and 4.
 - **Peak Stack** is ssffsr's own; add the port's program call. Without encryption the peak is

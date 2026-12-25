@@ -372,6 +372,23 @@ static bool _SSFFSRIsBlank(SSFFSRVol_t *volOpt, void *ctx, uint32_t offset, uint
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if len bytes at offset read back erased in two of up to three reads: where Mount */
+/* closes the head on flash that is not blank, one wrong read must not decide either way; in a   */
+/* full ring a head closed early drops the oldest sector at the next Append (A6-05).             */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRIsBlankVoted(SSFFSRVol_t *vol, uint32_t offset, uint32_t len)
+{
+    bool isBlank;
+
+    SSF_REQUIRE(vol != NULL);
+
+    isBlank = _SSFFSRIsBlank(vol, vol->ctx, offset, len);
+    if (_SSFFSRIsBlank(vol, vol->ctx, offset, len) != isBlank)
+    { isBlank = _SSFFSRIsBlank(vol, vol->ctx, offset, len); }
+    return isBlank;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if sector i was erased and reads back fully erased.                              */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSREraseVerify(void *ctx, uint16_t i)
@@ -749,7 +766,7 @@ static bool _SSFFSRIsRecordGood(SSFFSRVol_t *vol, uint16_t i, uint32_t seq, uint
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if the record header at offset decodes into recOut, read again if it does not    */
-/* (FSR-9). *isErasedOutOpt: its first read gave erased flash.                                   */
+/* (FSR-9). *isErasedOutOpt: its first read gave erased flash, or its next two did (A6-05).      */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSRReadRecHdr(SSFFSRVol_t *vol, uint32_t offset, SSFFSRRecHdr_t *recOut,
                               bool *isErasedOutOpt)
@@ -765,10 +782,15 @@ static bool _SSFFSRReadRecHdr(SSFFSRVol_t *vol, uint32_t offset, SSFFSRRecHdr_t 
     if (_SSFFSRRecHdrDecode(buf, sizeof(buf), recOut)) return true;
     isErased = _SSFFSRIsErased(buf, sizeof(buf));
     if (isErasedOutOpt != NULL) *isErasedOutOpt = isErased;
-    /* Erased only on the second read is no end: the weak bits of a tear can read so once */
-    return (isErased == false) &&
-           _SSFFSRReadAgain(vol, vol->ctx, offset, buf, sizeof(buf)) &&
-           _SSFFSRRecHdrDecode(buf, sizeof(buf), recOut);
+    if (isErased || (_SSFFSRReadAgain(vol, vol->ctx, offset, buf, sizeof(buf)) == false))
+    { return false; }
+    if (_SSFFSRRecHdrDecode(buf, sizeof(buf), recOut)) return true;
+    /* Erased only on the second read is no end: the weak bits of a tear can read so once. On */
+    /* the third too it is one: the first read was the wrong one (A6-05)                       */
+    if (_SSFFSRIsErased(buf, sizeof(buf)) && (isErasedOutOpt != NULL) &&
+        _SSFFSRReadAgain(vol, vol->ctx, offset, buf, sizeof(buf)))
+    { *isErasedOutOpt = _SSFFSRIsErased(buf, sizeof(buf)); }
+    return false;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -925,11 +947,11 @@ static void _SSFFSRScanHead(SSFFSRVol_t *vol)
     }
 
     /* Is anything after the last record not blank? A torn program can leave its header erased. */
-    /* It must read blank twice: one wrong read of a tear's last bit would reopen the head and  */
-    /* program its units again (FS-41)                                                          */
+    /* Two of up to three reads decide: one wrong read of a tear's last bit would reopen the    */
+    /* head and program its units again (FS-41), and one of a blank tail would close the head,  */
+    /* which in a full ring drops the oldest sector at the next Append (A6-05)                  */
     if ((isTorn == false) &&
-        ((_SSFFSRIsBlank(vol, vol->ctx, base + pos, SSF_FSR_SECTOR_SIZE - pos) == false) ||
-         (_SSFFSRIsBlank(vol, vol->ctx, base + pos, SSF_FSR_SECTOR_SIZE - pos) == false)))
+        (_SSFFSRIsBlankVoted(vol, base + pos, SSF_FSR_SECTOR_SIZE - pos) == false))
     { isTorn = true; }
     vol->headPos = pos;
     vol->isHeadClosed = isTorn;
@@ -1177,8 +1199,8 @@ static bool _SSFFSRMountIsMisread(SSFFSRVol_t *vol, SSFFSRHeader_t *h)
         return _SSFFSRIsHeaderOurs(h, j, vol->sectorCount) &&
                (h->sequence > vol->headSequence);
     }
-    /* Is it written with no header? */
-    if (_SSFFSRIsBlank(vol, vol->ctx, SSF_FSR_SECTOR_OFFSET(j), SSF_FSR_HEADER_SIZE) == false)
+    /* Is it written with no header? Two of three reads decide (A6-05) */
+    if (_SSFFSRIsBlankVoted(vol, SSF_FSR_SECTOR_OFFSET(j), SSF_FSR_HEADER_SIZE) == false)
     {
         /* Yes, is the header after it newer than the head? */
         j = (uint16_t)((j + 1u) % vol->sectorCount);

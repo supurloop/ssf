@@ -363,20 +363,49 @@ A2-07  P1  ssfcfg: DeInit overlapping a call.
 Wrong or missing outcomes
 A5-05  P4  ssffs: TOO_MANY_FILES after an erase failure, or with room after a Mount, is not in the
        outcome table. Case (b) was not traced to its cause.
+       FIXED 2026-12-25: (b) traced: a cut Remove leaves a deletion record with one copy, which
+       counts as two in its sector, so the release step found no plan; a new name's claim now
+       rebuilds the copy (_SSFFSUTClaimMendsTomb; the reviewer's mc mode 2: 0 in 1,200 histories,
+       was 1 in 300). (a) is in the TOO_MANY_FILES and DEVICE rows.
 A5-07  P3  ssffs: BUF_TOO_SMALL after a fallback has already zeroed the buffer ("Nothing copied").
+       FIXED 2026-12-25 (doc): the row and bufOut say the buffer may be zeroed.
 A5-08  P3  ssffs: a write that failed with FULL can leave the file reading OLDER_VERSION (AR03 says
        DEVICE only).
+       FIXED 2026-12-25 (doc): AR03's limit says a failed write, DEVICE or FULL; FULL row too.
 A6-05  P4  ssffsr: one wrong read of the head's blank tail at Mount closes the sector, which costs
        the oldest sector in a full ring. The document says it "only closes that sector early".
+       FIXED 2026-12-25: the blank tail, a header there that does not decode and the written state
+       of the sector after the head each take two reads that agree (_SSFFSRUTMountFlipOnce now
+       asserts the head is closed as without the flip; three mutants).
 A4-04  P2  ssffs: Format on 2 sectors can erase the only header first; a cut leaves NOT_FORMATTED.
+       FIXED 2026-12-25: the last pass leaves the only sector with a header for the end
+       (_SSFFSUTFormatOnlyHeader; the reviewer's 749 pairs of cuts on 2 sectors: Mount false 23
+       at PU 1 and 20 at PU 16 before, 0 after).
 A4-05  P2  ssffs: Format's declared exception can also return an older version (document).
+       FIXED 2026-12-25 (doc): AR12's limit and ssffs.md Format say so.
 A2-03  P2  ssfcfg: a newer block larger than the buffer reads INVALID; the example overwrites it.
+       FIXED 2026-12-25 (doc): a block that does not fit cannot be told from none; the example's
+       buffer holds any block that fits a sector.
 A2-04  P2  ssfcfg: one wrong read makes an unchanged Write erase and rewrite.
+       FIXED 2026-12-25: the unchanged check is made up to three times
+       (_SSFCfgUTUnchangedReadAgain).
 A3-06  P1  ssfnand: a marginal cut page escapes its rewrite after a second cut.
+       FIXED 2026-12-25: the sector with the newest page that reads is rewritten after those whose
+       last page does not read or that have a landed block (_SSFNANDUTFirmOrder).
 A3-07  P2  ssfnand: a cut commit of an upper erase is not guarded like a compaction commit.
+       FIXED 2026-12-25: at Mount a cut erase commit with its header whole is landed and its sector
+       rewritten first; a block whose first page is used with no header is erased before the first
+       program; a commit whose read-back failed at the port is landed (_SSFNANDUTEraseCommitReturns,
+       _SSFNANDUTEraseOutage). NOTE: A3-05 (bb993840) had made case (a) frequent: the reviewer's
+       fuzzer, mode 81, 2,000 seeds: 9 failures as audited, 142 after A3-05, 0 now; mode 17, 800
+       seeds: 79 as audited, 7 now. Those 7 are the limit now in ssfnand.md: the erase of such a
+       block is cut too and the commit then reads (three faults).
 A3-11  P5  ssfnand: erasing an erased sector costs a block erase once after each mount (document).
+       FIXED 2026-12-25 (doc): EraseStart says so.
 A8-06  P5  ssfnand.md Usage example traps when called again after an upper Mount failed, which the
        first boot does. Rechecked.
+       FIXED 2026-12-25 (doc): the example mounts all or none, passes the outcomes out and shows the
+       format step; Recover does not unmount what is not mounted.
 
 Simulators
 A1-01  P2  ssffssim does not trap two kinds of second program (C08, T03).

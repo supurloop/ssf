@@ -46,8 +46,10 @@ no heap.
   volumes count on what they read, so before the first program or erase after a mount, on any
   partition, the layer rewrites the sector that holds the newest page (every page carries a
   sequence number), and any sector whose last page does not read or whose compaction was cut at
-  its commit. A sector whose last page does not read goes first. One rewrite per boot that
-  writes is usual; after 2^32 - 1 page programs, one for each sector.
+  its commit. A sector that ends in a cut program goes first, the one with the newest page
+  last: a page that did not read at this mount may read at the next and be the newest then, and
+  its sector is still due if a second cut came between. One rewrite per boot that writes is
+  usual; after 2^32 - 1 page programs, one for each sector.
 - **If that page failed first**, programs and erases return `false`, reads go on, and
   [`SSFNANDIsRemountNeeded()`](#ssfnandisremountneeded) returns `true`: unmount the volumes and
   the layer and mount them again ([Usage](#usage)). The cut program is then gone and the data
@@ -58,7 +60,11 @@ no heap.
   fewer blocks ahead.
 - **A cut commit that does not read at Mount** may read at a later one. Its block is therefore
   erased only if no other is left, until that rewrite commits, so a second cut cannot leave the
-  commit over lost data.
+  commit over lost data. The commit of an upper erase is kept the same way, so the sector does
+  not read erased after later writes were acknowledged. One that lost its header too names no
+  sector: before the first program or erase after a mount, every block whose first page is used
+  and has no header is erased. If a cut tears that erase and the commit reads afterwards, the
+  sector reads erased, or its reads fail until it is erased (three faults).
 - **Bad blocks:** factory-marked blocks are never erased or programmed. A mark with at most 3
   bits clear on a block holding the layer's data is taken as flipped bits, and the block is used;
   on any other block it costs the block until the bits read set again. A block whose erase,
@@ -67,9 +73,10 @@ no heap.
 - **Port outages:** if `SSF_NAND_PORT_READ()` returns `false` while a new block is being written,
   the erase or program returns `false` and can be retried; the new block is not retired. If the
   read-back of a log page fails so, the sector moves to a new block and none is retired. If that
-  read was a compaction's commit read-back, the commit may have landed: its block is erased only
-  if no other is left, until a newer commit of the sector is verified, so a cut erase cannot leave
-  it over lost data. An outage that makes `SSF_NAND_PORT_ERASE()` return `false` still retires
+  read was the read-back of a compaction's or an erase's commit, the commit may have landed: its
+  block is erased only
+  if no other is left, until a newer commit of the sector is verified, so a cut erase cannot
+  leave it over lost data. An outage that makes `SSF_NAND_PORT_ERASE()` return `false` still retires
   blocks.
 - **ECC and scrubbing:** a page read that corrects `scrubBits` or more bits (any count if the
   port does not report one) marks its sector for a rewrite. The task does the rewrite, or the
@@ -129,8 +136,9 @@ no heap.
 
 ## [↑](#ssfnand--nand-to-nor-flash-layer) Usage
 
-Mount the layer, then each upper volume on its partition. Format once, at manufacture or to
-wipe the device; then each upper module formats its own volume.
+Mount the layer, then each upper volume on its partition. Format the layer once, at manufacture
+or to wipe the device; each upper module then formats its own volume, here at the first boot.
+A failed start leaves nothing mounted, so it can be called again.
 
 <!-- doccheck: include ssfnand.h ssffs.h ssffsr.h -->
 ```c
@@ -146,12 +154,37 @@ static SSFFSRVol_t _appFSR;
 /* The port's context, passed through to the SSF_NAND_PORT_ macros */
 extern void *appNandDev;
 
-bool AppStorageInit(void)
+static bool _appIsUp;
+
+/* Mounts the layer and both volumes, or none. On false, a volume that reports NOT_FORMATTED */
+/* needs AppStorageFormat() (first boot); on anything else try again later, and never format */
+/* on DEVICE. A volume not reached reports DEVICE.                                            */
+bool AppStorageInit(SSFFSOutcome_t *fsOut, SSFFSROutcome_t *fsrOut)
 {
+    *fsOut = SSF_FS_OUTCOME_DEVICE;
+    *fsrOut = SSF_FSR_OUTCOME_DEVICE;
     if (SSFNANDMount(&_appNand, appNandDev, &_appGeo, _appParts, 2) == false) return false;
-    if (SSFFSMount(&_appFS, SSFNANDGetPart(&_appNand, 0), 8, NULL, 0, NULL) == false)
-    { return false; }
-    return SSFFSRMount(&_appFSR, SSFNANDGetPart(&_appNand, 1), 16, NULL, 0, NULL, NULL);
+    if (SSFFSMount(&_appFS, SSFNANDGetPart(&_appNand, 0), 8, NULL, 0, fsOut))
+    {
+        _appIsUp = SSFFSRMount(&_appFSR, SSFNANDGetPart(&_appNand, 1), 16, NULL, 0, NULL, fsrOut);
+        if (_appIsUp) return true;
+        SSFFSUnmount(&_appFS);
+    }
+    SSFNANDUnmount(&_appNand);
+    return false;
+}
+
+/* Formats the ssffs volume (isFS) or the ssffsr volume that AppStorageInit() reported as */
+/* NOT_FORMATTED; nothing is mounted before or after.                                     */
+bool AppStorageFormat(bool isFS)
+{
+    bool isOK;
+
+    if (SSFNANDMount(&_appNand, appNandDev, &_appGeo, _appParts, 2) == false) return false;
+    if (isFS) isOK = SSFFSFormat(SSFNANDGetPart(&_appNand, 0), 8, NULL, 0, NULL, NULL);
+    else isOK = SSFFSRFormat(SSFNANDGetPart(&_appNand, 1), 16, NULL, 0, NULL, NULL);
+    SSFNANDUnmount(&_appNand);
+    return isOK;
 }
 
 /* In the idle loop: erase ahead, scrub, patrol; one step per call */
@@ -164,11 +197,18 @@ void AppStorageIdle(void)
 /* again. Returns true if the call is worth trying again.                                    */
 bool AppStorageRecover(void)
 {
-    if (SSFNANDIsRemountNeeded(&_appNand) == false) return false;
-    SSFFSUnmount(&_appFS);
-    SSFFSRUnmount(&_appFSR);
-    SSFNANDUnmount(&_appNand);
-    return AppStorageInit();
+    SSFFSOutcome_t fs;
+    SSFFSROutcome_t fsr;
+
+    if (_appIsUp)
+    {
+        if (SSFNANDIsRemountNeeded(&_appNand) == false) return false;
+        SSFFSUnmount(&_appFS);
+        SSFFSRUnmount(&_appFSR);
+        SSFNANDUnmount(&_appNand);
+        _appIsUp = false;
+    }
+    return AppStorageInit(&fs, &fsr);
 }
 ```
 
@@ -353,7 +393,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 8.2 KB | — | 520 B | — |
+| 8.4 KB | — | 520 B | — |
 
 - Peak stack excludes the port's calls; with `ssfnandsim` as the port it is 1.0 KB. An upper
   volume's peak stack adds `SSFNANDProgram()`'s. Mount's frame holds
@@ -546,7 +586,9 @@ bool SSFNANDEraseStart(void *ctx, uint32_t offset);
 ```
 
 Upper port erase: commits a fresh, empty block for the sector, so it reads `0xFF`; done on
-return. A sector with nothing written since its last erase costs nothing.
+return. A sector never written, or with nothing written since its last erase in this mount,
+costs nothing; the first erase of an erased sector after a mount costs one block erase and one
+page program.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -596,16 +638,21 @@ unmounted and mounted again; else `false`.
 extern SSFNAND_t appNand;
 extern SSFFSVol_t appFS;
 extern SSFFSRVol_t appFSR;
-bool AppStorageInit(void);    /* Mounts all three, see Usage */
+/* Mounts all three or none, see Usage */
+bool AppStorageInit(SSFFSOutcome_t *fsOut, SSFFSROutcome_t *fsrOut);
 
-/* After an upper call returned DEVICE; true if it is worth trying again */
+/* After an upper call returned DEVICE, with all three mounted; true if it is worth trying   */
+/* again. On false after the unmounts nothing is mounted: call AppStorageInit() until true. */
 bool AppStorageRecover(void)
 {
+    SSFFSOutcome_t fs;
+    SSFFSROutcome_t fsr;
+
     if (SSFNANDIsRemountNeeded(&appNand) == false) return false;
     SSFFSUnmount(&appFS);
     SSFFSRUnmount(&appFSR);
     SSFNANDUnmount(&appNand);
-    return AppStorageInit();
+    return AppStorageInit(&fs, &fsr);
 }
 ```
 

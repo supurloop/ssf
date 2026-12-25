@@ -242,7 +242,8 @@ AR03 [D] A failed change is not made
      Shall: when WriteFile or Remove returns false the file keeps its previous content, now and
        after the next Mount.
      Under: F02 after the call, F03.
-     Limits: after DEVICE the file may read OLDER_VERSION with that same previous content.
+     Limits: after a failed write (DEVICE or FULL) the file may read OLDER_VERSION with that same
+       previous content (amended 2026-12-25, A5-08).
      Refuted by: new content, or NOT_FOUND after a failed Remove, at any later time.
 
 AR04 [D] Isolation between files
@@ -332,8 +333,8 @@ AR12 [D] Format is all or nothing
      Shall: a cut in Format leaves the old volume whole or the new empty one. Once the new one has
        mounted, or Format has returned OK, no later cut or device failure brings the old one back.
      Under: F02, F03.
-     Limits: if no sector is blank or free of files, the old volume may lose one sector's files (and
-       a removed file may return). Reclaim run dry before, or P14, avoids it. The new volume's only
+     Limits: if no sector is blank or free of files, the old volume may lose one sector's files (a
+       removed file may return; a file with an older version elsewhere reads it; A4-05). Reclaim run dry before, or P14, avoids it. The new volume's only
        header lost as in AR09's limit.
      Refuted by: a partial old volume when a blank or file-free sector existed at the call; a file
        from before Format on a volume that mounted new.

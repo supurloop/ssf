@@ -1,0 +1,15 @@
+Control: Mount takes the head's blank tail as written only on two reads that agree (A6-05).
+Entry: LR06
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -951,7 +951,7 @@ static void _SSFFSRScanHead(SSFFSRVol_t
+     /* head and program its units again (FS-41), and one of a blank tail would close the head,  */
+     /* which in a full ring drops the oldest sector at the next Append (A6-05)                  */
+     if ((isTorn == false) &&
+-        (_SSFFSRIsBlankVoted(vol, base + pos, SSF_FSR_SECTOR_SIZE - pos) == false))
++        (_SSFFSRIsBlank(vol, vol->ctx, base + pos, SSF_FSR_SECTOR_SIZE - pos) == false))
+     { isTorn = true; }
+     vol->headPos = pos;
+     vol->isHeadClosed = isTorn;

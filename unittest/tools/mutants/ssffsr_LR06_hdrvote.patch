@@ -1,0 +1,16 @@
+Control: A record header that reads wrong once and erased twice is the end of the log, not a tear (A6-05).
+Entry: LR06
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -787,9 +787,6 @@ static bool _SSFFSRReadRecHdr(SSFFSRVol_
+     if (_SSFFSRRecHdrDecode(buf, sizeof(buf), recOut)) return true;
+     /* Erased only on the second read is no end: the weak bits of a tear can read so once. On */
+     /* the third too it is one: the first read was the wrong one (A6-05)                       */
+-    if (_SSFFSRIsErased(buf, sizeof(buf)) && (isErasedOutOpt != NULL) &&
+-        _SSFFSRReadAgain(vol, vol->ctx, offset, buf, sizeof(buf)))
+-    { *isErasedOutOpt = _SSFFSRIsErased(buf, sizeof(buf)); }
+     return false;
+ }
+ 

@@ -102,7 +102,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 500–540 B | 4.0–12 KB | 130–140 B | — |
+| 510–560 B | 4.0–12 KB | 140 B | — |
 
 - **Static RAM:** only RAM storage uses any: `SSF_CFG_MAX_SECTORS` × `SSF_CFG_MAX_STORAGE_SIZE`.
 
@@ -288,7 +288,7 @@ found.
 |-----------|-----------|------|-------------|
 | `dataOut` | out | `uint8_t *` | Data. Non-`NULL`. May be overwritten even when the read fails. |
 | `dataLenOut` | out | `uint16_t *` | Data length, written only on success. Non-`NULL`. |
-| `dataSize` | in | `size_t` | Size of `dataOut`; smaller than the stored data fails the read, so make it hold the largest block any version of the firmware has stored |
+| `dataSize` | in | `size_t` | Size of `dataOut`; smaller than the stored data fails the read, so make it hold the largest block any version of the firmware has stored. A block that does not fit cannot be told from none: if firmware may be rolled back, a later version's block may be larger, so make it `SSF_CFG_MAX_STORAGE_SIZE` - 16 |
 | `dataId` | in | `dataId_t` | Block ID, `< SSF_CFG_MAX_SECTORS` |
 
 **Returns:** the stored version; [`SSF_CFG_DATA_VERSION_INVALID`](#ssf-cfg-data-version-invalid)
@@ -301,8 +301,10 @@ if there is no valid block or it does not fit.
 #define MY_CFG_ID    (0u)
 #define MY_CFG_VER_1 (1u)
 #define MY_CFG_VER_2 (2u)
+#define MY_CFG_LEN   (32u)  /* This version's block */
 
-uint8_t       cfg[32];  /* Holds the largest block any version stores */
+/* Holds any block that fits a sector: a newer version's larger one would read as not found */
+uint8_t       cfg[SSF_CFG_MAX_STORAGE_SIZE - 16u];
 uint16_t      cfgLen;
 dataVersion_t ver;
 
@@ -320,8 +322,8 @@ else if (ver == MY_CFG_VER_1)
 else if (ver == SSF_CFG_DATA_VERSION_INVALID)
 {
     /* not found: write defaults */
-    memset(cfg, 0, sizeof(cfg));
-    SSFCfgWrite(cfg, sizeof(cfg), MY_CFG_ID, MY_CFG_VER_2);
+    memset(cfg, 0, MY_CFG_LEN);
+    SSFCfgWrite(cfg, MY_CFG_LEN, MY_CFG_ID, MY_CFG_VER_2);
 }
 else
 {

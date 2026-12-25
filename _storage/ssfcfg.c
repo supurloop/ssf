@@ -141,7 +141,8 @@ static bool _SSFCfgWrite(uint8_t *data, uint16_t dataLen, dataId_t dataId,
     uint8_t tmp[SSF_CFG_WRITE_CHECK_CHUNK_SIZE];
     uint16_t remainingLen;
     uint16_t chunkLen;
-    size_t offset = 0;
+    size_t offset;
+    uint8_t tries;
     bool retVal = true;
 
     SSF_REQUIRE(data != NULL);
@@ -162,10 +163,15 @@ static bool _SSFCfgWrite(uint8_t *data, uint16_t dataLen, dataId_t dataId,
     header.magic = SSF_CFG_MAGIC;
     header.crc = _SSFCfgCRC(&header, data);
 
-    /* Is the same header, and so length, version and CRC, already stored? */
-    if (isAlways == false) SSF_CFG_READ_STORAGE((uint8_t *)&stored, sizeof(stored), dataId, offset);
-    if ((isAlways == false) && (memcmp(&stored, &header, sizeof(header)) == 0))
+    /* Is the same block already stored? Checked once more if not: one wrong read would erase */
+    /* and rewrite a good block, with the window in which a power cut loses it (A2-04)        */
+    for (tries = 0; (isAlways == false) && (tries < SSF_CFG_READ_TRIES); tries++)
     {
+        /* Is the same header, and so length, version and CRC, stored? */
+        offset = 0;
+        SSF_CFG_READ((uint8_t *)&stored, sizeof(stored), dataId, offset);
+        if (memcmp(&stored, &header, sizeof(header)) != 0) continue;
+
         /* Yes, compare the data in chunks; equal CRCs would not prove equal data */
         remainingLen = dataLen;
         offset += sizeof(header);
@@ -173,7 +179,7 @@ static bool _SSFCfgWrite(uint8_t *data, uint16_t dataLen, dataId_t dataId,
         {
             chunkLen = (uint16_t) sizeof(tmp);
             if (chunkLen > remainingLen) chunkLen = remainingLen;
-            SSF_CFG_READ_STORAGE(tmp, chunkLen, dataId, offset);
+            SSF_CFG_READ(tmp, chunkLen, dataId, offset);
             if (memcmp(tmp, &data[offset - sizeof(header)], chunkLen) != 0) break;
             offset += chunkLen;
             remainingLen -= chunkLen;

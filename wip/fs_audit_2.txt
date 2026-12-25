@@ -524,11 +524,19 @@ A8-12  OPEN, not rated  over ssfnand: a cut log page that reads clean erased at 
        lists it as not modelled by itself; the uncorrectable-then-good case passes. Decide:
        defect or out of scope. /var/tmp/a807 (dbg.sh, NUP_FAULT_FIRST=94 at PU 1, mode 1).
 
-A8-13  OPEN, not rated  ssfnand: a block whose log page program failed is not retired when the
-       compaction that follows fails too (no block left): it is made active again and reused
-       after the next compaction (_SSFNANDProgramBody; DR07 retires it). Two faults. Seen
-       while fixing A8-11: a planted fault there survives, and after the last case of
-       _SSFNANDUTAfterFailure no block is failed.
+A8-13  Low, P2  FIXED 2026-12-25  ssfnand: a block whose log page program failed was not
+       retired when the compaction that followed failed too (no free block, or a port read
+       outage): _SSFNANDProgramBody set it active again, and the sector's next compaction
+       made it stale, so it was erased and reused. DR07 and ssfnand.md ("a block whose erase,
+       program or read-back fails is retired") say otherwise. Two faults; no data lost by it
+       (pages are read back; a second failure retired the block then).
+       Fix: the block stays marked; it is retired, and in the retired-block map of the next
+       commit, once the sector leaves it. A read that corrects bits on such a block still
+       marks its sector for a scrub. Left, documented (ssfnand.md): a reboot before the sector
+       moves forgets the failure, as no commit holds it yet.
+       Test: _SSFNANDUTAfterFailure (no block left; a port outage; moved by the task after a
+       corrected read). Plants: the old line put back and no scrub mark are caught; the
+       check that the block is its sector's current one survives (no read reaches it).
 
 ====================================================================================================
 INFO

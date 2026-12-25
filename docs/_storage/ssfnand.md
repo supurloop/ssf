@@ -69,7 +69,9 @@ no heap.
   bits clear on a block holding the layer's data is taken as flipped bits, and the block is used;
   on any other block it costs the block until the bits read set again. A block whose erase,
   program or read-back fails is retired. Every commit page carries the retired-block map, so
-  it persists across reboots with no extra writes.
+  it persists across reboots with no extra writes. If a page fails and the sector cannot be
+  moved then (no block left, or a port outage), its block is retired when the sector next
+  moves; a reboot before that forgets the failure, until the block fails again.
 - **Port outages:** if `SSF_NAND_PORT_READ()` returns `false` while a new block is being written,
   the erase or program returns `false` and can be retried; the new block is not retired. If the
   read-back of a log page fails so, the sector moves to a new block and none is retired. If that

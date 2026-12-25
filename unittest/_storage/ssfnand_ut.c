@@ -1599,6 +1599,8 @@ static void _SSFNANDUTAfterFailure(void)
 {
     uint8_t saved[SSF_NAND_UT_BLOCKS];
     uint16_t block;
+    uint8_t how;
+    uint8_t n;
 
     /* A scrub's commit lands but is reported failed, and no other block is left */
     _SSFNANDUTFresh();
@@ -1663,6 +1665,43 @@ static void _SSFNANDUTAfterFailure(void)
     _SSFNANDUTGiveBlocks(0, saved);
     SSF_ASSERT(_SSFNANDUTProgram(0, 400, 100, 4));
     _SSFNANDUTCheck();
+
+    /* The block of a page that failed is retired though the compaction after it failed too */
+    /* (A8-13), for want of a block or by a port outage: once the sector has left it, it is  */
+    /* not used again, in this mount or the next. A program moves the sector, or the task    */
+    /* after a read that corrected bits: the block's data is still scrubbed                  */
+    for (how = 0; how < 3u; how++)
+    {
+        _SSFNANDUTFresh();
+        SSF_ASSERT(_SSFNANDUTProgram(0, 0, 100, 1));
+        block = _ssfNANDUTNand.sector[0].block;
+        if (how != 1u) _SSFNANDUTHoldBlocks(0, saved);
+        SSFNANDSimFailAt(&_ssfNANDUTSim, 0, SSF_NAND_SIM_FAIL_STATUS);
+        if (how == 1u) SSFNANDSimReadFailAt(&_ssfNANDUTSim, 3, 1000);
+        SSF_ASSERT(_SSFNANDUTProgram(0, 200, 100, 3) == false);
+        SSFNANDSimReadFailAt(&_ssfNANDUTSim, 0, 0);
+        if (how != 1u) _SSFNANDUTGiveBlocks(0, saved);
+        SSF_ASSERT(_ssfNANDUTNand.sector[0].block == block);
+        SSF_ASSERT(_SSFNANDUTSectorIs(0, _ssfNANDUTModel));
+        if (how < 2u) SSF_ASSERT(_SSFNANDUTProgram(0, 400, 100, 4));
+        else
+        {
+            _SSFNANDUTAppend(1, 10, 2);                       /* Page cache: off sector 0 */
+            SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, 1, 30, 1));
+            SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, 1, 31, 2));
+            SSF_ASSERT(_SSFNANDUTSectorIs(0, _ssfNANDUTModel));
+            for (n = 0; (n < 10u) && (_ssfNANDUTNand.sector[0].block == block); n++)
+            { (void)SSFNANDTask(&_ssfNANDUTNand); }
+        }
+        SSF_ASSERT(_ssfNANDUTNand.sector[0].block != block);
+        for (n = 0; n < 2u; n++)
+        {
+            _SSFNANDUTWorkload(4);
+            SSF_ASSERT(_ssfNANDUTNand.blockState[block] == SSF_NAND_UT_STATE_FAILED);
+            SSF_ASSERT(_SSFNANDUTFailedBlocks() == 1u);
+            _SSFNANDUTCheck();
+        }
+    }
 }
 
 /* --------------------------------------------------------------------------------------------- */

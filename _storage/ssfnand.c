@@ -403,10 +403,14 @@ static bool _SSFNANDReadPage(SSFNAND_t *nand, uint16_t block, uint16_t page, uin
     nand->readEcc = ecc;
 
     /* Corrected bits at the threshold: the active sector holding the page is rewritten by */
-    /* the task or its next program (ND12 a); a read never writes                          */
+    /* the task or its next program (ND12 a); a read never writes. So is one still on a    */
+    /* block that a failed page retires (A8-13)                                            */
     if ((ecc == SSF_NAND_ECC_CORRECTED) && (nand->geo.scrubBits != 0) &&
         ((bits == SSF_NAND_ECC_BITS_UNKNOWN) || (bits >= nand->geo.scrubBits)) &&
-        (nand->blockState[block] == SSF_NAND_BLOCK_ACTIVE))
+        ((nand->blockState[block] == SSF_NAND_BLOCK_ACTIVE) ||
+         ((nand->blockState[block] == SSF_NAND_BLOCK_FAILED) &&
+          (nand->blockSector[block] != SSF_NAND_NONE) &&
+          (nand->sector[nand->blockSector[block]].block == block))))
     { nand->sector[nand->blockSector[block]].flags |= SSF_NAND_SECTOR_SCRUB; }
     *kindOut = _SSFNANDClassify(nand, ecc, hdrOut);
     if ((*kindOut >= SSF_NAND_PAGE_HDR) && (hdrOut->sequence > nand->sequence))
@@ -1230,8 +1234,8 @@ static bool _SSFNANDProgramBody(SSFNAND_t *nand, uint16_t s, uint32_t within, co
     if (_SSFNANDCompact(nand, s, within, data, len, &isMerged)) return isMerged;
 
     /* The old data stands. The next program compacts, as one logged after the failed record's */
-    /* pages could be lost at a mount                                                           */
-    nand->blockState[old] = SSF_NAND_BLOCK_ACTIVE;
+    /* pages could be lost at a mount. The block stays marked: it is retired once the sector   */
+    /* leaves it (A8-13)                                                                        */
     sec->flags |= SSF_NAND_SECTOR_SUSPECT;
     return false;
 }

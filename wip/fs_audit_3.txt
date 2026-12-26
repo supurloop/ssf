@@ -344,15 +344,38 @@ LOW (one line each; details in the slice reports)
 ====================================================================================================
 Simulators
   C1-01  ssffssim: a bad unit or sector wins over an armed failure and spends it; ssffssim.md:62-64
-         and 624-625 say the opposite.
-  C1-02  ssffssim: an UNREADABLE cut marks fewer units, or none, once 8 are marked, silently.
+         and 624-625 say the opposite. FIXED 2026-12-26: a failure armed for an op now wins over a
+         bad unit and over a bad sector, with its own effect, and the mark holds again on the next
+         op; ssffssim.md says so for erases too. Test _SSFFSSimUTArmedWins, red on the old code.
+  C1-02  ssffssim: an UNREADABLE cut marks fewer units, or none, once 8 are marked, silently. FIXED
+         2026-12-26: SSFFSSimCounters_t.unreadableDropped counts each mark a cut could not make and
+         the cut table says so. The ssffs and ssffsr unit tests require 0 when they end a device.
+         fsfuzz and fsrfuzz fail a history with any (DROPPED): at the default table of 8, 1 of 328
+         ssffs jobs and 6 of 20 ssffsr jobs had some at seed 1, so run.sh now builds the simulator
+         with the table at 255, where both runs pass with none.
   C1-03  ssfnandsim: a program of an erased page with bit errors is not trapped and clears them.
-  C1-04  T03/F03: lasting SILENT, LATE, clean-program and torn-erase failures cannot be produced
-         and are not listed.
-  C1-05  ssffssim.md: four errors (flipped bit taking a place, decay of 0xFF bytes, decay mark
-         after a torn erase, program of non-erased bytes while off).
-  C1-06  ssfnandsim.md: four errors (PageRead in an outage, sparePrograms, worn block program,
-         armed failure on a worn block).
+         FIXED 2026-12-26 in the simulator: a program of a free page that a read showed not clean
+         erased (CORRECTED or UNCORRECTABLE) traps (SSF_REQUIRE), as DR01 is worded. A decayed page
+         that no read showed programs, returns true and keeps its errors as stuck bits, so it reads
+         CORRECTED or UNCORRECTABLE by their count; no program clears a bit error any more.
+         ssfnandsim.md and N01 of the plan say so. ssfnand programs a free page without reading it:
+         a read before every program was rejected for its cost (one port read per page), since the
+         layer reads back and compares every page it programs (ND08). Test _SSFNANDUTStuckBits
+         shows it: correctable stuck bits read back right and the page stands, uncorrectable ones
+         fail the read-back, the block is given up and the sector moved (DR07).
+  C1-04  T03/F03: lasting SILENT, LATE, clean-program and torn-erase failures cannot be produced and
+         are not listed. FIXED 2026-12-26: listed under Not modelled in ssffssim.md and in T03, with
+         the argument.
+  C1-05  ssffssim.md: four errors (flipped bit taking a place, decay of 0xFF bytes, decay mark after
+         a torn erase, program of non-erased bytes while off). FIXED 2026-12-26: a), b) and d)
+         corrected in ssffssim.md (and the comment in SSFFSSimFlipBit); c) in the code: an erase cut
+         that clears bits of a decayed byte ends its exemption (test _SSFFSSimUTDecayClears, red on
+         the old code).
+  C1-06  ssfnandsim.md: four errors (PageRead in an outage, sparePrograms, worn block program, armed
+         failure on a worn block). FIXED 2026-12-26: a), b) and c) corrected in ssfnandsim.md
+         (sparePrograms keeps counting every call, the stricter check, now pinned by a test); d) in
+         the code, as C1-01: a failure armed for an op wins over a worn block (test in
+         _SSFNANDSimUTBadBlocks, red on the old code).
   C1-07  ssffssim unit test gaps: 160 of 980 mutants survive.
   C1-08  ssfnandsim unit test gaps: 80 of 597 mutants survive.
   C1-09  The simulators' unit tests fail at the ends of the documented option ranges.
@@ -422,7 +445,9 @@ Over ssfnand, tools, documents
          IsRemountNeeded is false; not documented.
   C8-03  tools/fsbuildcheck tests no ssfnand #error guard.
   C8-04  No real-thread test reaches the layer's lock; fsrace, fsfuzz, fsresources skip ssfnand.
-  C8-05  ssfnandsim.md:161: SSFNANDSim_t is 312 bytes on Cortex-M4, not 304.
+  C8-05  ssfnandsim.md:161: SSFNANDSim_t is 312 bytes on Cortex-M4, not 304. FIXED 2026-12-26: 312
+         bytes, measured; ssffssim.md said 400 for SSFFSSim_t, which is 448 with the new counter
+         (440 before).
 Test evidence
   C9-01  The ssffs unit test traps with encryption compiled out (matrix row fsenc0 fails).
   C9-02  Matrix row fsrwb16 fails: the test's expectation is wrong for that buffer.
@@ -442,9 +467,14 @@ Test evidence
 ====================================================================================================
 INFO (one line each)
 ====================================================================================================
-  C1-10  The plan's N01 "a cut always uses the page" is not true of a CLEAN cut.
-  C1-11  ssfnandsim cannot make a program that fails or succeeds with no effect; not listed.
-  C1-12  The two simulator mutants kept earlier with arguments still hold.
+  C1-10  The plan's N01 "a cut always uses the page" is not true of a CLEAN cut. FIXED 2026-12-26:
+         N01 now excepts the CLEAN cut.
+  C1-11  ssfnandsim cannot make a program that fails or succeeds with no effect; not listed. FIXED
+         2026-12-26: listed under Not modelled in ssfnandsim.md, with the lasting failures it cannot
+         make.
+  C1-12  The two simulator mutants kept earlier with arguments still hold. NO ACTION: both arguments
+         stand; both mutants still survive (setmarg-limit, spare-null-not-ff) and are the only
+         survivors of the simulator mutant run.
   C2-08  A cut erase that leaves exactly a CRC-32 codeword reads valid (about 2^-32). FIXED
          2026-12-26: ssfcfg.md says a damaged block passes the CRC-32 with a chance of about 1 in 4
          billion; no code change.

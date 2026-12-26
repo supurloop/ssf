@@ -260,8 +260,9 @@ static bool _SSFFSSimIsUnreadable(const SSFFSSim_t *sim, uint32_t offset, size_t
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Marks 1 to SSF_FS_SIM_CUT_UNITS seeded units in len bytes at offset unreadable, as a cut on a  */
-/* part with ECC leaves them; fewer once SSF_FS_SIM_MAX_UNREADABLE are marked.                    */
+/* Marks 1 to SSF_FS_SIM_CUT_UNITS seeded units in len bytes at offset unreadable, as a cut on a */
+/* part with ECC leaves them. Once SSF_FS_SIM_MAX_UNREADABLE are marked it marks fewer, or none, */
+/* and counts each mark it dropped (C1-02).                                                      */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSSimCutUnits(SSFFSSim_t *sim, uint32_t offset, size_t len)
 {
@@ -271,7 +272,10 @@ static void _SSFFSSimCutUnits(SSFFSSim_t *sim, uint32_t offset, size_t len)
     SSF_REQUIRE(len > 0);
 
     for (n = 1u + _SSFFSSimRandomBelow(sim, SSF_FS_SIM_CUT_UNITS); n > 0; n--)
-    { (void)SSFFSSimSetUnreadable(sim, offset + (uint32_t)_SSFFSSimRandomBelow(sim, len)); }
+    {
+        if (SSFFSSimSetUnreadable(sim, offset + (uint32_t)_SSFFSSimRandomBelow(sim, len)) == false)
+        { sim->counters.unreadableDropped++; }
+    }
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -463,10 +467,13 @@ static void _SSFFSSimEraseTear(SSFFSSim_t *sim, uint32_t offset, SSFFSSimCut_t k
     }
     else if (kind == SSF_FS_SIM_CUT_CLEARS)
     {
-        /* Cut while the part programs the sector before erasing it: seeded 1 bits go to 0 */
+        /* Cut while the part programs the sector before erasing it: seeded 1 bits go to 0. */
+        /* A decayed byte it changes holds 0 bits decay did not make: no longer exempt       */
         for (k = 0; k < sim->sectorSize; k++)
         {
             if ((k % sizeof(mask)) == 0) _SSFFSSimRandom(sim, mask, sizeof(mask));
+            if ((sim->mem[offset + k] & mask[k % sizeof(mask)]) != sim->mem[offset + k])
+            { _SSFFSSimForgetDecayed(sim, (uint32_t)(offset + k), 1); }
             sim->mem[offset + k] &= mask[k % sizeof(mask)];
         }
     }
@@ -662,9 +669,10 @@ bool SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len
     { SSF_REQUIRE((sim->unitMap[i / 8u] & (1u << (i % 8u))) == 0); }
 
     op = _SSFFSSimNextOp(sim);
-    /* A unit that fails every program tears this one, unless power is cut or off */
-    if ((op != SSF_FS_SIM_OP_CUT) && (op != SSF_FS_SIM_OP_OFF) &&
-        _SSFFSSimIsBadProgram(sim, offset, len)) op = SSF_FS_SIM_OP_FAIL_TORN;
+    /* A unit that fails every program tears this one; a cut, a failure armed for this op, */
+    /* or power off wins (C1-01)                                                            */
+    if ((op == SSF_FS_SIM_OP_NORMAL) && _SSFFSSimIsBadProgram(sim, offset, len))
+    { op = SSF_FS_SIM_OP_FAIL_TORN; }
     if (op != SSF_FS_SIM_OP_NORMAL) _SSFFSSimUnitsFault(sim);
     switch (op)
     {
@@ -754,10 +762,11 @@ bool SSFFSSimEraseStart(void *ctx, uint32_t offset)
 
     _SSFFSSimWait(sim);
     op = _SSFFSSimNextOp(sim);
-    /* A sector that never erases fails with no effect, unless power is cut or off */
+    /* A sector that never erases fails with no effect; a cut, a failure armed for this op, */
+    /* or power off wins (C1-01)                                                             */
     if ((sector < SSF_FS_SIM_MAX_BAD_ERASE) &&
         ((sim->badErase[sector / 8u] & (1u << (sector % 8u))) != 0) &&
-        (op != SSF_FS_SIM_OP_CUT) && (op != SSF_FS_SIM_OP_OFF))
+        (op == SSF_FS_SIM_OP_NORMAL))
     { op = SSF_FS_SIM_OP_FAIL; }
     if (op != SSF_FS_SIM_OP_NORMAL) _SSFFSSimUnitsFault(sim);
     switch (op)
@@ -996,8 +1005,10 @@ void SSFFSSimFlipBit(SSFFSSim_t *sim, uint32_t offset, uint8_t bit)
     SSF_REQUIRE(offset < sim->memSize);
     SSF_REQUIRE(bit < 8u);
 
-    /* A 1 -> 0 flip of an erased byte is remembered so a later program may land on it (plan */
-    /* 27.2); one in a byte that was programmed exempts nothing (C08)                         */
+    /* A 1 -> 0 flip of a byte that holds 0xFF is remembered so a later program may land on it */
+    /* (plan 27.2); one of a byte that holds anything else is not, and exempts nothing. A byte */
+    /* that holds 0xFF because 0xFF was programmed is exempt too: only the unit map tells it   */
+    /* from an erased one (C08)                                                                */
     if ((sim->mem[offset] == 0xffu) && (_SSFFSSimIsDecayed(sim, offset) == false))
     {
         SSF_REQUIRE(sim->decayedCount < SSF_FS_SIM_MAX_DECAYED);

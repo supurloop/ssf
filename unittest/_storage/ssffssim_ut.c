@@ -294,6 +294,7 @@ static void _SSFFSSimUTCutOrdered(size_t pu)
 static void _SSFFSSimUTCutUnreadable(size_t pu)
 {
     SSFFSSim_t sim;
+    SSFFSSimCounters_t counters;
     uint8_t zeros[64];
     uint8_t buf[16];
     uint32_t counts[4] = { 0, 0, 0, 0 };
@@ -328,17 +329,42 @@ static void _SSFFSSimUTCutUnreadable(size_t pu)
     }
     SSF_ASSERT((counts[1] > 0) && (counts[2] > 0) && (counts[3] > 0));
 
+    /* Every cut marked all the units it drew: none was dropped (C1-02) */
+    SSFFSSimGetCounters(&sim, &counters);
+    SSF_ASSERT(counters.unreadableDropped == 0);
+
     /* An erase makes the units read again */
     SSF_ASSERT(SSFFSSimEraseStart(&sim, 0));
     SSF_ASSERT(sim.unreadableCount == 0);
 
-    /* With every mark in use the cut tears and marks no more */
+    /* With every mark in use the cut tears and marks no more: each of the 1 to 3 marks it */
+    /* drew is dropped and counted, by a program cut and by an erase cut                    */
     for (i = 0; i < SSF_FS_SIM_MAX_UNREADABLE; i++)
     { SSF_ASSERT(SSFFSSimSetUnreadable(&sim, i * (uint32_t)pu)); }
     SSFFSSimCutAt(&sim, 0, SSF_FS_SIM_CUT_UNREADABLE);
     SSF_ASSERT(SSFFSSimProgram(&sim, SSF_FS_SIM_UT_SECTOR_SIZE, zeros, sizeof(zeros)) == false);
     SSF_ASSERT(sim.unreadableCount == SSF_FS_SIM_MAX_UNREADABLE);
     SSFFSSimPowerOn(&sim);
+    SSFFSSimGetCounters(&sim, &counters);
+    SSF_ASSERT((counters.unreadableDropped >= 1u) && (counters.unreadableDropped <= 3u));
+    bad = (uint32_t)counters.unreadableDropped;
+    SSFFSSimCutAt(&sim, 0, SSF_FS_SIM_CUT_UNREADABLE);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 2u * SSF_FS_SIM_UT_SECTOR_SIZE) == false);
+    SSF_ASSERT(sim.unreadableCount == SSF_FS_SIM_MAX_UNREADABLE);
+    SSFFSSimPowerOn(&sim);
+    SSFFSSimGetCounters(&sim, &counters);
+    SSF_ASSERT((counters.unreadableDropped > bad) && (counters.unreadableDropped <= (bad + 3u)));
+    for (i = 2u * SSF_FS_SIM_UT_SECTOR_SIZE; i < (3u * SSF_FS_SIM_UT_SECTOR_SIZE);
+         i += (uint32_t)pu) { SSF_ASSERT(SSFFSSimRead(&sim, i, buf, pu)); }
+
+    /* A unit drawn that is already marked is not a dropped mark; the counter is zeroed with */
+    /* the others                                                                            */
+    SSFFSSimResetCounters(&sim);
+    SSFFSSimCutAt(&sim, 0, SSF_FS_SIM_CUT_UNREADABLE);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 0, zeros, pu) == false);
+    SSFFSSimPowerOn(&sim);
+    SSFFSSimGetCounters(&sim, &counters);
+    SSF_ASSERT(counters.unreadableDropped == 0);
     SSFFSSimDeInit(&sim);
 }
 
@@ -1600,6 +1626,148 @@ static void _SSFFSSimUTDisarm(size_t pu)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests that an armed failure wins over a bad unit and over a bad sector, each kind with   */
+/* its own effect, and that the mark still holds on the next op (C1-01).                         */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSSimUTArmedWins(size_t pu)
+{
+    SSFFSSim_t sim;
+    SSFFSSimCounters_t counters;
+    uint8_t zeros[16];
+    uint32_t sector = SSF_FS_SIM_UT_SECTOR_SIZE;
+    uint32_t bits;
+    uint32_t i;
+
+    memset(zeros, 0, sizeof(zeros));
+    _SSFFSSimUTInit(&sim, pu);
+    SSF_ASSERT(SSFFSSimSetBadProgram(&sim, 64));
+
+    /* CLEAN: false, nothing lands, not counted */
+    SSFFSSimFailKindAt(&sim, 0, SSF_FS_SIM_FAIL_CLEAN);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 64, zeros, sizeof(zeros)) == false);
+    SSF_ASSERT(_SSFFSSimUTAllEqual(&_ssfFSSimUTMem[64], sizeof(zeros), 0xffu));
+    SSFFSSimGetCounters(&sim, &counters);
+    SSF_ASSERT(counters.programs == 0);
+
+    /* SILENT: true, nothing lands */
+    SSFFSSimFailKindAt(&sim, 0, SSF_FS_SIM_FAIL_SILENT);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 64, zeros, sizeof(zeros)));
+    SSF_ASSERT(_SSFFSSimUTAllEqual(&_ssfFSSimUTMem[64], sizeof(zeros), 0xffu));
+
+    /* The failure was spent on its own op: the unit fails the next program torn, as marked */
+    SSF_ASSERT(SSFFSSimProgram(&sim, 64, zeros, sizeof(zeros)) == false);
+    bits = _SSFFSSimUTBits(&_ssfFSSimUTMem[64], sizeof(zeros));
+    SSF_ASSERT((bits > 0) && (bits < (8u * sizeof(zeros))));
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 0));
+
+    /* LATE: false, all of it lands */
+    SSFFSSimFailKindAt(&sim, 0, SSF_FS_SIM_FAIL_LATE);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 64, zeros, sizeof(zeros)) == false);
+    SSF_ASSERT(_SSFFSSimUTAllEqual(&_ssfFSSimUTMem[64], sizeof(zeros), 0));
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 0));
+
+    /* TORN: as the mark; a failure armed for a later op waits for it */
+    SSFFSSimFailKindAt(&sim, 0, SSF_FS_SIM_FAIL_TORN);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 64, zeros, sizeof(zeros)) == false);
+    bits = _SSFFSSimUTBits(&_ssfFSSimUTMem[64], sizeof(zeros));
+    SSF_ASSERT((bits > 0) && (bits < (8u * sizeof(zeros))));
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 0));
+    SSFFSSimFailKindAt(&sim, 1, SSF_FS_SIM_FAIL_SILENT);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 64, zeros, sizeof(zeros)) == false);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 128, zeros, sizeof(zeros)));
+    SSF_ASSERT(_SSFFSSimUTAllEqual(&_ssfFSSimUTMem[128], sizeof(zeros), 0xffu));
+
+    /* A bad sector: an erase with nothing armed fails with no effect */
+    for (i = 0; i < 2u; i++) SSF_ASSERT(SSFFSSimProgram(&sim, sector + (i * 16u), zeros, 16));
+    SSF_ASSERT(SSFFSSimSetBadErase(&sim, sector));
+    SSFFSSimResetCounters(&sim);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, sector) == false);
+    SSF_ASSERT(_SSFFSSimUTAllEqual(&_ssfFSSimUTMem[sector], 32, 0));
+
+    /* SILENT: true, no effect */
+    SSFFSSimFailKindAt(&sim, 0, SSF_FS_SIM_FAIL_SILENT);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, sector));
+    SSF_ASSERT(_SSFFSSimUTAllEqual(&_ssfFSSimUTMem[sector], 32, 0));
+    SSFFSSimGetCounters(&sim, &counters);
+    SSF_ASSERT(counters.erases == 1u);
+
+    /* TORN: false, part of the 0 bits set */
+    SSFFSSimFailKindAt(&sim, 0, SSF_FS_SIM_FAIL_TORN);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, sector) == false);
+    bits = _SSFFSSimUTBits(&_ssfFSSimUTMem[sector], 32);
+    SSF_ASSERT((bits > 0) && (bits < (8u * 32u)));
+
+    /* CLEAN: false, no effect, not counted; then the mark again, the same */
+    SSFFSSimFailKindAt(&sim, 0, SSF_FS_SIM_FAIL_CLEAN);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, sector) == false);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, sector) == false);
+    SSF_ASSERT(_SSFFSSimUTBits(&_ssfFSSimUTMem[sector], 32) == bits);
+    SSFFSSimGetCounters(&sim, &counters);
+    SSF_ASSERT(counters.erases == 2u);
+
+    /* LATE: false, the sector is erased */
+    SSFFSSimFailKindAt(&sim, 0, SSF_FS_SIM_FAIL_LATE);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, sector) == false);
+    SSF_ASSERT(_SSFFSSimUTAllEqual(&_ssfFSSimUTMem[sector], SSF_FS_SIM_UT_SECTOR_SIZE, 0xffu));
+    SSFFSSimDeInit(&sim);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Cuts an erase, with the pattern of seed s, as a part that clears bits first, over a sector    */
+/* whose last unit decayed. Returns true if the cut left that unit as decay did, and then a      */
+/* program of it lands; false if the cut cleared bits of it, and then a program of it traps.     */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSSimUTDecayClearsOne(size_t pu, uint32_t s)
+{
+    SSFFSSim_t sim;
+    uint8_t seed[SSF_PRNG_ENTROPY_SIZE];
+    uint8_t zeros[16];
+    uint32_t at = SSF_FS_SIM_UT_SECTOR_SIZE - (uint32_t)pu;
+    uint32_t k;
+    bool isKept;
+
+    memset(zeros, 0, sizeof(zeros));
+    _SSFFSSimUTInit(&sim, pu);
+    memset(seed, 0, sizeof(seed));
+    seed[0] = (uint8_t)s;
+    seed[1] = (uint8_t)(s >> 8);
+    SSFFSSimSetSeed(&sim, seed, sizeof(seed));
+
+    /* The last unit of sector 0 decays: one bit of each of its bytes, of 8 at most */
+    for (k = 0; (k < pu) && (k < SSF_FS_SIM_MAX_DECAYED); k++) SSFFSSimFlipBit(&sim, at + k, 0);
+    SSFFSSimCutAt(&sim, 0, SSF_FS_SIM_CUT_CLEARS);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 0) == false);
+    SSFFSSimPowerOn(&sim);
+    for (k = 0; k < pu; k++)
+    { if (_ssfFSSimUTMem[at + k] != ((k < SSF_FS_SIM_MAX_DECAYED) ? 0xfeu : 0xffu)) break; }
+    isKept = (k == pu);
+    if (isKept) { SSF_ASSERT(SSFFSSimProgram(&sim, at, zeros, pu)); }
+    else { SSF_ASSERT_TEST(SSFFSSimProgram(&sim, at, zeros, pu)); }
+    SSFFSSimDeInit(&sim);
+    return isKept;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a decayed erased byte under an erase cut that clears bits: where the cut changes   */
+/* the byte a program of it traps, as of its neighbours; where it does not, a program still      */
+/* lands (C1-05).                                                                                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSSimUTDecayClears(size_t pu)
+{
+    uint32_t changed = 0;
+    uint32_t kept = 0;
+    uint32_t s;
+
+    /* Program unit 1 reaches both; a unit of 16 bytes that the cut leaves alone is too rare */
+    for (s = 0; (s < 4096u) && ((changed == 0) || ((kept == 0) && (pu == 1u))); s++)
+    {
+        if (_SSFFSSimUTDecayClearsOne(pu, s)) kept++;
+        else changed++;
+    }
+    SSF_ASSERT((changed > 0) && ((kept > 0) || (pu > 1u)));
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests the strict NOR flash simulator.                                                    */
 /* --------------------------------------------------------------------------------------------- */
 void SSFFSSimUnitTest(void)
@@ -1634,5 +1802,9 @@ void SSFFSSimUnitTest(void)
     _SSFFSSimUTPinned(16);
     _SSFFSSimUTDisarm(1);
     _SSFFSSimUTDisarm(16);
+    _SSFFSSimUTArmedWins(1);
+    _SSFFSSimUTArmedWins(16);
+    _SSFFSSimUTDecayClears(1);
+    _SSFFSSimUTDecayClears(16);
 }
 #endif /* SSF_CONFIG_FSSIM_UNIT_TEST */

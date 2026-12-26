@@ -1327,6 +1327,9 @@ static void History(uint64_t seed, long nops)
     if (g_mounted) { Verify(false); Unmount(); }
     MountAndVerify();
     Unmount();
+    /* A cut that found the simulator's table of unreadable units full was weaker than asked */
+    CHECK(g_sim.counters.unreadableDropped == 0, "DROPPED: %llu unreadable marks of cuts dropped",
+          (unsigned long long)g_sim.counters.unreadableDropped);
     s_hist++;
 }
 

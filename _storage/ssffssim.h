@@ -112,6 +112,8 @@ typedef struct
     uint64_t busyPolls;                /* SSFFSSimIsBusy() calls that returned true */
     uint64_t busyWaits;                /* Accesses that first finished an erase in flight */
     uint64_t readFaults;               /* Read faults that fired */
+    uint64_t unreadableDropped;        /* Units an UNREADABLE cut drew and could not mark: the */
+                                       /* table held SSF_FS_SIM_MAX_UNREADABLE (C1-02)         */
 } SSFFSSimCounters_t;
 
 /* Caller allocated; fields are private to ssffssim */

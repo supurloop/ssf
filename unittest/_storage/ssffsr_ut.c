@@ -313,6 +313,7 @@ static void _SSFFSRUTSimInit(void)
     {
         /* An erase still running finishes first, as the device would on its own */
         while (SSFFSSimIsBusy(&_ssfFSRUTSim)) { }
+        SSF_ASSERT(_ssfFSRUTSim.counters.unreadableDropped == 0);
         SSFFSSimDeInit(&_ssfFSRUTSim);
     }
     memset(_ssfFSRUTEraseCounts, 0, sizeof(_ssfFSRUTEraseCounts));
@@ -335,6 +336,8 @@ static void _SSFFSRUTSimDeInit(void)
     if (_ssfFSRUTSimUp)
     {
         while (SSFFSSimIsBusy(&_ssfFSRUTSim)) { }
+        /* No cut was weaker than asked: each marked every unreadable unit it drew (C1-02) */
+        SSF_ASSERT(_ssfFSRUTSim.counters.unreadableDropped == 0);
         SSFFSSimDeInit(&_ssfFSRUTSim);
     }
     _ssfFSRUTSimUp = false;

@@ -699,12 +699,20 @@ ND22 A session floor that no commit carries (C3-03 of wip/fs_audit_3.txt).
        DONE 2026-12-12: _storage/ssfnandsim.c/.h, _storage/ssfnand.h (SSFNANDEcc_t, the ND03
        port result), _opt/ssfnand_opt.h, docs/_storage/ssfnandsim.md, unit test ssfnandsim.
        As built: whole-page port (data + spare, ND09); per-codeword ECC with worst-codeword
-       bit count or unknown (ND03); a cut or failure always uses the page; an incomplete erase
+       bit count or unknown (ND03); a failure, or a cut other than CLEAN, always uses the page
+       (a CLEAN cut leaves it programmable; corrected 2026-12-26, C1-10); an incomplete erase
        (cut or STATUS failure) traps any program until the block is erased again, so the
        layer must re-erase free-looking blocks found at mount; FAIL kinds are STATUS, LATE,
        SILENT (a silent erase leaves a weak block whose programs land torn, caught by ND08's
        verify); factory bad and worn blocks; DR08 enforced. Erase busy is not simulated: the
        layer erases synchronously from SSFNANDTask (ND11).
+       2026-12-26 (C1-03 of wip/fs_audit_3.txt): what the simulator enforces of DR01 is a
+       program of a used page, and of a free page that a read showed not clean erased (a bit
+       error from SSFNANDSimFlipBit: the read returned CORRECTED or UNCORRECTABLE); both trap.
+       A free page with bit errors that no read showed programs and keeps them as stuck bits:
+       the layer finds them in its read-back (ND08). DR01 speaks of a page that READS not clean,
+       and a read before every program was rejected: one more port read per page, for what the
+       read-back already catches. A failure armed for an op wins over a worn block (C1-06).
   N02  Layer core: geometry checks, Format (ND14), mount scan, READ, PROGRAM (log append),
        ERASE_START (virtual erase), RAM log index, page cache. Unit tests against the sim.
        DONE 2026-12-12: _storage/ssfnand.c, unit test ssfnand (DBC, Format, basic, 600-step

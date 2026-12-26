@@ -48,8 +48,13 @@ injects power cuts, device failures, bit decay and read errors.
   | `SSF_FS_SIM_CUT_UNREADABLE` | As `TORN`, and 1 to 3 seeded units of it fail reads until the sector is erased (bad ECC) | The same, units anywhere in the sector |
   | `SSF_FS_SIM_CUT_CLEARS` | As `TORN` | Clears about half of the sector's 1 bits and sets none, as a part that programs a sector to 0 before it erases it |
 
+  An `UNREADABLE` cut marks fewer units, or none, once `SSF_FS_SIM_MAX_UNREADABLE` units are
+  marked; marks go only when their sector is erased. It is then as `TORN` for the units it could
+  not mark, and `unreadableDropped` of the [counters](#ssffssimgetcounters) counts them, so a
+  test can require 0.
+
   The cut op returns `false` and the device stays off (every op and read returns `false`, no
-  effect) until `SSFFSSimPowerOn()`; contents survive.
+  effect) until `SSFFSSimPowerOn()`; contents survive. The strict rules still trap while off.
 - **Armed faults persist:** a cut, failure, read fault or read outage nothing reaches keeps
   counting down through later calls and through `SSFFSSimPowerOn()`. After a sweep, end what is
   left with [`SSFFSSimDisarm()`](#ssffssimdisarm). A cut wins over a failure on the same op.
@@ -58,10 +63,12 @@ injects power cuts, device failures, bit decay and read errors.
   erase in flight are in the instance: end the erase first (poll
   [`SSFFSSimIsBusy()`](#ssffssimisbusy)), and start from a new Init where marks were set.
 - **Bad sectors** ([`SSFFSSimSetBadErase()`](#ssffssimsetbaderase)): every erase of a marked sector
-  fails with no effect. It counts as an op, so a cut still falls on it.
+  fails with no effect. It counts as an op. A cut or an armed failure on the same op wins, with
+  its own effect: an armed `LATE` failure erases the sector. The mark holds again on the next op.
 - **Bad units** ([`SSFFSSimSetBadProgram()`](#ssffssimsetbadprogram)): every program that touches
   a marked unit fails as `SSF_FS_SIM_FAIL_TORN` does, for good; an erase does not mend it. A cut or
-  an armed failure on the same op wins.
+  an armed failure on the same op wins, with its own effect: an armed `LATE` failure programs the
+  unit. The mark holds again on the next op.
 - **Programmed once** ([`SSFFSSimTrackUnits()`](#ssffssimtrackunits)): with a map, a second
   program of a unit between erases of its sector traps, also where the first left the unit reading
   `0xFF`, which the byte rule above cannot see. Off by default. The map, like every check
@@ -70,7 +77,12 @@ injects power cuts, device failures, bit decay and read errors.
 - **Decay:** a program may land on an erased byte that decayed (up to 8 tracked,
   `SSF_FS_SIM_MAX_DECAYED`). That limit and those of marginal bits, armed read faults and bad
   units are fixed in the header, not options: the ninth traps or returns `false`, as each
-  function says, and a flipped bit in a programmed byte takes a place too.
+  function says. Only a flip of a byte that holds `0xFF` takes a place; a flip of any other byte
+  takes none and exempts nothing. A byte that holds `0xFF` because `0xFF` was programmed there
+  takes one too, and may then be programmed again: only the unit map
+  ([`SSFFSSimTrackUnits()`](#ssffssimtrackunits)) tells it from an erased byte. A program of the
+  byte or an erase of its sector ends the exemption; so does an erase cut that clears bits of the
+  byte (`SSF_FS_SIM_CUT_CLEARS`). Any other erase cut keeps it.
 - **Marginal bits** ([`SSFFSSimSetMarginal()`](#ssffssimsetmarginal)): every read returns a
   marked bit as a seeded random 0 or 1 (up to 8 tracked, `SSF_FS_SIM_MAX_MARGINAL`); the stored
   byte does not change. A program of a 0 there or an erase of its sector settles it; a program of
@@ -83,7 +95,12 @@ injects power cuts, device failures, bit decay and read errors.
   program (only an erase can be in flight); a failed read leaves `dataOut` as it was, though a
   real port may leave other bytes in it. A cut does not itself leave a marginal bit: mark one
   after it with `SSFFSSimSetMarginal()`. A marginal bit at or above offset 2^29 - 1 (a device of
-  512 MB) cannot be marked.
+  512 MB) cannot be marked. A failure that lasts, other than a sector whose erase always fails with
+  no effect and a unit whose program always fails torn: a program that always reports success and
+  does not land, one that always lands and reports failure or always fails with no effect, and an
+  erase that always fails torn, late or without a status. Each happens once
+  ([`SSFFSSimFailKindAt()`](#ssffssimfailkindat)), and a test cannot arm it again between the ops of
+  one call.
 - **Deterministic:** torn patterns and marginal reads come from a PRNG seeded with zeros at init, or by
   `SSFFSSimSetSeed()`; a run is reproducible from its seed and op indexes.
 - **Counters:** an op cut other than clean counts; a clean cut, a `CLEAN` failure, or an op while
@@ -157,7 +174,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 |-------|------------|------------|------|
 | 5.1 KB | — | 700–710 B | — |
 
-- `SSFFSSim_t` is caller-owned: 400 bytes, plus the device memory and the optional
+- `SSFFSSim_t` is caller-owned: 448 bytes, plus the device memory and the optional
   erase-count array (4 bytes per sector).
 
 <a id="api-summary"></a>
@@ -206,7 +223,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | `SSFFSSimCut_t` | Enum | Power-cut kind; see the [table](#cuts) |
 | `SSFFSSimFail_t` | Enum | `SSF_FS_SIM_FAIL_CLEAN` (the op returns `false` with no effect), `SSF_FS_SIM_FAIL_LATE` (the op takes effect, then returns `false`), `SSF_FS_SIM_FAIL_SILENT` (the op returns `true` with no effect), `SSF_FS_SIM_FAIL_TORN` (the op takes the partial effect of a `SSF_FS_SIM_CUT_TORN` cut, then returns `false`; power stays on) |
 | `SSFFSSimReadFault_t` | Enum | `SSF_FS_SIM_READ_FAULT_FAIL` (the read returns `false`), `SSF_FS_SIM_READ_FAULT_FLIP` (the read returns the byte with one bit inverted) |
-| `SSFFSSimCounters_t` | Struct | `reads`, `bytesRead`, `programs`, `bytesProgrammed`, `erases`, `busyPolls` (busy answers), `busyWaits` (accesses that first completed an erase), `readFaults` (read faults that fired) |
+| `SSFFSSimCounters_t` | Struct | `reads`, `bytesRead`, `programs`, `bytesProgrammed`, `erases`, `busyPolls` (busy answers), `busyWaits` (accesses that first completed an erase), `readFaults` (read faults that fired), `unreadableDropped` (units an `UNREADABLE` [cut](#cuts) drew and could not mark) |
 
 <a id="function-reference"></a>
 
@@ -290,7 +307,7 @@ Port program (`SSF_FS_PORT_PROGRAM`, `SSF_FSR_PORT_PROGRAM`), under the
 | `len` | in | `size_t` | At least 1 |
 
 **Returns:** `true` if programmed (or an armed `SILENT` failure); `false` on a cut
-([effect](#cuts)), a failure or while off.
+([effect](#cuts)), a failure, a bad unit or while off.
 
 <a id="ssffssimerasestart"></a>
 
@@ -310,7 +327,7 @@ busy polls set, when the erase completes.
 | `offset` | in | `uint32_t` | Sector-aligned byte offset |
 
 **Returns:** `true` if started (or an armed `SILENT` failure); `false` on a cut
-([effect](#cuts), at once), a failure or while off.
+([effect](#cuts), at once), a failure, a bad sector or while off.
 
 <a id="ssffssimisbusy"></a>
 
@@ -446,7 +463,8 @@ power stays on. `CLEAN` is [`SSFFSSimFailAt()`](#ssffssimfailat). `LATE` program
 the bytes landed. `SILENT` returns `true` and changes nothing: a cell that will not program,
 or an erase that fails without a status. A silent erase with busy polls set is in flight as
 usual and completes, or is cut, with no effect. `LATE` and `SILENT` ops are counted like
-successful ones. A cut on the same op overrides the failure.
+successful ones. A cut on the same op overrides the failure; the failure overrides a bad sector
+or bad unit.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -563,8 +581,8 @@ Restores power after a cut; contents are kept.
 void SSFFSSimFlipBit(SSFFSSim_t *sim, uint32_t offset, uint8_t bit);
 ```
 
-Inverts one stored bit (decay). Not an op; works while off. Traps if a 1 -> 0 flip would track
-a ninth decayed byte.
+Inverts one stored bit (decay). Not an op; works while off. A flip of a byte that holds `0xFF`
+tracks it as decayed; traps if that would be a ninth byte.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -601,8 +619,8 @@ bool SSFFSSimSetBadErase(SSFFSSim_t *sim, uint32_t offset);
 ```
 
 Makes every erase of the sector holding `offset` return `false` with no effect, for good, as in a
-worn out sector. An erase in flight finishes. Programs and reads still work. Not an op; works while
-off; `SSFFSSimInit()` clears it.
+worn out sector; a cut or an armed failure on the same op wins. An erase in flight finishes.
+Programs and reads still work. Not an op; works while off; `SSFFSSimInit()` clears it.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -724,7 +742,7 @@ Gets the geometry given to `SSFFSSimInit()`.
 void SSFFSSimGetCounters(const SSFFSSim_t *sim, SSFFSSimCounters_t *countersOut);
 ```
 
-Copies the op counters.
+Copies the op counters, and the count of marks that `UNREADABLE` cuts dropped.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -755,7 +773,7 @@ bool AppNoWear(SSFFSSim_t *sim, SSFFSVol_t *vol, const uint8_t *data, size_t len
 void SSFFSSimResetCounters(SSFFSSim_t *sim);
 ```
 
-Zeroes the op counters; per-sector erase counts are kept.
+Zeroes the counters; per-sector erase counts are kept.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

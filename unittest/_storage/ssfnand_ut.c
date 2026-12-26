@@ -984,6 +984,60 @@ static void _SSFNANDUTErasedBits(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests a program of a free page that has stuck bits no read showed (C1-03): the layer     */
+/* reads no page before it programs it, and its read-back (ND08) finds them. The data is never   */
+/* reported programmed and then read wrong.                                                      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTStuckBits(void)
+{
+    SSFNANDSimCounters_t before;
+    SSFNANDSimCounters_t after;
+    uint16_t block;
+    uint16_t p;
+    uint16_t step;
+
+    /* Step 0: one stuck bit, which the ECC corrects; 1: one in the spare; 2: three in one */
+    /* codeword, which the ECC does not correct                                            */
+    for (step = 0; step < 3u; step++)
+    {
+        _SSFNANDUTFresh();
+        SSF_ASSERT(_SSFNANDUTProgram(1, 0, 100, 1));
+        block = _ssfNANDUTNand.sector[1].block;
+        p = _ssfNANDUTNand.sector[1].nextPage;
+        SSF_ASSERT((p > 0) && (p < SSF_NAND_UT_PPB));
+        if (step == 1u)
+        { SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, p, SSF_NAND_UT_PAGE + 3u, 6)); }
+        else SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, p, 7, 0));
+        if (step == 2u)
+        {
+            SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, p, 8, 1));
+            SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, p, 9, 2));
+        }
+        SSFNANDSimGetCounters(&_ssfNANDUTSim, &before);
+        SSF_ASSERT(_SSFNANDUTProgram(1, 100, 100, 2));
+        SSFNANDSimGetCounters(&_ssfNANDUTSim, &after);
+        if (step == 2u)
+        {
+            /* The read-back did not correct: the block is given up and the sector moved (DR07) */
+            SSF_ASSERT(after.uncorrectable > before.uncorrectable);
+            SSF_ASSERT(_ssfNANDUTNand.sector[1].block != block);
+            SSF_ASSERT(_ssfNANDUTNand.blockState[block] == SSF_NAND_UT_STATE_FAILED);
+        }
+        else
+        {
+            /* The read-back corrected to what was written: the page stands */
+            SSF_ASSERT(after.corrected == (before.corrected + 1u));
+            SSF_ASSERT(after.uncorrectable == before.uncorrectable);
+            SSF_ASSERT(_ssfNANDUTNand.sector[1].block == block);
+            SSF_ASSERT(_ssfNANDUTNand.sector[1].nextPage == (p + 1u));
+        }
+        _SSFNANDUTCheck();
+        SSF_ASSERT(_SSFNANDUTProgram(1, 200, 100, 3));
+        _SSFNANDUTCheck();
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if bytes [within, within + len) of sector s read; asserts they equal the model.  */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDUTReads(uint16_t s, uint32_t within, uint32_t len)
@@ -5056,6 +5110,7 @@ void SSFNANDUnitTest(void)
          fail = (SSFNANDSimFail_t)(fail + 1)) _SSFNANDUTFailures(fail);
     _SSFNANDUTEcc();
     _SSFNANDUTErasedBits();
+    _SSFNANDUTStuckBits();
     _SSFNANDUTCompactBad();
     _SSFNANDUTGrownBad();
     _SSFNANDUTTask();

@@ -470,7 +470,12 @@ static void _SSFFSUTSimInit(void)
     static uint32_t inits;
     uint8_t seed[SSF_PRNG_ENTROPY_SIZE];
 
-    if (_ssfFSUTSimUp) SSFFSSimDeInit(&_ssfFSUTSim);
+    if (_ssfFSUTSimUp)
+    {
+        /* No cut was weaker than asked: each marked every unreadable unit it drew (C1-02) */
+        SSF_ASSERT(_ssfFSUTSim.counters.unreadableDropped == 0);
+        SSFFSSimDeInit(&_ssfFSUTSim);
+    }
     memset(&_ssfFSUTSim, 0, sizeof(_ssfFSUTSim));
     SSFFSSimInit(&_ssfFSUTSim, _ssfFSUTMem, sizeof(_ssfFSUTMem), SSF_FS_UT_SECTORS,
                  SSF_FS_SECTOR_SIZE, SSF_FS_PROGRAM_UNIT, NULL);
@@ -874,6 +879,7 @@ static void _SSFFSUTFormatCut(void)
             SSFFSUnmount(&vol);
         }
     }
+    SSF_ASSERT(_ssfFSUTSim.counters.unreadableDropped == 0);
     SSFFSSimDeInit(&_ssfFSUTSim);
     _ssfFSUTSimUp = false;
 }
@@ -922,6 +928,7 @@ static void _SSFFSUTFormatCutNoHeader(void)
             SSFFSUnmount(&vol);
         }
     }
+    SSF_ASSERT(_ssfFSUTSim.counters.unreadableDropped == 0);
     SSFFSSimDeInit(&_ssfFSUTSim);
     _ssfFSUTSimUp = false;
 }
@@ -976,6 +983,7 @@ static void _SSFFSUTFormatCutTwice(void)
             }
         }
     }
+    SSF_ASSERT(_ssfFSUTSim.counters.unreadableDropped == 0);
     SSFFSSimDeInit(&_ssfFSUTSim);
     _ssfFSUTSimUp = false;
 }
@@ -1017,6 +1025,7 @@ static void _SSFFSUTFormatOnlyHeader(void)
             }
         }
     }
+    SSF_ASSERT(_ssfFSUTSim.counters.unreadableDropped == 0);
     SSFFSSimDeInit(&_ssfFSUTSim);
     _ssfFSUTSimUp = false;
 }

@@ -557,18 +557,72 @@ static void _SSFNANDSimUTEcc(bool isBitCountReported)
     SSF_ASSERT(_SSFNANDSimUTRead(&sim, 1, 2, NULL) == SSF_NAND_ECC_CORRECTED);
     SSF_ASSERT(_SSFNANDSimUTOutIsErased());
 
-    /* Programming the page clears its flips */
-    SSF_ASSERT(SSFNANDSimPageProgram(&sim, 1, 2, _ssfNANDSimUTData, _ssfNANDSimUTSpare));
-    SSF_ASSERT(_SSFNANDSimUTRead(&sim, 1, 2, NULL) == SSF_NAND_ECC_OK);
+    /* A read showed it not clean erased, so a program of it traps and changes nothing (DR01, */
+    /* C1-03): with one flip, or with more than the ECC corrects                              */
+    SSF_ASSERT_TEST(SSFNANDSimPageProgram(&sim, 1, 2, _ssfNANDSimUTData, _ssfNANDSimUTSpare));
+    SSF_ASSERT(_SSFNANDSimUTRead(&sim, 1, 2, NULL) == SSF_NAND_ECC_CORRECTED);
+    SSF_ASSERT(_SSFNANDSimUTOutIsErased());
+    SSF_ASSERT(SSFNANDSimFlipBit(&sim, 1, 2, 1, 0));
+    SSF_ASSERT(SSFNANDSimFlipBit(&sim, 1, 2, 2, 0));
+    SSF_ASSERT(_SSFNANDSimUTRead(&sim, 1, 2, NULL) == SSF_NAND_ECC_UNCORRECTABLE);
+    SSF_ASSERT_TEST(SSFNANDSimPageProgram(&sim, 1, 2, _ssfNANDSimUTData, _ssfNANDSimUTSpare));
+
+    /* The erased page beside it, with no flip, programs */
+    SSF_ASSERT(SSFNANDSimPageProgram(&sim, 1, 1, _ssfNANDSimUTData, _ssfNANDSimUTSpare));
+    SSF_ASSERT(_SSFNANDSimUTRead(&sim, 1, 1, NULL) == SSF_NAND_ECC_OK);
     SSF_ASSERT(_SSFNANDSimUTOutIsFill());
 
     SSFNANDSimGetCounters(&sim, &c);
-    SSF_ASSERT((c.corrected == 4) && (c.uncorrectable == 1));
+    SSF_ASSERT((c.corrected == 5) && (c.uncorrectable == 2));
 
-    /* Erase clears the block's flips */
+    /* A page whose flips no read showed programs, and keeps them as stuck bits: one in the */
+    /* spare reads corrected with the data as programmed                                    */
+    SSF_ASSERT(SSFNANDSimFlipBit(&sim, 2, 0, SSF_NAND_SIM_UT_PAGE + 9u, 4));
+    SSF_ASSERT(SSFNANDSimPageProgram(&sim, 2, 0, _ssfNANDSimUTData, _ssfNANDSimUTSpare));
+    SSF_ASSERT(_SSFNANDSimUTRead(&sim, 2, 0, &bits) == SSF_NAND_ECC_CORRECTED);
+    SSF_ASSERT(_SSFNANDSimUTOutIsFill());
+    unknownOr = isBitCountReported ? 1u : SSF_NAND_ECC_BITS_UNKNOWN;
+    SSF_ASSERT(bits == unknownOr);
+
+    /* More than the ECC corrects: reported programmed, reads uncorrectable with the flips */
+    SSF_ASSERT(SSFNANDSimFlipBit(&sim, 2, 1, 7, 0));
+    SSF_ASSERT(SSFNANDSimFlipBit(&sim, 2, 1, 8, 1));
+    SSF_ASSERT(SSFNANDSimFlipBit(&sim, 2, 1, 9, 2));
+    SSF_ASSERT(SSFNANDSimPageProgram(&sim, 2, 1, _ssfNANDSimUTData, _ssfNANDSimUTSpare));
+    SSF_ASSERT(_SSFNANDSimUTRead(&sim, 2, 1, NULL) == SSF_NAND_ECC_UNCORRECTABLE);
+    SSF_ASSERT(_ssfNANDSimUTDataOut[7] == (uint8_t)(_ssfNANDSimUTData[7] ^ 0x01u));
+    SSF_ASSERT(_ssfNANDSimUTDataOut[8] == (uint8_t)(_ssfNANDSimUTData[8] ^ 0x02u));
+    SSF_ASSERT(_ssfNANDSimUTDataOut[9] == (uint8_t)(_ssfNANDSimUTData[9] ^ 0x04u));
+
+    /* A page read not clean whose flips then end with a read fault is clean again: it programs */
+    SSF_ASSERT(SSFNANDSimFlipBit(&sim, 2, 2, 5, 5));
+    SSF_ASSERT(_SSFNANDSimUTRead(&sim, 2, 2, NULL) == SSF_NAND_ECC_CORRECTED);
+    SSFNANDSimReadFaultAt(&sim, 2, 2, SSF_NAND_SIM_READ_FAULT_ECC, 1);
+    SSF_ASSERT(_SSFNANDSimUTRead(&sim, 2, 2, NULL) == SSF_NAND_ECC_UNCORRECTABLE);
+    SSF_ASSERT(_SSFNANDSimUTRead(&sim, 2, 2, NULL) == SSF_NAND_ECC_OK);
+    SSF_ASSERT(SSFNANDSimPageProgram(&sim, 2, 2, _ssfNANDSimUTData, _ssfNANDSimUTSpare));
+    SSF_ASSERT(_SSFNANDSimUTRead(&sim, 2, 2, NULL) == SSF_NAND_ECC_OK);
+    SSF_ASSERT(_SSFNANDSimUTOutIsFill());
+
+    /* A read fault that shows a page with a flip clean erased does not show the flip: the */
+    /* page programs                                                                       */
+    SSF_ASSERT(SSFNANDSimFlipBit(&sim, 2, 3, 5, 5));
+    SSFNANDSimReadFaultAt(&sim, 2, 3, SSF_NAND_SIM_READ_FAULT_ERASED, 2);
+    SSF_ASSERT(_SSFNANDSimUTRead(&sim, 2, 3, NULL) == SSF_NAND_ECC_OK);
+    SSF_ASSERT(_SSFNANDSimUTOutIsErased());
+    SSF_ASSERT(SSFNANDSimPageProgram(&sim, 2, 3, _ssfNANDSimUTData, _ssfNANDSimUTSpare));
+    SSFNANDSimReadFaultAt(&sim, 2, 3, SSF_NAND_SIM_READ_FAULT_ERASED, 0);
+    SSF_ASSERT(SSFNANDSimBlockErase(&sim, 2));
+
+    /* Erase clears the block's flips and that a read showed them: its pages read clean erased */
+    /* and program again                                                                        */
     SSF_ASSERT(SSFNANDSimBlockErase(&sim, 1));
     SSF_ASSERT(_SSFNANDSimUTRead(&sim, 1, 0, NULL) == SSF_NAND_ECC_OK);
     SSF_ASSERT(_SSFNANDSimUTOutIsErased());
+    SSF_ASSERT(SSFNANDSimPageProgram(&sim, 1, 2, _ssfNANDSimUTData, _ssfNANDSimUTSpare));
+    SSF_ASSERT(_SSFNANDSimUTRead(&sim, 1, 2, NULL) == SSF_NAND_ECC_OK);
+    SSF_ASSERT(_SSFNANDSimUTOutIsFill());
+    SSF_ASSERT(SSFNANDSimBlockErase(&sim, 1));
 
     /* Spare errors count in the codeword of their spare chunk (A1-08): 2 in codeword 0's data */
     /* and 2 in codeword 1's spare still correct; 1 more in codeword 0's spare does not         */
@@ -893,8 +947,43 @@ static void _SSFNANDSimUTBadBlocks(void)
     SSF_ASSERT_TEST(SSFNANDSimPageProgram(&sim, 2, 1, _ssfNANDSimUTData, NULL));
     SSF_ASSERT_TEST(SSFNANDSimBlockErase(&sim, 2));
 
-    /* A worn block: every program lands torn and fails, every erase is incomplete and fails */
+    /* A worn block: a failure armed for the op wins over the wear, each kind with its own */
+    /* effect (C1-06)                                                                       */
     SSFNANDSimSetWorn(&sim, 3);
+    SSFNANDSimFailAt(&sim, 0, SSF_NAND_SIM_FAIL_SILENT);
+    SSF_ASSERT(SSFNANDSimPageProgram(&sim, 3, 0, _ssfNANDSimUTData, _ssfNANDSimUTSpare));
+    SSF_ASSERT(_SSFNANDSimUTRead(&sim, 3, 0, NULL) == SSF_NAND_ECC_UNCORRECTABLE);
+    SSFNANDSimFailAt(&sim, 0, SSF_NAND_SIM_FAIL_LATE);
+    SSF_ASSERT(SSFNANDSimPageProgram(&sim, 3, 1, _ssfNANDSimUTData, _ssfNANDSimUTSpare) == false);
+    SSF_ASSERT(_SSFNANDSimUTRead(&sim, 3, 1, NULL) == SSF_NAND_ECC_OK);
+    SSF_ASSERT(_SSFNANDSimUTOutIsFill());
+    SSFNANDSimFailAt(&sim, 0, SSF_NAND_SIM_FAIL_STATUS);
+    SSF_ASSERT(SSFNANDSimPageProgram(&sim, 3, 2, _ssfNANDSimUTData, _ssfNANDSimUTSpare) == false);
+    SSF_ASSERT(_SSFNANDSimUTRead(&sim, 3, 2, NULL) == SSF_NAND_ECC_UNCORRECTABLE);
+
+    /* An erase armed LATE completes: the block takes a program, which fails as worn. One armed */
+    /* SILENT completes and leaves the block weak                                              */
+    SSFNANDSimFailAt(&sim, 0, SSF_NAND_SIM_FAIL_LATE);
+    SSF_ASSERT(SSFNANDSimBlockErase(&sim, 3) == false);
+    for (pg = 0; pg < SSF_NAND_SIM_UT_PPB; pg++)
+    {
+        SSF_ASSERT(_SSFNANDSimUTRead(&sim, 3, pg, NULL) == SSF_NAND_ECC_OK);
+        SSF_ASSERT(_SSFNANDSimUTOutIsErased());
+    }
+    SSF_ASSERT(SSFNANDSimPageProgram(&sim, 3, 0, _ssfNANDSimUTData, _ssfNANDSimUTSpare) == false);
+    SSFNANDSimFailAt(&sim, 0, SSF_NAND_SIM_FAIL_SILENT);
+    SSF_ASSERT(SSFNANDSimBlockErase(&sim, 3));
+    SSF_ASSERT(_SSFNANDSimUTRead(&sim, 3, 0, NULL) == SSF_NAND_ECC_OK);
+    SSF_ASSERT(_SSFNANDSimUTOutIsErased());
+    SSFNANDSimFailAt(&sim, 0, SSF_NAND_SIM_FAIL_LATE);
+    SSF_ASSERT(SSFNANDSimPageProgram(&sim, 3, 0, _ssfNANDSimUTData, _ssfNANDSimUTSpare) == false);
+    SSF_ASSERT(_SSFNANDSimUTRead(&sim, 3, 0, NULL) == SSF_NAND_ECC_OK);
+    SSF_ASSERT(_SSFNANDSimUTOutIsFill());
+    SSFNANDSimFailAt(&sim, 0, SSF_NAND_SIM_FAIL_LATE);
+    SSF_ASSERT(SSFNANDSimBlockErase(&sim, 3) == false);
+
+    /* With nothing armed every program lands torn and fails, every erase is incomplete and */
+    /* fails                                                                                */
     SSF_ASSERT(SSFNANDSimPageProgram(&sim, 3, 0, _ssfNANDSimUTData, _ssfNANDSimUTSpare) == false);
     SSF_ASSERT(_SSFNANDSimUTRead(&sim, 3, 0, NULL) == SSF_NAND_ECC_UNCORRECTABLE);
     for (pg = 0; pg < 3u; pg++) { SSF_ASSERT(SSFNANDSimBlockErase(&sim, 3) == false); }
@@ -944,6 +1033,7 @@ static void _SSFNANDSimUTDisarm(void)
     SSFNANDSim_t sim;
     SSFNANDSimCounters_t counters;
     SSFNANDEcc_t ecc;
+    uint64_t programs;
     uint16_t pg;
     uint8_t bits;
 
@@ -1014,6 +1104,16 @@ static void _SSFNANDSimUTDisarm(void)
     SSF_ASSERT(SSFNANDSimPageProgram(&sim, 1, 2, _ssfNANDSimUTData, _ssfNANDSimUTSpare) == false);
     SSFNANDSimGetCounters(&sim, &counters);
     SSF_ASSERT(counters.sparePrograms == 3u);
+    programs = counters.programs;
+
+    /* So is one cut clean and one made while off, though neither is a program (C1-06) */
+    SSFNANDSimCutAt(&sim, 0, SSF_NAND_SIM_CUT_CLEAN);
+    SSF_ASSERT(SSFNANDSimPageProgram(&sim, 1, 3, _ssfNANDSimUTData, _ssfNANDSimUTSpare) == false);
+    SSF_ASSERT(SSFNANDSimPageProgram(&sim, 1, 3, _ssfNANDSimUTData, _ssfNANDSimUTSpare) == false);
+    SSF_ASSERT(SSFNANDSimPageProgram(&sim, 1, 3, _ssfNANDSimUTData, NULL) == false);
+    SSFNANDSimPowerOn(&sim);
+    SSFNANDSimGetCounters(&sim, &counters);
+    SSF_ASSERT((counters.sparePrograms == 5u) && (counters.programs == programs));
     SSFNANDSimDeInit(&sim);
     SSF_ASSERT_TEST(SSFNANDSimDisarm(&sim));
 }

@@ -30,6 +30,9 @@ factory bad blocks and worn blocks.
   - A program writes one whole page (data, and spare or `NULL` for all `0xFF`).
   - A page is programmed once between erases, and pages of a block go in ascending order;
     skipping pages is allowed.
+  - No program of a free page that a read showed with a bit error
+    ([`SSFNANDSimFlipBit()`](#ssfnandsimflipbit)): it read `CORRECTED` or `UNCORRECTABLE`, not
+    clean erased. A page with bit errors that no read showed programs, and keeps them.
   - No program into a block whose last erase did not finish.
   - No program or erase of a factory bad block.
   - No spare that clears the bad-block byte (`bbmOffset`).
@@ -64,18 +67,19 @@ factory bad blocks and worn blocks.
   that reads uncorrectable, or erased, a number of times and then reads what it holds, as a
   page that is bad at one mount and good at the next.
 - **Armed faults persist:** a cut or failure nothing reaches keeps counting down through later
-  ops. A cut wins over a failure on the same op, and the failure is spent.
+  ops. A cut wins over a failure on the same op, and the failure is spent. A failure wins over a
+  worn block, with its own effect.
 - **Bit errors** ([`SSFNANDSimFlipBit()`](#ssfnandsimflipbit)): up to
-  `SSF_NAND_SIM_MAX_ERRORS`, kept until the page is programmed, its block is erased or a read
-  fault on the page ends. A read
-  returns corrected data while every codeword has at most `eccBits` errors, and the raw data
-  with the flips otherwise.
+  `SSF_NAND_SIM_MAX_ERRORS`, kept until the page's block is erased or a read fault on the page
+  ends. A program of the page keeps them, as stuck bits. A read returns corrected data while
+  every codeword has at most `eccBits` errors, and the raw data with the flips otherwise.
 - **Deterministic:** torn content comes from a PRNG seeded with zeros at init, or by
   `SSFNANDSimSetSeed()`.
 - **Counters:** an op that changes the device counts, and so does a torn erase cut of a block
-  with no used page; a clean cut, or an op while off, does not. `sparePrograms` counts the
-  programs given spare bytes: the simulator stores them, [`ssfnand`](ssfnand.md) gives none, and
-  its tests check that the count stays 0, as a port may ignore them.
+  with no used page; a clean cut, or an op while off, does not. A read that returns `false` is
+  not in `reads`. `sparePrograms` counts every program call given spare bytes, also one cut clean
+  or made while off: the simulator stores them, [`ssfnand`](ssfnand.md) gives none, and its tests
+  check that the count stays 0, as a port may ignore them.
 - **Armed faults persist** through later calls and `SSFNANDSimPowerOn()` until they fire or end;
   [`SSFNANDSimDisarm()`](#ssfnandsimdisarm) ends them all. There is no snapshot call: a copy of
   the device memory holds the pages and their states, not the injected bit errors, the power
@@ -100,6 +104,13 @@ factory bad blocks and worn blocks.
   - Effects on neighbours. A program, cut or failure changes only its page and an erase only
     its block: no program disturb.
   - Factory marks other than `0x00` in page 0 of the block.
+  - A program that fails, or reports success, with no effect. A `STATUS` and a `SILENT` failure
+    land torn and use the page.
+  - A failure that lasts, other than a worn block: its programs land torn and its erases are left
+    incomplete, and both report it. A block whose every program or erase fails late or without a
+    status needs a failure armed before each op.
+  - A program that clears the bit errors of its page: they stay as stuck bits until the block
+    is erased.
 
 <!-- doccheck: include ssfnandsim.h -->
 ```c
@@ -156,9 +167,9 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 3.3 KB | — | 630–650 B | — |
+| 3.4 KB | — | 630–650 B | — |
 
-- `SSFNANDSim_t` is caller-owned: 304 bytes at the defaults, plus the device memory
+- `SSFNANDSim_t` is caller-owned: 312 bytes at the defaults, plus the device memory
   ([`SSFNANDSimMemSize()`](#ssfnandsimmemsize)) and the optional erase-count array (4 bytes per
   block).
 
@@ -288,7 +299,8 @@ Port page read. Reads any page, including those of bad blocks (the layer reads t
 | `eccOut` | out | `SSFNANDEcc_t *` | ECC result. Non-`NULL`. |
 | `bitsOut` | out | `uint8_t *` | Bit errors corrected in the worst codeword: 0 when `OK`, `SSF_NAND_ECC_BITS_UNKNOWN` when `UNCORRECTABLE` or not reported. May be `NULL`. |
 
-**Returns:** `true` if read; `false`, nothing written, while off.
+**Returns:** `true` if read; `false`, nothing written or counted, while off or in a read outage
+([`SSFNANDSimReadFailAt()`](#ssfnandsimreadfailat)).
 
 <a id="ssfnandsimpageprogram"></a>
 
@@ -299,18 +311,22 @@ bool SSFNANDSimPageProgram(void *ctx, uint16_t block, uint16_t page, const uint8
                            const uint8_t *spare);
 ```
 
-Port page program, under the [strict rules](#notes). Programming the page clears its bit errors.
+Port page program, under the [strict rules](#notes). A free page that a read showed with a
+bit error traps, as one already used: the layer above must not program a page that it read as
+not clean erased. A page whose bit errors no read showed programs, returns `true` and keeps
+them: it then reads `CORRECTED` or `UNCORRECTABLE` by their count, so the layer above must read
+back what it programs.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `ctx` | in | `void *` | The `SSFNANDSim_t *` |
 | `block` | in | `uint16_t` | Less than `blockCount`; not factory bad; last erase complete |
-| `page` | in | `uint16_t` | Less than `pagesPerBlock`; above every used page of the block |
+| `page` | in | `uint16_t` | Less than `pagesPerBlock`; above every used page of the block; not read with a bit error since the block's erase |
 | `data` | in | `const uint8_t *` | `pageSize` bytes. Non-`NULL`. |
 | `spare` | in | `const uint8_t *` | `spareSize` bytes with `0xFF` at `bbmOffset`, or `NULL` for all `0xFF` |
 
 **Returns:** `true` if the device reports success (also on a `SILENT` failure); `false` on a
-cut, a `STATUS` or `LATE` failure, a worn block, or while off.
+cut, a `STATUS` or `LATE` failure, a worn block with no failure armed for the op, or while off.
 
 <a id="ssfnandsimblockerase"></a>
 
@@ -329,7 +345,7 @@ count incremented.
 | `block` | in | `uint16_t` | Less than `blockCount`; not factory bad |
 
 **Returns:** `true` if the device reports success (also on a `SILENT` failure); `false` on a
-cut, a `STATUS` or `LATE` failure, a worn block, or while off.
+cut, a `STATUS` or `LATE` failure, a worn block with no failure armed for the op, or while off.
 
 <a id="ssfnandsimsetseed"></a>
 
@@ -375,7 +391,8 @@ Arms a power cut; it replaces any cut already armed.
 void SSFNANDSimFailAt(SSFNANDSim_t *sim, uint32_t opIndex, SSFNANDSimFail_t kind);
 ```
 
-Arms a one-time device failure; it replaces any failure already armed. The device stays on.
+Arms a one-time device failure; it replaces any failure already armed. The device stays on. A
+cut on the same op wins and the failure is spent; the failure wins over a worn block.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -496,7 +513,9 @@ bool SSFNANDSimFlipBit(SSFNANDSim_t *sim, uint16_t block, uint16_t page, uint16_
 ```
 
 Adds a bit error (read disturb, retention) that counts against its codeword on every read. The
-same bit again is still one error.
+same bit again is still one error. A free page that a read shows with one may not be programmed
+until its block is erased or a read fault on the page ends; a program of a page not read so
+keeps the error.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -554,7 +573,8 @@ void SSFNANDSimSetWorn(SSFNANDSim_t *sim, uint16_t block);
 ```
 
 Wears a block out: from now on every program lands torn and every erase is left incomplete,
-and both return `false`.
+and both return `false`. After the block's first such erase a program of it traps, as after any
+erase that did not finish. An op a failure is armed for takes the failure's effect instead.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

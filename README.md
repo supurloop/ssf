@@ -325,7 +325,7 @@ Reliable non-volatile storage with versioning and integrity checking for configu
 | [Flash Record Log](docs/_storage/ssffsr.md) | Power-fail-safe record log for event and data logging on NOR flash: atomic appends, a ring with even wear, persistent service cursors for uploaders, optional AES-CTR / AES-CMAC encryption | 10.2–12.7 KB | — | 1.1–2.9 KB⁷⁰ | — | Yes⁶⁹ |
 | [NAND-to-NOR Layer](docs/_storage/ssfnand.md) | Runs the file system and record log unchanged on raw SLC NAND: whole-page writes, power-cut safe, bad-block retirement, ECC scrubbing, wear spread over the device | 9.3 KB | — | 544 B⁷¹ | — | Yes⁷² |
 | [NOR Flash Simulator](docs/_storage/ssffssim.md) | Strict NOR flash simulator with power-cut and fault injection, for host builds and tests of the file system and record log | 5.1 KB | — | 700–710 B | — | No⁶⁷ |
-| [SLC NAND Flash Simulator](docs/_storage/ssfnandsim.md) | Strict SLC NAND flash simulator with ECC, power-cut, fault and bad-block injection, for host builds and tests of the NAND-to-NOR layer | 3.3 KB | — | 630–650 B | — | No⁶⁷ |
+| [SLC NAND Flash Simulator](docs/_storage/ssfnandsim.md) | Strict SLC NAND flash simulator with ECC, power-cut, fault and bad-block injection, for host builds and tests of the NAND-to-NOR layer | 3.4 KB | — | 630–650 B | — | No⁶⁷ |
 
 ⁶⁶ Each mounted volume has its own lock with `SSF_CONFIG_ENABLE_THREAD_SUPPORT` enabled; `SSFFSFormat()` takes none, and two volumes on one device need the port to lock the bus. See [ssffs Threads](docs/_storage/ssffs.md#notes).
 

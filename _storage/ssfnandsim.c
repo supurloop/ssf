@@ -49,6 +49,7 @@
 #define SSF_NAND_SIM_PAGE_TORN     (0x02u) /* Reads uncorrectable */
 #define SSF_NAND_SIM_PAGE_NEARLY   (0x04u) /* Reads erased, 1 bit corrected */
 #define SSF_NAND_SIM_PAGE_MARGINAL (0x08u) /* Reads good until SSFNANDSimAge() */
+#define SSF_NAND_SIM_PAGE_SEEN     (0x10u) /* Not used, and a read showed its bit errors */
 
 /* Block state flags */
 #define SSF_NAND_SIM_BLOCK_FACTORY_BAD (0x01u) /* Never programmed or erased (DR08) */
@@ -187,12 +188,16 @@ static void _SSFNANDSimRandom(SSFNANDSim_t *sim, uint8_t *maskOut, size_t len)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Forgets the injected bit errors of count pages from index first.                              */
+/* Forgets the injected bit errors of count pages from index first, and that a read showed them. */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFNANDSimForgetErrors(SSFNANDSim_t *sim, uint32_t first, uint32_t count)
 {
+    uint32_t k;
     uint16_t i;
     uint16_t j;
+
+    for (k = 0; k < count; k++)
+    { sim->pageState[first + k] &= (uint8_t)((~SSF_NAND_SIM_PAGE_SEEN) & 0xFFu); }
 
     for (i = 0, j = 0; i < sim->errorCount; i++)
     {
@@ -200,6 +205,17 @@ static void _SSFNANDSimForgetErrors(SSFNANDSim_t *sim, uint32_t first, uint32_t 
         { sim->errors[j] = sim->errors[i]; j++; }
     }
     sim->errorCount = j;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the page at index has an injected bit error.                                  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFNANDSimHasErrors(const SSFNANDSim_t *sim, uint32_t index)
+{
+    uint16_t i;
+
+    for (i = 0; i < sim->errorCount; i++) { if (sim->errors[i].page == index) return true; }
+    return false;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -232,7 +248,6 @@ static void _SSFNANDSimProgramApply(SSFNANDSim_t *sim, uint32_t index, const uin
     if (spare != NULL) memcpy(&raw[sim->geo.pageSize], spare, sim->geo.spareSize);
     else memset(&raw[sim->geo.pageSize], 0xff, sim->geo.spareSize);
     sim->pageState[index] = SSF_NAND_SIM_PAGE_USED;
-    _SSFNANDSimForgetErrors(sim, index, 1);
     sim->counters.programs++;
     if (isTorn) _SSFNANDSimTear(sim, index);
 }
@@ -343,7 +358,7 @@ void SSFNANDSimDeInit(SSFNANDSim_t *sim)
 /* --------------------------------------------------------------------------------------------- */
 /* Port read of a whole page: copies its data to dataOut and spare to spareOut (either may be    */
 /* NULL) and sets *eccOut and *bitsOut (the worst codeword's corrected bits; optional). Returns  */
-/* false only while powered off.                                                                 */
+/* false, with nothing written or counted, while powered off or in a read outage.                */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFNANDSimPageRead(void *ctx, uint16_t block, uint16_t page, uint8_t *dataOut,
                         uint8_t *spareOut, SSFNANDEcc_t *eccOut, uint8_t *bitsOut)
@@ -468,6 +483,11 @@ bool SSFNANDSimPageRead(void *ctx, uint16_t block, uint16_t page, uint8_t *dataO
     else *eccOut = SSF_NAND_ECC_OK;
     if (bitsOut != NULL) *bitsOut = worst;
 
+    /* A free page whose bit errors this read showed is not clean erased to the layer above: */
+    /* a program of it traps (DR01)                                                          */
+    if ((isErased == false) && ((state & SSF_NAND_SIM_PAGE_USED) == 0) &&
+        _SSFNANDSimHasErrors(sim, index)) sim->pageState[index] |= SSF_NAND_SIM_PAGE_SEEN;
+
     /* The last read of a read fault: the page's bit errors end with it */
     if (isFaulted && (sim->readFaultCount == 0)) _SSFNANDSimForgetErrors(sim, index, 1);
     return true;
@@ -475,9 +495,11 @@ bool SSFNANDSimPageRead(void *ctx, uint16_t block, uint16_t page, uint8_t *dataO
 
 /* --------------------------------------------------------------------------------------------- */
 /* Port program of a whole page: data is pageSize bytes, spare spareSize bytes or NULL (0xFF).   */
-/* Asserts on a page already used or below one used in its block (DR01, DR02), on a block whose  */
-/* last erase did not finish or that is factory bad, and on a spare that sets the bad-block byte */
-/* (DR08). Returns true if the device reported success.                                          */
+/* Asserts on a page already used or below one used in its block (DR01, DR02), on a page that a  */
+/* read showed with bit errors, so not clean erased (DR01), on a block whose last erase did not  */
+/* finish or that is factory bad, and on a spare that sets the bad-block byte (DR08). Bit errors */
+/* no read showed stay in the programmed page, as stuck bits. Returns true if the device         */
+/* reported success.                                                                             */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFNANDSimPageProgram(void *ctx, uint16_t block, uint16_t page, const uint8_t *data,
                            const uint8_t *spare)
@@ -493,6 +515,11 @@ bool SSFNANDSimPageProgram(void *ctx, uint16_t block, uint16_t page, const uint8
     SSF_REQUIRE((sim->blockState[block] &
                  (SSF_NAND_SIM_BLOCK_FACTORY_BAD | SSF_NAND_SIM_BLOCK_INCOMPLETE)) == 0);
     SSF_REQUIRE(page >= _SSFNANDSimGetNext(sim, block));
+    /* A page a read showed with bit errors read CORRECTED or UNCORRECTABLE, not clean erased  */
+    /* (C1-03). The rules above already cover a page that reads nearly erased: it is a used    */
+    /* page or in a block whose erase did not finish                                           */
+    SSF_REQUIRE((sim->pageState[index] & SSF_NAND_SIM_PAGE_SEEN) == 0);
+    /* Counted for every call, also one cut clean or made while off: the layer gives none */
     if (spare != NULL) sim->counters.sparePrograms++;
 
     op = _SSFNANDSimNextOp(sim);
@@ -505,7 +532,6 @@ bool SSFNANDSimPageProgram(void *ctx, uint16_t block, uint16_t page, const uint8
         if (kind == SSF_NAND_SIM_CUT_NEARLY_ERASED)
         {
             sim->pageState[index] = SSF_NAND_SIM_PAGE_USED | SSF_NAND_SIM_PAGE_NEARLY;
-            _SSFNANDSimForgetErrors(sim, index, 1);
             sim->counters.programs++;
         }
         else
@@ -518,9 +544,10 @@ bool SSFNANDSimPageProgram(void *ctx, uint16_t block, uint16_t page, const uint8
         return false;
     }
 
-    /* The page is used whatever the outcome */
+    /* The page is used whatever the outcome. A worn block tears the program; a failure armed */
+    /* for this op wins (C1-06)                                                                */
     _SSFNANDSimSetNext(sim, block, (uint16_t)(page + 1u));
-    if ((sim->blockState[block] & SSF_NAND_SIM_BLOCK_WORN) != 0)
+    if (((sim->blockState[block] & SSF_NAND_SIM_BLOCK_WORN) != 0) && (op == SSF_NAND_SIM_OP_NORMAL))
     {
         _SSFNANDSimProgramApply(sim, index, data, spare, true);
         return false;
@@ -564,7 +591,9 @@ bool SSFNANDSimBlockErase(void *ctx, uint16_t block)
         { _SSFNANDSimEraseIncomplete(sim, block, sim->cutKind != SSF_NAND_SIM_CUT_TORN); }
         return false;
     }
-    if (((sim->blockState[block] & SSF_NAND_SIM_BLOCK_WORN) != 0) || (op == SSF_NAND_SIM_OP_FAIL))
+    /* A worn block leaves the erase incomplete; a failure armed for this op wins (C1-06) */
+    if ((((sim->blockState[block] & SSF_NAND_SIM_BLOCK_WORN) != 0) &&
+         (op == SSF_NAND_SIM_OP_NORMAL)) || (op == SSF_NAND_SIM_OP_FAIL))
     {
         _SSFNANDSimEraseIncomplete(sim, block, false);
         return false;
@@ -697,8 +726,9 @@ void SSFNANDSimPowerOn(SSFNANDSim_t *sim)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Adds a bit error at byte offset (data, then spare) of block/page; it lasts until the page is  */
-/* programmed or its block erased. Returns false if the error list is full.                      */
+/* Adds a bit error at byte offset (data, then spare) of block/page; it lasts, through a program */
+/* of the page, until its block is erased or a read fault on the page ends. Returns false if the */
+/* error list is full.                                                                           */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFNANDSimFlipBit(SSFNANDSim_t *sim, uint16_t block, uint16_t page, uint16_t offset,
                        uint8_t bit)
@@ -764,7 +794,8 @@ void SSFNANDSimSetFactoryBad(SSFNANDSim_t *sim, uint16_t block)
 
 /* --------------------------------------------------------------------------------------------- */
 /* Wears block out: from now on every program lands torn and every erase is incomplete, and both */
-/* return false.                                                                                 */
+/* return false, but on an op a failure is armed for. After its first such erase a program of    */
+/* the block asserts, as after any erase that did not finish.                                    */
 /* --------------------------------------------------------------------------------------------- */
 void SSFNANDSimSetWorn(SSFNANDSim_t *sim, uint16_t block)
 {

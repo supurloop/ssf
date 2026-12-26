@@ -25,6 +25,8 @@
 #            and bits of a cut op that read either way on each read (safety checks only)
 #            In every mode one history in four has a sector that from some step on never erases
 #            The same C08 check and held marginal bits as ssffs
+#   Both fail a history (DROPPED) in which a cut that leaves unreadable units could not mark all
+#   the units it drew, as the simulator's table was full: that cut was weaker than its shape.
 #
 # Usage:  ./tools/fsfuzz/run.sh [-s SEED] [-n COUNT] [-j JOBS] [fs | fsr]
 #
@@ -94,9 +96,11 @@ cc=${CC:-gcc}
 out=unittest/build-cov/fsfuzz
 rm -rf "$out/log"
 mkdir -p "$out/log" || exit 2
+# The simulator's table of unreadable units at its largest: a cut that finds it full marks fewer
+# units than its shape has, and both testers fail a history in which that happened (DROPPED)
 cflags="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined
     -fno-omit-frame-pointer -Wall -Wextra -Wno-unused -Wno-parentheses
-    -DSSF_CONFIG_HAVE_OPENSSL=0"
+    -DSSF_CONFIG_HAVE_OPENSSL=0 -DSSF_FS_SIM_MAX_UNREADABLE=255"
 includes="-I. -I_time -I_codec -I_crypto -I_ecc -I_edc -I_fsm -I_debug -I_storage -I_struct -I_ui
     -I_osal -I_opt -I_net"
 common="_storage/ssffssim.c ssfport.c _edc/ssfcrc32.c _crypto/ssfprng.c _crypto/ssfaes.c

@@ -1381,6 +1381,12 @@ static void history(void)
     mountChecked();
     verifyAll(true);
     if (isSingleDeviant() && gInjected && gDevOutcomes > 6) fail("DEVSTORM", "%d DEVICE outcomes after one decay event", gDevOutcomes);
+    /* A cut that found the simulator's table of unreadable units full was weaker than asked */
+    if (gSim.counters.unreadableDropped != 0)
+    {
+        fail("DROPPED", "%llu unreadable marks of cuts dropped",
+             (unsigned long long)gSim.counters.unreadableDropped);
+    }
     gSt.erases = gSim.counters.erases;
     gSt.programs = gSim.counters.programs;
 }

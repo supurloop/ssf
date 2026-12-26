@@ -320,9 +320,13 @@ C6-14  FIXED 2026-12-26  Medium, P2  [fuzz, on 7ddff4e8 and after; reproduced]  
           the reader's first to fourth read of it); mutant ssffsr_LR14_next. The fuzzer run
           above passes (600 histories).
 
-C3-21  Low, P2  [noticed while fixing C3-20; code read]  ssfnand: two bad reads of a block's page 0
-        in one mount, with a mark byte that is not 0xFF, make the block BAD for that mount and
-        hide its sector until the next mount.
+C3-21  FIXED 2026-12-26  Low, P2  [noticed while fixing C3-20; code read]  ssfnand: two bad reads
+        of a block's page 0 in one mount, with a mark byte that is not 0xFF, make the block BAD for
+        that mount and hide its sector until the next mount.
+  Done:   A mark read with a page 0 that does not correct is not relied on: Mount and Format read
+          page 1, and a header there makes the block the layer's (_SSFNANDIsMarkDoubted, ND26).
+          Limit stated in ssfnand.md: a block that holds only the commit of an erased sector is
+          still left out of that mount. Tests _SSFNANDUTMarkUnread and _SSFNANDUTMarkBits.
 
 C2-01  FIXED 2026-12-26  Medium, P2  [reproduced]  ssfcfg: a header never initialized is checked
         when the port's read delivers nothing
@@ -399,16 +403,34 @@ ssfcfg
          2026-12-26: #error for SSF_CFG_MAX_SECTORS outside 1 to 4294967295, range in the option
          table, 4 fsbuildcheck cases.
 ssfnand
-  C3-06  Among kept blocks the choice is by wear only: the block behind the marginal commit can
-         be erased while harmless kept blocks exist.
+  C3-06  Among kept blocks the choice is by wear only: the block behind the marginal commit can be
+         erased while harmless kept blocks exist. FIXED 2026-12-26: kept blocks are graded
+         (_SSFNANDKept, ND24): the block of a sector that does not hold the newest page goes first,
+         the block right before the newest commit last. Every older block of the sector with the
+         newest page is kept too: the large-geometry fuzz (mode 79, seed 127) lost acknowledged data
+         when the task erased the block under two cut commits. Test _SSFNANDUTKeptOrder.
   C3-07  With a correction on every read and no bit count (or scrubBits 1), the idle task never
-         returns false: 33,336 erases in 100,000 calls with no upper write.
+         returns false: 33,336 erases in 100,000 calls with no upper write. FIXED 2026-12-26: the
+         task rewrites a sector for a scrub once in a round of the patrol (one flag bit, no RAM;
+         ND25). The reviewer's pump loop ends after 20 calls; called 100,000 times regardless, the
+         3-sector device still takes 25,003 erases (33,335 before), as its round is 6 reads:
+         ssfnand.md says to set scrubBits above what the part corrects. Test _SSFNANDUTScrubRate.
   C3-08  A failed erase of a CUT block leaves the cut erase commit; a later mount takes the
-         grown-bad block as active and the sector reads erased.
-  C3-09  A cut page that read good at mount, then a second cut in another sector's rewrite, is
-         taken for a decayed page and reads false.
-  C3-10  A stale isPortFailed can fail one program in Firm (code read).
-  C3-11  A sector at the end of its generations is skipped by Firm (crafted flash only).
+         grown-bad block as active and the sector reads erased. FIXED by 58119f7d (ND20: the commit
+         is one no mount saw, and is dropped; the reviewer's seed passes), within ND19's limits.
+         DOCUMENTED 2026-12-26: ssfnand.md states the limit (after more than 4 mounts that wrote,
+         the sector can read erased). Test _SSFNANDUTCutEraseFails.
+  C3-09  A cut page that read good at mount, then a second cut in another sector's rewrite, is taken
+         for a decayed page and reads false. FIXED 2026-12-26: the sector whose last page is the
+         highest the last mount that wrote placed is still due that mount's rewrite (_SSFNANDIsDue,
+         ND23): marked for the round if the page reads, and the page is a cut program's if only its
+         header reads. No format change. Three cuts stay a stated limit. Test _SSFNANDUTNewestDue.
+  C3-10  A stale isPortFailed can fail one program in Firm (code read). FIXED 2026-12-26: the test
+         of the flag after a failed erase in _SSFNANDFirm is gone (an erase makes no read). Test
+         _SSFNANDUTCutEraseFails failed on the old code.
+  C3-11  A sector at the end of its generations is skipped by Firm (crafted flash only). DOCUMENTED
+         2026-12-26: ssfnand.md (known limits) says such a sector is not rewritten after a mount;
+         failing the round instead would stop every write on the device.
   C3-12  One geometry in the unit test: every configuration bound and bbmOffset untested.
   C3-13  Port read failures in Mount and the patrol can be turned into success at 13 lines.
   C3-14  The 1000-erase keep rule, the wear order and the Firm pass order are untested.
@@ -441,8 +463,9 @@ Security
   C7-02  No crafted-flash sanitizer test for ssfnand or ssfcfg; three sector-number bounds in
          ssfnand.c can be removed with its unit test passing.
 Over ssfnand, tools, documents
-  C8-02  A read of the cut change can fail between a mount and the first write while
-         IsRemountNeeded is false; not documented.
+  C8-02  A read of the cut change can fail between a mount and the first write while IsRemountNeeded
+         is false; not documented. DOCUMENTED 2026-12-26: ssfnand.md, in the notes, SSFNANDRead and
+         SSFNANDIsRemountNeeded.
   C8-03  tools/fsbuildcheck tests no ssfnand #error guard.
   C8-04  No real-thread test reaches the layer's lock; fsrace, fsfuzz, fsresources skip ssfnand.
   C8-05  ssfnandsim.md:161: SSFNANDSim_t is 312 bytes on Cortex-M4, not 304. FIXED 2026-12-26: 312
@@ -490,9 +513,18 @@ INFO (one line each)
   C2-12  Nothing checks at compile time that the header is 16 bytes. FIXED 2026-12-26: a
          compile-time check in ssfcfg.c that the header is 16 bytes.
   C3-16  bbmOffset is 8 bits: the mark must lie in the first 256 spare bytes; not documented.
+         DOCUMENTED 2026-12-26: ssfnand.md (porting, geometry table) and ssfnand.h.
   C3-17  3 fuzz runs still fail under the reviewer's prototype patches; mode 513 not all triaged.
-  C3-18  -Wtype-limits warnings at SSF_NAND_PRE_ERASED 0 and SSF_NAND_MAX_PARTS 255.
-  C3-19  A trap on a logged all-0xFF record was not reproduced through ssffs.
+         FIXED by the fixes of C3-01 to C3-05 (58119f7d to 2c4d2eae; checked at 174fff2d, not at
+         each commit): the three seeds (33 mode 4113, 176 mode 4127, 255 mode 4191) pass, and modes
+         513 and 545 pass 150 of 150 seeds. Mode 257 (crafted commits) fails 140 of 150 before and
+         after this pass: 122 are the fuzzer's own limit ("oracle: too many candidates"), 18 are
+         C3-11's kind.
+  C3-18  -Wtype-limits warnings at SSF_NAND_PRE_ERASED 0 and SSF_NAND_MAX_PARTS 255. FIXED
+         2026-12-26: both comparisons rewritten; no warning with gcc -Wextra -Wtype-limits at those
+         values and at the other ends of the ranges.
+  C3-19  A trap on a logged all-0xFF record was not reproduced through ssffs. NO ACTION: not
+         reproduced by the reviewer or since; nothing to change.
   C4-06  Three survivors with no observable change or covered elsewhere.
   C4-07  ssffs.md gives no byte layout; two pinned test images stand in for it.
   C4-08  Remove returning FULL repeatedly after a cut void mark matches ssffs.md:161.
@@ -505,7 +537,9 @@ INFO (one line each)
   C6-11  The buffer wipe after a DEVICE read has no test and no document sentence.
   C6-12  No data-race tool was available to reviewer 6.
   C7-03  ssffsr.md:358-360 says each sector header gets a random nonce; Format writes nonce 0.
-  C8-06  No range for SSF_NAND_PRE_ERASED and SSF_NAND_SPARE_BLOCKS in the option table.
+  C8-06  No range for SSF_NAND_PRE_ERASED and SSF_NAND_SPARE_BLOCKS in the option table. DOCUMENTED
+         2026-12-26: 0 to 65534 for both in ssfnand.md's option table; the #error checks were there
+         already.
   C8-07  ssffsr's stack low end with ssffssim is 1.8 KB, not 1.7 KB.
   C8-08  No tool compares documented option defaults with _opt/*.h; they agree today.
   C9-14  T01 says each entry names its tests; the names live only in the generated trace.

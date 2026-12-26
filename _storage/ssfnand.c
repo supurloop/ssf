@@ -114,6 +114,8 @@
 #define SSF_NAND_SECTOR_LASTBAD (0x40u)    /* Mounted: its last log page is indexed and did   */
                                            /* not read at the mount: it decayed, and is lost   */
                                            /* as any log page is (C3-05)                       */
+#define SSF_NAND_SECTOR_SCRUBBED (0x80u)   /* The task rewrote it for a scrub: not again until */
+                                           /* the patrol next begins on it (C3-07)             */
 #define SSF_NAND_SECTOR_REWRITE (SSF_NAND_SECTOR_SUSPECT | SSF_NAND_SECTOR_SCRUB)
 
 /* What a page read holds (readKind) */
@@ -172,7 +174,8 @@ static uint16_t _SSFNANDCheckConfig(const SSFNANDGeometry_t *geo,
 
     SSF_REQUIRE(geo != NULL);
     SSF_REQUIRE(parts != NULL);
-    SSF_REQUIRE((partCount >= 1u) && (partCount <= SSF_NAND_MAX_PARTS));
+    /* 1..SSF_NAND_MAX_PARTS, as one test: no compare that a type's range decides (C3-18) */
+    SSF_REQUIRE(((uint32_t)partCount - 1u) < SSF_NAND_MAX_PARTS);
     SSF_REQUIRE((geo->blockCount >= 2u) && (geo->blockCount <= SSF_NAND_MAX_BLOCKS));
     SSF_REQUIRE((geo->pagesPerBlock >= 3u) &&
                 (geo->pagesPerBlock <= SSF_NAND_MAX_PAGES_PER_BLOCK));
@@ -525,6 +528,20 @@ static bool _SSFNANDIsUnseen(const SSFNAND_t *nand, uint16_t s, uint32_t sequenc
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if a sector whose last page has page sequence sequence is still due the rewrite  */
+/* of the last mount that left a commit: that mount placed no page above this one, so the page   */
+/* was the newest of the device and its sector was to be rewritten before a write of that mount  */
+/* was acknowledged. The sector is still on the page: that mount was cut, or failed, after it    */
+/* rewrote another sector and before this one, and acknowledged nothing. The page a cut may have */
+/* left marginal is still this one, though another sector now holds a newer page (C3-09). A page */
+/* written by the mount itself is above all it placed.                                           */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFNANDIsDue(const SSFNAND_t *nand, uint32_t sequence)
+{
+    return nand->seen[0] == sequence;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Builds a commit page for a block of image pages imagePages (0: empty) whose marked pages are  */
 /* bits of imageBad (ND17); the payload also carries the grown-bad map (ND16) and the session    */
 /* floors, this mount's first, each with what its mount placed (A8-12, C3-03).                   */
@@ -649,26 +666,33 @@ static void _SSFNANDScanPage(SSFNAND_t *nand, uint16_t s, SSFNANDRec_t *rec, uin
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if block b is the one before a commit that a power cut may have left marginal:   */
-/* if that commit fails later, the next mount goes back to b (repo audit NAND-6). A commit with  */
-/* a log page after it did not end in a cut, and the mount does not go back from a decayed one.  */
+/* Returns 0 if block b is not kept, else how much it is needed, most last. A kept block is one  */
+/* before a commit that a power cut may have left marginal: if that commit fails later, the next */
+/* mount goes back to b (repo audit NAND-6). A commit with a log page after it did not end in a  */
+/* cut, and the mount does not go back from a decayed one. The commit a cut left is the newest   */
+/* page: the block before it is needed most (3), and the sector's blocks before that one next    */
+/* (2), as the commit between may be one an earlier cut left, of a write that was not            */
+/* acknowledged either. The block before another sector's commit is needed least (1) (C3-06).    */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFNANDIsKept(const SSFNAND_t *nand, uint16_t b)
+static uint8_t _SSFNANDKept(const SSFNAND_t *nand, uint16_t b)
 {
     const SSFNANDSector_t *sec;
 
-    if (nand->blockState[b] != SSF_NAND_BLOCK_STALE) return false;
+    if (nand->blockState[b] != SSF_NAND_BLOCK_STALE) return 0;
     sec = &nand->sector[nand->blockSector[b]];
-    return (sec->olderBlock == b) && ((sec->flags & SSF_NAND_SECTOR_SUSPECT) != 0) &&
-           ((sec->flags & SSF_NAND_SECTOR_DECAYED) == 0) &&
-           (sec->nextPage == (sec->commitPage + 1u));
+    if (((sec->flags & SSF_NAND_SECTOR_SUSPECT) == 0) ||
+        ((sec->flags & SSF_NAND_SECTOR_DECAYED) != 0) ||
+        (sec->nextPage != (sec->commitPage + 1u))) return 0;
+    if ((sec->flags & SSF_NAND_SECTOR_NEWEST) != 0) return (sec->olderBlock == b) ? 3u : 2u;
+    return (sec->olderBlock == b) ? 1u : 0;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns the least-erased block that is erased ahead (isErased), or else that can be erased,   */
 /* or SSF_NAND_NONE. A kept block is returned only if isKeptOK and no other is left, or if the   */
-/* others are far more worn, so that keeping blocks does not defeat the wear leveling. A landed  */
-/* block (NAND-8) only if isKeptOK and no other, kept ones included, is left.                    */
+/* others are far more worn, so that keeping blocks does not defeat the wear leveling; of the    */
+/* kept blocks the one needed least (C3-06). A landed block (NAND-8) only if isKeptOK and no     */
+/* other, kept ones included, is left.                                                           */
 /* --------------------------------------------------------------------------------------------- */
 static uint16_t _SSFNANDLeastWorn(const SSFNAND_t *nand, bool isErased, bool isKeptOK)
 {
@@ -677,6 +701,8 @@ static uint16_t _SSFNANDLeastWorn(const SSFNAND_t *nand, bool isErased, bool isK
     uint16_t kept = SSF_NAND_NONE;
     uint16_t landed = SSF_NAND_NONE;
     uint8_t st;
+    uint8_t need;
+    uint8_t keptNeed = 0;
 
     for (b = 0; b < nand->geo.blockCount; b++)
     {
@@ -690,10 +716,16 @@ static uint16_t _SSFNANDLeastWorn(const SSFNAND_t *nand, bool isErased, bool isK
         }
         if ((st != SSF_NAND_BLOCK_ERASED) && (st != SSF_NAND_BLOCK_FREE) &&
             (st != SSF_NAND_BLOCK_STALE) && (st != SSF_NAND_BLOCK_GARBAGE)) continue;
-        if (_SSFNANDIsKept(nand, b))
+        need = _SSFNANDKept(nand, b);
+        if (need != 0)
         {
-            if ((kept == SSF_NAND_NONE) || (nand->eraseCount[b] < nand->eraseCount[kept]))
-            { kept = b; }
+            /* Among kept blocks the one needed least goes first, then the least worn (C3-06) */
+            if ((kept == SSF_NAND_NONE) || (need < keptNeed) ||
+                ((need == keptNeed) && (nand->eraseCount[b] < nand->eraseCount[kept])))
+            {
+                kept = b;
+                keptNeed = need;
+            }
         }
         else if ((best == SSF_NAND_NONE) || (nand->eraseCount[b] < nand->eraseCount[best]))
         { best = b; }
@@ -1252,12 +1284,12 @@ static bool _SSFNANDFirm(SSFNAND_t *nand, uint16_t but)
 
     /* First of all the blocks that may hold a cut commit with no header, or hold one no mount */
     /* saw: erased, they hold none (A3-07, C3-01). One whose erase fails is failed, and is not  */
-    /* erased again: a commit no mount saw then stays, and its sector is rewritten, above it    */
+    /* erased again: a commit no mount saw then stays, and its sector is rewritten, above it.   */
+    /* An erase reads nothing: its failure is the block's, whatever a read met before (C3-10)   */
     for (b = 0; b < nand->geo.blockCount; b++)
     {
         if (nand->blockState[b] != SSF_NAND_BLOCK_CUT) continue;
         if (_SSFNANDErase(nand, b)) nand->blockState[b] = SSF_NAND_BLOCK_ERASED;
-        else if (nand->isPortFailed) return false;
         else if (nand->blockSector[b] != SSF_NAND_NONE)
         {
             sec = &nand->sector[nand->blockSector[b]];
@@ -1549,6 +1581,29 @@ static bool _SSFNANDIsMarkFlipped(uint8_t mark)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Says in *isOursOut if block b, whose page 0 holds kind and was read with bad mark byte mark,  */
+/* not 0xFF, may still be one the layer wrote, to be told by its data: page 0 has a header and   */
+/* the mark looks like flipped bits; or page 0 did not correct, so that neither the mark nor the */
+/* missing header is the block's for sure, and page 1 has a header (C3-21). The layer writes to  */
+/* no marked block, so a header in one means the mark was not there at Format. Returns false if  */
+/* a port read failed.                                                                           */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFNANDIsMarkDoubted(SSFNAND_t *nand, uint16_t b, uint8_t kind, uint8_t mark,
+                                  bool *isOursOut)
+{
+    SSFNANDHdr_t hdr;
+
+    *isOursOut = false;
+    if (kind >= SSF_NAND_PAGE_HDR) *isOursOut = _SSFNANDIsMarkFlipped(mark);
+    else if (nand->readEcc == SSF_NAND_ECC_UNCORRECTABLE)
+    {
+        if (_SSFNANDReadPage(nand, b, 1u, &kind, &hdr) == false) return false;
+        *isOursOut = (kind >= SSF_NAND_PAGE_HDR);
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Erases every block of the device except factory bad ones (ND14); nand must not be mounted     */
 /* and is left unmounted. A block that does not erase is left out. Returns false if the blocks   */
 /* erased do not hold every virtual sector plus SSF_NAND_SPARE_BLOCKS (ND10; checked against the */
@@ -1584,10 +1639,12 @@ bool SSFNANDFormat(SSFNAND_t *nand, void *portCtx, const SSFNANDGeometry_t *geo,
         isOK = _SSFNANDReadPage(nand, b, 0, &kind, &hdr0);
         mark = nand->readBuf[geo->pageSize + geo->bbmOffset];
         isOurs = isOK && (mark == 0xffu);
-        if (isOK && (isOurs == false) && _SSFNANDIsMarkFlipped(mark) &&
-            (kind >= SSF_NAND_PAGE_HDR))
+        if (isOK && (isOurs == false))
+        { isOK = _SSFNANDIsMarkDoubted(nand, b, kind, mark, &isOurs); }
+        if (isOK && isOurs && (mark != 0xffu))
         {
-            /* Marked only by flipped bits if it holds the layer's data, as Mount sees it */
+            /* Not marked, for all the mark byte reads, if it holds the layer's data, as Mount */
+            /* sees it                                                                         */
             isOK = _SSFNANDFindData(nand, b, kind, &hdr0, &cp, &isDecayed, &hdr);
             isOurs = isOK && ((cp != SSF_NAND_NONE) || isDecayed);
         }
@@ -1709,17 +1766,21 @@ static bool _SSFNANDMountBlock(SSFNAND_t *nand, uint16_t b, uint8_t *failed, uin
     uint8_t kind;
     uint8_t mark;
     bool isDecayed;
+    bool isOurs;
     bool isOK;
 
     nand->blockSector[b] = SSF_NAND_NONE;
     if (_SSFNANDReadPage(nand, b, 0, &kind, &hdr0) == false) return false;
 
-    /* A marked block is bad (DR08), unless the mark looks like flipped bits and the block */
-    /* holds the layer's data: the layer writes to no bad block                              */
+    /* A marked block is bad (DR08), unless the mark looks like flipped bits, or came with a */
+    /* page 0 that did not read, and the block holds the layer's data: the layer writes to   */
+    /* no bad block, and two bad reads of page 0 must not hide a sector's data (C3-21)       */
     mark = nand->readBuf[nand->geo.pageSize + nand->geo.bbmOffset];
-    if ((mark != 0xffu) &&
-        ((kind < SSF_NAND_PAGE_HDR) || (_SSFNANDIsMarkFlipped(mark) == false)))
-    { nand->blockState[b] = SSF_NAND_BLOCK_BAD; return true; }
+    if (mark != 0xffu)
+    {
+        if (_SSFNANDIsMarkDoubted(nand, b, kind, mark, &isOurs) == false) return false;
+        if (isOurs == false) { nand->blockState[b] = SSF_NAND_BLOCK_BAD; return true; }
+    }
     if (kind == SSF_NAND_PAGE_CLEAN) { nand->blockState[b] = SSF_NAND_BLOCK_FREE; return true; }
     isOK = _SSFNANDFindData(nand, b, kind, &hdr0, &cp, &isDecayed, &hdr);
     if ((isOK == false) || ((cp == SSF_NAND_NONE) && (isDecayed == false)))
@@ -1821,6 +1882,10 @@ static bool _SSFNANDMountWeak(SSFNAND_t *nand)
         /* A last page that reads and that a mount saw is placed, and with it every last */
         /* page taken for decayed below, which is older; one left out is not (C3-03)     */
         _SSFNANDPlaced(nand, seq);
+
+        /* Is it the page the last mount that wrote found newest, and did not rewrite? Then */
+        /* its sector is rewritten as if it were the newest still (C3-09)                   */
+        if ((seq != 0) && _SSFNANDIsDue(nand, seq)) sec->flags |= SSF_NAND_SECTOR_WEAK;
         if ((seq != 0) && (seq >= sequence))
         {
             sequence = seq;
@@ -1847,7 +1912,11 @@ static bool _SSFNANDMountWeak(SSFNAND_t *nand)
         if ((sec->flags & SSF_NAND_SECTOR_LASTBAD) == 0) continue;
         p = (uint16_t)(sec->nextPage - 1u);
         if (_SSFNANDReadPage(nand, sec->block, p, &kind, &hdr) == false) return false;
-        if (_SSFNANDIsLogHdr(nand, s, kind, &hdr) && (hdr.sequence < sequence)) continue;
+
+        /* Older than another sector's last page: it decayed, unless that page is of a mount */
+        /* that found this one newest and did not get to rewrite its sector (C3-09)           */
+        if (_SSFNANDIsLogHdr(nand, s, kind, &hdr) && (hdr.sequence < sequence) &&
+            (_SSFNANDIsDue(nand, hdr.sequence) == false)) continue;
 
         /* Cut: the pages below it are indexed again, without it */
         sec->flags &= (uint8_t)((~SSF_NAND_SECTOR_LASTBAD) & 0xFFu);
@@ -2130,6 +2199,9 @@ static bool _SSFNANDPatrol(SSFNAND_t *nand)
         }
         page = nand->patrolPage;
         nand->patrolPage++;
+
+        /* The patrol is back at the sector: the task may rewrite it for a scrub again (C3-07) */
+        if (page == 0) sec->flags &= (uint8_t)((~SSF_NAND_SECTOR_SCRUBBED) & 0xFFu);
         before = sec->flags;
         if (nand->readBlock == sec->block) nand->isReadValid = false;
         if (_SSFNANDReadPage(nand, sec->block, page, &kind, &hdr) == false) return false;
@@ -2164,8 +2236,9 @@ bool SSFNANDIsRemountNeeded(SSFNAND_t *nand)
 /* --------------------------------------------------------------------------------------------- */
 /* Background step for the app to pump (ND11, plan 9.4, 10.2..10.4), one of, in order: erases    */
 /* the least-worn free, stale or garbage block while fewer than SSF_NAND_PRE_ERASED are erased   */
-/* ahead; compacts a sector marked for a scrub; reads one page on patrol. Returns true if it     */
-/* erased or programmed, or the patrol marked a sector; false after a plain patrol read.         */
+/* ahead; compacts a sector marked for a scrub, once in each round of the patrol (C3-07); reads  */
+/* one page on patrol. Returns true if it erased or programmed, or the patrol marked a sector;   */
+/* false after a plain patrol read.                                                              */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFNANDTask(SSFNAND_t *nand)
 {
@@ -2181,7 +2254,9 @@ bool SSFNANDTask(SSFNAND_t *nand)
     SSF_NAND_THREAD_SYNC_ACQUIRE(nand);
     for (b = 0; b < nand->geo.blockCount; b++)
     { if (nand->blockState[b] == SSF_NAND_BLOCK_ERASED) erased++; }
-    b = (erased < SSF_NAND_PRE_ERASED) ? _SSFNANDLeastWorn(nand, false, false) : SSF_NAND_NONE;
+    /* Fewer than SSF_NAND_PRE_ERASED, written so that no type's range decides it at 0 (C3-18) */
+    b = SSF_NAND_NONE;
+    if (((uint32_t)erased + 1u) <= SSF_NAND_PRE_ERASED) b = _SSFNANDLeastWorn(nand, false, false);
     if (b != SSF_NAND_NONE)
     {
         if (_SSFNANDErase(nand, b)) nand->blockState[b] = SSF_NAND_BLOCK_ERASED;
@@ -2189,14 +2264,19 @@ bool SSFNANDTask(SSFNAND_t *nand)
     }
     for (s = 0; (isWork == false) && (s < nand->sectorCount); s++)
     {
+        /* A sector the task rewrote waits for the patrol to come round to it: where most */
+        /* reads correct bits, the pages of the rewrite are marked again at once, and the */
+        /* task would wear the device with no write from above (C3-07)                    */
         if ((nand->sector[s].block == SSF_NAND_NONE) ||
             ((nand->sector[s].flags & SSF_NAND_SECTOR_SCRUB) == 0) ||
-            ((nand->sector[s].flags & (SSF_NAND_SECTOR_DECAYED | SSF_NAND_SECTOR_LOST)) != 0))
+            ((nand->sector[s].flags & (SSF_NAND_SECTOR_DECAYED | SSF_NAND_SECTOR_LOST |
+                                       SSF_NAND_SECTOR_SCRUBBED)) != 0))
         { continue; }
         /* On failure the mark goes: a later read or program finds the sector again */
         if ((_SSFNANDFirm(nand, s) == false) ||
             (_SSFNANDCompact(nand, s, 0, NULL, 0, false, &isMerged) == false))
         { nand->sector[s].flags &= (uint8_t)((~SSF_NAND_SECTOR_SCRUB) & 0xFFu); }
+        else nand->sector[s].flags |= SSF_NAND_SECTOR_SCRUBBED;
         isWork = true;
     }
     if (isWork == false) isWork = _SSFNANDPatrol(nand);

@@ -49,14 +49,18 @@ no heap.
   sequence number), and any sector whose last page does not read or whose compaction was cut,
   before its commit or at it. A sector that ends in a cut program goes first, the one with the
   newest page last: a page that did not read at this mount may read at the next and be the
-  newest then, and its sector is still due if a second cut came between. One rewrite per boot
+  newest then, and its sector is still due if a second cut came between. If that cut came after
+  another sector was rewritten, the newest page is that sector's at the next mount. The commit
+  of the rewrite carries the highest page its mount placed, so the next mount still finds the
+  sector that was due, while it is on the same page, and rewrites it too. One rewrite per boot
   that writes is usual; after 2^32 - 1 page programs, one for each sector.
 - **Mount decides once** what a sector's last page is, from one read of it: a page a cut left
   may read differently each time. A last page with no header, or of a record that was not
   finished, is a cut program's: it is left out and its sector is rewritten as above. One whose
   header reads and whose data does not is read once more, for the sequence number in its
   header only: it is a cut program's too, unless another sector holds a newer page (known
-  limits).
+  limits). A newer page does not count if it is of the last mount that wrote, and that mount
+  found this page the newest and did not get to rewrite its sector: it acknowledged nothing.
 - **If that page failed first**, programs and erases return `false`, reads go on, and
   [`SSFNANDIsRemountNeeded()`](#ssfnandisremountneeded) returns `true`: unmount the volumes and
   the layer and mount them again ([Usage](#usage)). One failed read of the page during the
@@ -64,10 +68,17 @@ no heap.
   then gone, or whole if the page reads at the new mount, and the data from before it stands.
   The upper volumes report it only as `DEVICE` on every write. A last page that did not read at
   the mount asks for no new mount: it is lost as any page that decays is (unreadable data).
-- **Until that rewrite**, if the newest page is a commit, the block before it is kept: should
-  the commit fail, the next mount goes back to it. It is used earlier only if no other block is
-  left or the others have over 1000 erases more. [`SSFNANDTask()`](#ssfnandtask) may then erase
-  fewer blocks ahead.
+  Only a program or an erase looks at the page again. Between the mount and the first of them
+  a read of the cut change can return `false` while `SSFNANDIsRemountNeeded()` is still
+  `false`: an upper read then reports `DEVICE`, or data from before the cut, and nothing that
+  was acknowledged is affected. The next write attempt sets the flag.
+- **Until that rewrite**, if a sector's last page is its commit, the block before it is kept:
+  should the commit fail, the next mount goes back to it. For the sector with the newest page
+  every older block of the sector is kept, as the commit between may be one an earlier cut
+  left. A kept block is used earlier only if no other block is left or the others have over
+  1000 erases more; then the one needed least goes first: the block of a sector that does not
+  hold the newest page, then the older blocks of the one that does, and last the block right
+  before the newest commit. [`SSFNANDTask()`](#ssfnandtask) may then erase fewer blocks ahead.
 - **A cut commit that does not read at Mount** may read at a later one. Its block is therefore
   erased only if no other is left, until that rewrite commits, so a second cut cannot leave the
   commit over lost data. The block of a compaction cut before its commit is kept the same way:
@@ -77,7 +88,9 @@ no heap.
   its header too names no sector: before the first program or erase after a mount, every block
   whose first page is used and has no header is erased. If a cut tears that erase and the
   commit reads afterwards, the sector reads erased, or its reads fail until it is erased (three
-  faults).
+  faults). If the erase fails, the block is retired with the page in it. A commit that reads
+  there at a later mount is one no mount saw (next note) and is left out, within that note's
+  limits: after more than 4 mounts that wrote, the sector can read erased.
 - **A cut page that reads erased at Mount** may read good at a later one, after writes to other
   sectors were acknowledged. Each commit therefore carries two numbers for its mount, and for
   the 3 mounts that wrote before it: the page sequence the mount began from (the highest of
@@ -110,7 +123,12 @@ no heap.
   bytes may read `false` until the sector is erased.
 - **Bad blocks:** factory-marked blocks are never erased or programmed. A mark with at most 3
   bits clear on a block holding the layer's data is taken as flipped bits, and the block is used;
-  on any other block it costs the block until the bits read set again. A block whose erase,
+  on any other block it costs the block until the bits read set again. A mark that comes with
+  a page 0 that does not correct, in both reads, is not relied on: if page 1 has one of the
+  layer's headers the block is the layer's, as the layer writes to no marked block. Two bad
+  reads of page 0 then cost what an unreadable page 0 costs (unreadable data, known limits),
+  not the sector. A block with nothing after page 0, which holds the commit of an erased
+  sector, is left out of that mount (known limits). A block whose erase,
   program or read-back fails is retired. Every commit page carries the retired-block map, so
   it persists across reboots with no extra writes. If a page fails and the sector cannot be
   moved then (no block left, or a port outage), its block is retired when the sector next
@@ -126,7 +144,12 @@ no heap.
 - **ECC and scrubbing:** a page read that corrects `scrubBits` or more bits (any count if the
   port does not report one) marks its sector for a rewrite. The task does the rewrite, or the
   sector's next program does. With nothing else to do the task patrols, reading one used page
-  per call. A read never writes.
+  per call. A read never writes. The task rewrites a sector once in each round of its patrol:
+  after a rewrite the sector waits until the patrol begins on it again, so a page that decays
+  waits one round at most. On a part where most reads correct bits, with `scrubBits` at `1` or
+  a port that reports no count, the pages of each rewrite are marked again at once. The task
+  then still returns `false` for its plain reads, but rewrites every sector once a round: set
+  `scrubBits` above the count the part corrects when sound, and report the count, or set `0`.
 - **Unreadable data:** a page read the port reports as `UNCORRECTABLE` is made again once, in
   every call and in Mount, so one read that does not correct loses nothing. Only a page that
   fails both reads counts as unreadable, and it is read again the next time it is needed.
@@ -167,7 +190,13 @@ no heap.
   the record lies in (unreadable data). If its header is gone too, or it is the newest page of
   the whole device, it cannot be told from a cut program: the mount drops it and its bytes
   read as before that program. A sector takes 2^32 - 2 compactions and erases; then, or
-  on flash crafted to look so, its writes and erases return `false` until a new Format.
+  on flash crafted to look so, its writes and erases return `false` until a new Format. Such
+  a sector is not rewritten after a mount either: if a cut left its last page marginal, what it
+  reads can change after writes to other sectors were acknowledged. Two reads of a block's
+  page 0 that do not correct and show a bad mark byte, in one mount, leave the block out of
+  that mount if it has no header in page 1: the sector whose erase it commits reads as before
+  that erase, or as erased if that block is gone, and stays so if a write is acknowledged
+  before the next mount (the commit is then one no mount saw).
 - **Crafted flash:** the layer has no key; its CRCs find damage, not forgery. Someone who can
   write the device can change what a sector reads, and with one commit page that marks every
   block retired can make every write and erase return `false` until a new Format. Data that
@@ -357,10 +386,10 @@ example in `_opt/ssfnand_opt.h`):
 - **No verify needed:** the layer reads back every page it programs.
 - **Spare:** `spareSize` counts the spare bytes the port returns (the user bytes on parts whose
   ECC hides the rest). `bbmOffset` is the spare byte of page 0 holding the factory bad-block
-  mark; check the part's datasheet for where it is. The layer looks at page 0 only. If the part
-  may mark a bad block in another page (some use page 1 or the last page), the port must read
-  that page too when page 0 is read, and return its mark at `bbmOffset` of page 0's spare;
-  otherwise the bad block is erased and used.
+  mark, 0 to 255; check the part's datasheet for where it is. The layer looks at page 0 only.
+  If the part may mark a bad block in another page (some use page 1 or the last page), the port
+  must read that page too when page 0 is read, and return its mark at `bbmOffset` of page 0's
+  spare; otherwise the bad block is erased and used.
 - **Geometry** ([`SSFNANDGeometry_t`](#definitions)): `codewords` is the number of ECC
   codewords per page, so a header copy sits at the start of the first and of the last
   codeword. Set `scrubBits` below the ECC strength, so a page is rewritten before it fails.
@@ -433,8 +462,8 @@ Options are in [`_opt/ssfnand_opt.h`](../../_opt/ssfnand_opt.h). The `MAX` optio
 | `SSF_NAND_MAX_SPARE_SIZE` | `64` | Largest spare size, 1 to 2048; two page buffers |
 | `SSF_NAND_MAX_SECTORS` | `32` | Most virtual sectors over all partitions, 1 to 65534 |
 | `SSF_NAND_MAX_PARTS` | `2` | Most partitions, 1 to 255 |
-| `SSF_NAND_PRE_ERASED` | `2` | Blocks [`SSFNANDTask()`](#ssfnandtask) keeps erased ahead |
-| `SSF_NAND_SPARE_BLOCKS` | `4` | Good blocks Format requires beyond one per virtual sector |
+| `SSF_NAND_PRE_ERASED` | `2` | Blocks [`SSFNANDTask()`](#ssfnandtask) keeps erased ahead, 0 to 65534; `0`: none, compactions and upper erases erase inline |
+| `SSF_NAND_SPARE_BLOCKS` | `4` | Good blocks Format requires beyond one per virtual sector, 0 to 65534; a `blockCount` below the sectors plus this traps ([Sizing](#sizing)) |
 | `SSF_NAND_SIM_MAX_ERRORS`, `SSF_NAND_SIM_MAX_CODEWORDS` | | [`ssfnandsim`](ssfnandsim.md#configuration) only |
 
 <a id="resources"></a>
@@ -445,7 +474,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 9.3 KB | — | 544 B | — |
+| 9.5 KB | — | 536 B | — |
 
 - Peak stack excludes the port's calls; with `ssfnandsim` as the port it is 1.0 KB. An upper
   volume's peak stack adds `SSFNANDProgram()`'s. Mount's frame holds
@@ -484,7 +513,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 |--------|------|-------------|
 | `SSFNANDEcc_t` | Enum | A page read's ECC result: `SSF_NAND_ECC_OK` (no bit errors), `SSF_NAND_ECC_CORRECTED` (bit errors, all corrected), `SSF_NAND_ECC_UNCORRECTABLE` (the data is not good) |
 | `SSF_NAND_ECC_BITS_UNKNOWN` | Define | `0xFF`: a read's corrected-bit count is not known |
-| `SSFNANDGeometry_t` | Struct | `blockCount` (2 to `SSF_NAND_MAX_BLOCKS`), `pagesPerBlock` (3 to `SSF_NAND_MAX_PAGES_PER_BLOCK`), `pageSize` (512 to `SSF_NAND_MAX_PAGE_SIZE`, a multiple of `codewords`), `spareSize` (1 to `SSF_NAND_MAX_SPARE_SIZE`), `codewords` (1 to 16), `bbmOffset` (spare byte of the factory bad mark, < `spareSize`), `scrubBits` (corrected bits that get a page's sector rewritten; `0` never) |
+| `SSFNANDGeometry_t` | Struct | `blockCount` (2 to `SSF_NAND_MAX_BLOCKS`), `pagesPerBlock` (3 to `SSF_NAND_MAX_PAGES_PER_BLOCK`), `pageSize` (512 to `SSF_NAND_MAX_PAGE_SIZE`, a multiple of `codewords`), `spareSize` (1 to `SSF_NAND_MAX_SPARE_SIZE`), `codewords` (1 to 16), `bbmOffset` (spare byte of the factory bad mark, < `spareSize` and at most 255: the mark lies in the first 256 spare bytes), `scrubBits` (corrected bits that get a page's sector rewritten; `0` never) |
 | `SSFNANDPartConfig_t` | Struct | One partition: `sectorCount` (≥ 1) and `sectorSize` (the upper volume's sector size; its image fits a block, [Sizing](#sizing)) |
 | `SSFNANDPart_t` | Struct | A partition handle, the upper port's `ctx`; fields private |
 | `SSFNAND_t` | Struct | One layer instance; caller-owned, fields private |
@@ -532,8 +561,9 @@ bool SSFNANDMount(SSFNAND_t *nand, void *portCtx, const SSFNANDGeometry_t *geo,
 
 Mounts the layer: reads page 0 of every block (and the commit page of each block with an
 image), each sector's commit once more, and the log of each sector's block; a used block with
-no readable commit is read up to its first log or blank page. Writes nothing. A device never
-formatted mounts with every sector erased.
+no readable commit is read up to its first log or blank page, and page 1 of a block whose
+page 0 does not correct and shows a bad mark. Writes nothing. A device never formatted mounts
+with every sector erased.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -599,7 +629,10 @@ image, else reads `0xFF`. May span sectors.
 | `len` | in | `size_t` | ≥ 1; `offset + len` within the partition |
 
 **Returns:** `true` if read; `false` if a byte cannot be read (uncorrectable, lost, or the port
-failed), or if the last port read failed and the port still does not answer.
+failed), or if the last port read failed and the port still does not answer. A read of the
+change a power cut left can return `false` before the first program or erase after the mount,
+while [`SSFNANDIsRemountNeeded()`](#ssfnandisremountneeded) is still `false`: only a program
+or an erase sets it ([Notes](#notes)).
 
 <a id="ssfnandprogram"></a>
 
@@ -681,7 +714,8 @@ bool SSFNANDIsRemountNeeded(SSFNAND_t *nand);
 
 Tells why programs and erases fail: a page a power cut left marginal read at Mount and has failed
 since ([Notes](#notes)). Check it when an upper module returns `DEVICE`. Rare: it takes a cut and a
-page that fails between the mount and the first write.
+page that fails between the mount and the first write. A program or an erase sets it, a read
+does not: after `DEVICE` from an upper read with this still `false`, try a write or mount again.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -722,8 +756,9 @@ bool SSFNANDTask(SSFNAND_t *nand);
 ```
 
 One background step, the first that applies: erase the least-erased unused block while fewer
-than `SSF_NAND_PRE_ERASED` are erased ahead; compact a sector marked for a scrub; read one used
-page on patrol. Pump it in idle time; it is never required for correctness.
+than `SSF_NAND_PRE_ERASED` are erased ahead; compact a sector marked for a scrub, each sector
+once in a round of the patrol ([Notes](#notes)); read one used page on patrol. Pump it in idle
+time; it is never required for correctness.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

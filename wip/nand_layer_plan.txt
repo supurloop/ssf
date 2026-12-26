@@ -358,6 +358,8 @@ ND12 Scrubbing (read disturb, retention).                     DECIDED 2026-12-12
      (b) Also a background patrol read of all blocks from the task (ND11 b).
      (c) None.
      Recommend (a) + (b), both optional and off when the port has no corrected-bit count.
+     Amended 2026-12-26 (C3-07): see ND25. The task rewrites a sector once in a round of the
+     patrol.
 
 ND13 Volumes and partitioning.                                DECIDED 2026-12-12: (b)
      (a) One layer instance per NAND range; each upper volume (ssffs or ssffsr) gets its own
@@ -636,6 +638,103 @@ ND22 A session floor that no commit carries (C3-03 of wip/fs_audit_3.txt).
      acknowledged between (ND21 limit ii, C3-09): a returning page whose header alone reads,
      older than another sector's last page, is taken for decayed. Fuzz, 1200 seeds each of
      modes 17, 19, 31, 1055: 14 failing before, 2 after, both of kind (iv) after (iii).
+     Amended 2026-12-26 (C3-09): the same outcome was reached with two cuts and one bad read;
+     ND23 closes that, and the page that reads good at the mount after the second cut.
+
+ND23 The sector the last mount that wrote found newest, and did not rewrite (C3-09 of
+     wip/fs_audit_3.txt).                                 DECIDED 2026-12-26: (a)
+     The rewrite round goes: sectors that end in a cut program, sectors whose last page did not
+     read or that have a landed block, and last the sector with the newest page that reads
+     (A3-06). A sector of the second kind may be there for a fault that is no cut (its commit
+     did not read once, both tries). A cut page X that reads good is then the newest page, and
+     its sector A waits while the other is rewritten. A second cut after that rewrite's commit
+     and before A's leaves the commit as the newest page. At the next mount X is not the
+     newest: read good, A was not marked and X was relied on; with only its header read, X was
+     taken for a page that decayed and its bytes read false until an erase. Two cuts and one
+     bad read (the unit test _SSFNANDUTNewestDue fails on the old code both ways).
+     (a) Use what the commits already carry (ND22): the newest floor with a commit on NAND,
+         floors[0], and what that mount placed, seen[0]. A sector whose last page has exactly
+         that sequence held the newest page when that mount began (what the mount wrote itself
+         is above it), and is still on it: that mount did not get to rewrite it, so it
+         acknowledged nothing (every write waits for the round). Mount marks the sector WEAK
+         if the page reads, and takes the page for a cut program's if only its header reads.
+         No format change, no RAM, no read; about 60 bytes of code.
+     (b) The reviewer's: a field in the first commit of a round that names the sector with
+         the newest page. The same information as seen[0], at a format change.
+     (c) State it as a limit (ND22 limit iv named it with three cuts; it took two).
+     Chosen (a) by the fix job's rule. Only floors[0] is used: a later mount that wrote would
+     have relied on the page, and dropping it then would undo what was acknowledged over it.
+     Limits that stay: three cuts (the second round is cut the same way: seen[0] is then the
+     second mount's, and the page is as before this decision); a mount that placed a commit
+     above every last page (one it then dropped as unseen), whose seen[0] names no last page.
+
+ND24 Which kept block is given up first, and how deep blocks are kept (C3-06).
+                                                              DECIDED 2026-12-26: (a)
+     Every SUSPECT sector whose last page is its commit kept the block before it (NAND-6),
+     and among kept blocks the least worn went first: on a device with few spares the block
+     behind the commit a cut had left (the newest page) could go while blocks behind sound
+     commits stayed. And only one block deep: with two cut commits of one sector in a row
+     (three cuts with no write acknowledged, large-geometry fuzz mode 79 seed 127) the block
+     under the older one was plain stale, the task erased it ahead, and when both commits
+     failed the sector went back to a block from long before: acknowledged data lost.
+     (a) Grade the kept blocks (_SSFNANDKept): 3 the block before the commit of the sector
+         with the newest page; 2 the other stale blocks of that sector; 1 the block before
+         another sector's commit. The least needed goes first, then the least worn. The task
+         erases none of them ahead. No RAM, no format change; about 50 bytes of code.
+     (b) The reviewer's: only the order (NEWEST last), blocks kept one deep as before.
+     Chosen (a): (b) leaves the seed above. The 1000-erase rule (a kept block is used when
+     the others are that much more worn) now looks at the kept block that would go first.
+
+ND25 The task's scrub, once in a round of the patrol (C3-07; the user chose to rate-limit).
+                                                              DECIDED 2026-12-26: (a)
+     With scrubBits 1, or a port that reports no bit count, on a part where most reads correct
+     a bit, the pages of a scrub rewrite are marked again by the patrol's next read: the task
+     never returned false and erased a block every third call with no write from above.
+     (a) One flag bit a sector (SCRUBBED, in the flags byte): set when the task has rewritten
+         the sector for a scrub, cleared when the patrol next reads the sector's page 0. While
+         set, the task leaves the sector's scrub mark alone (the mark stays, so the sector's
+         next program still rewrites it). No RAM. A sector marked just before the patrol
+         reaches it can be rewritten twice in the first round, then once a round.
+     (b) A lap counter and a stamp per sector: exact, 1 or 2 bytes a sector.
+     (c) One scrub in a round for the whole device: least wear, but a sector that does decay
+         waits a round for each sector marked before it.
+     Chosen (a): no RAM, and a decaying sector waits one round at most. What it bounds: each
+     sector is rewritten once in the time the patrol takes to read every used page, and the
+     task returns false for its plain reads. On the reviewer's device (3 sectors, 2 used pages
+     each) that is still 25,003 erases in 100,000 task calls (33,335 before), as a round is 6
+     reads there; the pump loop "while (SSFNANDTask())" now ends after 20 calls. The remedy
+     for such a part is in the geometry: scrubBits above what the part corrects when sound.
+
+ND26 A bad mark read with a page 0 that does not correct (C3-21).
+                                                              DECIDED 2026-12-26: (a)
+     Mount took a block for bad when its mark byte was not 0xFF and page 0 had no header. Two
+     reads of page 0 that do not correct (one transient: the layer reads a page twice) can
+     return any bytes: no header, and a mark byte that is not 0xFF. The block was left out of
+     that mount with all it held; its sector read from the block before it, or erased, as
+     valid data. Format left such a block unerased, and the data came back after the Format.
+     (a) A mark that comes with an uncorrectable page 0 is not relied on. If page 1 has one of
+         the layer's headers, the block is one the layer wrote, so it was not marked at Format
+         (DR08: the layer writes to no marked block), and it is classed by its data as any
+         block is: its commit after an image, or its log (the sector is then DECAYED and
+         reads false, never data from before). With no header in page 1 it is bad, as before.
+         One page read more for such a block; about 80 bytes of code; no RAM.
+     (b) Read page 0 a third and fourth time: fewer transients, the same rule.
+     (c) Fail the Mount: a factory-bad block whose page 0 never corrects would stop every
+         mount.
+     Chosen (a). Limit that stays: a block with nothing after page 0 (the commit of an erased
+     sector, alone) cannot be told from a marked block whose pages read erased: it is left out
+     of that mount, and its sector reads as before that erase if the block before is not yet
+     erased. A write acknowledged in that mount makes it stay so (ND20 drops the commit).
+
+     Not changed, 2026-12-26. C3-08 (a failed erase of a block that may hold a cut commit with
+     no header): the commit that reads later is dropped as unseen (ND20), within ND19's
+     limits; past 4 mounts that wrote it can take its sector, with a generation equal to or
+     above the sector's. Raising every sector above it, with a rewrite of each, was rejected
+     for its wear and because the commit's generation is not known. C3-11 (a sector at the end
+     of its generations is not rewritten after a mount): reached only by crafted flash; making
+     the round fail would stop every write on the device. Both are stated in ssfnand.md.
+     C3-10: a failed erase in the rewrite round is the block's whatever isPortFailed holds (an
+     erase makes no read); the test that returned false there is gone.
 
 5. SIZING (to fill once ND05, ND09, ND10 are decided)
 -----------------------------------------------------
@@ -941,6 +1040,7 @@ ND22 A session floor that no commit carries (C3-03 of wip/fs_audit_3.txt).
   Amended 2026-12-17 (repo audit NAND-6): while a SUSPECT sector's last used page is its
   commit, the block before it is erased only if no other is left or the others have over 1000
   erases more, as Mount goes back to it if the commit fails (_SSFNANDIsKept).
+  Amended 2026-12-26 (C3-06): see ND24 (_SSFNANDKept; the kept blocks are graded).
 10.2 Scrub threshold (ND12 a). The geometry states scrubBits: a page read that reports
   CORRECTED with at least that many bits (any count when the port reports none) marks the
   page's sector SCRUB; 0 turns scrubbing off. A read never writes: SSFNANDTask compacts a
@@ -951,3 +1051,4 @@ ND22 A session floor that no commit carries (C3-03 of wip/fs_audit_3.txt).
   any correction marks SCRUB too.
 10.4 SSFNANDTask returns true if it erased or programmed, or its patrol read found work
   for the next call; a plain patrol read returns false, so pumping it while true ends.
+  Amended 2026-12-26 (C3-07): it did not end where every read corrects bits; see ND25.

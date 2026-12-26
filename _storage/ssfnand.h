@@ -70,7 +70,8 @@ typedef struct
     uint16_t pageSize;                 /* Data bytes, 512..SSF_NAND_MAX_PAGE_SIZE */
     uint16_t spareSize;                /* Spare bytes, 1..SSF_NAND_MAX_SPARE_SIZE */
     uint8_t codewords;                 /* ECC codewords per page; pageSize is a multiple */
-    uint8_t bbmOffset;                 /* Spare byte of page 0 holding the factory bad mark */
+    uint8_t bbmOffset;                 /* Spare byte of page 0 holding the factory bad mark, */
+                                       /* < spareSize, so one of the first 256 (C3-16)       */
     uint8_t scrubBits;                 /* Corrected bits that get a page's sector rewritten */
                                        /* (any count if the port reports none); 0: never  */
 } SSFNANDGeometry_t;

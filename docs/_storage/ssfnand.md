@@ -33,7 +33,8 @@ no heap.
 - **Virtual sectors:** each upper sector maps to one NAND block. The block holds an image of
   the sector as of its last compaction, a commit page, then a log: each upper program is one
   log record of whole pages. When the log is full, or the sector needs a scrub, the sector is
-  compacted into a fresh block. An upper erase commits a fresh, empty block. The old block is
+  compacted into a fresh block. An upper erase commits a fresh, empty block; as the first commit
+  after a mount, a block with the image of an erased sector (see power cuts). The old block is
   erased later, by [`SSFNANDTask()`](#ssfnandtask) or when a block is next needed.
 - **Never a partial page:** every page is programmed once between erases, whole, in ascending
   order within its block, and read back. The spare area is never written. A page whose program
@@ -60,18 +61,30 @@ no heap.
   fewer blocks ahead.
 - **A cut commit that does not read at Mount** may read at a later one. Its block is therefore
   erased only if no other is left, until that rewrite commits, so a second cut cannot leave the
-  commit over lost data. The commit of an upper erase is kept the same way, so the sector does
-  not read erased after later writes were acknowledged. One that lost its header too names no
-  sector: before the first program or erase after a mount, every block whose first page is used
-  and has no header is erased. If a cut tears that erase and the commit reads afterwards, the
-  sector reads erased, or its reads fail until it is erased (three faults).
-- **A cut log page that reads erased at Mount** may read good at a later one, after writes to
-  other sectors were acknowledged. Each commit therefore carries the page sequence its mount
-  began from, with those of the 3 mounts that wrote before it. A last log page above the start
-  of a mount later than its block's was seen by no mount: Mount leaves it out, and the sector is
-  rewritten before the next program or erase, so the cut program stays undone. Not covered: a
-  page that reads erased through more than 4 mounts that wrote, once no commit of the first 4
-  is left; and a page cut after the page sequence has run out.
+  commit over lost data. The commit of an upper erase whose header still reads is kept the same
+  way, so the sector does not read erased after later writes were acknowledged. One that lost
+  its header too names no sector: before the first program or erase after a mount, every block
+  whose first page is used and has no header is erased. If a cut tears that erase and the
+  commit reads afterwards, the sector reads erased, or its reads fail until it is erased (three
+  faults).
+- **A cut page that reads erased at Mount** may read good at a later one, after writes to other
+  sectors were acknowledged. Each commit therefore carries the page sequence its mount began
+  from, with those of the 3 mounts that wrote before it. A sector's last log page, or its
+  commit, that lies above the start of a mount later than the one that wrote the commit was
+  seen by no mount. Mount leaves such a log page out, and the sector is rewritten before the
+  next program or erase, so the cut program stays undone. It leaves such a commit out as well:
+  the sector reads from the block before it, so a cut erase stays undone, and the commit's block
+  is erased before the next program or erase. If that erase fails, the sector is rewritten, so
+  that the commit left in the retired block stays below the sector's own.
+- **The first commit after a mount** is never alone in its block. The mount that does not see a
+  cut page tells it from later ones only if it began above the mount that wrote the page, so it
+  must find a page of that mount. An upper erase that is the first commit after a mount therefore
+  writes the image of an erased sector (`I` pages, [Sizing](#sizing)) before its commit, and so
+  does the first program of a sector never written. A cut then leaves a block whose first page
+  reads, which is handled as a compaction cut at its commit. That block has `I` fewer log pages,
+  and the next erase of its sector is not free.
+- **Not covered:** a page that reads erased through more than 4 mounts that wrote, once no
+  commit of the first 4 is left; and a page cut after the page sequence has run out.
 - **Bad blocks:** factory-marked blocks are never erased or programmed. A mark with at most 3
   bits clear on a block holding the layer's data is taken as flipped bits, and the block is used;
   on any other block it costs the block until the bits read set again. A block whose erase,
@@ -256,8 +269,10 @@ With page size `S`, `pagesPerBlock` `P` and upper sector size `V`:
 - **Payload per page:** `Pp = S - 48` (two 24-byte header copies).
 - **Image pages:** `I = ceil(V / Pp)`. `I` must be at most `P - 2` (else a REQUIRE traps), so
   `V` is at most `(P - 2) x Pp`.
-- **Log pages per block:** `L = P - 1 - I`. An upper program of `n` bytes uses `ceil(n / Pp)`
-  log pages; a full log costs one compaction (a block erase and `I + 1` pages).
+- **Log pages per block:** `L = P - 1 - I`; `P - 1` in the empty block an upper erase leaves,
+  unless it was the first commit after a mount ([Notes](#notes)). An upper program of `n` bytes
+  uses `ceil(n / Pp)` log pages; a full log costs one compaction (a block erase and `I + 1`
+  pages).
 - **Blocks:** one per upper sector, plus `SSF_NAND_SPARE_BLOCKS` (checked by Format), plus the
   free pool that spreads wear. Do not size a device to the least count that Format accepts: with
   few spare blocks the blocks kept after a cut ([Notes](#notes)) can be the only ones left. The
@@ -404,7 +419,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 8.8 KB | — | 520 B | — |
+| 9.1 KB | — | 544 B | — |
 
 - Peak stack excludes the port's calls; with `ssfnandsim` as the port it is 1.0 KB. An upper
   volume's peak stack adds `SSFNANDProgram()`'s. Mount's frame holds
@@ -490,9 +505,9 @@ bool SSFNANDMount(SSFNAND_t *nand, void *portCtx, const SSFNANDGeometry_t *geo,
 ```
 
 Mounts the layer: reads page 0 of every block (and the commit page of each block with an
-image) and the log of each sector's block; a used block with no readable commit is read up to
-its first log or blank page. Writes nothing. A device never formatted mounts with every sector
-erased.
+image), each sector's commit once more, and the log of each sector's block; a used block with
+no readable commit is read up to its first log or blank page. Writes nothing. A device never
+formatted mounts with every sector erased.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -600,7 +615,9 @@ bool SSFNANDEraseStart(void *ctx, uint32_t offset);
 Upper port erase: commits a fresh, empty block for the sector, so it reads `0xFF`; done on
 return. A sector never written, or with nothing written since its last erase in this mount,
 costs nothing; the first erase of an erased sector after a mount costs one block erase and one
-page program.
+page program. An erase that is the first commit after a mount writes the image of an erased
+sector first ([Notes](#notes)): `I` page programs more, and the next erase of the sector costs a
+block erase and a page program too.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

@@ -138,6 +138,7 @@ typedef struct SSFNAND
     bool isPortFailed;                 /* A port read failed since last cleared */
     bool isRemountNeeded;              /* No writes until a new mount (F2-11) */
     bool isPortDown;                   /* The last port read failed, of readBlock/readPage */
+    bool isCommitted;                  /* A commit was verified since the mount (C3-01) */
     uint32_t sequence;                 /* Highest page sequence written or read */
     uint32_t floors[SSF_NAND_FLOORS];  /* Newest session floors, this mount's first (A8-12) */
     SSFNANDEcc_t readEcc;              /* ECC result of the last port read */

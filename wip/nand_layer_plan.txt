@@ -469,6 +469,39 @@ ND19 A cut log page that a mount reads as clean erased (A8-12 of wip/fs_audit_2.
      Chosen (a) by the user. The geometry bound becomes B / 8 + 16 + P / 8 <= payload.
      Format change: a new Format is needed.
 
+ND20 A cut commit that a mount reads as clean erased (C3-01 of wip/fs_audit_3.txt).
+                                                              DECIDED 2026-12-26: (a)
+     ND19 covers log pages. The commit of an upper erase is alone at page 0 of its block: cut
+     and read as clean erased, the block looks free and nothing guards it. When it reads at a
+     later mount the sector reads erased, after writes to other sectors were acknowledged.
+     (A compaction's commit follows image pages that read, so the block is landed and the
+     sector rewritten before any write: F2-03.)
+     (a) The unseen test of ND19 on each sector's commit, with the floor the commit itself
+         carries: a commit above the start of a later mount is left out, the sector goes back
+         to the newest of its other blocks, the commit's block is erased before the first
+         program or erase and the sector's generations stay above it; if that erase fails, the
+         sector is rewritten. The test cannot tell a commit that was the first page of its
+         session (the mount that did not see it began where that session did). So the first
+         commit after a mount is never alone in its block: an upper erase then writes the
+         image of an erased sector first (I pages), as does the first program of a sector
+         with no block. The mount that does not see the commit finds the image, whose block is
+         landed (F2-03) and whose pages put its start above the session's. No format change:
+         both block forms existed. Cost: one page read per sector at Mount; I page programs
+         and I log pages for an erase that is the first commit after a mount, and the next
+         erase of that sector is not free; no RAM (one flag in padding).
+     (b) (a) without the image: one fewer rule, but a cut in the first page of a session is
+         then covered only by the order blocks are taken in (the session after it takes the
+         same block first, or rewrites the sector into a block Mount reads first), which no
+         rule states and which a failed sector, one that lost a log page, or a second hidden
+         page defeats.
+     (c) Every empty commit after an image, or after a lead page: needs no floors for this,
+         but costs I pages, or a page and a format change, at every upper erase.
+     (d) A second pass over every committed block at Mount (the reviewer's probe): about twice
+         the page reads of a mount, for stale blocks that the generation already keeps out.
+     Chosen (a) by the fix job's rule (least flash, RAM and wear that fully closes it); the
+     user asked for best judgment on choices not foreseen. Limits as ND19: more than 4 mounts
+     that wrote, the end of the page sequence, and a floor that did not reach a commit (C3-03).
+
 5. SIZING (to fill once ND05, ND09, ND10 are decided)
 -----------------------------------------------------
   RAM  = two page buffers 2 x (S + O) (ND09) + block table (B x ~8 B: state, erase count, sector, generation)
@@ -715,6 +748,8 @@ ND19 A cut log page that a mount reads as clean erased (A8-12 of wip/fs_audit_2.
   log pages left: N03's compaction (N02 returns false). ERASE_START: allocate a block,
   commit 'H' EMPTY with g+1, verify; the old block becomes STALE; IS_BUSY is always false.
   An erase of a sector with no block does nothing.
+  Since ND20 the first commit after a mount, of an erase or of the block a program
+  allocates, follows the image of an erased sector.
 8.6 API. SSFNANDFormat(nand, portCtx, geo, parts, partCount): erases every block except
   factory bad ones (ND14) and checks ND10's reserve. SSFNANDMount / SSFNANDUnmount.
   SSFNANDGetPart(nand, i) returns the ctx an upper volume passes to SSFNANDRead,

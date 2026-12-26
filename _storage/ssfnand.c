@@ -89,7 +89,8 @@
 #define SSF_NAND_BLOCK_ERASED  (6u)        /* Erased this mount, not yet used (plan 9.3) */
 #define SSF_NAND_BLOCK_CUT     (8u)        /* Mount found its page 0 used with no header: it  */
                                            /* may be a cut commit, of an upper erase, that     */
-                                           /* reads later. Erased before any program (A3-07)   */
+                                           /* reads later (A3-07). Or its commit is one no     */
+                                           /* mount saw (C3-01). Erased before any program     */
 #define SSF_NAND_BLOCK_LANDED  (7u)        /* Its commit's read-back failed at the port, or   */
                                            /* Mount found it bad (F2-03), so it may be its      */
                                            /* sector's newest: erased only if no other block is */
@@ -471,12 +472,13 @@ static void _SSFNANDFloorAdd(SSFNAND_t *nand, uint32_t f)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if no mount can have seen a log page of sector s with page sequence sequence: a  */
-/* mount after the one that committed s's block wrote, and began below it. Such a page is one a  */
-/* power cut left that read erased then (A8-12): what it holds was never acknowledged, and       */
-/* writes acknowledged since count on the sector without it. A log page is written in the        */
-/* session that committed its block, as the first program of a sector after a mount moves it to  */
-/* a new one: so a page that was seen is at or below every later floor.                          */
+/* Returns true if no mount can have seen a page of sector s's active block with page sequence   */
+/* sequence, its commit or a log page: a mount after the one that committed the block wrote, and */
+/* began below it. Such a page is one a power cut left that read erased then (A8-12, C3-01):     */
+/* what it holds was never acknowledged, and writes acknowledged since count on the sector       */
+/* without it. A log page is written in the session that committed its block, as the first       */
+/* program of a sector after a mount moves it to a new one: so a page that was seen is at or     */
+/* below every later floor.                                                                      */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDIsUnseen(const SSFNAND_t *nand, uint16_t s, uint32_t sequence)
 {
@@ -742,12 +744,18 @@ static void _SSFNANDAssign(SSFNAND_t *nand, uint16_t s, uint16_t b, uint32_t g,
     sec->flags = 0;
     memcpy(sec->imageBad, imageBad, sizeof(sec->imageBad));
     memset(nand->logLen[s], 0, sizeof(nand->logLen[s]));
+    nand->isCommitted = true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Gives sector s a fresh block committed empty with a new generation (plan 8.4). A block whose  */
 /* commit fails is marked failed and another taken. Returns false when no block is left or a     */
-/* port read fails (the taken block is then landed).                                             */
+/* port read fails (the taken block is then landed). Not for the first commit after a mount      */
+/* (nand->isCommitted false), which is never alone in its block: a cut may leave a commit that   */
+/* reads erased at the next mount and good later, and the session floors tell it only if that    */
+/* mount began above this one. So that mount must find a page of this session: the caller        */
+/* compacts instead, and the block's first image page is that page. It also has the block kept,  */
+/* and the sector rewritten, as for any compaction cut at its commit (C3-01, F2-03).             */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDAlloc(SSFNAND_t *nand, uint16_t s)
 {
@@ -1015,15 +1023,16 @@ static bool _SSFNANDCheckLast(SSFNAND_t *nand, uint16_t s)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Compacts sector s into a fresh block whose image is its current bytes overlaid with len bytes */
-/* of data at within (plan 9.2): the program is done when the commit lands. An image page whose  */
-/* bytes do not all read is written blank and marked in the commit (ND17). A block whose program */
-/* fails is marked failed and another taken. Returns false when no block is left or a port read  */
-/* fails (the taken block stays garbage). A program with bytes in such an image page is left out */
-/* whole and *isMergedOut is false: the caller refuses it (A8-11).                               */
+/* Compacts sector s into a fresh block whose image is its current bytes, or erased ones if      */
+/* isErase, overlaid with len bytes of data at within (plan 9.2): the program or erase is done   */
+/* when the commit lands. An image page whose bytes do not all read is written blank and marked  */
+/* in the commit (ND17). A block whose program fails is marked failed and another taken. Returns */
+/* false when no block is left or a port read fails (the taken block stays garbage). A program   */
+/* with bytes in such an image page is left out whole and *isMergedOut is false: the caller      */
+/* refuses it (A8-11).                                                                           */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDCompact(SSFNAND_t *nand, uint16_t s, uint32_t within, const uint8_t *data,
-                            uint32_t len, bool *isMergedOut)
+                            uint32_t len, bool isErase, bool *isMergedOut)
 {
     SSFNANDSector_t *sec = &nand->sector[s];
     const SSFNANDPart_t *part = _SSFNANDPartOf(nand, s);
@@ -1062,7 +1071,8 @@ static bool _SSFNANDCompact(SSFNAND_t *nand, uint16_t s, uint32_t within, const 
             e = SSF_MIN(pe, within + len);
             memset(nand->writeBuf, 0xff, nand->geo.pageSize);
             nand->isPortFailed = false;
-            if (_SSFNANDReadSector(nand, s, ps, nand->writeBuf, pe - ps) == false)
+            if ((isErase == false) &&
+                (_SSFNANDReadSector(nand, s, ps, nand->writeBuf, pe - ps) == false))
             {
                 /* A port failure is not the data's: give up rather than mark the page */
                 if (nand->isPortFailed) return false;
@@ -1150,13 +1160,20 @@ static bool _SSFNANDFirm(SSFNAND_t *nand, uint16_t but)
 
     if (nand->isRemountNeeded) return false;
 
-    /* First of all the blocks that may hold a cut commit with no header: erased, they hold none */
-    /* (A3-07). One whose erase fails is failed, and is not erased again                         */
+    /* First of all the blocks that may hold a cut commit with no header, or hold one no mount */
+    /* saw: erased, they hold none (A3-07, C3-01). One whose erase fails is failed, and is not  */
+    /* erased again: a commit no mount saw then stays, and its sector is rewritten, above it    */
     for (b = 0; b < nand->geo.blockCount; b++)
     {
         if (nand->blockState[b] != SSF_NAND_BLOCK_CUT) continue;
         if (_SSFNANDErase(nand, b)) nand->blockState[b] = SSF_NAND_BLOCK_ERASED;
         else if (nand->isPortFailed) return false;
+        else if (nand->blockSector[b] != SSF_NAND_NONE)
+        {
+            sec = &nand->sector[nand->blockSector[b]];
+            if ((sec->block != SSF_NAND_NONE) && ((sec->flags & SSF_NAND_SECTOR_DECAYED) == 0))
+            { sec->flags |= SSF_NAND_SECTOR_WEAK; }
+        }
     }
 
     /* Then the sectors that end in a cut program, but too: while one is left no other sector */
@@ -1182,9 +1199,11 @@ static bool _SSFNANDFirm(SSFNAND_t *nand, uint16_t but)
             { continue; }
             if ((pass == 2u) && (s == but)) continue;
 
-            /* An empty commit alone: a new one does, else the sector is compacted */
-            if ((sec->commitPage == 0) && (sec->nextPage == 1u)) isOK = _SSFNANDAlloc(nand, s);
-            else isOK = _SSFNANDCompact(nand, s, 0, NULL, 0, &isMerged);
+            /* An empty commit alone: a new one does, unless it would be the first commit */
+            /* after the mount (C3-01); else the sector is compacted                       */
+            if ((sec->commitPage == 0) && (sec->nextPage == 1u) && nand->isCommitted)
+            { isOK = _SSFNANDAlloc(nand, s); }
+            else isOK = _SSFNANDCompact(nand, s, 0, NULL, 0, false, &isMerged);
         }
     }
     return isOK;
@@ -1268,7 +1287,10 @@ static bool _SSFNANDProgramBody(SSFNAND_t *nand, uint16_t s, uint32_t within, co
     }
     if (sec->block == SSF_NAND_NONE)
     {
+        /* The first commit after a mount follows an image, here of the erased sector (C3-01) */
         if (pages >= nand->geo.pagesPerBlock) isCompact = true;
+        else if (nand->isCommitted == false)
+        { if (_SSFNANDCompact(nand, s, 0, NULL, 0, false, &isMerged) == false) return false; }
         else if (_SSFNANDAlloc(nand, s) == false) return false;
     }
 
@@ -1282,7 +1304,7 @@ static bool _SSFNANDProgramBody(SSFNAND_t *nand, uint16_t s, uint32_t within, co
 
     if (isCompact || (((uint32_t)sec->nextPage + pages) > nand->geo.pagesPerBlock))
     {
-        return _SSFNANDCompact(nand, s, within, data, len, &isMerged) && isMerged;
+        return _SSFNANDCompact(nand, s, within, data, len, false, &isMerged) && isMerged;
     }
 
     if (_SSFNANDLog(nand, s, within, data, len)) return true;
@@ -1293,7 +1315,7 @@ static bool _SSFNANDProgramBody(SSFNAND_t *nand, uint16_t s, uint32_t within, co
     /* block's: it is compacted too, but not retired (F2-04)                                    */
     old = sec->block;
     if (nand->isPortFailed == false) nand->blockState[old] = SSF_NAND_BLOCK_FAILED;
-    if (_SSFNANDCompact(nand, s, within, data, len, &isMerged)) return isMerged;
+    if (_SSFNANDCompact(nand, s, within, data, len, false, &isMerged)) return isMerged;
 
     /* The old data stands. The next program compacts, as one logged after the failed record's */
     /* pages could be lost at a mount. The block stays marked: it is retired once the sector   */
@@ -1624,6 +1646,45 @@ static bool _SSFNANDMountBlock(SSFNAND_t *nand, uint16_t b, uint8_t *failed, uin
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Drops each active block whose commit no mount can have seen (C3-01): a power cut left it, it  */
+/* read erased since, and writes acknowledged since count on the sector without it. The sector   */
+/* goes back to the newest of its other blocks; the dropped one is erased before the first       */
+/* program or erase, and the sector's new generations stay above it. Returns false if a port     */
+/* read failed.                                                                                  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFNANDMountUnseen(SSFNAND_t *nand, uint8_t *failed, uint32_t mapSize)
+{
+    SSFNANDSector_t *sec;
+    SSFNANDHdr_t hdr;
+    uint16_t b;
+    uint16_t s;
+    uint8_t kind;
+
+    for (s = 0; s < nand->sectorCount; s++)
+    {
+        sec = &nand->sector[s];
+        while ((sec->block != SSF_NAND_NONE) && ((sec->flags & SSF_NAND_SECTOR_DECAYED) == 0))
+        {
+            if (_SSFNANDReadPage(nand, sec->block, sec->commitPage, &kind, &hdr) == false)
+            { return false; }
+            if ((kind != SSF_NAND_PAGE_GOOD) ||
+                (_SSFNANDIsUnseen(nand, s, hdr.sequence) == false)) break;
+
+            /* The block keeps its sector's name: see _SSFNANDFirm() */
+            nand->blockState[sec->block] = SSF_NAND_BLOCK_CUT;
+            sec->block = SSF_NAND_NONE;
+            sec->olderBlock = SSF_NAND_NONE;
+            for (b = 0; b < nand->geo.blockCount; b++)
+            {
+                if ((nand->blockState[b] == SSF_NAND_BLOCK_STALE) && (nand->blockSector[b] == s) &&
+                    (_SSFNANDMountBlock(nand, b, failed, mapSize) == false)) return false;
+            }
+        }
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Marks failed every block in grown-bad map failed that is neither active nor bad.              */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFNANDMountFailed(SSFNAND_t *nand, const uint8_t *failed)
@@ -1788,6 +1849,9 @@ bool SSFNANDMount(SSFNAND_t *nand, void *portCtx, const SSFNANDGeometry_t *geo,
     for (b = 0; isOK && (b < geo->blockCount); b++)
     { isOK = _SSFNANDMountBlock(nand, b, failed, mapSize); }
 
+    /* A commit that no mount saw is not its sector's (C3-01) */
+    if (isOK) isOK = _SSFNANDMountUnseen(nand, failed, mapSize);
+
     /* Grown bad blocks are never allocated again; an active block keeps its data */
     if (isOK) _SSFNANDMountFailed(nand, failed);
     if (isOK) _SSFNANDMountCounts(nand);
@@ -1915,9 +1979,10 @@ bool SSFNANDProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len)
 
 /* --------------------------------------------------------------------------------------------- */
 /* Port erase start: erases the sector at partition offset offset (a sector start) by giving it  */
-/* a fresh block committed empty (plan 8.5); done on return. A sector with no block, or an empty */
-/* block with only its commit page used and not suspect, costs nothing. Returns false if no      */
-/* block could be committed.                                                                     */
+/* a fresh block committed empty (plan 8.5), after the image of an erased sector if it is the    */
+/* first commit after a mount (C3-01); done on return. A sector with no block, or an empty block */
+/* with only its commit page used, at page 0, and not suspect, costs nothing. Returns false if   */
+/* no block could be committed.                                                                  */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFNANDEraseStart(void *ctx, uint32_t offset)
 {
@@ -1925,6 +1990,7 @@ bool SSFNANDEraseStart(void *ctx, uint32_t offset)
     SSFNAND_t *nand = part->nand;
     SSFNANDSector_t *sec;
     uint16_t s;
+    bool isMerged;
     bool isOK = true;
 
     SSF_REQUIRE((offset % part->sectorSize) == 0);
@@ -1933,13 +1999,18 @@ bool SSFNANDEraseStart(void *ctx, uint32_t offset)
     sec = &nand->sector[s];
 
     /* Skipped only for a block with no used page after its commit, read in full this mount */
-    /* (not suspect, 10.1) and not LOST                                                      */
+    /* (not suspect, 10.1) and not LOST. Not for the image of an erased sector (C3-01): an   */
+    /* image page may not read, which the erase is to clear                                  */
     SSF_NAND_THREAD_SYNC_ACQUIRE(nand);
     if ((sec->block != SSF_NAND_NONE) &&
         ((sec->commitPage != 0) || (sec->nextPage > 1u) ||
          ((sec->flags & (SSF_NAND_SECTOR_LOST | SSF_NAND_SECTOR_REWRITE)) != 0)))
     {
-        isOK = _SSFNANDCheckLast(nand, s) && _SSFNANDFirm(nand, s) && _SSFNANDAlloc(nand, s);
+        isOK = _SSFNANDCheckLast(nand, s) && _SSFNANDFirm(nand, s);
+
+        /* The first commit after a mount follows the image of an erased sector (C3-01) */
+        if (isOK && nand->isCommitted) isOK = _SSFNANDAlloc(nand, s);
+        else if (isOK) isOK = _SSFNANDCompact(nand, s, 0, NULL, 0, true, &isMerged);
     }
     SSF_NAND_THREAD_SYNC_RELEASE(nand);
     return isOK;
@@ -2044,7 +2115,7 @@ bool SSFNANDTask(SSFNAND_t *nand)
         { continue; }
         /* On failure the mark goes: a later read or program finds the sector again */
         if ((_SSFNANDFirm(nand, s) == false) ||
-            (_SSFNANDCompact(nand, s, 0, NULL, 0, &isMerged) == false))
+            (_SSFNANDCompact(nand, s, 0, NULL, 0, false, &isMerged) == false))
         { nand->sector[s].flags &= (uint8_t)((~SSF_NAND_SECTOR_SCRUB) & 0xFFu); }
         isWork = true;
     }

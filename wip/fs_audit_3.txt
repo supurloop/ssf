@@ -55,7 +55,8 @@ COUNTS
 ====================================================================================================
 HIGH
 ====================================================================================================
-C3-01  High, P3  [reproduced, rechecked]  ssfnand: a cut erase commit that a mount read as erased
+C3-01  FIXED 2026-12-26  High, P3  [reproduced, rechecked]  ssfnand: a cut erase commit that a
+  mount read as erased
   Where:  ssfnand.c _SSFNANDMountBlock (page 0 clean: block FREE), _SSFNANDIsUnseen (log pages
           only), _SSFNANDMountCommit.
   Rule:   ssfnand.md:61-67 ("The commit of an upper erase is kept the same way, so the sector does
@@ -69,6 +70,16 @@ C3-01  High, P3  [reproduced, rechecked]  ssfnand: a cut erase commit that a mou
   Evidence: s3/bin/repro 1; fuzz mode 17 seeds 100, 105, 180.
   Fix:    Apply the unseen test of ND19 to commit pages too, or keep the free-looking block of
           a cut erase out of use until a commit that names the cut is durable.
+  Done:   ND20 (a). Mount applies the unseen test to each sector's commit
+          (_SSFNANDMountUnseen): such a commit is left out, the sector reads from the block
+          before it, and the commit's block is erased before the first program or erase (if
+          that erase fails the sector is rewritten). The test cannot tell a commit that was
+          its session's first page, so the first commit after a mount is never alone in its
+          block: an erase then writes the image of an erased sector first. No format change.
+          Flash +332 B, RAM 0, own stack +24 B. Tests: _SSFNANDUTHiddenCommitRun, -Stays,
+          -Twice, _SSFNANDUTDecayedStays, _SSFNANDUTFirstCommit. s3 repro 1: reproduced
+          before, not in 300 trials after. Left: a commit hidden behind a floor that never
+          reached a commit page is C3-03's.
 
 C3-04  High, P3  [reproduced, rechecked]  ssfnand: compaction blames the image for a flickering page
   Where:  ssfnand.c _SSFNANDCompact, _SSFNANDCheckLast.

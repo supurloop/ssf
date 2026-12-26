@@ -1,0 +1,327 @@
+AUDIT 3 OF THE _storage MODULES: STANDARD, DOCUMENTS, SECURITY, CORRECTNESS, TESTING
+====================================================================================================
+Date:     2026-12-25 to 2026-12-26
+Code:     7ddff4e8 (branch mqtt), frozen copy in /var/tmp/ssf-audit3/src. No code was changed.
+Modules:  ssfcfg, ssffs, ssffsr, ssfnand, ssffssim, ssfnandsim, and the storage tools and documents.
+Standard: wip/fs_fsr_assurance_spec.txt ("spec"), wip/nand_layer_plan.txt (ND decisions) and the
+          module documents in docs/_storage/.
+
+HOW IT WAS DONE
+  Nine reviewers ran one after the other, each on one slice. The frozen copy held no earlier
+  audit or plan, so none of them saw audits 1 and 2 or their fixes' history. Each built its own
+  flash model and its own model of the module from the documents; the simulators and the
+  existing tests were not taken as proof. A finding had to name the rule or sentence it deviates
+  from, or be marked "undeclared". A limit that a document already states is not a finding.
+  Slices: 1 simulators, 2 ssfcfg, 3 ssfnand, 4 ssffs format and Mount, 5 ssffs calls, 6 ssffsr,
+  7 security, 8 both file systems over ssfnand, tools and documents, 9 test evidence as a whole.
+  Full reports with commands, counts and probes: /var/tmp/ssf-audit3/sN/report.txt (N = 1 to 9).
+  Recheck: the reproduction of every High and of C3-02, C3-03, C3-05, C4-01 and C8-01 was run
+  again by the lead and gave the reported output. C2-01 and C5-01 and the Lows and Infos were
+  not rechecked. Nothing here has been compared with audits 1 and 2 yet: some entries may
+  repeat a decision already taken there.
+
+SCALES
+  Probability of the events a finding needs:
+    P5 certain    normal use, no fault
+    P4 likely     one ordinary event: a power cut, one bad read, one device failure
+    P3 possible   one rarer event: decay, a marginal bit, a narrow window
+    P2 unlikely   two independent faults, or a fault with an unusual configuration
+    P1 remote     three faults, crafted flash, misuse that cannot be detected
+  Severity:
+    High    data loss, a security break or a memory error at P3 or above; a brick at P4 or above
+    Medium  the same at P2; failing calls or wrong outcomes at P3 or above; a document error that
+            leads to data loss
+    Low     the same at P1; minor effects; document errors; test gaps
+    Info    worth knowing, no action needed
+
+COUNTS
+  High 3   Medium 7 (6 causes: C8-01 is C3-02 found again)   Low 61   Info 32   Total 103
+
+  Slice                      High  Medium  Low  Info
+  1 simulators                 0      0      9     3
+  2 ssfcfg                     0      1      6     5
+  3 ssfnand                    2      3     10     4
+  4 ssffs format and Mount     0      1      4     3
+  5 ssffs calls                0      1      6     4
+  6 ssffsr                     1      0      7     4
+  7 security                   0      0      2     1
+  8 over ssfnand, tools, docs  0      1      4     3
+  9 test evidence              0      0     13     5
+
+  No memory error, no trap from flash content, and nothing forged accepted in any module.
+  All three Highs and four of the six Medium causes are in ssfnand's handling of a page that
+  reads differently from one read or mount to the next, or in ssffsr after a failed program.
+
+====================================================================================================
+HIGH
+====================================================================================================
+C3-01  High, P3  [reproduced, rechecked]  ssfnand: a cut erase commit that a mount read as erased
+  Where:  ssfnand.c _SSFNANDMountBlock (page 0 clean: block FREE), _SSFNANDIsUnseen (log pages
+          only), _SSFNANDMountCommit.
+  Rule:   ssfnand.md:61-67 ("The commit of an upper erase is kept the same way, so the sector does
+          not read erased after later writes were acknowledged"); ND19.
+  What:   SSFNANDEraseStart is cut inside its commit page. At the next mount the page reads
+          clean erased, so its block looks free and nothing guards it; the sector reads its
+          data and writes to other sectors are acknowledged. At a later mount the page reads
+          good and the sector reads erased: a sector of live data gone with no error.
+  Events: one power cut in an erase commit, and the page reading erased at one mount and good
+          at a later one.
+  Evidence: s3/bin/repro 1; fuzz mode 17 seeds 100, 105, 180.
+  Fix:    Apply the unseen test of ND19 to commit pages too, or keep the free-looking block of
+          a cut erase out of use until a commit that names the cut is durable.
+
+C3-04  High, P3  [reproduced, rechecked]  ssfnand: compaction blames the image for a flickering page
+  Where:  ssfnand.c _SSFNANDCompact, _SSFNANDCheckLast.
+  Rule:   ssfnand.md:45-56 (a last page that reads at Mount and fails later: writes return
+          false, IsRemountNeeded true, "the data from before it stands"); ND17.
+  What:   A read of the sector fails during a compaction; CheckLast reads the weak last page
+          again to see whether it was the cause. A marginal page that fails one read and then
+          reads good is cleared, so the layer takes the failure for lost image data, writes
+          that image page blank and marks it. Acknowledged data then reads false for good,
+          while Program returned true and IsRemountNeeded stayed false.
+  Events: one cut log page that reads good at Mount, fails one read, then reads good.
+  Evidence: s3/bin/repro 5; fuzz mode 513 seeds 103, 117.
+  Fix:    Do not decide by a second read: have the sector read say which page failed, or
+          treat any read failure in a WEAK sector as remount-needed.
+
+C6-01  High, P4  [reproduced, rechecked]  ssffsr: one failed record program drops the oldest sector
+  Where:  ssffsr.c _SSFFSRProgramRecord (isHeadClosed set on any failed program).
+  Rule:   LR04 ("other records harmed", under F03). LR02's limit and ssffsr.md:64-73 state this
+          cost for power cuts only; ssffsr.md:162 says "try again".
+  What:   A failed program of a record closes the head sector in RAM. The retry opens a new
+          sector, and a full ring drops its oldest sector of acknowledged records one sector
+          early. With 3 sectors, one failure and the retry leave only the new record; two in a
+          row empty the log. With a Mount between the DEVICE and the retry nothing extra is
+          lost unless the failed program was the record's first.
+  Events: one failed program (F03) in a full ring.
+  Evidence: s6/bin/t_bad -1 3 (6 records before, 1 after); s6/bin/t_bad -1 5 (12, 10, 7).
+  Fix:    After a failure past the record's first program, step past the record and keep the
+          head open, as Mount does; document the remaining case.
+  Note:   The same loss after a cut in a first program is an accepted limit (decision 19); the
+          reviewer rated this High by the letter of the scale.
+
+====================================================================================================
+MEDIUM
+====================================================================================================
+C3-02 / C8-01  Medium, P3  [reproduced by two reviewers, rechecked]  ssfnand: a hidden cut page that
+        later reads torn makes the device read-only for good
+  Where:  ssfnand.c _SSFNANDMountWeak (second scan with the cut rule off), _SSFNANDScanLog,
+          _SSFNANDFirm, _SSFNANDCheckLast.
+  Rule:   ssfnand.md:68-72 (ND19: "Mount leaves it out, and the sector is rewritten before the
+          next program or erase"); ssfnand.md:53-56 ("mount them again. The cut program is then
+          gone").
+  What:   A cut log page reads erased at one mount; that session writes to other sectors. From
+          a later mount the page reads uncorrectable with a header copy whole. ScanLog drops
+          it as unseen, then MountWeak takes it for a decayed page and indexes it as
+          unreadable. Never-programmed bytes read false, and every program and erase on every
+          partition returns false, mount after mount. Only a new Format restores writes.
+  Evidence: s3/bin/repro 3; s8/repro/run.sh c801 (5 mounts in a row); 82 to 102 of 400 seeds in
+          fuzz modes 17, 19, 31, 1055.
+  Fix:    In MountWeak do not take a page that IsUnseen dropped for a decayed one. Reviewer 8
+          reran 420,000 cut runs with that one condition added: 0 violations.
+  Note:   Borders High: there is no way back short of Format.
+
+C3-05  Medium, P2  [reproduced, rechecked]  ssfnand: a WEAK sector with an unreadable last log page
+        can never be rewritten
+  Where:  ssfnand.c _SSFNANDFirm, _SSFNANDCompact, _SSFNANDCheckLast, _SSFNANDMountWeak.
+  Rule:   ssfnand.md:53-56 and :124-130.
+  What:   Firm compacts the sector, the read fails, CheckLast sets remount-needed, and the next
+          mount does the same: all writes and erases fail for good. Reached through C3-02, or
+          with no hidden page: a last log page decays with its header whole, and the next
+          compaction of that sector is cut at its commit.
+  Evidence: s3/bin/repro 8.
+  Fix:    Set remount-needed only for a record Mount indexed as readable; compact an
+          unreadable one as any lost log page.
+
+C3-03  Medium, P2  [reproduced, rechecked]  ssfnand: the session floor is lost when a mount's first
+        write is cut
+  Where:  ssfnand.c _SSFNANDIsUnseen, _SSFNANDReadPage (sequence raised from any header).
+  Rule:   ssfnand.md:68-74: not among the limits stated for ND19.
+  What:   The floor of the mount that did not see the cut page is durable only in that mount's
+          first commit. If its first write is cut before a commit lands, the next mount starts
+          at or above the hidden page's number and accepts the page when it reads: a program
+          that was cut appears after acknowledged writes, or its bytes read false.
+  Evidence: s3/bin/repro 4; fuzz mode 17 seeds 26, 119, 111.
+  Fix:    Make the floor durable before a number above it is used.
+
+C4-01  Medium, P2  [reproduced, rechecked]  ssffs: a removed file reads again after a cut erase
+  Where:  ssffs.c:5634-5647 (Remove voids records in place when no deletion record fits).
+  Rule:   AR11 with F02's "any subset of its bits"; undeclared. ssffs.md:72-74 says voiding in
+          place could let a record read whole again; lines 84-85 and 848-850 give no limit.
+  What:   Remove voids the records in place, writes no deletion record and frees the index
+          entry. If the later erase of that sector is cut so that only the two retirement
+          units and that void mark read erased again, Mount takes the old record as a live
+          file. With a non-blocking erase port: 31 cases in 800 runs with no prior fault.
+  Evidence: s4/cutC1 -S 1 -n 60 -s 2 -k 0 -a 1 -x 14,2,9 -v.
+  Fix:    Keep the entry and write the deletion records once they fit, or wait for the erase
+          in flight before voiding; else state the limit in ssffs.md and AR11.
+  Note:   Rated P2 because the cut must leave one particular pattern.
+
+C5-01  Medium, P4  [reproduced]  ssffs: one bad read excludes a sector until the next Mount
+  Where:  ssffs.c _SSFFSIsSectorBlank (via _SSFFSFinishErase) and reclaim's source read.
+  Rule:   AR17's limit (2 sectors, F03 only) and the FULL and DEVICE rows (ssffs.md:160, :164),
+          which name only an erase failure.
+  What:   No file is lost and a Mount clears it, but on small volumes writes keep failing
+          until then: at 3 sectors of 512 bytes every later write returned FULL in 192 of 474
+          cases; at 2 sectors and PU 16 every write returned DEVICE until the remount.
+  Evidence: s5/bin/h_p1s512 -m exclrd and three more.
+  Fix:    Read once more before excluding, or say so in those rows and in AR17.
+  Note:   The exclusion is documented (ssffs.md:162, :752) and has a test: by design. The
+          rating rests on the consequence being understated.
+
+C2-01  Medium, P2  [reproduced]  ssfcfg: a header never initialized is checked when the port's read
+        delivers nothing
+  Where:  ssfcfg.c:231,248 (Read) and :140,172 (Write); the port contract at ssfcfg.md:76-88
+          says nothing about a failed read.
+  What:   With a port that leaves the buffer untouched on a failed read, a Read after an
+          earlier good Read returned "version 3 len 40" from stack residue while the flash
+          held no block.
+  Fix:    Set the header to 0xFF before each read, and state what the port does on failure.
+  Note:   Medium only if an uninitialized read counts as a memory error; as a wrong outcome
+          the scale gives Low. The spec puts ssfcfg out of scope (line 996).
+
+====================================================================================================
+LOW (one line each; details in the slice reports)
+====================================================================================================
+Simulators
+  C1-01  ssffssim: a bad unit or sector wins over an armed failure and spends it; ssffssim.md:62-64
+         and 624-625 say the opposite.
+  C1-02  ssffssim: an UNREADABLE cut marks fewer units, or none, once 8 are marked, silently.
+  C1-03  ssfnandsim: a program of an erased page with bit errors is not trapped and clears them.
+  C1-04  T03/F03: lasting SILENT, LATE, clean-program and torn-erase failures cannot be produced
+         and are not listed.
+  C1-05  ssffssim.md: four errors (flipped bit taking a place, decay of 0xFF bytes, decay mark
+         after a torn erase, program of non-erased bytes while off).
+  C1-06  ssfnandsim.md: four errors (PageRead in an outage, sparePrograms, worn block program,
+         armed failure on a worn block).
+  C1-07  ssffssim unit test gaps: 160 of 980 mutants survive.
+  C1-08  ssfnandsim unit test gaps: 80 of 597 mutants survive.
+  C1-09  The simulators' unit tests fail at the ends of the documented option ranges.
+ssfcfg
+  C2-02  The unit test needs a sector of 57 bytes or more, a chunk of 39 or less, and 2 sectors.
+  C2-03  The stored format is not pinned by any test.
+  C2-04  The number of read tries has no upper bound in the tests.
+  C2-05  No test cuts a write.
+  C2-06  The port READ can be called with length 0; the document says so only for WRITE.
+  C2-07  SSF_CFG_MAX_SECTORS has no stated range or compile check; 0 builds and traps.
+ssfnand
+  C3-06  Among kept blocks the choice is by wear only: the block behind the marginal commit can
+         be erased while harmless kept blocks exist.
+  C3-07  With a correction on every read and no bit count (or scrubBits 1), the idle task never
+         returns false: 33,336 erases in 100,000 calls with no upper write.
+  C3-08  A failed erase of a CUT block leaves the cut erase commit; a later mount takes the
+         grown-bad block as active and the sector reads erased.
+  C3-09  A cut page that read good at mount, then a second cut in another sector's rewrite, is
+         taken for a decayed page and reads false.
+  C3-10  A stale isPortFailed can fail one program in Firm (code read).
+  C3-11  A sector at the end of its generations is skipped by Firm (crafted flash only).
+  C3-12  One geometry in the unit test: every configuration bound and bbmOffset untested.
+  C3-13  Port read failures in Mount and the patrol can be turned into success at 13 lines.
+  C3-14  The 1000-erase keep rule, the wear order and the Firm pass order are untested.
+  C3-15  No thread test; crafted header fields and Format edge paths untested.
+ssffs format and Mount
+  C4-02  Mount's second completeness check (AR19) can be removed with the unit test passing.
+  C4-03  Format's erase ranking (AR12) can be changed with the unit test passing.
+  C4-04  Five crafted-record checks can be removed with the tests passing (C04, T08).
+  C4-05  Six more single changes pass: dead weight or untested.
+ssffs calls
+  C5-02  Remove's void-in-place: isGone set in any pass survives the unit test (AR11).
+  C5-03  Four steps can be deleted unseen; one changes documented wear (ssffs.md:77-78).
+  C5-04  Of ReadFile's slot identity checks only the sequence is tested.
+  C5-05  Four more survivors (moreWork after DEVICE, erase-count saturation, live bytes on
+         fallback, HAS_PREVIOUS during a void).
+  C5-06  At 512-byte sectors nearly all call tests are compiled out: 12 of 58 mutants caught.
+  C5-07  ssffs.md:911-913, :447 and C14: Reclaim can start two erases, wait and poll twice.
+ssffsr
+  C6-02  Mount decides on one read whether the head goes on after a torn last record.
+  C6-03  ssffsr.md:824: freeLen stays one sector low for sectorCount - 2 opens after a Reset.
+  C6-04  A work buffer of 15874 bytes or more fails to compile on the stack-wipe size.
+  C6-05  A crafted unencrypted image makes ReadRecord return LOST for ever, reader not moved.
+  C6-06  The read-back after the erase in a sector open (C09, LR16) is untested by the unit test.
+  C6-07  Two bad-sector rules in the sector open have no test.
+  C6-08  Three more survivors (sequence check at the counter end, cursor in the unused end,
+         isLastTorn after a good Append).
+Security
+  C7-01  Encrypted ssffsr: bytes written after the newest record without the key move the end
+         offset forward (LS03); the span reads AUTH_FAIL, no forged content is returned.
+  C7-02  No crafted-flash sanitizer test for ssfnand or ssfcfg; three sector-number bounds in
+         ssfnand.c can be removed with its unit test passing.
+Over ssfnand, tools, documents
+  C8-02  A read of the cut change can fail between a mount and the first write while
+         IsRemountNeeded is false; not documented.
+  C8-03  tools/fsbuildcheck tests no ssfnand #error guard.
+  C8-04  No real-thread test reaches the layer's lock; fsrace, fsfuzz, fsresources skip ssfnand.
+  C8-05  ssfnandsim.md:161: SSFNANDSim_t is 312 bytes on Cortex-M4, not 304.
+Test evidence
+  C9-01  The ssffs unit test traps with encryption compiled out (matrix row fsenc0 fails).
+  C9-02  Matrix row fsrwb16 fails: the test's expectation is wrong for that buffer.
+  C9-03  3 of the 304 mutants no longer apply; the harness exits 1 and the T01 trace is refused.
+  C9-04  Hostile-image control ssffs_extcount.patch no longer applies; run.sh controls stops.
+  C9-05  Unit tests fail at documented option values nothing builds (MAX_FILES 64 to 128,
+         MAX_RECORD 1, PRE_ERASED 0 and 1, SPARE_BLOCKS 0 and 2, minimum sizes).
+  C9-06  ssfnand has no mutants, matrix rows, build-check cases or threaded test.
+  C9-07  The "256/257 errors" test of ssfnandsim is compiled out in every build that is run.
+  C9-08  Lines no unit test runs: 7 real gaps in ssffs.c; ssffsr.c:1210, ssfnand.c:381, 1743.
+  C9-09  No ssffsr C03 mutant and no ssffs C15 mutant.
+  C9-10  No test or argument for a failed read that writes to the buffer (T03).
+  C9-11  No dated record of exhaustive, endurance or cross-target runs (T12).
+  C9-12  PU 1 and nand-upper combinations no script runs; they pass.
+  C9-13  The ssffs model test uses 3 of the 7 cut shapes (T04).
+
+====================================================================================================
+INFO (one line each)
+====================================================================================================
+  C1-10  The plan's N01 "a cut always uses the page" is not true of a CLEAN cut.
+  C1-11  ssfnandsim cannot make a program that fails or succeeds with no effect; not listed.
+  C1-12  The two simulator mutants kept earlier with arguments still hold.
+  C2-08  A cut erase that leaves exactly a CRC-32 codeword reads valid (about 2^-32).
+  C2-09  Two 1-byte stack-overrun mutants are caught only by the sanitizer build.
+  C2-10  582 B of flash measured against the documented 510 to 560 B (reviewer's own build).
+  C2-11  The unit test checks the lock with a counter, not threads.
+  C2-12  Nothing checks at compile time that the header is 16 bytes.
+  C3-16  bbmOffset is 8 bits: the mark must lie in the first 256 spare bytes; not documented.
+  C3-17  3 fuzz runs still fail under the reviewer's prototype patches; mode 513 not all triaged.
+  C3-18  -Wtype-limits warnings at SSF_NAND_PRE_ERASED 0 and SSF_NAND_MAX_PARTS 255.
+  C3-19  A trap on a logged all-0xFF record was not reproduced through ssffs.
+  C4-06  Three survivors with no observable change or covered elsewhere.
+  C4-07  ssffs.md gives no byte layout; two pinned test images stand in for it.
+  C4-08  Remove returning FULL repeatedly after a cut void mark matches ssffs.md:161.
+  C5-08  maxWriteBytes can change over a remount of an idle volume.
+  C5-09  *readLenOut is untouched on four failing outcomes; the table does not say so.
+  C5-10  A bad read during a write has more outcomes than the rows suggest, none with loss.
+  C5-11  Pumping after every remove with one spare index entry costs about 17 times the wear.
+  C6-09  One wrong read in Mount can make a torn record pass its CRC for that mount.
+  C6-10  A length query reports the length of a record not yet checked.
+  C6-11  The buffer wipe after a DEVICE read has no test and no document sentence.
+  C6-12  No data-race tool was available to reviewer 6.
+  C7-03  ssffsr.md:358-360 says each sector header gets a random nonce; Format writes nonce 0.
+  C8-06  No range for SSF_NAND_PRE_ERASED and SSF_NAND_SPARE_BLOCKS in the option table.
+  C8-07  ssffsr's stack low end with ssffssim is 1.8 KB, not 1.7 KB.
+  C8-08  No tool compares documented option defaults with _opt/*.h; they agree today.
+  C9-14  T01 says each entry names its tests; the names live only in the generated trace.
+  C9-15  T13's second half (examples follow P10) has no tool.
+  C9-16  Values computed and never compared; test lines that never run in the default suite.
+  C9-17  Two ssffsr read faults are armed and never fire; both are guards by design.
+  C9-18  The tools work under /tmp unless TMPDIR is set; two ignore the job limit at start.
+
+====================================================================================================
+FOUND SOUND
+====================================================================================================
+  Memory safety on crafted flash: about 7 million mounts and reads of the four modules under
+    ASan and UBSan; no report, no out-of-range port call, no hang, no trap from flash content.
+  Encryption and authentication: independent decoder reproduces every tag and plaintext; about
+    2.4 million keyed attack mounts; nothing accepted outside the documented limits; no
+    keystream repeat outside the documented reused-seed case; no key or plaintext residue.
+  ssffs: Mount wrote nothing in 78.7 million Mounts; about 47 million cut, failure, bad-read
+    and decay cases with no deviation outside C4-01; 1.4 billion calls against a content model
+    with no wrong content.
+  ssffsr: 88,000 histories and 240,000 cut points with no loss outside C6-01 and stated limits.
+  ssfcfg: 3.7 million cuts gave only old, new or not found.
+  Over ssfnand: about 3 million runs; no acknowledged file or record lost outside C8-01.
+  Tools: fsbuildcheck, fscontract, fsportcheck, fsresources, fsfuzz, fsrace, deadstack, ctcheck
+    and doccheck pass, repeat, and fail on a planted fault.
+  T12: holds as stated; only the threaded tests differ between runs.
+
+NOT COVERED BY ANY REVIEWER
+  Real hardware; 32-bit and big-endian targets; timing (code read only); encrypted volumes
+  and program units 2, 4, 8 over NAND; full triage of ssfnand fuzz modes 513 and 257.

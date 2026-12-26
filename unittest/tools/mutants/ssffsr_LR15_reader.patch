@@ -4,11 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -1796,6 +1796,7 @@
-             _SSFFSRIsHeaderOurs(hdrOut, j, vol->sectorCount) && (hdrOut->sequence > seq))
-         { return (hdrOut->passed == (k - 1u)) && (_SSFFSRPrevOf(hdrOut) == seq); }
-         if (k == 1u) *isFailOut = isFail;
-+        return false;
-     }
- }
+@@ -1888,7 +1888,7 @@
  
+     /* The next one passed over no more sectors than the window holds that are not its own. */
+     /* From the farthest back to the sector next to i, whose header is then the one left    */
+-    k = SSF_MIN(k - 1u, ((uint32_t)_SSFFSRWindowBack(vol) + 2u) - vol->windowCount);
++    k = 1u;
+     for (; k > 0; k--)
+     {
+         j = (uint16_t)((i + k) % n);

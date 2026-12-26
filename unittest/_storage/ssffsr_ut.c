@@ -2746,6 +2746,301 @@ static void _SSFFSRUTModelLast(const SSFFSRVol_t *vol, const SSFFSRReader_t *rea
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Appends model records of len bytes until the head has no room for one more.                   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTModelFill(SSFFSRVol_t *vol, size_t len)
+{
+    while (SSF_FSR_RECORD_SIZE((uint32_t)len, _SSFFSRUTCheckSize()) <=
+           (SSF_FSR_SECTOR_SIZE - vol->headPos))
+    { _SSFFSRUTModelAppend(vol, len); }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Reads with reader to the end: every model record from its place on, whole, exact and in       */
+/* order. CORRUPT and AUTH_FAIL may pass only records at lostFrom or after and before lostTo;    */
+/* their number goes to *tearsOut. Returns the number of DEVICE outcomes; none moved the reader. */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFFSRUTModelReadAll(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint64_t lostFrom,
+                                      uint64_t lostTo, uint32_t *tearsOut)
+{
+    static uint8_t buf[SSF_FSR_MAX_RECORD];
+    SSFFSROutcome_t outcome;
+    uint64_t tell = SSFFSRTell(reader);
+    size_t len;
+    uint32_t devices = 0;
+    uint32_t r;
+    uint32_t j;
+    bool isRead;
+
+    *tearsOut = 0;
+    for (r = 0; r < _ssfFSRUTModel.count; r++) { if (_ssfFSRUTModel.offset[r] >= tell) break; }
+    for (;;)
+    {
+        outcome = SSF_FSR_OUTCOME_MAX;
+        isRead = SSFFSRReadRecord(vol, reader, buf, sizeof(buf), &len, &outcome);
+        if (outcome == SSF_FSR_OUTCOME_DEVICE)
+        {
+            SSF_ASSERT((isRead == false) && (SSFFSRTell(reader) == tell));
+            devices++;
+            SSF_ASSERT(devices < 16u);
+            continue;
+        }
+        if ((outcome == SSF_FSR_OUTCOME_CORRUPT) || (outcome == SSF_FSR_OUTCOME_AUTH_FAIL))
+        {
+            SSF_ASSERT((isRead == false) && (SSFFSRTell(reader) >= tell));
+            (*tearsOut)++;
+            SSF_ASSERT(*tearsOut < 16u);
+            tell = SSFFSRTell(reader);
+            for (; (r < _ssfFSRUTModel.count) && (_ssfFSRUTModel.offset[r] < tell); r++)
+            {
+                SSF_ASSERT((_ssfFSRUTModel.offset[r] >= lostFrom) &&
+                           (_ssfFSRUTModel.offset[r] < lostTo));
+            }
+            continue;
+        }
+        if (r == _ssfFSRUTModel.count) break;
+        SSF_ASSERT(isRead && (outcome == SSF_FSR_OUTCOME_OK) && (len == _ssfFSRUTModel.len[r]));
+        for (j = 0; j < len; j++)
+        { SSF_ASSERT(buf[j] == _SSFFSRUTPattern(_ssfFSRUTModel.offset[r], len, j)); }
+        tell = _ssfFSRUTModel.offset[r] + SSF_FSR_RECORD_SIZE((uint32_t)len, _SSFFSRUTCheckSize());
+        SSF_ASSERT(SSFFSRTell(reader) == tell);
+        r++;
+    }
+    SSF_ASSERT((isRead == false) && (outcome == SSF_FSR_OUTCOME_END));
+    SSF_ASSERT(SSFFSRTell(reader) == vol->endOffset);
+    return devices;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Moves consumer 0's cursor to the second model record of vol's oldest sector, a boundary found */
+/* from the head back; one byte on is inside a record.                                           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTServiceSecond(SSFFSRVol_t *vol)
+{
+    uint64_t through;
+    uint32_t r;
+
+    for (r = 0; _ssfFSRUTModel.offset[r] <= vol->startOffset; r++) { }
+    through = _ssfFSRUTModel.offset[r];
+    SSF_ASSERT(SSFFSRService(vol, 0, through, NULL));
+    SSF_ASSERT(SSFFSRServiceTell(vol, 0) == through);
+    SSF_ASSERT_TEST(SSFFSRService(vol, 0, through + 1u, NULL));
+}
+
+/* Sectors of the simulator of the tests of passed-over sectors, and its flash */
+#define SSF_FSR_UT_PASSED_SECTORS (6u)
+static uint8_t _ssfFSRUTPassedMem[SSF_FSR_UT_PASSED_SECTORS * SSF_FSR_SECTOR_SIZE];
+
+/* --------------------------------------------------------------------------------------------- */
+/* Mounts vol on sim, a simulator of the passed-over tests, with the helpers' key; returns       */
+/* Mount's result.                                                                               */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRUTPassedMount(SSFFSRVol_t *vol, SSFFSSim_t *sim)
+{
+    memset(vol, 0, sizeof(SSFFSRVol_t));
+    if (_ssfFSRUTKeyOpt != NULL) _SSFFSRUTNextSeed();
+    return SSFFSRMount(vol, sim, SSF_FSR_UT_PASSED_SECTORS, _ssfFSRUTKeyOpt,
+                       (_ssfFSRUTKeyOpt == NULL) ? 0 : SSF_FSR_KEY_SIZE,
+                       (_ssfFSRUTKeyOpt == NULL) ? NULL : _ssfFSRUTSeed, NULL);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Starts sim with a fresh mounted volume of 6 sectors and an empty model, and appends model     */
+/* records of len bytes until sector head is the head.                                           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTPassedStart(SSFFSRVol_t *vol, SSFFSSim_t *sim, size_t len, uint16_t head)
+{
+    memset(&_ssfFSRUTModel, 0, sizeof(_ssfFSRUTModel));
+    SSFFSSimInit(sim, _ssfFSRUTPassedMem, sizeof(_ssfFSRUTPassedMem), SSF_FSR_UT_PASSED_SECTORS,
+                 SSF_FSR_SECTOR_SIZE, SSF_FSR_PROGRAM_UNIT, NULL);
+    SSF_ASSERT(SSFFSRFormat(sim, SSF_FSR_UT_PASSED_SECTORS, _ssfFSRUTKeyOpt,
+                            (_ssfFSRUTKeyOpt == NULL) ? 0 : SSF_FSR_KEY_SIZE,
+                            (_ssfFSRUTKeyOpt == NULL) ? NULL : _ssfFSRUTSalt, NULL));
+    SSF_ASSERT(_SSFFSRUTPassedMount(vol, sim));
+    while (vol->head != head) _SSFFSRUTModelAppend(vol, len);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if sector i of the passed-over tests' flash has a header that decodes into hdr.  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRUTPassedHeader(uint16_t i, SSFFSRHeader_t *hdr)
+{
+    return _SSFFSRHeaderDecodeForTest(&_ssfFSRUTPassedMem[(size_t)i * SSF_FSR_SECTOR_SIZE],
+                                      SSF_FSR_HEADER_SIZE, hdr);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests readers on a window with sectors passed over (LR03, LR14; C6-13, C6-14). Sector 4  */
+/* of 6 never erases, and sector 5 follows sector 3. Log 0: no more. Log 1: the header of sector */
+/* 5 lands though reported failed, and the same open goes on to sector 0: the headers of sectors */
+/* 5 and 0 both follow sector 3. Log 2 (plain): sector 4 holds a header that follows sector 2,   */
+/* as sector 3 does. Only the sector Mount reaches from the head back is in the window. A reader */
+/* gets every record in order with no CORRUPT, also when one read of the header of sector 4, 5   */
+/* or 0 fails; FROM_LAST, Service and Mount agree.                                               */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTReadPassed(void)
+{
+    SSFFSSim_t sim;
+    SSFFSRVol_t vol;
+    SSFFSRVol_t m;
+    SSFFSRReader_t reader;
+    SSFFSRHeader_t hdr;
+    SSFFSRHeader_t other;
+    SSFFSRHeader_t bad;
+    SSFFSSimCounters_t counters;
+    const uint8_t *keyOpt = _ssfFSRUTKeyOpt;
+    const uint32_t ss = SSF_FSR_SECTOR_SIZE;
+    const size_t len = (SSF_FSR_MAX_RECORD / 2u) + 1u;
+    uint8_t raw[SSF_FSR_RECORD_AREA];
+    uint32_t devices;
+    uint32_t tears;
+    uint32_t fired = 0;
+    uint32_t given = 0;
+    uint32_t at;
+    uint16_t next;
+    uint8_t pass;
+    uint8_t log;
+    uint8_t place;
+
+    for (pass = 0; pass < 2u; pass++)
+    {
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+        _ssfFSRUTKeyOpt = (pass == 0) ? NULL : _ssfFSRUTKey;
+#else
+        if (pass > 0) break;
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
+        for (log = 0; log < 3u; log++)
+        {
+            if ((log == 2u) && (_ssfFSRUTKeyOpt != NULL)) continue;   /* No tag without the key */
+            /* place 0: no bad read; else one read of the header of sector 4, 5 or 0 fails, */
+            /* the first to the fourth the reader makes of it                               */
+            for (place = 0; place < 4u; place++)
+            {
+                for (at = 0; at < 4u; at++)
+                {
+                    /* Sector 4 goes bad before it is the spare; sector 3 is filled */
+                    _SSFFSRUTPassedStart(&vol, &sim, len, 2u);
+                    SSF_ASSERT(SSFFSSimSetBadErase(&sim, 4u * ss));
+                    while (vol.head != 3u) _SSFFSRUTModelAppend(&vol, len);
+                    _SSFFSRUTModelFill(&vol, len);
+                    if (log == 1u)
+                    {
+                        /* An open fails at the erases of sectors 4, 4 and 5; the next one */
+                        /* erases 4 and 5, its header of 5 lands but is reported failed,   */
+                        /* and it goes on to sector 0                                      */
+                        SSFFSSimFailKindAt(&sim, 2u, SSF_FS_SIM_FAIL_CLEAN);
+                        SSF_ASSERT(_SSFFSRUTAppendRec(&vol, len, false) ==
+                                   SSF_FSR_OUTCOME_DEVICE);
+                        SSF_ASSERT((vol.head == 3u) && (sim.isFailArmed == false));
+                        SSFFSSimFailKindAt(&sim, 2u, SSF_FS_SIM_FAIL_LATE);
+                        _SSFFSRUTModelAppend(&vol, len);
+                        SSF_ASSERT((vol.head == 0) && (vol.headPassed == 2u) &&
+                                   (sim.isFailArmed == false));
+                        SSF_ASSERT(_SSFFSRUTPassedHeader(5u, &hdr));
+                        SSF_ASSERT((hdr.passed == 1u) && (hdr.sequence == (vol.headSequence - 1u)));
+                    }
+                    else
+                    {
+                        _SSFFSRUTModelAppend(&vol, len);
+                        SSF_ASSERT((vol.head == 5u) && (vol.headPassed == 1u));
+                    }
+                    if (log == 2u)
+                    {
+                        /* Sector 3's header, as if written past sector 3 to sector 4 */
+                        SSF_ASSERT(_SSFFSRUTPassedHeader(3u, &hdr));
+                        hdr.sectorIndex = 4u;
+                        hdr.passed = 1u;
+                        hdr.sequence++;
+                        _SSFFSRHeaderEncodeForTest(&hdr, raw, sizeof(raw));
+                        SSF_ASSERT(SSFFSSimProgram(&sim, 4u * ss, raw, sizeof(raw)));
+                    }
+                    next = vol.head;
+                    _SSFFSRUTModelFill(&vol, len);
+                    _SSFFSRUTModelAppend(&vol, len);
+                    SSF_ASSERT((vol.head == ((next + 1u) % SSF_FSR_UT_PASSED_SECTORS)) &&
+                               (vol.headPassed == 0));
+                    /* The head and 4 sectors back: 3 window sectors from sector 3, or 4 from 2 */
+                    SSF_ASSERT((vol.oldest == ((log == 1u) ? 3u : 2u)) &&
+                               (vol.windowCount == ((log == 1u) ? 3u : 4u)));
+
+                    /* Every record of the window, in order; one bad read gives DEVICE at most */
+                    /* once and loses nothing                                                  */
+                    SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+                    SSFFSSimResetCounters(&sim);
+                    if (place != 0)
+                    {
+                        SSFFSSimReadFaultAt(&sim, ((3u + place) % SSF_FSR_UT_PASSED_SECTORS) * ss,
+                                            at, SSF_FS_SIM_READ_FAULT_FAIL);
+                    }
+                    devices = _SSFFSRUTModelReadAll(&vol, &reader, 0, 0, &tears);
+                    SSFFSSimGetCounters(&sim, &counters);
+                    SSF_ASSERT(tears == 0);
+                    SSF_ASSERT((devices <= counters.readFaults) && (counters.readFaults <= 1u));
+                    SSF_ASSERT((place != 0) || (counters.readFaults == 0));
+                    fired += (uint32_t)counters.readFaults;
+                    given += devices;
+                    SSFFSSimDisarm(&sim);
+                    SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+                    SSF_ASSERT(_SSFFSRUTModelReadAll(&vol, &reader, 0, 0, &tears) == 0);
+                    SSF_ASSERT(tears == 0);
+                    SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_LAST, 0);
+                    _SSFFSRUTModelLast(&vol, &reader);
+
+                    /* Mount finds the same window, and its reader the same records */
+                    SSF_ASSERT(_SSFFSRUTPassedMount(&m, &sim));
+                    SSF_ASSERT((m.head == vol.head) && (m.oldest == vol.oldest) &&
+                               (m.windowCount == vol.windowCount) &&
+                               (m.startOffset == vol.startOffset) &&
+                               (m.endOffset == vol.endOffset));
+                    SSFFSRReaderInit(&m, &reader, SSF_FSR_FROM_OLDEST, 0);
+                    SSF_ASSERT(_SSFFSRUTModelReadAll(&m, &reader, 0, 0, &tears) == 0);
+                    SSF_ASSERT(tears == 0);
+                    SSFFSRUnmount(&m);
+                    _SSFFSRUTServiceSecond(&vol);
+                    SSFFSRUnmount(&vol);
+                    SSFFSSimDeInit(&sim);
+                    if (place == 0) break;
+                }
+            }
+        }
+
+        /* After a loss the reader looks at the sector next to its own too. Sector 4 takes a */
+        /* header that is reported failed, then does not erase: sector 5 follows sector 3    */
+        /* past it. Then the header of sector 3 decays under a reader in sector 2: it loses  */
+        /* sector 3, goes to sector 4, which has no record, and from there to sector 5       */
+        _SSFFSRUTPassedStart(&vol, &sim, len, 3u);
+        SSF_ASSERT(vol.spareState == SSF_FSR_SPARE_BLANK);
+        _SSFFSRUTModelFill(&vol, len);
+        SSF_ASSERT(SSFFSSimSetBadErase(&sim, 4u * ss));
+        SSFFSSimFailKindAt(&sim, 0, SSF_FS_SIM_FAIL_LATE);
+        _SSFFSRUTModelAppend(&vol, len);
+        SSF_ASSERT((vol.head == 5u) && (vol.headPassed == 1u) && (sim.isFailArmed == false));
+        SSF_ASSERT(_SSFFSRUTPassedHeader(4u, &hdr));
+        SSF_ASSERT((hdr.passed == 0) && (hdr.sequence == (vol.headSequence - 1u)));
+        _SSFFSRUTModelFill(&vol, len);
+        _SSFFSRUTModelAppend(&vol, len);
+        SSF_ASSERT((vol.head == 0) && (vol.oldest == 2u) && (vol.windowCount == 4u));
+        /* The headers of sectors 4 and 5 both follow sector 3: sector 5 is in the window */
+        SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+        SSF_ASSERT((_SSFFSRUTModelReadAll(&vol, &reader, 0, 0, &tears) == 0) && (tears == 0));
+        SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+        _SSFFSRUTModelRead(&vol, &reader);
+        SSF_ASSERT(_SSFFSRUTPassedHeader(3u, &hdr) && _SSFFSRUTPassedHeader(5u, &other));
+        SSFFSSimFlipBit(&sim, (3u * ss) + 40u, 2u);
+        SSF_ASSERT(_SSFFSRUTPassedHeader(3u, &bad) == false);
+        /* Only the records of sector 3 are lost: CORRUPT on the way to sector 4 and to 5 */
+        SSF_ASSERT(_SSFFSRUTModelReadAll(&vol, &reader, hdr.sectorStart, other.sectorStart,
+                                         &tears) == 0);
+        SSF_ASSERT(tears == 2u);
+        SSFFSRUnmount(&vol);
+        SSFFSSimDeInit(&sim);
+    }
+    /* Bad reads were made, and some were given as DEVICE */
+    SSF_ASSERT((fired >= 16u) && (given > 0));
+    _ssfFSRUTKeyOpt = keyOpt;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests readers and servicing against a model: random Appends, reads by several readers,   */
 /* Services, Resets, reader restarts and remounts (section 17.3).                                */
 /* --------------------------------------------------------------------------------------------- */
@@ -9600,6 +9895,7 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTReset();
     _SSFFSRUTResetFailedAppend();
     _SSFFSRUTReadBadPlaces();
+    _SSFFSRUTReadPassed();
     _SSFFSRUTReadModel();
     _ssfFSRUTBusy = 2u;
     _SSFFSRUTReadModel();   /* With erases busy, pump calls and idle devices (FS-V05) */

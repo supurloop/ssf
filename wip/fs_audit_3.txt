@@ -268,8 +268,8 @@ C3-20  FIXED 2026-12-26  Medium, P3  [found while fixing C3-04; fuzz]  ssfnand: 
           the commit tests follow the new rule. Fuzz modes 513 and 545: 97 and 78 failing of
           400 seeds before, 0 of 1200 each after; 20 regression modes, 150 seeds each: 0.
 
-C6-13  Medium, P2  [found while fixing C6-01; reproduced on 7ddff4e8]  ssffsr: a reader skips a
-        sector of acknowledged records after a passed-over sector whose header landed
+C6-13  FIXED 2026-12-26  Medium, P2  [found while fixing C6-01; reproduced on 7ddff4e8]  ssffsr: a
+        reader skips a sector of acknowledged records after a passed-over sector whose header landed
   Where:  ssffsr.c _SSFFSRFindNext (reader), after a sector open that passed two sectors.
   Rule:   LR01 (every acknowledged record is read, in order).
   What:   A sector erase fails; the next sector's header program is reported failed but landed;
@@ -282,12 +282,43 @@ C6-13  Medium, P2  [found while fixing C6-01; reproduced on 7ddff4e8]  ssffsr: a
           --mode 2.
   Fix:    The reader takes as next only a sector whose sequence and start chain from the one
           it leaves.
+  Done:   The stale header chains from the reader's sector too (sequence, passed count and start
+          are those the real next one would have), so chaining alone cannot tell them apart.
+          _SSFFSRFindNext now reads the header of every sector the next one can have passed
+          over (as many as the window holds bad ones, from RAM: none on a volume with no bad
+          sector). Unless the only header that follows the reader's sector is the next
+          sector's, it walks from the head back, with the header test of Mount's walk, and
+          takes the sector that reaches. The walk is written out in _SSFFSRFindNext: through
+          helpers the header key was used 272 bytes deeper (clang -O0) and an AES state stayed
+          below the stack wipe, which tools/deadstack found once it scanned this read (new
+          scan "ssffsr ReadRecord two headers"). After a loss, _SSFFSRReaderSkipSector no
+          longer jumps over the sector next to the reader's when its header is newer but does
+          not chain (three faults; found by reading). The walks from the head back
+          (_SSFFSRFindSector, FROM_LAST, Service, the cursor fix at Mount) never had the
+          assumption. Test _SSFFSRUTReadPassed; mutants ssffsr_LR03_passed_near, _LR14_walk,
+          _LR10_skip_next; _LR15_reader rewritten. rep 2 1 at PU 16: 8 records and 1 CORRUPT
+          before, 14 and 0 after; ssffsr_c4 seed 424473 mode 2 passes.
 
-C6-14  Medium (unrated until diagnosed)  [fuzz, on 7ddff4e8 and after]  ssffsr: fsrfuzz reports a
-        missing record
+C6-14  FIXED 2026-12-26  Medium, P2  [fuzz, on 7ddff4e8 and after; reproduced]  ssffsr: one bad
+        read of a sector header past a passed-over sector costs a reader a sector of records
+  Where:  ssffsr.c _SSFFSRFindNext: *isFailOut was set only for the sector next to the reader's.
+  Rule:   LR14 (one bad read is not a loss), LR15 (readers see no gap past a bad sector).
+  What:   The window holds a sector passed over (here sector 4 of 5, between sectors 3 and 0).
+          One read of the header of the sector after it fails. The reader takes that header as
+          not ours, finds no next sector, returns CORRUPT (not DEVICE) and moves to the next
+          sector: the rest of its own sector, here all of sector 3, is never read by it. The
+          records stay on flash; a new reader gets them. A module fault, not the model's.
+  Events: a bad sector in the window, and one failed read.
   Evidence: /var/tmp/ssf-audit3/fix/C6-01/fz/ssffsr_c1 --seed 424242 --count 600 --mode 3:
-          "MISSING (exact): record offset 233450 serial 1568". Not diagnosed: a module fault
-          or a fault of the fuzzer's model.
+          "MISSING (exact): record offset 233450 serial 1568"; first failing history: seed
+          424267, at op 568 (trace: /var/tmp/ssf-audit3/fix/C6-13/c14e.txt).
+  Done:   _SSFFSRFindNext reads a header past the sector next to the reader's again, at once,
+          when the read fails or does not decode, as Mount does: only two failures in a row
+          make it not ours. DEVICE with a retry was not chosen there: with
+          two unreadable headers in reach the retries would take turns for ever (F7-02).
+          Test _SSFFSRUTReadPassed (one failed read of each header near the bad sector, at
+          the reader's first to fourth read of it); mutant ssffsr_LR14_next. The fuzzer run
+          above passes (600 histories).
 
 C3-21  Low, P2  [noticed while fixing C3-20; code read]  ssfnand: two bad reads of a block's page 0
         in one mount, with a mark byte that is not 0xFF, make the block BAD for that mount and

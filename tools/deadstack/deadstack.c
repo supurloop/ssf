@@ -608,6 +608,12 @@ static void _DSFsrRead(void)
 {
     (void)SSFFSRReadRecord(&_dsFsr, &_dsReader, _dsRead, sizeof(_dsRead), &_dsLen, &_dsFsrOut);
 }
+static void _DSFsrFill(void)
+{
+    while (SSF_FSR_RECORD_SIZE(DS_RECORD, SSF_FSR_ENC_CHECK_SIZE) <=
+           (SSF_FSR_SECTOR_SIZE - _dsFsr.headPos))
+    { _DSFsrAppend(); }
+}
 static void _DSFsrService(void)
 { (void)SSFFSRService(&_dsFsr, 0, SSFFSRTell(&_dsReader), &_dsFsrOut); }
 static void _DSFsrReset(void) { (void)SSFFSRReset(&_dsFsr, &_dsFsrOut); }
@@ -633,6 +639,7 @@ static void _DSFill(uint8_t *buf, size_t n, uint32_t *x)
 /* --------------------------------------------------------------------------------------------- */
 static void _DSPass(uint32_t x)
 {
+    uint16_t head;
     int i;
 
     memset(_dsTable, 0, sizeof(_dsTable));
@@ -738,6 +745,27 @@ static void _DSPass(uint32_t x)
     _DSRun("ssffsr Service", _DSFsrService);
     _DSRun("ssffsr Reset", _DSFsrReset);
     _DSRun("ssffsr Task", _DSFsrTask);
+    /* A reader goes on to the next sector where the headers of two sectors follow its own:  */
+    /* the sector after it never erases, the header of the next one lands though reported    */
+    /* failed and the open goes on. The window sector is found from the head back, with the  */
+    /* header key used more frames down (C6-13)                                              */
+    head = _dsFsr.head;
+    (void)SSFFSSimSetBadErase(&_dsFsrSim, ((head + 2u) % DS_SECTORS) * SSF_FSR_SECTOR_SIZE);
+    while (_dsFsr.head == head) _DSFsrAppend();
+    _DSFsrFill();
+    SSFFSSimFailKindAt(&_dsFsrSim, 2, SSF_FS_SIM_FAIL_CLEAN);
+    _DSFsrAppend();
+    SSFFSSimFailKindAt(&_dsFsrSim, 2, SSF_FS_SIM_FAIL_LATE);
+    _DSFsrAppend();
+    if (_dsFsr.headPassed != 2u)
+    { printf("FAIL\tssffsr ReadRecord two headers: not set up\n"); }
+    _DSFsrFill();
+    _DSFsrAppend();
+    _DSFsrReaderInit();
+    do { _DSFsrRead(); } while (SSFFSRTell(&_dsReader) != _dsReader.sectorEnd);
+    _DSRun("ssffsr ReadRecord two headers", _DSFsrRead);
+    if (_dsFsrOut != SSF_FSR_OUTCOME_OK)
+    { printf("FAIL\tssffsr ReadRecord two headers: not OK\n"); }
     _DSRun("ssffsr Unmount", _DSFsrUnmount);
     _DSRun("ssffsr Mount wrong key", _DSFsrMountBadKey);
 }

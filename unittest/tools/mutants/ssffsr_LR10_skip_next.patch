@@ -1,0 +1,14 @@
+Control: After a loss a reader does not look at the sector next to its own.
+Entry: LR10
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2029,6 +2029,7 @@
+             *failAtOut = SSF_FSR_SECTOR_OFFSET(i);
+             return SSF_FSR_OUTCOME_DEVICE;
+         }
++        k++;
+     }
+ 
+     for (;; k++)

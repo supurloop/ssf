@@ -1846,43 +1846,84 @@ static void _SSFFSREraseAhead(SSFFSRVol_t *vol)
 /* --------------------------------------------------------------------------------------------- */
 /* Finds the window sector right after sector i (not the head) of sequence seq, bad ones passed  */
 /* over: true with it in *nextOut and its header in hdrOut, only sequence, nonce and sectorStart */
-/* set for the head. Else false; *isFailOut: the read of the sector next to i failed.            */
+/* set for the head. Else false; *isFailOut: the read of the sector next to i failed. A header   */
+/* past that one is read again if it fails or does not decode: one bad read is not damage        */
+/* (LR14). A sector passed over may hold a header that landed and follows i too, so unless the   */
+/* only header that follows i is the next sector's, the window sector is found from the head     */
+/* back, as Mount finds it. Every header is read from here, not through a helper: the header key */
+/* is then used no deeper on the stack than for a log with no bad sector (LS08).                 */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSRFindNext(SSFFSRVol_t *vol, uint16_t i, uint32_t seq, uint16_t *nextOut,
                             SSFFSRHeader_t *hdrOut, bool *isFailOut)
 {
+    uint32_t expect;
     uint32_t k;
+    uint16_t count = 0;
+    uint16_t n;
     uint16_t j;
-    bool isFail;
+    uint8_t passed;
+    bool isRead;
+    bool isNext = false;
 
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE((nextOut != NULL) && (hdrOut != NULL) && (isFailOut != NULL));
     SSF_REQUIRE(i != vol->head);
 
     *isFailOut = false;
-    for (k = 1; ; k++)
+    n = vol->sectorCount;
+    passed = vol->headPassed;
+    expect = _SSFFSRPrevSequence(vol->headSequence, vol->isHeadSkip, passed);
+
+    /* Is the head next to i, or does it follow i past bad sectors? Its header is in RAM */
+    k = (((uint32_t)vol->head + n) - i) % n;
+    if ((k == 1u) || ((passed == (k - 1u)) && (expect == seq)))
     {
-        j = (uint16_t)((i + k) % vol->sectorCount);
-        *nextOut = j;
-        /* Is it the head? Its header is in RAM */
-        if (j == vol->head)
-        {
-            memset(hdrOut, 0, sizeof(SSFFSRHeader_t));
-            hdrOut->sequence = vol->headSequence;
-            hdrOut->nonce = vol->headNonce;
-            hdrOut->sectorStart = vol->headStart;
-            return (k == 1u) ||
-                   ((vol->headPassed == (k - 1u)) &&
-                    (_SSFFSRPrevSequence(vol->headSequence, vol->isHeadSkip, vol->headPassed) ==
-                     seq));
-        }
-        isFail = false;
-        /* Is it one of ours, and newer? Then it is the next one, or shows that one is lost */
-        if (_SSFFSRReadHeaderOrFail(vol, vol->ctx, j, hdrOut, NULL, &isFail) &&
-            _SSFFSRIsHeaderOurs(hdrOut, j, vol->sectorCount) && (hdrOut->sequence > seq))
-        { return (hdrOut->passed == (k - 1u)) && (_SSFFSRPrevOf(hdrOut) == seq); }
-        if (k == 1u) *isFailOut = isFail;
+        memset(hdrOut, 0, sizeof(SSFFSRHeader_t));
+        hdrOut->sequence = vol->headSequence;
+        hdrOut->nonce = vol->headNonce;
+        hdrOut->sectorStart = vol->headStart;
+        *nextOut = vol->head;
+        return true;
     }
+
+    /* The next one passed over no more sectors than the window holds that are not its own. */
+    /* From the farthest back to the sector next to i, whose header is then the one left    */
+    k = SSF_MIN(k - 1u, ((uint32_t)_SSFFSRWindowBack(vol) + 2u) - vol->windowCount);
+    for (; k > 0; k--)
+    {
+        j = (uint16_t)((i + k) % n);
+        isRead = _SSFFSRReadHeaderOrFail(vol, vol->ctx, j, hdrOut, NULL, isFailOut);
+        if ((k > 1u) && (isRead == false))
+        { isRead = _SSFFSRReadHeaderOrFail(vol, vol->ctx, j, hdrOut, NULL, isFailOut); }
+        /* Is it one of ours that follows i: i right before it, past the sectors between? */
+        isNext = isRead && _SSFFSRIsHeaderOurs(hdrOut, j, n) && (hdrOut->passed == (k - 1u)) &&
+                 (_SSFFSRPrevOf(hdrOut) == seq);
+        if (isNext) count++;
+    }
+    *nextOut = (uint16_t)((i + 1u) % n);
+    /* Does no header follow i, or only the one of the sector next to i? */
+    if ((count == 0) || ((count == 1u) && isNext)) return isNext;
+
+    /* No, one further on or several: the one the walk from the head back reaches */
+    j = vol->head;
+    for (k = 1; k < vol->windowCount; k++)
+    {
+        j = _SSFFSRPrevSector(j, passed, n);
+        /* Is header j, read again if bad, not ours or out of sequence? Then none is found */
+        if (((_SSFFSRReadHeaderOrFail(vol, vol->ctx, j, hdrOut, NULL, NULL) == false) &&
+             (_SSFFSRReadHeaderOrFail(vol, vol->ctx, j, hdrOut, NULL, NULL) == false)) ||
+            (_SSFFSRIsHeaderOurs(hdrOut, j, n) == false) || (hdrOut->sequence != expect))
+        { break; }
+        passed = hdrOut->passed;
+        expect = _SSFFSRPrevOf(hdrOut);
+        /* Is sector i the one before sector j? Then j is the next one if its header says so */
+        if (_SSFFSRPrevSector(j, passed, n) == i)
+        {
+            *nextOut = j;
+            return expect == seq;
+        }
+    }
+    return false;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1988,7 +2029,6 @@ static SSFFSROutcome_t _SSFFSRReaderSkipSector(SSFFSRVol_t *vol, SSFFSRReader_t 
             *failAtOut = SSF_FSR_SECTOR_OFFSET(i);
             return SSF_FSR_OUTCOME_DEVICE;
         }
-        k++;
     }
 
     for (;; k++)

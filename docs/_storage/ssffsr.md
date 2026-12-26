@@ -127,7 +127,10 @@ encryption. No heap.
   the flash answers, is passed over, and the log goes on in the next one. It is tried again at each
   lap and by the first open after a boot, so a sector that fails only once is not lost. A bad sector
   costs its room for records and, at each lap, two failed erases in the call that opens past it.
-  Readers see no gap. With several bad sectors in a row, each call passes one more: `Append` then
+  Readers see no gap, also where a bad sector kept a header whose program was reported failed: the
+  next sector is the one Mount finds from the newest sector back. Past a bad sector, a sector
+  header whose read fails is read again at once, with no `DEVICE`.
+  With several bad sectors in a row, each call passes one more: `Append` then
   gives `DEVICE` until it is past them (try again). A cut while an open passes a bad sector can
   leave the oldest sector partly erased: its records read `CORRUPT` until the next open drops it.
   Two good sectors keep the log going but hold only the newest sector's records, so give a volume at
@@ -589,7 +592,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 9.9–12.4 KB | — | 1.1–2.9 KB | — |
+| 10.2–12.7 KB | — | 1.1–2.9 KB | — |
 
 - **Levers:** low end without encryption and one consumer; high end with encryption and 4.
 - **Peak Stack** is ssffsr's own; add the port's program call. Without encryption the peak is

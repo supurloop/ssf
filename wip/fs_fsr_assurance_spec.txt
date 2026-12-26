@@ -649,7 +649,9 @@ LR14 [D] One bad read is not a loss
 LR15 [D] A lasting bad unit or sector never stops the log
      Shall: a unit that never reads back costs at most LR10's reach; Mount, Append and reading go on.
        A sector that never erases, or never takes a header, is passed over by Append, Reset and Format
-       while two others work; readers see no gap (amended 2026-12-24, F7-03).
+       while two others work; readers see no gap (amended 2026-12-24, F7-03), also where a sector
+       passed over kept a header that landed, or one read of a header past it fails: a reader's next
+       sector is the one Mount's walk from the head reaches (amended 2026-12-26, C6-13, C6-14).
      Under: F02 (bad ECC after a cut), F04, a lasting F03 in a sector.
      Limits: bad sectors take their room from the history, and with two good ones only the newest
        sector's records are kept. With k in a row, up to k - 1 calls give DEVICE first, after each boot

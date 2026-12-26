@@ -1,0 +1,16 @@
+Control: A reader that looks for its next sector from the head back reads each header once: one bad read costs a sector of records.
+Entry: LR14
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1910,8 +1910,7 @@
+     {
+         j = _SSFFSRPrevSector(j, passed, n);
+         /* Is header j, read again if bad, not ours or out of sequence? Then none is found */
+-        if (((_SSFFSRReadHeaderOrFail(vol, vol->ctx, j, hdrOut, NULL, NULL) == false) &&
+-             (_SSFFSRReadHeaderOrFail(vol, vol->ctx, j, hdrOut, NULL, NULL) == false)) ||
++        if ((_SSFFSRReadHeaderOrFail(vol, vol->ctx, j, hdrOut, NULL, NULL) == false) ||
+             (_SSFFSRIsHeaderOurs(hdrOut, j, n) == false) || (hdrOut->sequence != expect))
+         { break; }
+         passed = hdrOut->passed;

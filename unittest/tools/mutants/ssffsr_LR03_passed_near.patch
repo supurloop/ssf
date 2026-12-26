@@ -1,0 +1,15 @@
+Control: Where the headers of two sectors follow a reader's sector, it takes the nearer one, not the one Mount reaches (C6-13).
+Entry: LR03
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1902,7 +1902,7 @@
+     }
+     *nextOut = (uint16_t)((i + 1u) % n);
+     /* Does no header follow i, or only the one of the sector next to i? */
+-    if ((count == 0) || ((count == 1u) && isNext)) return isNext;
++    if ((count == 0) || isNext) return isNext;
+ 
+     /* No, one further on or several: the one the walk from the head back reaches */
+     j = vol->head;

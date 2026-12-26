@@ -1,0 +1,15 @@
+Control: A reader reads a header past a passed-over sector once: one bad read costs a sector of records (C6-14).
+Entry: LR14
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1893,8 +1893,6 @@
+     {
+         j = (uint16_t)((i + k) % n);
+         isRead = _SSFFSRReadHeaderOrFail(vol, vol->ctx, j, hdrOut, NULL, isFailOut);
+-        if ((k > 1u) && (isRead == false))
+-        { isRead = _SSFFSRReadHeaderOrFail(vol, vol->ctx, j, hdrOut, NULL, isFailOut); }
+         /* Is it one of ours that follows i: i right before it, past the sectors between? */
+         isNext = isRead && _SSFFSRIsHeaderOurs(hdrOut, j, n) && (hdrOut->passed == (k - 1u)) &&
+                  (_SSFFSRPrevOf(hdrOut) == seq);

@@ -224,7 +224,8 @@ C4-01  FIXED 2026-12-26  Medium, P2  [reproduced, rechecked]  ssffs: a removed f
           ssffs.md's "Wear of removes" and timing notes corrected: a Remove on a non-blocking
           port can take up to one erase time more. Test: _SSFFSUTReleaseAfterOpen.
 
-C5-01  Medium, P4  [reproduced]  ssffs: one bad read excludes a sector until the next Mount
+C5-01  FIXED 2026-12-26  Medium, P4  [reproduced]  ssffs: one bad read excludes a sector until
+        the next Mount
   Where:  ssffs.c _SSFFSIsSectorBlank (via _SSFFSFinishErase) and reclaim's source read.
   Rule:   AR17's limit (2 sectors, F03 only) and the FULL and DEVICE rows (ssffs.md:160, :164),
           which name only an erase failure.
@@ -235,6 +236,14 @@ C5-01  Medium, P4  [reproduced]  ssffs: one bad read excludes a sector until the
   Fix:    Read once more before excluding, or say so in those rows and in AR17.
   Note:   The exclusion is documented (ssffs.md:162, :752) and has a test: by design. The
           rating rests on the consequence being understated.
+  Done:   The blank check after an erase reads a chunk that fails or is not erased twice more
+          and takes it as blank only if both reads are (so one wrong read also passes no bit an
+          erase left at 0); reclaim reads a slot or data that failed to read a second time, and
+          a failed read followed by a wrong one keeps the record (sector excluded) instead of
+          dropping it as decayed. Reviewer 5's exclrd: sectors excluded 192, 224, 156 of 474,
+          476, 393 cases before, 0 after; the rdfault history 20092: 20 DEVICE before, 0 after.
+          A bad read that repeats still excludes: said in ssffs.md (FULL, DEVICE,
+          TOO_MANY_FILES rows, excludedSectors) and in AR17. Test: _SSFFSUTExcludeTwoReads.
 
 C3-20  FIXED 2026-12-26  Medium, P3  [found while fixing C3-04; fuzz]  ssfnand: Mount reads a cut
         page more than once

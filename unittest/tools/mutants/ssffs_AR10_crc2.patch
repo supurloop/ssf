@@ -4,13 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -3442,9 +3442,6 @@ static SSFFSOutcome_t _SSFFSCopyRecord(S
-     if (((slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) == 0) && (crc != slot.extCRC))
-     {
-         /* Yes, read it once more: one wrong read is not decay (audit S05) */
--        crc = SSF_CRC32_INITIAL;
--        if (_SSFFSCRCData(vol, v, slot.offset, slot.length, &crc) == false)
--        { return SSF_FS_OUTCOME_CORRUPT; }
-         /* Does it fail again, so it decayed since Mount? */
-         if (crc != slot.extCRC) return SSF_FS_OUTCOME_OLDER_VERSION;
+@@ -4001,7 +4001,7 @@ static SSFFSOutcome_t _SSFFSCopyRecord(S
+         { result = SSF_FS_OUTCOME_CORRUPT; }
+         else if (crc == slot.extCRC) break;
+         /* Was it the second read? Unreadable if either failed; else it decayed since Mount */
+-        if (c > 0u) return result;
++        return result;
      }
+     /* The copy is one generation newer, so Mount keeps the source until v is obsolete */
+     slot.flags = (uint8_t)((slot.flags & (uint8_t)((~SSF_FS_SLOT_FLAG_GEN_MASK) & 0xFFu)) |

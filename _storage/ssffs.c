@@ -438,21 +438,33 @@ static bool _SSFFSProgramVerify(void *ctx, uint32_t offset, const uint8_t *data,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the sector at offset reads back fully erased.                                 */
+/* Returns true if the sector at offset reads back fully erased. A chunk whose read fails or is  */
+/* not erased is read twice more and is blank only if both reads are: one bad read then neither  */
+/* fails a blank sector nor passes one with a bit left at 0 (C5-01).                             */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSIsSectorBlank(void *ctx, uint32_t offset)
 {
     uint8_t work[SSF_FS_WORK_BUF_SIZE];
     uint32_t done;
     size_t chunk;
+    uint8_t c;
 
     SSF_REQUIRE(((uint64_t)offset + SSF_FS_SECTOR_SIZE) <= 0xfffffffful);
 
     for (done = 0; done < SSF_FS_SECTOR_SIZE; done += (uint32_t)chunk)
     {
         chunk = SSF_MIN((size_t)(SSF_FS_SECTOR_SIZE - done), sizeof(work));
-        if (SSF_FS_PORT_READ(ctx, offset + done, work, chunk) == false) return false;
-        if (_SSFFSIsErased(work, chunk) == false) return false;
+        for (c = 0; ; c++)
+        {
+            /* Does the chunk read erased? */
+            if (SSF_FS_PORT_READ(ctx, offset + done, work, chunk) && _SSFFSIsErased(work, chunk))
+            {
+                /* Yes, was it the first read, or the second good one after a bad first? */
+                if (c != 1u) break;
+            }
+            /* No, was a read of it bad before? */
+            else if (c > 0u) return false;
+        }
     }
     return true;
 }
@@ -3932,31 +3944,36 @@ static SSFFSOutcome_t _SSFFSEraseStart(SSFFSVol_t *vol, uint16_t v)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Reads slot k of sector i, which decoded at Mount: OK, CORRUPT if the port read fails, or      */
-/* OLDER_VERSION if it does not decode on two reads, so it decayed since Mount (FS-8).           */
+/* Reads slot k of sector i, which decoded at Mount, at most twice: OK, CORRUPT if a port read    */
+/* fails and the other read is not good, or OLDER_VERSION if it does not decode on two reads, so */
+/* it decayed since Mount (FS-8).                                                                */
 /* --------------------------------------------------------------------------------------------- */
 static SSFFSOutcome_t _SSFFSReadLiveSlot(const SSFFSVol_t *vol, uint16_t i, uint16_t k,
                                          SSFFSSlot_t *slotOut)
 {
     uint8_t buf[SSF_FS_SLOT_SIZE];
     uint8_t c;
+    bool isFailed = false;
 
     SSF_REQUIRE((vol != NULL) && (slotOut != NULL));
 
-    /* One wrong read is not decay (audit S05): a slot that fails to decode is read again */
+    /* One wrong read is not decay (audit S05), and one failed read excludes no sector (C5-01): */
+    /* a slot that does not read or does not decode is read again                               */
     for (c = 0; c < 2u; c++)
     {
         if (SSF_FS_PORT_READ(vol->ctx, SSF_FS_SLOT_OFFSET(i, k), buf, sizeof(buf)) == false)
-        { return SSF_FS_OUTCOME_CORRUPT; }
-        if (_SSFFSIsSlotGood(vol, i, k, buf, slotOut) && _SSFFSIsDataPlaced(slotOut, k))
+        { isFailed = true; }
+        else if (_SSFFSIsSlotGood(vol, i, k, buf, slotOut) && _SSFFSIsDataPlaced(slotOut, k))
         { return SSF_FS_OUTCOME_OK; }
     }
-    return SSF_FS_OUTCOME_OLDER_VERSION;
+    /* Decay only if both reads answered: after a failed read the record is kept, not dropped */
+    return isFailed ? SSF_FS_OUTCOME_CORRUPT : SSF_FS_OUTCOME_OLDER_VERSION;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Copies slot k of victim v verbatim to dest: OK, DEVICE, CORRUPT (a port read fails) or        */
-/* OLDER_VERSION (its slot or data decayed, so nothing is written); *locOut kept on failure.     */
+/* Copies slot k of victim v verbatim to dest: OK, DEVICE, CORRUPT (a port read fails, and it    */
+/* does not read good on the other of two reads) or OLDER_VERSION (its slot or data decayed, so  */
+/* nothing is written); *locOut kept on failure.                                                 */
 /* --------------------------------------------------------------------------------------------- */
 static SSFFSOutcome_t _SSFFSCopyRecord(SSFFSVol_t *vol, uint16_t v, uint16_t k, uint16_t dest,
                                        SSFFSLoc_t *locOut)
@@ -3964,7 +3981,8 @@ static SSFFSOutcome_t _SSFFSCopyRecord(SSFFSVol_t *vol, uint16_t v, uint16_t k, 
     SSFFSOutcome_t result;
     SSFFSSlot_t slot;
     SSFFSLoc_t copyLoc;
-    uint32_t crc = SSF_CRC32_INITIAL;
+    uint32_t crc;
+    uint8_t c;
 
     SSF_REQUIRE((vol != NULL) && (locOut != NULL));
     SSF_REQUIRE((v < vol->sectorCount) && (dest < vol->sectorCount));
@@ -3972,19 +3990,18 @@ static SSFFSOutcome_t _SSFFSCopyRecord(SSFFSVol_t *vol, uint16_t v, uint16_t k, 
     /* Is the source unreadable or decayed? Checked first, so nothing is written for it */
     result = _SSFFSReadLiveSlot(vol, v, k, &slot);
     if (result != SSF_FS_OUTCOME_OK) return result;
-    /* Is the source's data unreadable? */
-    if (((slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) == 0) &&
-        (_SSFFSCRCData(vol, v, slot.offset, slot.length, &crc) == false))
-    { return SSF_FS_OUTCOME_CORRUPT; }
-    /* Does the source's data fail its CRC? A copy would fail its own check */
-    if (((slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) == 0) && (crc != slot.extCRC))
+    /* Does the source's data read and pass its CRC? A copy of data that fails would fail its   */
+    /* own check. One wrong read is not decay (audit S05) and one failed read excludes no sector */
+    /* (C5-01): it is read once more                                                             */
+    result = SSF_FS_OUTCOME_OLDER_VERSION;
+    for (c = 0; (slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) == 0; c++)
     {
-        /* Yes, read it once more: one wrong read is not decay (audit S05) */
         crc = SSF_CRC32_INITIAL;
         if (_SSFFSCRCData(vol, v, slot.offset, slot.length, &crc) == false)
-        { return SSF_FS_OUTCOME_CORRUPT; }
-        /* Does it fail again, so it decayed since Mount? */
-        if (crc != slot.extCRC) return SSF_FS_OUTCOME_OLDER_VERSION;
+        { result = SSF_FS_OUTCOME_CORRUPT; }
+        else if (crc == slot.extCRC) break;
+        /* Was it the second read? Unreadable if either failed; else it decayed since Mount */
+        if (c > 0u) return result;
     }
     /* The copy is one generation newer, so Mount keeps the source until v is obsolete */
     slot.flags = (uint8_t)((slot.flags & (uint8_t)((~SSF_FS_SLOT_FLAG_GEN_MASK) & 0xFFu)) |

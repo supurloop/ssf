@@ -4,11 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -424,7 +424,6 @@ static bool _SSFFSIsSectorBlank(void *ct
-     {
-         chunk = SSF_MIN((size_t)(SSF_FS_SECTOR_SIZE - done), sizeof(work));
-         if (SSF_FS_PORT_READ(ctx, offset + done, work, chunk) == false) return false;
--        if (_SSFFSIsErased(work, chunk) == false) return false;
-     }
-     return true;
- }
+@@ -457,7 +457,7 @@ static bool _SSFFSIsSectorBlank(void *ct
+         for (c = 0; ; c++)
+         {
+             /* Does the chunk read erased? */
+-            if (SSF_FS_PORT_READ(ctx, offset + done, work, chunk) && _SSFFSIsErased(work, chunk))
++            if (SSF_FS_PORT_READ(ctx, offset + done, work, chunk))
+             {
+                 /* Yes, was it the first read, or the second good one after a bad first? */
+                 if (c != 1u) break;

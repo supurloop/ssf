@@ -7160,6 +7160,187 @@ static void _SSFFSUTBlankMisread(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Builds and mounts the image of _SSFFSUTExcludeTwoReads on 3 sectors: sector 1 holds "a" and  */
+/* an older "x" of half a sector, so reclaim copies "a" out of it and erases it; sector 0 holds  */
+/* the newer "x".                                                                                */
+/* --------------------------------------------------------------------------------------------- */
+#define SSF_FS_UT_X2_A_LEN (4u * SSF_FS_PROGRAM_UNIT)
+static void _SSFFSUTExcludeImage(SSFFSVol_t *vol)
+{
+    _SSFFSUTFormattedN(3u);
+    _SSFFSUTAddFile(1, "a", 1, SSF_FS_UT_X2_A_LEN);
+    _SSFFSUTAddFile(1, "x", 2, SSF_FS_UT_CAP / 2u);
+    _SSFFSUTAddFile(0, "x", 3, SSF_FS_PROGRAM_UNIT);
+    _SSFFSUTRemountRaw(vol, 3u);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Asserts the files of _SSFFSUTExcludeImage read whole, now and after a Mount, which excludes   */
+/* no sector; unmounts.                                                                          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTExcludeCheck(SSFFSVol_t *vol)
+{
+    SSFFSStat_t stat;
+    uint8_t c;
+
+    for (c = 0; c < 2u; c++)
+    {
+        _SSFFSUTCheckImageFile(vol, "a", SSF_FS_UT_X2_A_LEN, 1u);
+        _SSFFSUTCheckImageFile(vol, "x", SSF_FS_PROGRAM_UNIT, 3u);
+        if (c == 0u) _SSFFSUTRemount(vol);
+    }
+    SSFFSStat(vol, &stat);
+    SSF_ASSERT(stat.excludedSectors == 0);
+    SSFFSUnmount(vol);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that one bad read excludes no sector and a repeated one does (C5-01), for a read   */
+/* that fails and one with a wrong bit. Blank check after an erase: one bad read of a chunk is   */
+/* followed by two more, and the sector is blank only if both are; so a bit the erase left at 0  */
+/* still excludes the sector when one read of it is wrong. Reclaim's source, a slot and its      */
+/* data: one failed read at each read of the step in turn excludes nothing and loses nothing,    */
+/* and reclaim then goes on; a second bad read after a failed one excludes the sector, and       */
+/* never drops the file.                                                                         */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTExcludeTwoReads(void)
+{
+    static const SSFFSSimReadFault_t kinds[4][2] =
+    {
+        { SSF_FS_SIM_READ_FAULT_FAIL, SSF_FS_SIM_READ_FAULT_MAX },
+        { SSF_FS_SIM_READ_FAULT_FAIL, SSF_FS_SIM_READ_FAULT_FAIL },
+        { SSF_FS_SIM_READ_FAULT_FAIL, SSF_FS_SIM_READ_FAULT_FLIP },
+        { SSF_FS_SIM_READ_FAULT_FLIP, SSF_FS_SIM_READ_FAULT_FAIL }
+    };
+    SSFFSVol_t vol;
+    SSFFSStat_t stat;
+    SSFFSSlot_t slot;
+    SSFFSSimCounters_t counters;
+    SSFFSOutcome_t outcome;
+    SSFFSLoc_t loc;
+    uint32_t free1 = SSF_FS_SECTOR_SIZE + SSF_FS_HEADER_REGION + (2u * SSF_FS_SLOT_REGION);
+    uint32_t at;
+    uint32_t skip;
+    uint32_t excluded;
+    uint32_t n;
+    uint8_t kind;
+    uint8_t c;
+    uint8_t what;
+    bool more;
+    bool isDone;
+
+    /* Blank check: c 0 one bad read, 1 the next bad too, 2 the one after the next */
+    for (kind = 0; kind < 2u; kind++)
+    {
+        for (c = 0; c < 3u; c++)
+        {
+            _SSFFSUTExcludeImage(&vol);
+            SSFFSSimResetCounters(&_ssfFSUTSim);
+            SSF_ASSERT(SSFFSSimReadFaultAdd(&_ssfFSUTSim, free1, 0, (SSFFSSimReadFault_t)kind, 3));
+            if (c > 0u)
+            {
+                SSF_ASSERT(SSFFSSimReadFaultAdd(&_ssfFSUTSim, free1, c,
+                                                (SSFFSSimReadFault_t)kind, 3));
+            }
+            isDone = SSFFSReclaim(&vol, &more, &outcome);
+            SSFFSSimGetCounters(&_ssfFSUTSim, &counters);
+            SSFFSSimDisarm(&_ssfFSUTSim);
+            SSFFSStat(&vol, &stat);
+            SSF_ASSERT((counters.erases == 1u) && (counters.readFaults == ((c == 0u) ? 1u : 2u)));
+            /* Was it one bad read? The sector is erased and in use */
+            if (c == 0u)
+            {
+                SSF_ASSERT(isDone && (outcome == SSF_FS_OUTCOME_OK));
+                SSF_ASSERT((stat.excludedSectors == 0) &&
+                           (vol.sector[1].state == SSF_FS_SECTOR_DATA));
+            }
+            /* No, two: excluded until the next Mount */
+            else
+            {
+                SSF_ASSERT((isDone == false) && (outcome == SSF_FS_OUTCOME_DEVICE));
+                SSF_ASSERT((stat.excludedSectors == 1u) &&
+                           (vol.sector[1].state == SSF_FS_SECTOR_EXCLUDED));
+            }
+            _SSFFSUTExcludeCheck(&vol);
+        }
+    }
+
+    /* An erase in flight leaves one bit at 0; the second read of it is wrong: not blank */
+    _SSFFSUTExcludeImage(&vol);
+    SSFFSSimSetEraseBusy(&_ssfFSUTSim, 50u);
+    SSF_ASSERT(SSFFSReclaim(&vol, &more, NULL));
+    SSF_ASSERT(vol.sector[1].state == SSF_FS_SECTOR_ERASING);
+    while (SSFFSSimIsBusy(&_ssfFSUTSim)) {}
+    SSFFSSimSetEraseBusy(&_ssfFSUTSim, 0);
+    _ssfFSUTMem[free1] &= 0xf7u;
+    SSFFSSimResetCounters(&_ssfFSUTSim);
+    SSF_ASSERT(SSFFSSimReadFaultAdd(&_ssfFSUTSim, free1, 1, SSF_FS_SIM_READ_FAULT_FLIP, 3));
+    (void)SSFFSReclaim(&vol, &more, NULL);
+    SSFFSSimGetCounters(&_ssfFSUTSim, &counters);
+    SSFFSSimDisarm(&_ssfFSUTSim);
+    SSF_ASSERT((counters.readFaults == 1u) && (vol.sector[1].state == SSF_FS_SECTOR_EXCLUDED));
+    _SSFFSUTExcludeCheck(&vol);
+
+    /* Reclaim's source: what 0 a's slot, 1 its data; kinds of the bad read and the next read */
+    for (what = 0; what < 2u; what++)
+    {
+        for (kind = 0; kind < 4u; kind++)
+        {
+            excluded = 0;
+            for (skip = 0; ; skip++)
+            {
+                SSF_ASSERT(skip < 100u);
+                _SSFFSUTExcludeImage(&vol);
+                loc = _SSFFSUTEntry(&vol, "a")->current.ext[0];
+                SSF_ASSERT(loc.sector == 1u);
+                at = (uint32_t)(_SSFFSUTSlotPtr(loc.sector, loc.slot) - _ssfFSUTMem);
+                if (what == 1u)
+                {
+                    SSF_ASSERT(_SSFFSSlotDecodeForTest(&_ssfFSUTMem[at], SSF_FS_SLOT_SIZE, &slot));
+                    at = SSF_FS_SECTOR_SIZE + slot.offset;
+                }
+                SSFFSSimResetCounters(&_ssfFSUTSim);
+                SSF_ASSERT(SSFFSSimReadFaultAdd(&_ssfFSUTSim, at, skip, kinds[kind][0], 3));
+                if (kinds[kind][1] != SSF_FS_SIM_READ_FAULT_MAX)
+                {
+                    SSF_ASSERT(SSFFSSimReadFaultAdd(&_ssfFSUTSim, at, skip + 1u, kinds[kind][1],
+                                                    3));
+                }
+                isDone = SSFFSReclaim(&vol, &more, &outcome);
+                SSFFSSimGetCounters(&_ssfFSUTSim, &counters);
+                SSFFSSimDisarm(&_ssfFSUTSim);
+                SSFFSStat(&vol, &stat);
+                SSF_ASSERT(isDone || (outcome == SSF_FS_OUTCOME_DEVICE));
+                /* Was it one bad read? Nothing is excluded */
+                SSF_ASSERT((kind != 0u) || (stat.excludedSectors == 0));
+                /* Is a sector excluded? */
+                if (stat.excludedSectors != 0)
+                {
+                    SSF_ASSERT((isDone == false) &&
+                               (vol.sector[1].state == SSF_FS_SECTOR_EXCLUDED));
+                    excluded++;
+                }
+                /* No, reclaim goes on, also after a copy whose read failed (DEVICE once) */
+                else
+                {
+                    for (n = 0, more = true; more; n++)
+                    {
+                        SSF_ASSERT(n < 20u);
+                        SSF_ASSERT(SSFFSReclaim(&vol, &more, NULL));
+                    }
+                    SSF_ASSERT(vol.sector[1].liveBytes == 0);
+                }
+                _SSFFSUTExcludeCheck(&vol);
+                /* Did the step read it fewer times? */
+                if (counters.readFaults == 0u) break;
+            }
+            SSF_ASSERT(skip > 0u);
+            SSF_ASSERT((kind == 0u) || (excluded > 0u));
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests one wrong or failed read of the newest record at Mount when reclaim has erased all */
 /* older ones (F4-01): writes acknowledged after it are still the newest at the next Mount.      */
 /* --------------------------------------------------------------------------------------------- */
@@ -13906,6 +14087,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTHeaderMisread();
     _SSFFSUTExcludedCopy();
     _SSFFSUTBlankMisread();
+    _SSFFSUTExcludeTwoReads();
     _SSFFSUTNewestMisread();
     _SSFFSUTCutSlotClaim(3000u, false);
     _SSFFSUTCutSlotClaim(0, false);

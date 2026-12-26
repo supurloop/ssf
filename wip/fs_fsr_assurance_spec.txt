@@ -385,8 +385,12 @@ AR16 [D] Listing is stable
 AR17 [D] Worn sectors are fenced off and reported
      Shall: a sector whose erase failed is not used until the next Mount, its loss costs no file,
        and Stat reports it in excludedSectors.
-     Under: F03.
-     Limits: with 2 sectors, writes may return FULL or DEVICE until the next Mount. While the
+     Under: F03; F06 for the reads named in the limits.
+     Limits: on a small volume (2 sectors; seen up to 4 of 512 bytes), writes may return FULL or
+       DEVICE until the next Mount. A sector is excluded in the same way, with the same effect,
+       when a chunk of the blank check after its erase reads bad again on one of the next two
+       reads, or a slot or data that reclaim copies from it fails to read and is not good on a
+       second read: one bad read (F06) excludes none (C5-01, amended 2026-12-26). While the
        sector's erase keeps failing, each removed name with older records in it keeps its index
        entry, through Mount and Reclaim: new names can get TOO_MANY_FILES with fewer than
        SSF_FS_MAX_FILES files. Voiding those records in place is not done: a cut in it can let

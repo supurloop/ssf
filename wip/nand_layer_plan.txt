@@ -456,6 +456,9 @@ ND18 Suspect sectors and the task (ND04 b, ND12 b; for N04).   DECIDED 2026-12-1
      kept only where something else failed before the record's turn. No format change; one
      flag in RAM (in padding). Not covered: Mount itself reads a cut page more than once and
      can decide differently each time (fuzz mode 513), see the fix job's notes.
+     Amended 2026-12-26 (C3-05, C3-20): see ND21. Mount decides from one read; "gone by then"
+     holds only for a last record that read at the mount; and a sector whose compaction was cut
+     before its commit is rewritten too.
 
 ND19 A cut log page that a mount reads as clean erased (A8-12 of wip/fs_audit_2.txt).
                                                               DECIDED 2026-12-25: (a)
@@ -509,6 +512,68 @@ ND20 A cut commit that a mount reads as clean erased (C3-01 of wip/fs_audit_3.tx
      Chosen (a) by the fix job's rule (least flash, RAM and wear that fully closes it); the
      user asked for best judgment on choices not foreseen. Limits as ND19: more than 4 mounts
      that wrote, the end of the page sequence, and a floor that did not reach a commit (C3-03).
+
+ND21 What a sector's last page is, decided once at Mount (C3-02 / C8-01, C3-05, C3-20 of
+     wip/fs_audit_3.txt).                                 DECIDED 2026-12-26: (a) in each part
+     Mount read a sector's last used page up to four times: in the scan of its log, twice when
+     the weak sectors were marked, and in a second scan when the page was taken for decayed.
+     A page a cut left may read differently each time (good, uncorrectable with a header copy
+     whole, no header, erased), so the index and the marks could disagree. Three parts.
+     1. Cut or decayed (C3-02, C3-20). A hidden page (ND19) that later read uncorrectable with
+        its header whole was dropped by the scan as unseen and then indexed by the second scan
+        as decayed: bytes never programmed read false, and with part 2 no write was taken
+        again. A page that the scan dropped as cut and that read good two reads later left its
+        sector unmarked: never rewritten, the cut program showed at a later mount.
+        (a) One read decides. The scan reads each log page once and settles the last used page
+            there. No header, a header no mount saw (ND19), or a record not finished: a cut
+            program's, left out, and the sector is WEAK. It reads and was seen: indexed, and
+            its sequence is the sector's claim to the newest page. It does not read, its header
+            does and it was seen: indexed as lost and marked LASTBAD until every sector is
+            scanned. Then the page is read once more for the sequence in its header, a value
+            that is the same whenever a header reads: below the newest last page that read, it
+            decayed and stays (A3-03); else, or with no header at that read, or at the end of
+            the page sequence, it is a cut program's: the pages below it are indexed again,
+            without reading it, and the sector is WEAK. A sector with no log page has its
+            commit read once: not good, the sector is WEAK. No RAM (one flag bit); a mount
+            reads one or two pages fewer per sector.
+        (b) Keep each sector's last page sequence in RAM for the second step (4 bytes a sector):
+            no second read at all, but RAM for what a header read gives.
+        (c) Only the reviewers' condition (the unseen test in the decayed rule): closes C3-02
+            and leaves the other orders of C3-20.
+     2. A WEAK sector whose last record did not read at the mount (C3-05). The rewrite before
+        the first write failed on that record and asked for a new mount, which found the same.
+        Reached through part 1, and by a last page that decayed followed by a compaction cut
+        at its commit.
+        (a) A new mount is asked for only when the last record read at this mount (not
+            LASTBAD), in _SSFNANDCheckLast and in the sector read (C3-04's flag). A record that
+            did not is lost as any log page is: the rewrite marks its image page (ND17).
+        (b) Leave such a sector as a LOST one is, until its erase: bytes beside the record stay
+            readable for longer, but the landed block stays kept, and the sector's own next
+            program compacts it the same way.
+     3. A compaction cut before its commit (found while fixing C3-01; fuzz mode 17). A cut page
+        reads good at mount 1 and its sector is WEAK; the rewrite is cut inside the image; at
+        mount 2 the page reads erased, the sector is not WEAK, and the image pages have put the
+        mount's start above the page, so ND19 takes it for seen; writes are acknowledged; at
+        mount 3 the page reads good and is accepted.
+        (a) At Mount a garbage block whose first page is an image page with a generation above
+            its sector's is landed (F2-03) and the sector WEAK, whatever its commit page reads.
+            Before, only if the commit page was not clean or the last image page was good. The
+            block is kept as the mark until the sector is rewritten, so a cut in the rewrite
+            of another sector does not lose it. Cost: after a cut inside an image the sector is
+            rewritten at the first write (one erase, I + 1 programs); two page reads fewer for
+            such a block at Mount, and less code.
+        (b) State it as a limit.
+     Chosen (a) three times by the fix job's rule (least flash, RAM and wear that fully closes
+     it); the user asked for best judgment on choices not foreseen. No format change.
+     Limits that stay: C3-03 (a floor that did not reach a commit); the end of the page
+     sequence; a kept block that is erased because no other is left; and several cuts in a
+     row. Of the last kind: (i) the sector with the newest page that reads is rewritten last
+     (A3-06), so a cut after another sector's rewrite and before its own leaves no mark of it,
+     and its page, hidden at the next mount, counts as seen; (ii) two sectors that end in a cut
+     program, one hidden until now and one fresh, are rewritten in sector order, so a third
+     cut in the first rewrite can leave the fresh page older than a page of another sector:
+     if only its header reads then, it is taken for decayed and its bytes read false until
+     the sector is erased (fuzz mode 19 seed 86).
 
 5. SIZING (to fill once ND05, ND09, ND10 are decided)
 -----------------------------------------------------
@@ -738,7 +803,8 @@ ND20 A cut commit that a mount reads as clean erased (C3-01 of wip/fs_audit_3.tx
     incomplete and ignored (ND06).
   - The last used page, if not good (torn, header only, no header, nearly erased), is the
     program a cut interrupted (U4): it and the rest of its record are ignored. ND04 makes
-    that page suspect even when it reads good (N04).
+    that page suspect even when it reads good (N04). Since A3-03 a header-only last page
+    older than another sector's last page is a decayed one; ND21 has the rule as built.
   - Any other page with no good header sets the sector's LOST flag (ND07): bytes not
     covered by a readable record read false until the sector is erased.
   - A page with a good header but bad payload is indexed as unreadable; a byte it covers

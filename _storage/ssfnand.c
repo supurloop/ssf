@@ -111,6 +111,9 @@
 #define SSF_NAND_SECTOR_NEWEST  (0x20u)    /* Mounted, weak: it holds the newest page that    */
                                            /* reads; rewritten after the other weak ones       */
                                            /* (A3-06)                                          */
+#define SSF_NAND_SECTOR_LASTBAD (0x40u)    /* Mounted: its last log page is indexed and did   */
+                                           /* not read at the mount: it decayed, and is lost   */
+                                           /* as any log page is (C3-05)                       */
 #define SSF_NAND_SECTOR_REWRITE (SSF_NAND_SECTOR_SUSPECT | SSF_NAND_SECTOR_SCRUB)
 
 /* What a page read holds (readKind) */
@@ -573,13 +576,13 @@ static bool _SSFNANDIsLogHdr(const SSFNAND_t *nand, uint16_t s, uint8_t kind,
 
 /* --------------------------------------------------------------------------------------------- */
 /* Feeds used page page of sector s's active block to the record being assembled. kind and hdr   */
-/* say what it holds. At mount (isMount) a last page that is not good is the program a cut       */
-/* interrupted and is ignored (U4), and any other page with no header makes the sector LOST      */
-/* (ND07); in a program, a page with no header is a failed attempt and is ignored. A record is   */
-/* indexed once its last page is fed; pages of a record never finished stay unindexed (ND06).    */
+/* say what it holds. At mount (isMount) a page with no header makes the sector LOST (ND07): the */
+/* caller does not feed the last used page if a cut left it (U4). In a program, a page with no   */
+/* header is a failed attempt and is ignored. A record is indexed once its last page is fed;     */
+/* pages of a record never finished stay unindexed (ND06).                                       */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFNANDScanPage(SSFNAND_t *nand, uint16_t s, SSFNANDRec_t *rec, uint16_t page,
-                             uint8_t kind, const SSFNANDHdr_t *hdr, bool isLast, bool isMount)
+                             uint8_t kind, const SSFNANDHdr_t *hdr, bool isMount)
 {
     SSFNANDSector_t *sec = &nand->sector[s];
 
@@ -587,11 +590,6 @@ static void _SSFNANDScanPage(SSFNAND_t *nand, uint16_t s, SSFNANDRec_t *rec, uin
     if ((kind >= SSF_NAND_PAGE_HDR) && (_SSFNANDIsLogHdr(nand, s, kind, hdr) == false))
     { kind = SSF_NAND_PAGE_NOHDR; }
 
-    if (isMount && isLast && (kind != SSF_NAND_PAGE_GOOD))
-    {
-        _SSFNANDRecDrop(nand, s, rec);
-        return;
-    }
     if (kind < SSF_NAND_PAGE_HDR)
     {
         if (isMount) sec->flags |= SSF_NAND_SECTOR_LOST;
@@ -804,50 +802,83 @@ static bool _SSFNANDAlloc(SSFNAND_t *nand, uint16_t s)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Reads sector s's active block's log into the RAM index (ND05, plan 8.3). A last page that is */
-/* not good is the program a cut interrupted if isLastCut, else a page like any other, whose     */
-/* bytes do not read. Returns false if a port read failed.                                       */
+/* Reads sector s's active block's log into the RAM index (ND05, plan 8.3), each page once. With */
+/* cut SSF_NAND_NONE it decides what the last used page is, from that one read (C3-20): a cut    */
+/* program's, which is left out and makes the sector WEAK; a page with a header that did not     */
+/* read, indexed with LASTBAD set until _SSFNANDMountWeak() tells cut from decayed; or one that  */
+/* reads, whose page sequence is then *seqOut (else 0). Else cut is the last used page, known    */
+/* for a cut program's: the pages below it are indexed and it is not read. Returns false if a    */
+/* port read failed.                                                                             */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFNANDScanLog(SSFNAND_t *nand, uint16_t s, bool isLastCut)
+static bool _SSFNANDScanLog(SSFNAND_t *nand, uint16_t s, uint16_t cut, uint32_t *seqOut)
 {
     SSFNANDSector_t *sec = &nand->sector[s];
     SSFNANDRec_t rec;
     SSFNANDHeld_t held;
     SSFNANDHdr_t hdr;
+    uint16_t end = (cut == SSF_NAND_NONE) ? nand->geo.pagesPerBlock : cut;
     uint16_t p;
     uint8_t kind;
 
+    *seqOut = 0;
     memset(&rec, 0, sizeof(rec));
     memset(&held, 0, sizeof(held));
-    for (p = (uint16_t)(sec->commitPage + 1u); p < nand->geo.pagesPerBlock; p++)
+    for (p = (uint16_t)(sec->commitPage + 1u); p < end; p++)
     {
         if (_SSFNANDReadPage(nand, sec->block, p, &kind, &hdr) == false) return false;
         /* A blank page held no record. It is not programmed either: the sector is suspect,  */
         /* so its next program goes to a new block                                            */
         if ((kind == SSF_NAND_PAGE_CLEAN) || (kind == SSF_NAND_PAGE_BLANK)) continue;
         if (held.isHeld)
-        { _SSFNANDScanPage(nand, s, &rec, held.page, held.kind, &held.hdr, false, true); }
+        { _SSFNANDScanPage(nand, s, &rec, held.page, held.kind, &held.hdr, true); }
         held.hdr = hdr;
         held.page = p;
         held.kind = kind;
         held.isHeld = true;
     }
 
-    /* The next free page is the one after the highest used page (DR02). A last page that no */
-    /* mount can have seen is a cut program's too, though it reads (A8-12): the sector is     */
-    /* rewritten before any other program, as one that ends in a cut program is               */
-    if (held.isHeld)
+    /* Is the last used page known? Then every page found is one below it */
+    if (cut != SSF_NAND_NONE)
     {
-        if (isLastCut && _SSFNANDIsLogHdr(nand, s, held.kind, &held.hdr) &&
-            _SSFNANDIsUnseen(nand, s, held.hdr.sequence))
-        {
-            held.kind = SSF_NAND_PAGE_NOHDR;
-            sec->flags |= SSF_NAND_SECTOR_WEAK;
-        }
-        _SSFNANDScanPage(nand, s, &rec, held.page, held.kind, &held.hdr, isLastCut, true);
-        sec->nextPage = (uint16_t)(held.page + 1u);
+        if (held.isHeld)
+        { _SSFNANDScanPage(nand, s, &rec, held.page, held.kind, &held.hdr, true); }
     }
-    else sec->nextPage = (uint16_t)(sec->commitPage + 1u);
+    else if (held.isHeld == false)
+    {
+        /* No log page: the commit is the last used page. One that does not read now is */
+        /* marginal, and one no mount saw is not the newest page (C3-01)                */
+        sec->nextPage = (uint16_t)(sec->commitPage + 1u);
+        if (_SSFNANDReadPage(nand, sec->block, sec->commitPage, &kind, &hdr) == false)
+        { return false; }
+        if ((kind == SSF_NAND_PAGE_GOOD) && (_SSFNANDIsUnseen(nand, s, hdr.sequence) == false))
+        { *seqOut = hdr.sequence; }
+        else sec->flags |= SSF_NAND_SECTOR_WEAK;
+    }
+    else
+    {
+        /* The next free page is the one after the highest used page (DR02) */
+        sec->nextPage = (uint16_t)(held.page + 1u);
+
+        /* Is it a log page of the sector that a mount can have seen? One that none can */
+        /* have is a cut program's, though it reads (A8-12, C3-02); so is one with no   */
+        /* header (U4)                                                                  */
+        if (_SSFNANDIsLogHdr(nand, s, held.kind, &held.hdr) &&
+            (_SSFNANDIsUnseen(nand, s, held.hdr.sequence) == false))
+        {
+            /* Yes: one that reads shows how new the sector is. One that does not is */
+            /* indexed, as a page that decayed is, until every sector's last page is */
+            /* known (A3-03)                                                         */
+            _SSFNANDScanPage(nand, s, &rec, held.page, held.kind, &held.hdr, true);
+            if (held.kind == SSF_NAND_PAGE_GOOD) *seqOut = held.hdr.sequence;
+        }
+        _SSFNANDRecDrop(nand, s, &rec);
+
+        /* A last page that is not indexed is a cut program's, or the record it is of was */
+        /* not finished: the sector is rewritten before any other program                 */
+        if (nand->logLen[s][held.page] == 0) sec->flags |= SSF_NAND_SECTOR_WEAK;
+        else if (held.kind != SSF_NAND_PAGE_GOOD) sec->flags |= SSF_NAND_SECTOR_LASTBAD;
+        return true;
+    }
     _SSFNANDRecDrop(nand, s, &rec);
     return true;
 }
@@ -949,7 +980,7 @@ static bool _SSFNANDReadImage(SSFNAND_t *nand, uint16_t s, uint32_t w0, uint8_t 
 /* image, else 0xFF. A record page that does not read is replaced by an identical copy (an ND08  */
 /* retry). Returns false if a byte cannot be read, or the sector is LOST and an erased-looking   */
 /* byte is not covered by a record (it may be one the lost page held, U6); isLastFailed is set   */
-/* if what did not read is the last log page of a weak sector (C3-04).                           */
+/* if what did not read is the last log page of a weak sector, which read at the mount (C3-04).  */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDReadSector(SSFNAND_t *nand, uint16_t s, uint32_t w0, uint8_t *out, uint32_t n)
 {
@@ -988,9 +1019,11 @@ static bool _SSFNANDReadSector(SSFNAND_t *nand, uint16_t s, uint32_t w0, uint8_t
         {
             /* Is the sector's last page, which a cut may have left marginal, a copy of the */
             /* record? Then it was read, and failed: the caller is told, as a later read of */
-            /* a marginal page may pass (C3-04)                                             */
+            /* a marginal page may pass (C3-04). Not of a page that Mount found decayed: it */
+            /* is lost as any log page is (C3-05)                                           */
             q--;
-            if (((sec->flags & SSF_NAND_SECTOR_WEAK) != 0) && (nand->logLen[s][q] == len) &&
+            if (((sec->flags & (SSF_NAND_SECTOR_WEAK | SSF_NAND_SECTOR_LASTBAD)) ==
+                 SSF_NAND_SECTOR_WEAK) && (nand->logLen[s][q] == len) &&
                 (nand->logOffset[s][q] == off)) nand->isLastFailed = true;
             return false;
         }
@@ -1013,9 +1046,11 @@ static uint32_t _SSFNANDLogPages(const SSFNAND_t *nand, uint32_t len)
 
 /* --------------------------------------------------------------------------------------------- */
 /* Looks again at the last log record of sector s, if a cut before the mount may have left it    */
-/* marginal. Returns false if a port read failed, or if Mount indexed the record and its last    */
-/* page no longer reads: the upper volume counts on it, so nothing more is written until a new   */
-/* mount drops it, with the data from before the cut still in place (F2-01, F2-11).              */
+/* marginal. Returns false if a port read failed, or if the record read at the mount and its     */
+/* last page no longer does: the upper volume counts on it, so nothing more is written until a   */
+/* new mount drops it, with the data from before the cut still in place (F2-01, F2-11). A record */
+/* that did not read at the mount is not looked at: the next mount would find it the same, and   */
+/* no write would ever be taken (C3-05).                                                         */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDCheckLast(SSFNAND_t *nand, uint16_t s)
 {
@@ -1024,8 +1059,8 @@ static bool _SSFNANDCheckLast(SSFNAND_t *nand, uint16_t s)
     uint16_t p = (uint16_t)(sec->nextPage - 1u);
     uint8_t kind;
 
-    if (((sec->flags & SSF_NAND_SECTOR_WEAK) == 0) || (p <= sec->commitPage) ||
-        (nand->logLen[s][p] == 0)) return true;
+    if (((sec->flags & (SSF_NAND_SECTOR_WEAK | SSF_NAND_SECTOR_LASTBAD)) !=
+         SSF_NAND_SECTOR_WEAK) || (p <= sec->commitPage) || (nand->logLen[s][p] == 0)) return true;
     nand->isReadValid = false;
     if (_SSFNANDReadPage(nand, sec->block, p, &kind, &hdr) == false) return false;
     if (kind != SSF_NAND_PAGE_GOOD) nand->isRemountNeeded = true;
@@ -1267,7 +1302,7 @@ static bool _SSFNANDLog(SSFNAND_t *nand, uint16_t s, uint32_t within, const uint
         isOK = _SSFNANDWritePage(nand, sec->block, page, &kind, &rhdr);
 
         /* Index what the page holds as the next mount would see it */
-        _SSFNANDScanPage(nand, s, &rec, page, kind, &rhdr, false, false);
+        _SSFNANDScanPage(nand, s, &rec, page, kind, &rhdr, false);
         sec->nextPage++;
         if (isOK == false)
         {
@@ -1721,12 +1756,15 @@ static void _SSFNANDMountFailed(SSFNAND_t *nand, const uint8_t *failed)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Marks the sectors whose last used page a cut may have left marginal: the one with the newest  */
-/* page of all, any whose last page does not read, and all once the page sequence has run out.   */
-/* A last log page that does not read, with a header older than another sector's last page, is   */
-/* no cut program, as a sector with one is rewritten before any other page is programmed: it     */
-/* decayed, and is indexed so that its bytes read false (A3-03). Returns false if a port read    */
-/* failed.                                                                                       */
+/* Reads each active block's log and marks the sectors whose last used page a cut may have left  */
+/* marginal (ND04 b, plan 10.1): the one with the newest page of all, any whose last page is a   */
+/* cut program's or does not read, and all once the page sequence has run out. A last log page   */
+/* that did not read, with a header older than another sector's last page, is no cut program, as */
+/* a sector with one is rewritten before any other page is programmed: it decayed, and stays     */
+/* indexed so that its bytes read false (A3-03). What a last page is, is decided from the one    */
+/* read of the scan: a page a cut left may read differently each time, and the index and the     */
+/* marks would not agree (C3-20); a page that did not read is read once more for the sequence in */
+/* its header, which is the same whenever a header reads. Returns false if a port read failed.   */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDMountWeak(SSFNAND_t *nand)
 {
@@ -1734,67 +1772,73 @@ static bool _SSFNANDMountWeak(SSFNAND_t *nand)
     SSFNANDSector_t *newest = NULL;
     SSFNANDHdr_t hdr;
     uint32_t sequence = 0;
+    uint32_t seq;
     uint16_t s;
     uint16_t p;
     uint8_t kind;
-    bool isSeqEnd = (nand->sequence == SSF_NAND_SEQ_MAX);
+    bool isSeqEnd;
 
     /* The newest of the last pages that read */
     for (s = 0; s < nand->sectorCount; s++)
     {
         sec = &nand->sector[s];
-        if ((sec->block == SSF_NAND_NONE) || ((sec->flags & SSF_NAND_SECTOR_DECAYED) != 0))
-        { continue; }
-        if (_SSFNANDReadPage(nand, sec->block, (uint16_t)(sec->nextPage - 1u), &kind,
-                             &hdr) == false) return false;
-        if (isSeqEnd) sec->flags |= SSF_NAND_SECTOR_WEAK;
-        /* A page no mount saw is not the newest: it has the number of the first page */
-        /* programmed after the mount that read it erased (A8-12)                     */
-        else if ((kind == SSF_NAND_PAGE_GOOD) && (hdr.sequence >= sequence) &&
-                 (_SSFNANDIsUnseen(nand, s, hdr.sequence) == false))
+        if (sec->block == SSF_NAND_NONE) continue;
+        sec->flags |= SSF_NAND_SECTOR_SUSPECT;
+        if ((sec->flags & SSF_NAND_SECTOR_DECAYED) != 0) continue;
+        if (_SSFNANDScanLog(nand, s, SSF_NAND_NONE, &seq) == false) return false;
+        if ((seq != 0) && (seq >= sequence))
         {
-            sequence = hdr.sequence;
+            sequence = seq;
             newest = sec;
         }
     }
-    if (isSeqEnd) return true;
+
+    /* At the end of the sequence no page is newer than another: none is taken for decayed */
+    isSeqEnd = (nand->sequence == SSF_NAND_SEQ_MAX);
+    if (isSeqEnd)
+    {
+        sequence = 0;
+        newest = NULL;
+    }
     if (newest != NULL) newest->flags |= (SSF_NAND_SECTOR_WEAK | SSF_NAND_SECTOR_NEWEST);
 
-    /* Each last page that does not read: cut, or decayed? */
+    /* Each last log page that did not read: cut, or decayed? */
     for (s = 0; s < nand->sectorCount; s++)
     {
         sec = &nand->sector[s];
         if ((sec->block == SSF_NAND_NONE) || ((sec->flags & SSF_NAND_SECTOR_DECAYED) != 0))
         { continue; }
+        if (isSeqEnd) sec->flags |= SSF_NAND_SECTOR_WEAK;
+        if ((sec->flags & SSF_NAND_SECTOR_LASTBAD) == 0) continue;
         p = (uint16_t)(sec->nextPage - 1u);
         if (_SSFNANDReadPage(nand, sec->block, p, &kind, &hdr) == false) return false;
-        if (kind == SSF_NAND_PAGE_GOOD) continue;
-        if ((p > sec->commitPage) && _SSFNANDIsLogHdr(nand, s, kind, &hdr) &&
-            (hdr.sequence < sequence))
-        {
-            memset(nand->logLen[s], 0, sizeof(nand->logLen[s]));
-            if (_SSFNANDScanLog(nand, s, false) == false) return false;
-        }
-        else sec->flags |= SSF_NAND_SECTOR_WEAK;
+        if (_SSFNANDIsLogHdr(nand, s, kind, &hdr) && (hdr.sequence < sequence)) continue;
+
+        /* Cut: the pages below it are indexed again, without it */
+        sec->flags &= (uint8_t)((~SSF_NAND_SECTOR_LASTBAD) & 0xFFu);
+        sec->flags |= SSF_NAND_SECTOR_WEAK;
+        memset(nand->logLen[s], 0, sizeof(nand->logLen[s]));
+        if (_SSFNANDScanLog(nand, s, p, &seq) == false) return false;
     }
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Finds the garbage blocks that hold a compaction newer than their sector's data, with a commit */
-/* that a cut left unreadable. That commit may read later, so new generations go above it, and   */
-/* the block is landed: were its erase cut too, the commit could stay over image pages that are  */
-/* gone. The sector is rewritten first, which frees the block (F2-03). So is the commit of an    */
-/* upper erase, at page 0; one with no header left names no sector, and its block is erased      */
-/* first of all (A3-07). Returns false if a port read failed.                                    */
+/* Finds the garbage blocks that hold a compaction newer than their sector's data, which a cut   */
+/* stopped. Its commit may be there and read later, so new generations go above it, and the      */
+/* block is landed: were its erase cut too, the commit could stay over image pages that are      */
+/* gone. The sector is rewritten first, which frees the block (F2-03). So it is when the cut     */
+/* came before the commit: the compaction may have been the rewrite of a sector whose last page  */
+/* a cut left marginal, which read at the mount before and may read erased at this one, and the  */
+/* image pages put this mount's start above that page (C3-20). So is the commit of an upper      */
+/* erase, at page 0; one with no header left names no sector, and its block is erased first of   */
+/* all (A3-07). Returns false if a port read failed.                                             */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDMountLanded(SSFNAND_t *nand)
 {
     SSFNANDSector_t *sec;
     SSFNANDHdr_t hdr;
-    SSFNANDHdr_t other;
     uint16_t b;
-    uint16_t img;
     uint8_t kind;
 
     for (b = 0; b < nand->geo.blockCount; b++)
@@ -1810,21 +1854,8 @@ static bool _SSFNANDMountLanded(SSFNAND_t *nand)
         sec = &nand->sector[hdr.sector];
         if ((sec->block != SSF_NAND_NONE) && (hdr.generation <= sec->generation)) continue;
 
-        /* An image page: is the commit page blank? A cut one may read so too, but the image    */
-        /* before it is whole. A commit at page 0 is an upper erase's, cut, with its header     */
-        /* whole (A3-07)                                                                        */
-        img = _SSFNANDPartOf(nand, hdr.sector)->imagePages;
-        if (hdr.kind == SSF_NAND_KIND_IMAGE)
-        {
-            if (_SSFNANDReadPage(nand, b, img, &kind, &other) == false) return false;
-            if (kind == SSF_NAND_PAGE_CLEAN)
-            {
-                /* Yes, was its program never begun? Then the block is garbage for good */
-                if (_SSFNANDReadPage(nand, b, (uint16_t)(img - 1u), &kind, &other) == false)
-                { return false; }
-                if (kind != SSF_NAND_PAGE_GOOD) continue;
-            }
-        }
+        /* An image page, of a compaction cut before or in its commit, which may read blank; */
+        /* or a commit, an upper erase's, cut, with its header whole (A3-07)                  */
         if (hdr.generation >= sec->nextGeneration) sec->nextGeneration = hdr.generation + 1u;
         nand->blockState[b] = SSF_NAND_BLOCK_LANDED;
         nand->blockSector[b] = hdr.sector;
@@ -1877,13 +1908,6 @@ bool SSFNANDMount(SSFNAND_t *nand, void *portCtx, const SSFNANDGeometry_t *geo,
     if (isOK) _SSFNANDMountCounts(nand);
 
     /* Each active block's log; its last used page is suspect (ND04 b, plan 10.1) */
-    for (s = 0; isOK && (s < total); s++)
-    {
-        if (nand->sector[s].block == SSF_NAND_NONE) continue;
-        if ((nand->sector[s].flags & SSF_NAND_SECTOR_DECAYED) == 0)
-        { isOK = _SSFNANDScanLog(nand, s, true); }
-        nand->sector[s].flags |= SSF_NAND_SECTOR_SUSPECT;
-    }
     if (isOK) isOK = _SSFNANDMountWeak(nand);
     if (isOK) isOK = _SSFNANDMountLanded(nand);
     if (isOK == false)

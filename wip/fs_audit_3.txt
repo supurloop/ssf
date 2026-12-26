@@ -36,7 +36,7 @@ SCALES
 
 COUNTS
   High 3   Medium 7 (6 causes: C8-01 is C3-02 found again)   Low 61   Info 32   Total 103
-  Added while fixing: C3-20, C6-13, C6-14 (Medium).
+  Added while fixing: C3-20, C6-13, C6-14 (Medium), C3-21 (Low).
 
   Slice                      High  Medium  Low  Info
   1 simulators                 0      0      9     3
@@ -131,8 +131,8 @@ C6-01  FIXED 2026-12-26  High, P4  [reproduced, rechecked]  ssffsr: one failed r
 ====================================================================================================
 MEDIUM
 ====================================================================================================
-C3-02 / C8-01  Medium, P3  [reproduced by two reviewers, rechecked]  ssfnand: a hidden cut page that
-        later reads torn makes the device read-only for good
+C3-02 / C8-01  FIXED 2026-12-26  Medium, P3  [reproduced by two reviewers, rechecked]  ssfnand: a
+        hidden cut page that later reads torn makes the device read-only for good
   Where:  ssfnand.c _SSFNANDMountWeak (second scan with the cut rule off), _SSFNANDScanLog,
           _SSFNANDFirm, _SSFNANDCheckLast.
   Rule:   ssfnand.md:68-72 (ND19: "Mount leaves it out, and the sector is rewritten before the
@@ -148,9 +148,18 @@ C3-02 / C8-01  Medium, P3  [reproduced by two reviewers, rechecked]  ssfnand: a 
   Fix:    In MountWeak do not take a page that IsUnseen dropped for a decayed one. Reviewer 8
           reran 420,000 cut runs with that one condition added: 0 violations.
   Note:   Borders High: there is no way back short of Format.
+  Done:   The mount scan (_SSFNANDScanLog, now called from _SSFNANDMountWeak) reads each log
+          page once and settles the last used page there: one no mount can have seen is left
+          out and the sector is WEAK, and nothing later indexes it (decision ND21). Test
+          _SSFNANDUTHiddenTorn. s3/repro 3 and s8 c801: writes go on after the next mount.
+          Fuzz, failing of 400 seeds before and after: mode 17 113 to 1, 19 89 to 1, 31 104
+          to 2, 1055 108 to 2; what is left is C3-03 (5) and a three-cut order case (1, a
+          stated limit in ND21). Reviewer 8's sweeps: 0 violations in 1.2 million cut runs
+          (the old layer: 59 in a one-cut control). Flash -44 B with C3-05 and C3-20, RAM
+          0, peak stack unchanged. No format change.
 
-C3-05  Medium, P2  [reproduced, rechecked]  ssfnand: a WEAK sector with an unreadable last log page
-        can never be rewritten
+C3-05  FIXED 2026-12-26  Medium, P2  [reproduced, rechecked]  ssfnand: a WEAK sector with an
+        unreadable last log page can never be rewritten
   Where:  ssfnand.c _SSFNANDFirm, _SSFNANDCompact, _SSFNANDCheckLast, _SSFNANDMountWeak.
   Rule:   ssfnand.md:53-56 and :124-130.
   What:   Firm compacts the sector, the read fails, CheckLast sets remount-needed, and the next
@@ -160,6 +169,12 @@ C3-05  Medium, P2  [reproduced, rechecked]  ssfnand: a WEAK sector with an unrea
   Evidence: s3/bin/repro 8.
   Fix:    Set remount-needed only for a record Mount indexed as readable; compact an
           unreadable one as any lost log page.
+  Done:   A last log page that Mount indexes though it did not read is marked (sector flag
+          LASTBAD, no new RAM); _SSFNANDCheckLast and the isLastFailed mark of
+          _SSFNANDReadSector act only on a last record that read at the mount, so the rewrite
+          of such a sector gives up the image page as for any lost log page (ND21). Test
+          _SSFNANDUTLastDecayCut (a cut at every operation of the rewrite). s3/repro 8, moved
+          to today's page layout: every write taken, no remount asked.
 
 C3-03  Medium, P2  [reproduced, rechecked]  ssfnand: the session floor is lost when a mount's first
         write is cut
@@ -197,7 +212,8 @@ C5-01  Medium, P4  [reproduced]  ssffs: one bad read excludes a sector until the
   Note:   The exclusion is documented (ssffs.md:162, :752) and has a test: by design. The
           rating rests on the consequence being understated.
 
-C3-20  Medium, P3  [found while fixing C3-04; fuzz]  ssfnand: Mount reads a cut page more than once
+C3-20  FIXED 2026-12-26  Medium, P3  [found while fixing C3-04; fuzz]  ssfnand: Mount reads a cut
+        page more than once
   Where:  ssfnand.c _SSFNANDMountWeak (second loop: a page that now reads good is skipped) with
           _SSFNANDScanLog.
   Rule:   ssfnand.md, Notes (a cut last page: the sector is rewritten before the next write).
@@ -209,6 +225,15 @@ C3-20  Medium, P3  [found while fixing C3-04; fuzz]  ssfnand: Mount reads a cut 
   Evidence: /var/tmp/ssf-audit3/fix/C3-04: fuzz mode 513, 56 of 250 seeds (seed 184 is short);
           0 of 250 with the page held steady inside Mount.
   Fix:    MountWeak decides once per page, from what ScanLog indexed plus one read.
+  Done:   Mount reads each log page once and decides from that read; a last page whose
+          header read and whose bytes did not is read once more, only for the page sequence
+          in its header, which is the same whenever a header reads. _SSFNANDMountLanded keeps
+          every block of a compaction newer than its sector's data and marks the sector WEAK,
+          with or without a commit, and no longer reads the commit and last image pages
+          (ND21; this is also the log-page case left by C3-01). Tests _SSFNANDUTMountFlicker
+          and _SSFNANDUTLastPageRules; _SSFNANDUTEraseForgets and the cut-compaction case of
+          the commit tests follow the new rule. Fuzz modes 513 and 545: 97 and 78 failing of
+          400 seeds before, 0 of 1200 each after; 20 regression modes, 150 seeds each: 0.
 
 C6-13  Medium, P2  [found while fixing C6-01; reproduced on 7ddff4e8]  ssffsr: a reader skips a
         sector of acknowledged records after a passed-over sector whose header landed
@@ -230,6 +255,10 @@ C6-14  Medium (unrated until diagnosed)  [fuzz, on 7ddff4e8 and after]  ssffsr: 
   Evidence: /var/tmp/ssf-audit3/fix/C6-01/fz/ssffsr_c1 --seed 424242 --count 600 --mode 3:
           "MISSING (exact): record offset 233450 serial 1568". Not diagnosed: a module fault
           or a fault of the fuzzer's model.
+
+C3-21  Low, P2  [noticed while fixing C3-20; code read]  ssfnand: two bad reads of a block's page 0
+        in one mount, with a mark byte that is not 0xFF, make the block BAD for that mount and
+        hide its sector until the next mount.
 
 C2-01  Medium, P2  [reproduced]  ssfcfg: a header never initialized is checked when the port's read
         delivers nothing

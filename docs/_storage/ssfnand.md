@@ -46,24 +46,33 @@ no heap.
 - **The last page before a cut** may be marginal: it reads at Mount and fails later. The upper
   volumes count on what they read, so before the first program or erase after a mount, on any
   partition, the layer rewrites the sector that holds the newest page (every page carries a
-  sequence number), and any sector whose last page does not read or whose compaction was cut at
-  its commit. A sector that ends in a cut program goes first, the one with the newest page
-  last: a page that did not read at this mount may read at the next and be the newest then, and
-  its sector is still due if a second cut came between. One rewrite per boot that writes is
-  usual; after 2^32 - 1 page programs, one for each sector.
+  sequence number), and any sector whose last page does not read or whose compaction was cut,
+  before its commit or at it. A sector that ends in a cut program goes first, the one with the
+  newest page last: a page that did not read at this mount may read at the next and be the
+  newest then, and its sector is still due if a second cut came between. One rewrite per boot
+  that writes is usual; after 2^32 - 1 page programs, one for each sector.
+- **Mount decides once** what a sector's last page is, from one read of it: a page a cut left
+  may read differently each time. A last page with no header, or of a record that was not
+  finished, is a cut program's: it is left out and its sector is rewritten as above. One whose
+  header reads and whose data does not is read once more, for the sequence number in its
+  header only: it is a cut program's too, unless another sector holds a newer page (known
+  limits).
 - **If that page failed first**, programs and erases return `false`, reads go on, and
   [`SSFNANDIsRemountNeeded()`](#ssfnandisremountneeded) returns `true`: unmount the volumes and
   the layer and mount them again ([Usage](#usage)). One failed read of the page during the
   rewrite (both tries) decides, though the page may read again after it. The cut program is
   then gone, or whole if the page reads at the new mount, and the data from before it stands.
-  The upper volumes report it only as `DEVICE` on every write.
+  The upper volumes report it only as `DEVICE` on every write. A last page that did not read at
+  the mount asks for no new mount: it is lost as any page that decays is (unreadable data).
 - **Until that rewrite**, if the newest page is a commit, the block before it is kept: should
   the commit fail, the next mount goes back to it. It is used earlier only if no other block is
   left or the others have over 1000 erases more. [`SSFNANDTask()`](#ssfnandtask) may then erase
   fewer blocks ahead.
 - **A cut commit that does not read at Mount** may read at a later one. Its block is therefore
   erased only if no other is left, until that rewrite commits, so a second cut cannot leave the
-  commit over lost data. The commit of an upper erase whose header still reads is kept the same
+  commit over lost data. The block of a compaction cut before its commit is kept the same way:
+  it shows that its sector was being rewritten, perhaps for a cut page that reads erased now.
+  The commit of an upper erase whose header still reads is kept the same
   way, so the sector does not read erased after later writes were acknowledged. One that lost
   its header too names no sector: before the first program or erase after a mount, every block
   whose first page is used and has no header is erased. If a cut tears that erase and the
@@ -73,8 +82,9 @@ no heap.
   sectors were acknowledged. Each commit therefore carries the page sequence its mount began
   from, with those of the 3 mounts that wrote before it. A sector's last log page, or its
   commit, that lies above the start of a mount later than the one that wrote the commit was
-  seen by no mount. Mount leaves such a log page out, and the sector is rewritten before the
-  next program or erase, so the cut program stays undone. It leaves such a commit out as well:
+  seen by no mount. Mount leaves such a log page out, whether all of it reads by then or only
+  its header, and the sector is rewritten before the next program or erase, so the cut program
+  stays undone. It leaves such a commit out as well:
   the sector reads from the block before it, so a cut erase stays undone, and the commit's block
   is erased before the next program or erase. If that erase fails, the sector is rewritten, so
   that the commit left in the retired block stays below the sector's own.
@@ -86,7 +96,10 @@ no heap.
   reads, which is handled as a compaction cut at its commit. That block has `I` fewer log pages,
   and the next erase of its sector is not free.
 - **Not covered:** a page that reads erased through more than 4 mounts that wrote, once no
-  commit of the first 4 is left; and a page cut after the page sequence has run out.
+  commit of the first 4 is left; and a page cut after the page sequence has run out. Nor are
+  three or more cuts in a row with no write acknowledged between them, where the page of an
+  earlier cut reads differently at each mount: a cut program may then show after later writes,
+  or its bytes may read `false` until the sector is erased.
 - **Bad blocks:** factory-marked blocks are never erased or programmed. A mark with at most 3
   bits clear on a block holding the layer's data is taken as flipped bits, and the block is used;
   on any other block it costs the block until the bits read set again. A block whose erase,
@@ -142,9 +155,10 @@ no heap.
   as before its last compaction or erase, or as erased if that block is gone. Scrubbing and the
   patrol are the guard, so pump the task. A sector's last log page that decays past ECC
   reads `false` after a mount, as any log page does, if its header still reads and another
-  sector holds a newer page. If its header is gone too, or it is the newest page of the whole
-  device, it cannot be told from a cut program: the mount drops it and its bytes read as
-  before that program. A sector takes 2^32 - 2 compactions and erases; then, or
+  sector holds a newer page; writes go on, and a rewrite of the sector gives up the image page
+  the record lies in (unreadable data). If its header is gone too, or it is the newest page of
+  the whole device, it cannot be told from a cut program: the mount drops it and its bytes
+  read as before that program. A sector takes 2^32 - 2 compactions and erases; then, or
   on flash crafted to look so, its writes and erases return `false` until a new Format.
 - **Crafted flash:** the layer has no key; its CRCs find damage, not forgery. Someone who can
   write the device can change what a sector reads, and with one commit page that marks every
@@ -421,7 +435,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 9.2 KB | — | 544 B | — |
+| 9.1 KB | — | 544 B | — |
 
 - Peak stack excludes the port's calls; with `ssfnandsim` as the port it is 1.0 KB. An upper
   volume's peak stack adds `SSFNANDProgram()`'s. Mount's frame holds

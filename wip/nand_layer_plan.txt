@@ -479,6 +479,8 @@ ND19 A cut log page that a mount reads as clean erased (A8-12 of wip/fs_audit_2.
      (c) Out of scope, documented.
      Chosen (a) by the user. The geometry bound becomes B / 8 + 16 + P / 8 <= payload.
      Format change: a new Format is needed.
+     Amended 2026-12-26 (C3-03): see ND22. A floor is two numbers, where the mount began and
+     the highest page it placed; the bound becomes B / 8 + 32 + P / 8 <= payload.
 
 ND20 A cut commit that a mount reads as clean erased (C3-01 of wip/fs_audit_3.txt).
                                                               DECIDED 2026-12-26: (a)
@@ -511,7 +513,8 @@ ND20 A cut commit that a mount reads as clean erased (C3-01 of wip/fs_audit_3.tx
          the page reads of a mount, for stale blocks that the generation already keeps out.
      Chosen (a) by the fix job's rule (least flash, RAM and wear that fully closes it); the
      user asked for best judgment on choices not foreseen. Limits as ND19: more than 4 mounts
-     that wrote, the end of the page sequence, and a floor that did not reach a commit (C3-03).
+     that wrote, the end of the page sequence, and a floor that did not reach a commit (C3-03;
+     closed by ND22).
 
 ND21 What a sector's last page is, decided once at Mount (C3-02 / C8-01, C3-05, C3-20 of
      wip/fs_audit_3.txt).                                 DECIDED 2026-12-26: (a) in each part
@@ -565,8 +568,8 @@ ND21 What a sector's last page is, decided once at Mount (C3-02 / C8-01, C3-05, 
         (b) State it as a limit.
      Chosen (a) three times by the fix job's rule (least flash, RAM and wear that fully closes
      it); the user asked for best judgment on choices not foreseen. No format change.
-     Limits that stay: C3-03 (a floor that did not reach a commit); the end of the page
-     sequence; a kept block that is erased because no other is left; and several cuts in a
+     Limits that stay: C3-03 (a floor that did not reach a commit; closed by ND22); the end of
+     the page sequence; a kept block that is erased because no other is left; and several cuts in a
      row. Of the last kind: (i) the sector with the newest page that reads is rewritten last
      (A3-06), so a cut after another sector's rewrite and before its own leaves no mark of it,
      and its page, hidden at the next mount, counts as seen; (ii) two sectors that end in a cut
@@ -574,6 +577,65 @@ ND21 What a sector's last page is, decided once at Mount (C3-02 / C8-01, C3-05, 
      cut in the first rewrite can leave the fresh page older than a page of another sector:
      if only its header reads then, it is taken for decayed and its bytes read false until
      the sector is erased (fuzz mode 19 seed 86).
+
+ND22 A session floor that no commit carries (C3-03 of wip/fs_audit_3.txt).
+                                                              DECIDED 2026-12-26: (b)
+     ND19's floor was one number, the page sequence a mount began from: the highest of any
+     page it read, the pages of a cut write among them. A page above a later mount's floor was
+     taken for one that mount did not see. Two holes. (1) The mount that did not see a cut page
+     writes, and its first write is cut before a commit: no commit carries its floor, the image
+     pages it left have the cut page's sequence or more, and the next mount begins at or above
+     the page. (2) The page is seen by one mount, whose rewrite is cut inside the image, and is
+     hidden at the next (ND21 part 3 covered this only while the garbage block was there). In
+     both the page is taken when it reads again, after writes were acknowledged.
+     What matters is not where a mount began but what it saw. A session that acknowledged a
+     write has a verified commit before it (ND04 b, ND20), so its floor is on NAND; a session
+     with no commit acknowledged nothing, and its floor is not needed. The fault was only that
+     the pages such a session left raised the floor of the next one.
+     (a) Image pages carry the floors (header or payload), so that a floor is on NAND with the
+         first page written. The floor must then outlive its garbage block: Mount would read
+         it there and every later first page would carry it on, and an erase of the block cut
+         before the next first page loses it. A header field for one floor only, or payload
+         taken from every image page (I and the log length change). Does not close hole (2).
+     (b) A floor is two numbers: where the mount began (as before), and the highest page
+         sequence it placed: every commit it read, the log page that tells a decayed commit,
+         each log page below a sector's last, and a last page that reads and that a mount saw
+         (one taken for decayed is older than such a page). Not placed: pages of garbage and
+         landed blocks (a write cut before its commit), and a last page left out as a cut
+         program's because no mount saw it or because it does not read. A page is unseen if
+         a mount that began after the one that committed its block placed nothing that high:
+         floors[i] > own and seen[i] < sequence. The start says which mount is later: it never
+         goes down for mounts that have a commit on NAND (page 0 of a commit's block was
+         written in its session and is read by every mount), while what a mount placed does go
+         down when a page it saw reads erased at the next mount. The placed number alone,
+         compared as ND19 compared floors, would take the commit of such an earlier session,
+         were it cut and read later, for a later mount's: acknowledged pages would be dropped.
+         Closes (1) and (2) with no extra program, erase or page read. Cost: 16 more bytes in
+         each commit's payload (the bound becomes B / 8 + 32 + P / 8 <= payload), 20 bytes of
+         RAM, about 150 bytes of code.
+     (c) Mount treats image pages newer than every commit as a floor of their own: the same
+         information as (b), but one more list entry per interrupted session, so the 4 places
+         are used up by sessions that acknowledged nothing.
+     (d) A session page: the first page of every session is a small page with the floors, in
+         its own block. Closes (1) only if that page is verified before any other program,
+         costs a block erase and a program per boot that writes, and does not close (2).
+     Chosen (b) by the fix job's rule (least flash, RAM and wear that fully closes it); the
+     user asked for best judgment on choices not foreseen. Format change (the commit payload):
+     a new Format is needed.
+     A commit that Mount then drops as unseen is counted as placed too (it is read before the
+     floors are complete): this errs to the side that leaves fewer pages out, and its block is
+     erased before the first write.
+     Limits that stay. (i) More than 4 mounts that wrote since the one that did not see the
+     page, with no commit of the first 4 left (ND19). (ii) The end of the page sequence.
+     (iii) A page that one mount saw and the next did not, where the first mount's rewrite
+     round landed the commit of another sector before it was cut (ND21 limit i: the page counts
+     as seen, rightly so for that mount). Leaving the newest page out of what a mount placed
+     would close it, and was rejected: a mount cannot tell a cut newest page from a sound one,
+     and a sound newest commit would be dropped, with its sector's data, after a cut between
+     the rewrite of another sector and its own. (iv) Three or more cuts in a row with no write
+     acknowledged between (ND21 limit ii, C3-09): a returning page whose header alone reads,
+     older than another sector's last page, is taken for decayed. Fuzz, 1200 seeds each of
+     modes 17, 19, 31, 1055: 14 failing before, 2 after, both of kind (iv) after (iii).
 
 5. SIZING (to fill once ND05, ND09, ND10 are decided)
 -----------------------------------------------------

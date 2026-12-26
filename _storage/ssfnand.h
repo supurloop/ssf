@@ -95,8 +95,8 @@ typedef struct
     uint32_t magic;
 } SSFNANDPart_t;
 
-/* Session floors a commit page carries: the page sequence each of the last mounts that wrote */
-/* began from (A8-12)                                                                          */
+/* Session floors a commit page carries, one for each of the last mounts that wrote: the page */
+/* sequence the mount began from, and the highest it took for the device's data (A8-12, C3-03) */
 #define SSF_NAND_FLOORS (4u)
 
 /* Per virtual sector state; fields private */
@@ -142,6 +142,8 @@ typedef struct SSFNAND
     bool isLastFailed;                 /* A sector read failed at a weak last log page (C3-04) */
     uint32_t sequence;                 /* Highest page sequence written or read */
     uint32_t floors[SSF_NAND_FLOORS];  /* Newest session floors, this mount's first (A8-12) */
+    uint32_t seen[SSF_NAND_FLOORS];    /* Highest page sequence each of them placed (C3-03) */
+    uint32_t placed;                   /* Highest page sequence Mount has placed so far */
     SSFNANDEcc_t readEcc;              /* ECC result of the last port read */
     uint16_t patrolSector;             /* Next page the task's patrol reads (plan 10.3) */
     uint16_t patrolPage;

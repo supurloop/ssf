@@ -176,8 +176,8 @@ C3-05  FIXED 2026-12-26  Medium, P2  [reproduced, rechecked]  ssfnand: a WEAK se
           _SSFNANDUTLastDecayCut (a cut at every operation of the rewrite). s3/repro 8, moved
           to today's page layout: every write taken, no remount asked.
 
-C3-03  Medium, P2  [reproduced, rechecked]  ssfnand: the session floor is lost when a mount's first
-        write is cut
+C3-03  FIXED 2026-12-26  Medium, P2  [reproduced, rechecked]  ssfnand: the session floor is lost
+        when a mount's first write is cut
   Where:  ssfnand.c _SSFNANDIsUnseen, _SSFNANDReadPage (sequence raised from any header).
   Rule:   ssfnand.md:68-74: not among the limits stated for ND19.
   What:   The floor of the mount that did not see the cut page is durable only in that mount's
@@ -186,6 +186,21 @@ C3-03  Medium, P2  [reproduced, rechecked]  ssfnand: the session floor is lost w
           that was cut appears after acknowledged writes, or its bytes read false.
   Evidence: s3/bin/repro 4; fuzz mode 17 seeds 26, 119, 111.
   Fix:    Make the floor durable before a number above it is used.
+  Done:   A floor is now two numbers (decision ND22): where the mount began, as before, and
+          the highest page sequence it placed (commits, log pages below a sector's last, a
+          last page that reads). Pages of a write cut before its commit, and a last page left
+          out as a cut program's, are not placed, so they no longer lift a mount over a page
+          it did not see; _SSFNANDIsUnseen tests floors[i] > own and seen[i] < sequence. A
+          session with no commit acknowledged nothing and needs no floor. Covers the page
+          seen by one mount and hidden at the next too. Tests _SSFNANDUTHiddenCutFirst (a cut
+          at every op of the first write, each look, 1 and 3 sessions, a mount that sees the
+          page between), _SSFNANDUTPlacedBelow, _SSFNANDUTPlacedDecayed. s3/repro 4: the cut
+          program stays undone. Fuzz, failing before and after: modes 17, 19, 31, 1055 over
+          seeds 1 to 400: 1, 1, 2, 2 to 0; over seeds 401 to 1600: 4, 3, 4, 3 to 1, 0, 1, 0
+          (both left are three or more cuts in a row, a stated limit); 513, 545 and the 20
+          regression modes stay 0. Reviewer 8's sweeps: 0 violations. Format change: commit
+          pages carry 16 more bytes, a new Format is needed; the blockCount bound is now
+          pageSize - 80. Flash +154 B, RAM +20 B, peak stack unchanged.
 
 C4-01  Medium, P2  [reproduced, rechecked]  ssffs: a removed file reads again after a cut erase
   Where:  ssffs.c:5634-5647 (Remove voids records in place when no deletion record fits).

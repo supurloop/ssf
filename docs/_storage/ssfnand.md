@@ -79,14 +79,18 @@ no heap.
   commit reads afterwards, the sector reads erased, or its reads fail until it is erased (three
   faults).
 - **A cut page that reads erased at Mount** may read good at a later one, after writes to other
-  sectors were acknowledged. Each commit therefore carries the page sequence its mount began
-  from, with those of the 3 mounts that wrote before it. A sector's last log page, or its
-  commit, that lies above the start of a mount later than the one that wrote the commit was
-  seen by no mount. Mount leaves such a log page out, whether all of it reads by then or only
-  its header, and the sector is rewritten before the next program or erase, so the cut program
-  stays undone. It leaves such a commit out as well:
-  the sector reads from the block before it, so a cut erase stays undone, and the commit's block
-  is erased before the next program or erase. If that erase fails, the sector is rewritten, so
+  sectors were acknowledged. Each commit therefore carries two numbers for its mount, and for
+  the 3 mounts that wrote before it: the page sequence the mount began from (the highest of
+  any page it read) and the highest it placed (the commits it read, the log pages below each
+  sector's last, and a last page that reads). The pages of a write that was cut before its
+  commit are not placed, nor is a last page left out as a cut program's: a session whose first
+  write is cut too does not hide that it never saw the page. A sector's last log page, or its
+  commit, that lies above what a mount placed, where that mount began after the one that wrote
+  the commit, was not seen by that mount. Mount leaves such a log page out, whether all of it
+  reads by then or only its header, and the sector is rewritten before the next program or
+  erase, so the cut program stays undone. It leaves such a commit out as well: the sector
+  reads from the block before it, so a cut erase stays undone, and the commit's block is
+  erased before the next program or erase. If that erase fails, the sector is rewritten, so
   that the commit left in the retired block stays below the sector's own.
 - **The first commit after a mount** is never alone in its block. The mount that does not see a
   cut page tells it from later ones only if it began above the mount that wrote the page, so it
@@ -96,10 +100,14 @@ no heap.
   reads, which is handled as a compaction cut at its commit. That block has `I` fewer log pages,
   and the next erase of its sector is not free.
 - **Not covered:** a page that reads erased through more than 4 mounts that wrote, once no
-  commit of the first 4 is left; and a page cut after the page sequence has run out. Nor are
-  three or more cuts in a row with no write acknowledged between them, where the page of an
-  earlier cut reads differently at each mount: a cut program may then show after later writes,
-  or its bytes may read `false` until the sector is erased.
+  commit of the first 4 is left; and a page cut after the page sequence has run out. Nor is a
+  cut page that is not yet settled when further cuts come. One case: the page reads at a
+  mount, that session's first write is cut after it has rewritten another sector (one a cut
+  also left to rewrite) and before the page's own, and the page reads erased at the next
+  mount: the mount in between saw it, so it counts as seen. The other: three or more cuts in a
+  row with no write acknowledged between them, where the page of an earlier cut reads
+  differently at each mount. In both, a cut program may then show after later writes, or its
+  bytes may read `false` until the sector is erased.
 - **Bad blocks:** factory-marked blocks are never erased or programmed. A mark with at most 3
   bits clear on a block holding the layer's data is taken as flipped bits, and the block is used;
   on any other block it costs the block until the bits read set again. A block whose erase,
@@ -170,7 +178,9 @@ no heap.
   instance need no other lock. The port must still lock a bus shared with other users.
 - **Format and Mount** take the same port context, geometry and partition list. Changing the
   geometry or the partitions needs a new Format, which erases the device. So does a device
-  formatted by a version with 20-byte page headers: it mounts with every sector erased.
+  written by an earlier version of the layer: with 20-byte page headers it mounts with every
+  sector erased; with the commit pages of a later one, which carried one number for each mount,
+  the layer does not tell, and sectors may read wrong data.
 
 <a id="usage"></a>
 
@@ -417,7 +427,7 @@ Options are in [`_opt/ssfnand_opt.h`](../../_opt/ssfnand_opt.h). The `MAX` optio
 | Option | Default | Description |
 |--------|---------|-------------|
 | `SSF_NAND_ENABLE_STORAGE_SIM` | `1` | `1` uses [`ssfnandsim`](ssfnandsim.md) as the port; `0` the [`SSF_NAND_PORT_*` macros](#porting) |
-| `SSF_NAND_MAX_BLOCKS` | `1024` | Most blocks one instance manages, 2 to 65534; 7 bytes each. A device's `blockCount` is also bound by its page: `blockCount / 8 + pagesPerBlock / 8` (each rounded up) must be at most `pageSize - 64`, or Format and Mount trap: 15808 blocks at 2048-byte pages and 64 pages per block, 3552 at 512 and 32 |
+| `SSF_NAND_MAX_BLOCKS` | `1024` | Most blocks one instance manages, 2 to 65534; 7 bytes each. A device's `blockCount` is also bound by its page: `blockCount / 8 + pagesPerBlock / 8` (each rounded up) must be at most `pageSize - 80`, or Format and Mount trap: 15680 blocks at 2048-byte pages and 64 pages per block, 3424 at 512 and 32 |
 | `SSF_NAND_MAX_PAGES_PER_BLOCK` | `64` | Most pages per block, 3 to 65535; 6 bytes per page per virtual sector (the log index) |
 | `SSF_NAND_MAX_PAGE_SIZE` | `2048` | Largest page data size, 512 to 16384; two page buffers |
 | `SSF_NAND_MAX_SPARE_SIZE` | `64` | Largest spare size, 1 to 2048; two page buffers |
@@ -435,12 +445,12 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 9.1 KB | — | 544 B | — |
+| 9.3 KB | — | 544 B | — |
 
 - Peak stack excludes the port's calls; with `ssfnandsim` as the port it is 1.0 KB. An upper
   volume's peak stack adds `SSFNANDProgram()`'s. Mount's frame holds
   `SSF_NAND_MAX_BLOCKS / 8` bytes of it.
-- `SSFNAND_t` is caller-owned: about 110 + 2 x (`SSF_NAND_MAX_PAGE_SIZE` +
+- `SSFNAND_t` is caller-owned: about 130 + 2 x (`SSF_NAND_MAX_PAGE_SIZE` +
   `SSF_NAND_MAX_SPARE_SIZE`) + 7 x `SSF_NAND_MAX_BLOCKS` + `SSF_NAND_MAX_SECTORS` x (28 +
   6.125 x `SSF_NAND_MAX_PAGES_PER_BLOCK`) bytes, plus a mutex with thread support: 24.4 KB at
   the defaults, 8.0 KB with 64 blocks and 8 sectors.

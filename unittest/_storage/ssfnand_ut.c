@@ -1463,6 +1463,185 @@ static void _SSFNANDUTHiddenTie(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests a cut log page that a mount does not see, when the first write of that session is  */
+/* cut too, at each of its NAND ops in turn and with each look of the cut page (C3-03). No       */
+/* commit then carries where that mount began, and the pages the cut write left are above the    */
+/* hidden page. sessions such sessions follow each other, each of which may land a commit: with */
+/* the one after them no more than a commit carries floors. With isSeenBetween a mount that      */
+/* writes nothing reads the page after them. Then the page reads erased once more, in a session  */
+/* whose writes are acknowledged, and reads for good after it: the cut program stays undone, as  */
+/* that session showed it.                                                                       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTHiddenCutFirst(uint8_t sessions, bool isSeenBetween)
+{
+    static const SSFNANDSimCut_t kinds[3] =
+    { SSF_NAND_SIM_CUT_CLEAN, SSF_NAND_SIM_CUT_TORN, SSF_NAND_SIM_CUT_MARGINAL };
+    uint32_t cutAt;
+    uint32_t below = 0;
+    uint32_t taken = 0;
+    uint16_t block;
+    uint16_t page;
+    uint8_t k;
+    uint8_t n;
+    bool isDone;
+
+    for (k = 0; k < 3u; k++)
+    {
+        isDone = false;
+        for (cutAt = 0; isDone == false; cutAt++)
+        {
+            _SSFNANDUTFresh();
+            SSF_ASSERT(_SSFNANDUTProgram(2, 0, 10, 1));
+            SSF_ASSERT(_SSFNANDUTProgram(4, 0, 10, 1));
+            block = _ssfNANDUTNand.sector[2].block;
+            page = _ssfNANDUTNand.sector[2].nextPage;
+            SSFNANDSimCutAt(&_ssfNANDUTSim, 0, SSF_NAND_SIM_CUT_MARGINAL);
+            SSF_ASSERT(_SSFNANDUTProgram(2, 100, 50, 2) == false);
+            SSFNANDSimPowerOn(&_ssfNANDUTSim);
+            SSFNANDSimReadFaultAt(&_ssfNANDUTSim, block, page, SSF_NAND_SIM_READ_FAULT_ERASED,
+                                  UINT32_MAX);
+
+            /* Sessions that do not see the page; the first write of each is cut */
+            for (n = 0; (n < sessions) && (isDone == false); n++)
+            {
+                SSF_ASSERT(_SSFNANDUTMount());
+                SSF_ASSERT(_SSFNANDUTSectorIs(2, _ssfNANDUTModel));
+                SSFNANDSimCutAt(&_ssfNANDUTSim, cutAt, kinds[k]);
+                isDone = _SSFNANDUTProgram(3, 0, 10, 3);
+                if (isDone)
+                {
+                    /* Not cut: nothing is armed from here, but the page's look */
+                    SSFNANDSimDisarm(&_ssfNANDUTSim);
+                    SSFNANDSimReadFaultAt(&_ssfNANDUTSim, block, page,
+                                          SSF_NAND_SIM_READ_FAULT_ERASED, UINT32_MAX);
+                }
+                else SSFNANDSimPowerOn(&_ssfNANDUTSim);
+            }
+
+            /* A mount that reads the page, and writes nothing: it takes the page, unless a */
+            /* commit of the cut write landed, which says that its session did not see it   */
+            if (isSeenBetween && (isDone == false))
+            {
+                SSFNANDSimReadFaultAt(&_ssfNANDUTSim, block, page,
+                                      SSF_NAND_SIM_READ_FAULT_ERASED, 0);
+                SSF_ASSERT(_SSFNANDUTMount());
+                SSF_ASSERT(_ssfNANDUTNand.sector[2].nextPage == (page + 1u));
+                if (_ssfNANDUTNand.logLen[2][page] != 0) taken++;
+                SSFNANDSimReadFaultAt(&_ssfNANDUTSim, block, page,
+                                      SSF_NAND_SIM_READ_FAULT_ERASED, UINT32_MAX);
+            }
+
+            /* The session whose writes are acknowledged: it placed no page of a cut write, */
+            /* so what it saw is below where it began whenever one left a page               */
+            SSF_ASSERT(_SSFNANDUTMount());
+            SSF_ASSERT(_ssfNANDUTNand.seen[0] <= _ssfNANDUTNand.floors[0]);
+            if (_ssfNANDUTNand.seen[0] < _ssfNANDUTNand.floors[0]) below++;
+            SSF_ASSERT(_SSFNANDUTSectorIs(2, _ssfNANDUTModel));
+
+            /* A cut in the last page of sector 3's program may leave it done */
+            if ((isDone == false) && (_SSFNANDUTSectorIs(3, _ssfNANDUTModel) == false))
+            {
+                _SSFNANDUTFill(3);
+                memcpy(&_ssfNANDUTModel[3u * SSF_NAND_UT_P0_SIZE], _ssfNANDUTData, 10);
+            }
+            SSF_ASSERT(_SSFNANDUTSectorIs(3, _ssfNANDUTModel));
+            SSF_ASSERT(_SSFNANDUTProgram(4, 100, 10, 4));
+            SSF_ASSERT(_SSFNANDUTProgram(5, 0, 10, 5));
+            SSF_ASSERT((_ssfNANDUTNand.sector[2].block == block) &&
+                       (_ssfNANDUTNand.sector[2].nextPage == page));
+
+            /* The page reads from now on: used, and not part of the sector */
+            SSFNANDSimReadFaultAt(&_ssfNANDUTSim, block, page, SSF_NAND_SIM_READ_FAULT_ERASED,
+                                  0);
+            _SSFNANDUTCheck();
+            SSF_ASSERT((_ssfNANDUTNand.sector[2].block == block) &&
+                       (_ssfNANDUTNand.sector[2].nextPage == (page + 1u)) &&
+                       (_ssfNANDUTNand.logLen[2][page] == 0));
+            SSF_ASSERT(_SSFNANDUTProgram(2, 100, 50, 6));
+            _SSFNANDUTCheck();
+        }
+    }
+    SSF_ASSERT(below > 0);
+    SSF_ASSERT((taken > 0) == isSeenBetween);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that a mount places the log pages below a sector's last page (C3-03). Sector 1     */
+/* ends in a cut page that one session did not see, sector 2 in a torn page above the newest     */
+/* record of the device, which was acknowledged. The first write of the next session rewrites    */
+/* sector 1, with a commit that carries what its mount placed, and is cut at each NAND op in     */
+/* turn; then the torn page reads erased. Where sector 2 was not yet rewritten its last page is  */
+/* that record: the mount before saw it, and it stays.                                           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTPlacedBelow(void)
+{
+    uint32_t cutAt;
+    uint32_t stays = 0;
+    uint16_t block[2];
+    uint16_t page[2];
+    uint16_t moved;
+    bool isDone = false;
+
+    for (cutAt = 0; isDone == false; cutAt++)
+    {
+        _SSFNANDUTFresh();
+        SSF_ASSERT(_SSFNANDUTProgram(1, 0, 10, 1));
+        SSF_ASSERT(_SSFNANDUTProgram(2, 0, 10, 1));
+        block[0] = _ssfNANDUTNand.sector[1].block;
+        page[0] = _ssfNANDUTNand.sector[1].nextPage;
+        SSFNANDSimCutAt(&_ssfNANDUTSim, 0, SSF_NAND_SIM_CUT_MARGINAL);
+        SSF_ASSERT(_SSFNANDUTProgram(1, 100, 50, 2) == false);
+        SSFNANDSimPowerOn(&_ssfNANDUTSim);
+
+        /* The session that does not see sector 1's cut page writes sector 2; a cut tears the */
+        /* page after its last record                                                         */
+        SSFNANDSimReadFaultAt(&_ssfNANDUTSim, block[0], page[0], SSF_NAND_SIM_READ_FAULT_ERASED,
+                              UINT32_MAX);
+        SSF_ASSERT(_SSFNANDUTMount());
+        SSF_ASSERT(_SSFNANDUTProgram(2, 100, 10, 3));
+        SSF_ASSERT(_SSFNANDUTProgram(2, 200, 10, 4));
+        block[1] = _ssfNANDUTNand.sector[2].block;
+        page[1] = _ssfNANDUTNand.sector[2].nextPage;
+        SSFNANDSimCutAt(&_ssfNANDUTSim, 0, SSF_NAND_SIM_CUT_TORN);
+        SSF_ASSERT(_SSFNANDUTProgram(2, 300, 50, 5) == false);
+        SSFNANDSimPowerOn(&_ssfNANDUTSim);
+
+        /* Both sectors end in a cut program's page: the highest page placed is below one, */
+        /* and the torn page has no header, so the mount begins there                      */
+        SSFNANDSimReadFaultAt(&_ssfNANDUTSim, block[0], page[0], SSF_NAND_SIM_READ_FAULT_ERASED,
+                              0);
+        SSF_ASSERT(_SSFNANDUTMount());
+        SSF_ASSERT((_ssfNANDUTNand.sector[1].nextPage == (page[0] + 1u)) &&
+                   (_ssfNANDUTNand.logLen[1][page[0]] == 0));
+        SSF_ASSERT((_ssfNANDUTNand.sector[2].nextPage == (page[1] + 1u)) &&
+                   (_ssfNANDUTNand.logLen[2][page[1]] == 0) &&
+                   (_ssfNANDUTNand.logLen[2][page[1] - 1u] != 0));
+        SSF_ASSERT(_ssfNANDUTNand.seen[0] == _ssfNANDUTNand.floors[0]);
+        moved = _ssfNANDUTNand.sector[1].block;
+        SSFNANDSimCutAt(&_ssfNANDUTSim, cutAt, SSF_NAND_SIM_CUT_CLEAN);
+        isDone = _SSFNANDUTProgram(4, 0, 10, 6);
+        if (isDone) SSFNANDSimDisarm(&_ssfNANDUTSim);
+        else SSFNANDSimPowerOn(&_ssfNANDUTSim);
+
+        /* The torn page reads erased from now on */
+        SSFNANDSimReadFaultAt(&_ssfNANDUTSim, block[1], page[1], SSF_NAND_SIM_READ_FAULT_ERASED,
+                              UINT32_MAX);
+        SSF_ASSERT(_SSFNANDUTMount());
+        if ((_ssfNANDUTNand.sector[1].block != moved) &&
+            (_ssfNANDUTNand.sector[2].block == block[1]))
+        {
+            SSF_ASSERT((_ssfNANDUTNand.sector[2].nextPage == page[1]) &&
+                       (_ssfNANDUTNand.logLen[2][page[1] - 1u] != 0));
+            stays++;
+        }
+        _SSFNANDUTCheck();
+        SSF_ASSERT(_SSFNANDUTProgram(2, 300, 50, 7));
+        _SSFNANDUTCheck();
+    }
+    SSF_ASSERT(stays > 0);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests the erase that a cut leaves in a page no mount sees (C3-01). Sector 2 holds data   */
 /* and its erase is cut at each of its NAND ops in turn; the cut page lands, and reads clean     */
 /* erased at the mounts of sessions sessions, in which sector 4 takes a write, and good after.   */
@@ -1808,6 +1987,10 @@ static void _SSFNANDUTHidden(void)
     _SSFNANDUTHiddenRun(SSF_NAND_UT_FLOORS, true, true);
     _SSFNANDUTSeenKept();
     _SSFNANDUTHiddenTie();
+    _SSFNANDUTHiddenCutFirst(1, false);
+    _SSFNANDUTHiddenCutFirst(1, true);
+    _SSFNANDUTHiddenCutFirst(SSF_NAND_UT_FLOORS - 1u, false);
+    _SSFNANDUTPlacedBelow();
     _SSFNANDUTHiddenCommitRun(1, false);
     _SSFNANDUTHiddenCommitRun(SSF_NAND_UT_FLOORS, false);
     _SSFNANDUTHiddenCommitRun(1, true);
@@ -4488,6 +4671,26 @@ static void _SSFNANDUTDecayedStays(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests that the log page which tells a decayed commit is placed (C3-03): it is the newest */
+/* page of the device, so the mount saw every page up to where it began.                         */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTPlacedDecayed(void)
+{
+    uint16_t block;
+    uint16_t old;
+
+    block = _SSFNANDUTCompacted(&old);
+    SSF_ASSERT(_SSFNANDUTProgram(1, 0, 10, 4));
+    SSF_ASSERT(_SSFNANDUTProgram(0, 200, 100, 3));
+    SSF_ASSERT(_ssfNANDUTNand.sequence > _ssfNANDUTNand.floors[0]);
+    _SSFNANDUTDecay(block, SSF_NAND_UT_P0_IMAGE, false);
+    SSF_ASSERT(_SSFNANDUTMount());
+    SSF_ASSERT((_ssfNANDUTNand.sector[0].flags & SSF_NAND_UT_SECTOR_DECAYED) != 0);
+    SSF_ASSERT(_ssfNANDUTNand.floors[0] == _ssfNANDUTNand.sequence);
+    SSF_ASSERT(_ssfNANDUTNand.seen[0] == _ssfNANDUTNand.floors[0]);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Fails, in RAM, every block that is not a sector's nor one of the two given, so that the layer */
 /* has those alone to take.                                                                      */
 /* --------------------------------------------------------------------------------------------- */
@@ -4890,6 +5093,7 @@ void SSFNANDUnitTest(void)
     _SSFNANDUTMarkBits();
     _SSFNANDUTBlockUse();
     _SSFNANDUTDecayedStays();
+    _SSFNANDUTPlacedDecayed();
     _SSFNANDUTDeviceReads();
     _SSFNANDUTOneCodeword();
     _SSFNANDUTRefine();

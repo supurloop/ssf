@@ -36,6 +36,7 @@ SCALES
 
 COUNTS
   High 3   Medium 7 (6 causes: C8-01 is C3-02 found again)   Low 61   Info 32   Total 103
+  Added while fixing: C3-20 (Medium).
 
   Slice                      High  Medium  Low  Info
   1 simulators                 0      0      9     3
@@ -81,7 +82,8 @@ C3-01  FIXED 2026-12-26  High, P3  [reproduced, rechecked]  ssfnand: a cut erase
           before, not in 300 trials after. Left: a commit hidden behind a floor that never
           reached a commit page is C3-03's.
 
-C3-04  High, P3  [reproduced, rechecked]  ssfnand: compaction blames the image for a flickering page
+C3-04  FIXED 2026-12-26  High, P3  [reproduced, rechecked]  ssfnand: compaction blames the image
+  for a flickering page
   Where:  ssfnand.c _SSFNANDCompact, _SSFNANDCheckLast.
   Rule:   ssfnand.md:45-56 (a last page that reads at Mount and fails later: writes return
           false, IsRemountNeeded true, "the data from before it stands"); ND17.
@@ -94,6 +96,11 @@ C3-04  High, P3  [reproduced, rechecked]  ssfnand: compaction blames the image f
   Evidence: s3/bin/repro 5; fuzz mode 513 seeds 103, 117.
   Fix:    Do not decide by a second read: have the sector read say which page failed, or
           treat any read failure in a WEAK sector as remount-needed.
+  Done:   _SSFNANDReadSector sets isLastFailed when what did not read is a weak sector's last
+          log page; _SSFNANDCompact then sets remount-needed and stops, with no second read.
+          Test _SSFNANDUTLastFlicker. Fuzz mode 513, 250 seeds: 96 fail before, 56 after, all 56
+          from a cut page that changes between Mount's own reads of it (0 of 250 with no
+          change inside Mount; 54 before). That is a separate fault in Mount, left open.
 
 C6-01  High, P4  [reproduced, rechecked]  ssffsr: one failed record program drops the oldest sector
   Where:  ssffsr.c _SSFFSRProgramRecord (isHeadClosed set on any failed program).
@@ -179,6 +186,19 @@ C5-01  Medium, P4  [reproduced]  ssffs: one bad read excludes a sector until the
   Fix:    Read once more before excluding, or say so in those rows and in AR17.
   Note:   The exclusion is documented (ssffs.md:162, :752) and has a test: by design. The
           rating rests on the consequence being understated.
+
+C3-20  Medium, P3  [found while fixing C3-04; fuzz]  ssfnand: Mount reads a cut page more than once
+  Where:  ssfnand.c _SSFNANDMountWeak (second loop: a page that now reads good is skipped) with
+          _SSFNANDScanLog.
+  Rule:   ssfnand.md, Notes (a cut last page: the sector is rewritten before the next write).
+  What:   A cut page that changes between Mount's own reads of it. ScanLog drops it as cut, the
+          first loop reads it bad, the second good: the sector is left not WEAK and is never
+          rewritten, so the cut program appears at a later mount after acknowledged writes.
+          Other orders of the same disagreement leave an indexed marginal page in a sector
+          that is not WEAK: a later program is refused with no remount-needed.
+  Evidence: /var/tmp/ssf-audit3/fix/C3-04: fuzz mode 513, 56 of 250 seeds (seed 184 is short);
+          0 of 250 with the page held steady inside Mount.
+  Fix:    MountWeak decides once per page, from what ScanLog indexed plus one read.
 
 C2-01  Medium, P2  [reproduced]  ssfcfg: a header never initialized is checked when the port's read
         delivers nothing

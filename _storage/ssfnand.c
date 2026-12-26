@@ -948,7 +948,8 @@ static bool _SSFNANDReadImage(SSFNAND_t *nand, uint16_t s, uint32_t w0, uint8_t 
 /* Reads bytes [w0, w0 + n) of sector s into out: each from the log record covering it, else the */
 /* image, else 0xFF. A record page that does not read is replaced by an identical copy (an ND08  */
 /* retry). Returns false if a byte cannot be read, or the sector is LOST and an erased-looking   */
-/* byte is not covered by a record (it may be one the lost page held, U6).                       */
+/* byte is not covered by a record (it may be one the lost page held, U6); isLastFailed is set   */
+/* if what did not read is the last log page of a weak sector (C3-04).                           */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDReadSector(SSFNAND_t *nand, uint16_t s, uint32_t w0, uint8_t *out, uint32_t n)
 {
@@ -983,7 +984,16 @@ static bool _SSFNANDReadSector(SSFNAND_t *nand, uint16_t s, uint32_t w0, uint8_t
             if ((nand->logLen[s][q] == len) && (nand->logOffset[s][q] == off) &&
                 _SSFNANDCopyOut(nand, s, q, off, a, e, &out[a - w0])) break;
         }
-        if (q >= sec->nextPage) return false;
+        if (q >= sec->nextPage)
+        {
+            /* Is the sector's last page, which a cut may have left marginal, a copy of the */
+            /* record? Then it was read, and failed: the caller is told, as a later read of */
+            /* a marginal page may pass (C3-04)                                             */
+            q--;
+            if (((sec->flags & SSF_NAND_SECTOR_WEAK) != 0) && (nand->logLen[s][q] == len) &&
+                (nand->logOffset[s][q] == off)) nand->isLastFailed = true;
+            return false;
+        }
     }
     if ((sec->flags & SSF_NAND_SECTOR_LOST) != 0)
     {
@@ -1027,9 +1037,9 @@ static bool _SSFNANDCheckLast(SSFNAND_t *nand, uint16_t s)
 /* isErase, overlaid with len bytes of data at within (plan 9.2): the program or erase is done   */
 /* when the commit lands. An image page whose bytes do not all read is written blank and marked  */
 /* in the commit (ND17). A block whose program fails is marked failed and another taken. Returns */
-/* false when no block is left or a port read fails (the taken block stays garbage). A program   */
-/* with bytes in such an image page is left out whole and *isMergedOut is false: the caller      */
-/* refuses it (A8-11).                                                                           */
+/* false when no block is left, a port read fails, or a weak sector's last record did not read   */
+/* and a new mount is needed (the taken block stays garbage). A program with bytes in such an    */
+/* image page is left out whole and *isMergedOut is false: the caller refuses it (A8-11).        */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDCompact(SSFNAND_t *nand, uint16_t s, uint32_t within, const uint8_t *data,
                             uint32_t len, bool isErase, bool *isMergedOut)
@@ -1071,13 +1081,23 @@ static bool _SSFNANDCompact(SSFNAND_t *nand, uint16_t s, uint32_t within, const 
             e = SSF_MIN(pe, within + len);
             memset(nand->writeBuf, 0xff, nand->geo.pageSize);
             nand->isPortFailed = false;
+            nand->isLastFailed = false;
             if ((isErase == false) &&
                 (_SSFNANDReadSector(nand, s, ps, nand->writeBuf, pe - ps) == false))
             {
                 /* A port failure is not the data's: give up rather than mark the page */
                 if (nand->isPortFailed) return false;
 
-                /* Nor is a record that a cut left marginal, good at the mount and gone now */
+                /* Nor is a record that a cut left marginal, good at the mount and gone now. */
+                /* Did the read fail at its page? Then that decides: the page may read when  */
+                /* looked at again, and the image page would be marked for it (C3-04)        */
+                if (nand->isLastFailed)
+                {
+                    nand->isRemountNeeded = true;
+                    return false;
+                }
+
+                /* Something else did not read, before the record's turn: is it still good? */
                 if (_SSFNANDCheckLast(nand, s) == false) return false;
 
                 /* Does the program have bytes in the page? */

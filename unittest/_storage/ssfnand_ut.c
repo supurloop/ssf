@@ -1808,10 +1808,10 @@ static void _SSFNANDUTHidden(void)
 
 /* --------------------------------------------------------------------------------------------- */
 /* Fresh device with 3 records in sector 2, bytes [0, 300), and over an image if isImage; then a */
-/* cut in the last page of a record of len bytes at 300, good at the mount after it and gone     */
-/* once the device has aged. The model holds the acknowledged data only.                         */
+/* cut in the last page of a record of len bytes at 300, good at the mount after it. The model   */
+/* holds the acknowledged data only.                                                             */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFNANDUTLastGoneSetup(bool isImage, uint32_t len)
+static void _SSFNANDUTLastCutSetup(bool isImage, uint32_t len)
 {
     uint8_t i;
 
@@ -1835,6 +1835,14 @@ static void _SSFNANDUTLastGoneSetup(bool isImage, uint32_t len)
                            (2u * SSF_NAND_UT_P0_SIZE) + 300u, _ssfNANDUTBuf, len));
     _SSFNANDUTFill(4);
     SSF_ASSERT(memcmp(_ssfNANDUTBuf, _ssfNANDUTData, len) == 0);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* As _SSFNANDUTLastCutSetup(), and the cut page is gone: the device has aged.                   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTLastGoneSetup(bool isImage, uint32_t len)
+{
+    _SSFNANDUTLastCutSetup(isImage, len);
     SSFNANDSimAge(&_ssfNANDUTSim);
 }
 
@@ -1917,6 +1925,113 @@ static void _SSFNANDUTLastGone(void)
     SSF_ASSERT(_SSFNANDUTReads(2, 100, 1) == false);
     SSF_ASSERT((_ssfNANDUTNand.sector[2].imageBad[0] & 1u) != 0);
     SSF_ASSERT(SSFNANDIsRemountNeeded(&_ssfNANDUTNand) == false);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a record a cut left marginal that reads at the mount, fails one read of a rewrite  */
+/* of its sector, both tries, and reads again after (C3-04): the failed read decides. The layer  */
+/* writes nothing until a new mount, and no image page is given up for it.                       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTLastFlicker(void)
+{
+    SSFNANDSimCounters_t c0;
+    SSFNANDSimCounters_t c1;
+    uint32_t len;
+    uint16_t block;
+    uint16_t i;
+    uint8_t k;
+
+    /* A record of one page and of two, without and with an image below; found by a program of */
+    /* its sector, in another image page or the record's own, of another sector, or after an   */
+    /* erase of another that has nothing to do                                                  */
+    for (k = 0; k < 16u; k++)
+    {
+        len = ((k & 2u) != 0) ? 500u : 50u;
+        _SSFNANDUTLastCutSetup((k & 1u) != 0, len);
+        block = _ssfNANDUTNand.sector[2].block;
+        SSFNANDSimReadFaultAt(&_ssfNANDUTSim, block,
+                              (uint16_t)(_ssfNANDUTNand.sector[2].nextPage - 1u),
+                              SSF_NAND_SIM_READ_FAULT_ECC, SSF_NAND_UT_READ_TRIES);
+        SSFNANDSimGetCounters(&_ssfNANDUTSim, &c0);
+        switch (k >> 2)
+        {
+        case 0: SSF_ASSERT(_SSFNANDUTProgram(2, 850, 10, 5) == false); break;
+        case 1:
+            SSF_ASSERT(_SSFNANDUTProgram(2, (len == 50u) ? 400u : 1000u, 10, 5) == false);
+            break;
+        case 2: SSF_ASSERT(_SSFNANDUTProgram(0, 0, 10, 5) == false); break;
+        default:
+            SSF_ASSERT(_SSFNANDUTErase(1));
+            SSF_ASSERT(_SSFNANDUTProgram(1, 0, 10, 5) == false);
+            break;
+        }
+        SSF_ASSERT(SSFNANDIsRemountNeeded(&_ssfNANDUTNand));
+
+        /* No commit was written, and nothing is until the mount: the sector is where it was */
+        SSF_ASSERT(_SSFNANDUTProgram(0, 20, 10, 7) == false);
+        SSF_ASSERT(_SSFNANDUTErase(2) == false);
+        SSFNANDSimGetCounters(&_ssfNANDUTSim, &c1);
+        SSF_ASSERT(c1.programs <= (c0.programs + SSF_NAND_UT_P0_IMAGE));
+        SSF_ASSERT(_ssfNANDUTNand.sector[2].block == block);
+        SSF_ASSERT(_SSFNANDUTReads(2, 0, 300));
+
+        /* The page reads again: after the mount the record is there, over the data from before */
+        _SSFNANDUTFill(4);
+        memcpy(&_ssfNANDUTModel[(2u * SSF_NAND_UT_P0_SIZE) + 300u], _ssfNANDUTData, len);
+        SSF_ASSERT(_SSFNANDUTMount());
+        SSF_ASSERT(SSFNANDIsRemountNeeded(&_ssfNANDUTNand) == false);
+        _SSFNANDUTCheck();
+        SSF_ASSERT(_SSFNANDUTProgram(0, 0, 10, 7));
+        SSF_ASSERT(_SSFNANDUTProgram(2, 850, 10, 5));
+        SSF_ASSERT(_ssfNANDUTNand.sector[2].block != block);
+        SSF_ASSERT(_ssfNANDUTNand.sector[2].imageBad[0] == 0);
+        _SSFNANDUTCheck();
+    }
+
+    /* An upper read of the page that fails is a read that fails, no more; and what it found is */
+    /* not kept for a rewrite. There an older record does not read and the last page does: the  */
+    /* older record's loss is marked, and the layer goes on                                      */
+    _SSFNANDUTLastCutSetup(false, 50);
+    block = _ssfNANDUTNand.sector[2].block;
+    _SSFNANDUTFill(4);
+    memcpy(&_ssfNANDUTModel[(2u * SSF_NAND_UT_P0_SIZE) + 300u], _ssfNANDUTData, 50);
+    SSF_ASSERT(_SSFNANDUTReads(2, 0, 300));
+    SSFNANDSimReadFaultAt(&_ssfNANDUTSim, block, 4, SSF_NAND_SIM_READ_FAULT_ECC,
+                          SSF_NAND_UT_READ_TRIES);
+    SSF_ASSERT(_SSFNANDUTReads(2, 300, 50) == false);
+    SSF_ASSERT(_SSFNANDUTReads(2, 300, 50));
+    SSF_ASSERT(SSFNANDIsRemountNeeded(&_ssfNANDUTNand) == false);
+    for (i = 30; i < 33u; i++) SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, 1, i, 1));
+    SSF_ASSERT(_SSFNANDUTProgram(0, 0, 10, 7));
+    SSF_ASSERT(SSFNANDIsRemountNeeded(&_ssfNANDUTNand) == false);
+    SSF_ASSERT(_ssfNANDUTNand.sector[2].block != block);
+    SSF_ASSERT((_ssfNANDUTNand.sector[2].imageBad[0] & 1u) != 0);
+    SSF_ASSERT(_SSFNANDUTReads(2, 0, 1) == false);
+
+    /* An older record does not read, and the last page, not reached, is gone too: a new mount */
+    _SSFNANDUTLastGoneSetup(false, 50);
+    block = _ssfNANDUTNand.sector[2].block;
+    for (i = 30; i < 33u; i++) SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, 1, i, 1));
+    SSF_ASSERT(_SSFNANDUTProgram(0, 0, 10, 7) == false);
+    SSF_ASSERT(SSFNANDIsRemountNeeded(&_ssfNANDUTNand));
+    SSF_ASSERT(_ssfNANDUTNand.sector[2].block == block);
+    SSF_ASSERT(_SSFNANDUTReads(2, 100, 200));
+
+    /* The last page is a cut program's that Mount left out, and the record at offset 0 does  */
+    /* not read: no index entry of the page is taken for a copy of it, and its loss is marked */
+    _SSFNANDUTFresh();
+    for (i = 0; i < 3u; i++) SSF_ASSERT(_SSFNANDUTProgram(2, i * 100u, 100, (uint8_t)(i + 1u)));
+    SSFNANDSimCutAt(&_ssfNANDUTSim, 0, SSF_NAND_SIM_CUT_TORN);
+    SSF_ASSERT(_SSFNANDUTProgram(2, 300, 50, 4) == false);
+    SSFNANDSimPowerOn(&_ssfNANDUTSim);
+    SSF_ASSERT(_SSFNANDUTMount());
+    block = _ssfNANDUTNand.sector[2].block;
+    SSF_ASSERT((_ssfNANDUTNand.sector[2].nextPage == 5u) && (_ssfNANDUTNand.logLen[2][4] == 0));
+    for (i = 30; i < 33u; i++) SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, 1, i, 1));
+    SSF_ASSERT(_SSFNANDUTProgram(0, 0, 10, 7));
+    SSF_ASSERT(SSFNANDIsRemountNeeded(&_ssfNANDUTNand) == false);
+    SSF_ASSERT((_ssfNANDUTNand.sector[2].imageBad[0] & 1u) != 0);
+    SSF_ASSERT(_SSFNANDUTReads(2, 0, 1) == false);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -4410,6 +4525,7 @@ void SSFNANDUnitTest(void)
     _SSFNANDUTSuspect();
     _SSFNANDUTHidden();
     _SSFNANDUTLastGone();
+    _SSFNANDUTLastFlicker();
     _SSFNANDUTFirm();
     _SSFNANDUTScrub();
     _SSFNANDUTAfterFailure();

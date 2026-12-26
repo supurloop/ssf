@@ -53,8 +53,10 @@ no heap.
   usual; after 2^32 - 1 page programs, one for each sector.
 - **If that page failed first**, programs and erases return `false`, reads go on, and
   [`SSFNANDIsRemountNeeded()`](#ssfnandisremountneeded) returns `true`: unmount the volumes and
-  the layer and mount them again ([Usage](#usage)). The cut program is then gone and the data
-  from before it stands. The upper volumes report it only as `DEVICE` on every write.
+  the layer and mount them again ([Usage](#usage)). One failed read of the page during the
+  rewrite (both tries) decides, though the page may read again after it. The cut program is
+  then gone, or whole if the page reads at the new mount, and the data from before it stands.
+  The upper volumes report it only as `DEVICE` on every write.
 - **Until that rewrite**, if the newest page is a commit, the block before it is kept: should
   the commit fail, the next mount goes back to it. It is used earlier only if no other block is
   left or the others have over 1000 erases more. [`SSFNANDTask()`](#ssfnandtask) may then erase
@@ -419,7 +421,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 9.1 KB | — | 544 B | — |
+| 9.2 KB | — | 544 B | — |
 
 - Peak stack excludes the port's calls; with `ssfnandsim` as the port it is 1.0 KB. An upper
   volume's peak stack adds `SSFNANDProgram()`'s. Mount's frame holds

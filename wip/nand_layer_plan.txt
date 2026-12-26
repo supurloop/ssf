@@ -448,6 +448,14 @@ ND18 Suspect sectors and the task (ND04 b, ND12 b; for N04).   DECIDED 2026-12-1
      is gone by then, it writes nothing until a new mount. The upper volumes act on what they
      read at their mount, in other sectors too, so ND04's rewrite of each sector at its own
      first write came too late. Format change: a new Format is needed.
+     Amended 2026-12-26 (C3-04 of wip/fs_audit_3.txt): "gone by then" is decided by the read
+     that failed, not by one made after it. A marginal page may fail one read (both tries) and
+     pass the next; the rewrite then took the failure for lost image data and marked the image
+     page (ND17), over data that read. The sector read now says when what did not read is the
+     weak sector's last log page, and the rewrite stops for a new mount. The second read is
+     kept only where something else failed before the record's turn. No format change; one
+     flag in RAM (in padding). Not covered: Mount itself reads a cut page more than once and
+     can decide differently each time (fuzz mode 513), see the fix job's notes.
 
 ND19 A cut log page that a mount reads as clean erased (A8-12 of wip/fs_audit_2.txt).
                                                               DECIDED 2026-12-25: (a)

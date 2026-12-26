@@ -320,7 +320,7 @@ Reliable non-volatile storage with versioning and integrity checking for configu
 
 | Module | Description | Flash | Static RAM | Peak Stack | Heap | Reentrant |
 |--------|-------------|-------|------------|------------|------|-----------|
-| [Storage](docs/_storage/ssfcfg.md) | Versioned, CRC-checked configuration blocks in NV storage, one sector and one copy each; a power cut during a write can lose the block | 510–560 B | 4.0–12 KB | 140 B | — | Yes⁷⁴ |
+| [Storage](docs/_storage/ssfcfg.md) | Versioned, CRC-checked configuration blocks in NV storage, one sector and one copy each; a power cut during a write can lose the block | 520–570 B | 4.0–12 KB | 140 B | — | Yes⁷⁴ |
 | [Flash File System](docs/_storage/ssffs.md) | Power-fail-safe file system for small configuration files on NOR flash: atomic replace, previous-version fallback, wear levelling, optional AES-SIV encryption | 19.7–22.2 KB | — | 1.1–2.9 KB⁶⁸ | — | Yes⁶⁶ |
 | [Flash Record Log](docs/_storage/ssffsr.md) | Power-fail-safe record log for event and data logging on NOR flash: atomic appends, a ring with even wear, persistent service cursors for uploaders, optional AES-CTR / AES-CMAC encryption | 10.2–12.7 KB | — | 1.1–2.9 KB⁷⁰ | — | Yes⁶⁹ |
 | [NAND-to-NOR Layer](docs/_storage/ssfnand.md) | Runs the file system and record log unchanged on raw SLC NAND: whole-page writes, power-cut safe, bad-block retirement, ECC scrubbing, wear spread over the device | 9.3 KB | — | 544 B⁷¹ | — | Yes⁷² |

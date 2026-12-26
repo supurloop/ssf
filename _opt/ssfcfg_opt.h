@@ -20,7 +20,7 @@ extern "C" {
 #define SSF_CFG_WRITE_CHECK_CHUNK_SIZE (32u) /* Max size of tmp stack buffer for write checking */
 #endif
 #ifndef SSF_CFG_MAX_SECTORS
-#define SSF_CFG_MAX_SECTORS (3u) /* NV sectors, so dataId values 0 to n - 1, for any storage */
+#define SSF_CFG_MAX_SECTORS (3u) /* NV sectors, 1 to 2^32 - 1: dataId values 0 to n - 1 */
 #endif
 
 /* 1 to use RAM as storage, 0 to specify another storage interface */

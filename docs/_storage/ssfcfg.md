@@ -27,7 +27,8 @@ sector. Writes of unchanged data are skipped; reads return the stored version fo
 - Data per ID is at most `SSF_CFG_MAX_STORAGE_SIZE - 16` bytes: the sector minus the internal
   16-byte header.
 - A CRC-32 covers the header (length, version, ID) and the data. A read that fails the check is
-  made once more before the block counts as not found.
+  made once more before the block counts as not found. A damaged block passes a 32-bit CRC with a
+  chance of about 1 in 4 billion.
 - A write erases the sector before programming it, so power loss during a write can lose both the
   old and the new block; the next read then returns `SSF_CFG_DATA_VERSION_INVALID`. Keep defaults
   to fall back on.
@@ -61,7 +62,7 @@ Options are in [`_opt/ssfcfg_opt.h`](../../_opt/ssfcfg_opt.h).
 | `SSF_CFG_MAX_STORAGE_SIZE` | `4096` | Bytes in one erasable NV sector, 17 to 65536 (else a compile error) |
 | `SSF_CFG_WRITE_CHECK_CHUNK_SIZE` | `32` | Stack buffer for the unchanged-data check; lower to save stack. 1 to 65535 (else a compile error). |
 | `SSF_CFG_ENABLE_STORAGE_RAM` | `1` | `1`: RAM-simulated storage (tests). `0`: hardware via the port macros below. |
-| `SSF_CFG_MAX_SECTORS` | `3` | Number of sectors, so of `dataId_t` values, for any storage |
+| `SSF_CFG_MAX_SECTORS` | `3` | Number of sectors, so of `dataId_t` values, for any storage. 1 to 4294967295 (else a compile error). |
 | `SSF_CFG_TYPEDEF_STRUCT` | `typedef struct` | Add a packed attribute to the internal header if needed |
 
 **Port macros** (implement when `SSF_CFG_ENABLE_STORAGE_RAM` is `0`; as shipped they model blank
@@ -73,12 +74,16 @@ other two.
 |-------|-------------|
 | `SSF_CFG_ERASE_STORAGE(dataId)` | Erase the sector for `dataId` |
 | `SSF_CFG_WRITE_STORAGE(data, dataLen, dataId, dataOffset)` | Write `dataLen` bytes at `dataOffset` in the sector |
-| `SSF_CFG_READ_STORAGE(data, dataSize, dataId, dataOffset)` | Read `dataSize` bytes at `dataOffset` in the sector |
+| `SSF_CFG_READ_STORAGE(data, dataSize, dataId, dataOffset)` | Read `dataSize` bytes at `dataOffset` in the sector. `dataSize` can be `0` (a block with no data): do nothing. |
 
 What the port must do:
 
 - **Return only when done:** the macros report nothing back, so an erase or write must be complete,
   and any wait for a busy device over, when the macro ends.
+- **A read that fails:** retry in the port. If it still fails, fill the buffer with `0xff`, never
+  with old or partial data: the block then reads as not found. `ssfcfg` sets its own buffers to
+  `0xff` before a read, so a port that leaves the buffer as it was does the same there; the
+  buffer of [`SSFCfgRead()`](#ssfcfgread) is the caller's.
 - **Take any length and split it:** a write is not aligned or padded to a program unit and may cross
   device pages. The port pads the last unit and splits at page boundaries. `dataLen` can be `0`
   (a block with no data): do nothing.
@@ -105,7 +110,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 510–560 B | 4.0–12 KB | 140 B | — |
+| 520–570 B | 4.0–12 KB | 140 B | — |
 
 - **Static RAM:** RAM storage uses `SSF_CFG_MAX_SECTORS` × `SSF_CFG_MAX_STORAGE_SIZE`; hardware
   storage uses none, but for the lock and its flag in a thread-safe build.

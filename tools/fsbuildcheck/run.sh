@@ -82,7 +82,12 @@ case_ ssffs "SSF_FS_MAX_EXTENTS (derived from the options) must be at most 32" \
 case_ ssffs "SSF_FS_MAX_FILE_SIZE + SSF_FS_TAG_SIZE must fit" -DSSF_FS_MAX_FILE_SIZE=16777200 \
     -DSSF_FS_SECTOR_SIZE=65536 -DSSF_FS_MIN_EXTENT=65535
 
-# ssfcfg: sector size, unchanged-check chunk (A2-06)
+# ssfcfg: sector size, unchanged-check chunk (A2-06), sector count
+case_ ssfcfg ok -DSSF_CFG_MAX_SECTORS=1
+case_ ssfcfg "SSF_CFG_MAX_SECTORS must be" -DSSF_CFG_MAX_SECTORS=0
+case_ ssfcfg ok -DSSF_CFG_MAX_SECTORS=4294967295 -DSSF_CFG_ENABLE_STORAGE_RAM=0
+case_ ssfcfg "SSF_CFG_MAX_SECTORS must be" -DSSF_CFG_MAX_SECTORS=4294967296 \
+    -DSSF_CFG_ENABLE_STORAGE_RAM=0
 case_ ssfcfg ok -DSSF_CFG_MAX_STORAGE_SIZE=17
 case_ ssfcfg "SSF_CFG_MAX_STORAGE_SIZE must be" -DSSF_CFG_MAX_STORAGE_SIZE=16
 case_ ssfcfg "SSF_CFG_MAX_STORAGE_SIZE must be" -DSSF_CFG_MAX_STORAGE_SIZE=8

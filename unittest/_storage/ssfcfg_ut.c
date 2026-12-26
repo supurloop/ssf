@@ -40,13 +40,18 @@
 extern uint8_t _ssfCfgStorageRAM[SSF_CFG_MAX_SECTORS][SSF_CFG_MAX_STORAGE_SIZE];
 #endif
 
-#if SSF_CFG_MAX_SECTORS < 2
-#error ssfcfg_ut.c requires at least 2 sectors.
-#endif
-
 #define SSF_CFG_UT_HEADER_SIZE (16u)
 /* The most data of one block: a sector less the header */
 #define SSF_CFG_UT_MAX_DATA (SSF_CFG_MAX_STORAGE_SIZE - SSF_CFG_UT_HEADER_SIZE)
+/* The tests run at every option value, so their block sizes come from the options */
+#define SSF_CFG_UT_MIN(a, b) (((a) < (b)) ? (a) : (b))
+#define SSF_CFG_UT_LEN SSF_CFG_UT_MIN(32u, SSF_CFG_UT_MAX_DATA) /* Block of most tests */
+#define SSF_CFG_UT_LEN40 SSF_CFG_UT_MIN(40u, SSF_CFG_UT_MAX_DATA)
+/* The strict flash backs the first and the last sector only, so that it exists at any count */
+#define SSF_CFG_UT_LAST_ID (SSF_CFG_MAX_SECTORS - 1u)
+#define SSF_CFG_UT_LAST ((SSF_CFG_MAX_SECTORS > 1u) ? 1u : 0u) /* Its slot */
+#define SSF_CFG_UT_SLOTS (2u)
+#define SSF_CFG_UT_NO_CUT (0xfffffffful)
 
 /* --------------------------------------------------------------------------------------------- */
 /* Strict flash port (A2-05). RAM storage copies bytes, so it cannot tell a missing erase, the   */
@@ -64,6 +69,9 @@ typedef struct
     uint32_t bitFaults;    /* Programs that needed a 0 bit set: the sector was not erased */
     uint32_t orderFaults;  /* Programs other than the header at 0, then the data after it */
     uint32_t lockFaults;   /* Operations made without the lock */
+    uint32_t headerFaults; /* Reads at offset 0 of other than a header's size */
+    uint32_t reads;        /* Reads made */
+    size_t maxDataRead;    /* Largest read past the header */
 } SSFCfgUTFlashStats_t;
 
 /* What a sector holds since its last erase */
@@ -71,8 +79,13 @@ typedef struct
 #define SSF_CFG_UT_FLASH_HEADER (1u)
 #define SSF_CFG_UT_FLASH_FULL (2u)
 
-static uint8_t _ssfCfgUTFlash[SSF_CFG_MAX_SECTORS][SSF_CFG_MAX_STORAGE_SIZE];
-static uint8_t _ssfCfgUTFlashState[SSF_CFG_MAX_SECTORS];
+static uint8_t _ssfCfgUTFlash[SSF_CFG_UT_SLOTS][SSF_CFG_MAX_STORAGE_SIZE];
+static uint8_t _ssfCfgUTFlashState[SSF_CFG_UT_SLOTS];
+/* Bits that may still change before the power is cut, and the order they change in */
+static uint32_t _ssfCfgUTCut = SSF_CFG_UT_NO_CUT;
+static bool _ssfCfgUTCutDown;
+/* 0 = none, else this read and every later one delivers nothing: the buffer is not touched */
+static uint32_t _ssfCfgUTDeadRead;
 static SSFCfgUTFlashStats_t _ssfCfgUTFlashStats;
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
 static int32_t _ssfCfgUTMutexCount; /* Mutexes initialized and not yet destroyed */
@@ -151,18 +164,61 @@ static void _SSFCfgUTFlashCheckLock(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns the slot that backs dataId, else -1.                                                  */
+/* --------------------------------------------------------------------------------------------- */
+static int8_t _SSFCfgUTSlot(dataId_t dataId)
+{
+    if (dataId == 0) return 0;
+    if (dataId == SSF_CFG_UT_LAST_ID) return 1;
+    return -1;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Changes len bytes to data, or to 0xff if data is NULL, as far as the program (bits to 0) or   */
+/* the erase (bits to 1) goes before the cut, one bit at a time, from the first byte or the last.*/
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFCfgUTFlashChange(uint8_t *out, const uint8_t *data, size_t len)
+{
+    size_t i;
+    size_t at;
+    uint8_t want;
+    uint8_t bit;
+    uint8_t b;
+
+    for (i = 0; i < len; i++)
+    {
+        at = _ssfCfgUTCutDown ? (len - 1u - i) : i;
+        want = (data == NULL) ? 0xffu : (uint8_t)(out[at] & data[at]);
+        for (b = 0; (b < 8u) && (out[at] != want); b++)
+        {
+            bit = (uint8_t)(1u << (_ssfCfgUTCutDown ? (7u - b) : b));
+            if (((out[at] ^ want) & bit) == 0) continue;
+            if (_ssfCfgUTCut == 0) return;
+            if (_ssfCfgUTCut != SSF_CFG_UT_NO_CUT) _ssfCfgUTCut--;
+            out[at] ^= bit;
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Strict port erase: the sector reads 0xff and takes a header again.                            */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFCfgUTFlashErase(dataId_t dataId)
 {
+    int8_t slot = _SSFCfgUTSlot(dataId);
+
     _SSFCfgUTFlashCheckLock();
-    if (dataId >= SSF_CFG_MAX_SECTORS)
+    if (slot < 0)
     {
         _ssfCfgUTFlashStats.boundsFaults++;
         return;
     }
-    memset(_ssfCfgUTFlash[dataId], 0xff, SSF_CFG_MAX_STORAGE_SIZE);
-    _ssfCfgUTFlashState[dataId] = SSF_CFG_UT_FLASH_ERASED;
+    if (_ssfCfgUTCut == SSF_CFG_UT_NO_CUT)
+    {
+        memset(_ssfCfgUTFlash[slot], 0xff, SSF_CFG_MAX_STORAGE_SIZE);
+    }
+    else _SSFCfgUTFlashChange(_ssfCfgUTFlash[slot], NULL, SSF_CFG_MAX_STORAGE_SIZE);
+    _ssfCfgUTFlashState[slot] = SSF_CFG_UT_FLASH_ERASED;
     _ssfCfgUTFlashStats.erases++;
 }
 
@@ -176,9 +232,10 @@ static void _SSFCfgUTFlashProgram(const uint8_t *data, size_t dataLen, dataId_t 
 {
     uint8_t *sector;
     size_t i;
+    int8_t slot = _SSFCfgUTSlot(dataId);
 
     _SSFCfgUTFlashCheckLock();
-    if ((dataId >= SSF_CFG_MAX_SECTORS) || (dataOffset > SSF_CFG_MAX_STORAGE_SIZE) ||
+    if ((slot < 0) || (dataOffset > SSF_CFG_MAX_STORAGE_SIZE) ||
         (dataLen > (SSF_CFG_MAX_STORAGE_SIZE - dataOffset)))
     {
         _ssfCfgUTFlashStats.boundsFaults++;
@@ -188,26 +245,26 @@ static void _SSFCfgUTFlashProgram(const uint8_t *data, size_t dataLen, dataId_t 
     if (dataLen == 0) return;
 
     if ((dataOffset == 0) && (dataLen == SSF_CFG_UT_HEADER_SIZE) &&
-        (_ssfCfgUTFlashState[dataId] == SSF_CFG_UT_FLASH_ERASED))
+        (_ssfCfgUTFlashState[slot] == SSF_CFG_UT_FLASH_ERASED))
     {
-        _ssfCfgUTFlashState[dataId] = SSF_CFG_UT_FLASH_HEADER;
+        _ssfCfgUTFlashState[slot] = SSF_CFG_UT_FLASH_HEADER;
     }
     else if ((dataOffset == SSF_CFG_UT_HEADER_SIZE) &&
-             (_ssfCfgUTFlashState[dataId] == SSF_CFG_UT_FLASH_HEADER))
+             (_ssfCfgUTFlashState[slot] == SSF_CFG_UT_FLASH_HEADER))
     {
-        _ssfCfgUTFlashState[dataId] = SSF_CFG_UT_FLASH_FULL;
+        _ssfCfgUTFlashState[slot] = SSF_CFG_UT_FLASH_FULL;
     }
     else
     {
         _ssfCfgUTFlashStats.orderFaults++;
     }
 
-    sector = _ssfCfgUTFlash[dataId];
+    sector = _ssfCfgUTFlash[slot];
     for (i = 0; i < dataLen; i++)
     {
         if ((sector[dataOffset + i] & data[i]) != data[i]) _ssfCfgUTFlashStats.bitFaults++;
-        sector[dataOffset + i] &= data[i];
     }
+    _SSFCfgUTFlashChange(&sector[dataOffset], data, dataLen);
     _ssfCfgUTFlashStats.programs++;
 }
 
@@ -218,14 +275,27 @@ static void _SSFCfgUTFlashRead(uint8_t *data, size_t dataSize, dataId_t dataId, 
 {
     bool isOutside = false;
     size_t i;
+    int8_t slot = _SSFCfgUTSlot(dataId);
 
     _SSFCfgUTFlashCheckLock();
+    _ssfCfgUTFlashStats.reads++;
+    if ((dataOffset == 0) && (dataSize != SSF_CFG_UT_HEADER_SIZE))
+    {
+        _ssfCfgUTFlashStats.headerFaults++;
+    }
+    if ((dataOffset != 0) && (dataSize > _ssfCfgUTFlashStats.maxDataRead))
+    {
+        _ssfCfgUTFlashStats.maxDataRead = dataSize;
+    }
+    /* A port read that fails and has no way to say so */
+    if (_ssfCfgUTDeadRead > 1u) _ssfCfgUTDeadRead--;
+    else if (_ssfCfgUTDeadRead == 1u) return;
     for (i = 0; i < dataSize; i++)
     {
-        if ((dataId < SSF_CFG_MAX_SECTORS) && (dataOffset < SSF_CFG_MAX_STORAGE_SIZE) &&
+        if ((slot >= 0) && (dataOffset < SSF_CFG_MAX_STORAGE_SIZE) &&
             (i < (SSF_CFG_MAX_STORAGE_SIZE - dataOffset)))
         {
-            data[i] = _ssfCfgUTFlash[dataId][dataOffset + i];
+            data[i] = _ssfCfgUTFlash[slot][dataOffset + i];
         }
         else
         {
@@ -233,7 +303,7 @@ static void _SSFCfgUTFlashRead(uint8_t *data, size_t dataSize, dataId_t dataId, 
             isOutside = true;
         }
     }
-    if (isOutside || (dataId >= SSF_CFG_MAX_SECTORS)) _ssfCfgUTFlashStats.boundsFaults++;
+    if (isOutside || (slot < 0)) _ssfCfgUTFlashStats.boundsFaults++;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -246,6 +316,7 @@ static void _SSFCfgUTStrictCheck(uint32_t erases, uint32_t programs)
     SSF_ASSERT(_ssfCfgUTFlashStats.bitFaults == 0);
     SSF_ASSERT(_ssfCfgUTFlashStats.orderFaults == 0);
     SSF_ASSERT(_ssfCfgUTFlashStats.lockFaults == 0);
+    SSF_ASSERT(_ssfCfgUTFlashStats.headerFaults == 0);
     SSF_ASSERT(_ssfCfgUTFlashStats.erases == erases);
     SSF_ASSERT(_ssfCfgUTFlashStats.programs == programs);
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
@@ -265,7 +336,8 @@ static void _SSFCfgUTStrictCraft(dataId_t dataId, dataId_t storedId, uint16_t da
                                  dataVersion_t dataVersion, uint32_t magic)
 {
     SSFCfgHeader_t header;
-    uint8_t *sector = _ssfCfgUTFlash[dataId];
+    int8_t slot = _SSFCfgUTSlot(dataId);
+    uint8_t *sector = _ssfCfgUTFlash[slot];
     uint8_t erased = 0xffu;
     uint32_t inLen = dataLen;
     uint32_t i;
@@ -285,7 +357,7 @@ static void _SSFCfgUTStrictCraft(dataId_t dataId, dataId_t storedId, uint16_t da
     header.crc = SSFCRC32(&sector[SSF_CFG_UT_HEADER_SIZE], inLen, header.crc);
     for (i = inLen; i < dataLen; i++) header.crc = SSFCRC32(&erased, 1, header.crc);
     memcpy(sector, &header, sizeof(header));
-    _ssfCfgUTFlashState[dataId] = SSF_CFG_UT_FLASH_FULL;
+    _ssfCfgUTFlashState[slot] = SSF_CFG_UT_FLASH_FULL;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -330,23 +402,26 @@ static void _SSFCfgUTStrictMaxLen(void)
     uint32_t i;
     uint16_t inLen;
     uint8_t n;
+    uint8_t slot;
 
     ids[0] = 0;
-    ids[1] = SSF_CFG_MAX_SECTORS - 1u;
-    for (n = 0; n < 2u; n++)
+    ids[1] = SSF_CFG_UT_LAST_ID;
+    /* With 1 sector the first ID is the last */
+    for (n = 0; n <= SSF_CFG_UT_LAST; n++)
     {
         id = ids[n];
+        slot = (n == 0) ? 0 : SSF_CFG_UT_LAST;
         for (i = 0; i < SSF_CFG_UT_MAX_DATA; i++) _ssfCfgUTOut[i] = (uint8_t)((i * 7u) + id);
         SSF_ASSERT(_SSFCfgUTStrictWrite(_ssfCfgUTOut, (uint16_t)SSF_CFG_UT_MAX_DATA, id, 32767));
         _SSFCfgUTStrictCheck(1, 2);
-        SSF_ASSERT(memcmp(&_ssfCfgUTFlash[id][SSF_CFG_UT_HEADER_SIZE], _ssfCfgUTOut,
+        SSF_ASSERT(memcmp(&_ssfCfgUTFlash[slot][SSF_CFG_UT_HEADER_SIZE], _ssfCfgUTOut,
                           SSF_CFG_UT_MAX_DATA) == 0);
 
         /* The stored CRC, the header's last 4 bytes, covers the fields before it and the data */
-        crc = SSFCRC32(_ssfCfgUTFlash[id], SSF_CFG_UT_HEADER_SIZE - sizeof(crc),
+        crc = SSFCRC32(_ssfCfgUTFlash[slot], SSF_CFG_UT_HEADER_SIZE - sizeof(crc),
                        SSF_CRC32_INITIAL);
         crc = SSFCRC32(_ssfCfgUTOut, SSF_CFG_UT_MAX_DATA, crc);
-        memcpy(&stored, &_ssfCfgUTFlash[id][SSF_CFG_UT_HEADER_SIZE - sizeof(stored)],
+        memcpy(&stored, &_ssfCfgUTFlash[slot][SSF_CFG_UT_HEADER_SIZE - sizeof(stored)],
                sizeof(stored));
         SSF_ASSERT(stored == crc);
 
@@ -398,44 +473,48 @@ static void _SSFCfgUTStrictMaxLen(void)
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFCfgUTStrictBadBlock(void)
 {
-    dataId_t last = SSF_CFG_MAX_SECTORS - 1u;
+    /* A block that fits any sector */
+    uint16_t len = (uint16_t)SSF_CFG_UT_MIN(8u, SSF_CFG_UT_MAX_DATA);
     uint32_t magic;
     uint16_t inLen = 0;
     uint16_t i;
 
     /* A block made by hand reads as one made by a write, and a write finds it unchanged */
-    SSF_ASSERT(_SSFCfgUTStrictWrite(_ssfCfgUTOut, 8, 0, 3));
+    SSF_ASSERT(_SSFCfgUTStrictWrite(_ssfCfgUTOut, len, 0, 3));
     _SSFCfgUTStrictCheck(1, 2);
     memcpy(&magic, &_ssfCfgUTFlash[0][8], sizeof(magic));
-    _SSFCfgUTStrictCraft(0, 0, 8, 3, magic);
+    _SSFCfgUTStrictCraft(0, 0, len, 3, magic);
     SSF_ASSERT(_SSFCfgUTStrictRead(_ssfCfgUTIn, &inLen, sizeof(_ssfCfgUTIn), 0) == 3);
-    SSF_ASSERT(inLen == 8u);
-    for (i = 0; i < 8u; i++) SSF_ASSERT(_ssfCfgUTIn[i] == (uint8_t)((i * 3u) + 1u));
-    SSF_ASSERT(_SSFCfgUTStrictWrite(_ssfCfgUTIn, 8, 0, 3) == false);
+    SSF_ASSERT(inLen == len);
+    for (i = 0; i < len; i++) SSF_ASSERT(_ssfCfgUTIn[i] == (uint8_t)((i * 3u) + 1u));
+    SSF_ASSERT(_SSFCfgUTStrictWrite(_ssfCfgUTIn, len, 0, 3) == false);
     _SSFCfgUTStrictCheck(0, 0);
 
     /* A version below 0 */
-    _SSFCfgUTStrictCraft(0, 0, 8, -2, magic);
+    _SSFCfgUTStrictCraft(0, 0, len, -2, magic);
     _SSFCfgUTStrictReadFails(0);
-    _SSFCfgUTStrictCraft(0, 0, 8, -32767 - 1, magic);
+    _SSFCfgUTStrictCraft(0, 0, len, -32767 - 1, magic);
     _SSFCfgUTStrictReadFails(0);
-    _SSFCfgUTStrictCraft(0, 0, 8, SSF_CFG_DATA_VERSION_INVALID, magic);
+    _SSFCfgUTStrictCraft(0, 0, len, SSF_CFG_DATA_VERSION_INVALID, magic);
     _SSFCfgUTStrictReadFails(0);
 
     /* Another magic */
-    _SSFCfgUTStrictCraft(0, 0, 8, 3, magic ^ 0x01ul);
+    _SSFCfgUTStrictCraft(0, 0, len, 3, magic ^ 0x01ul);
     _SSFCfgUTStrictReadFails(0);
-    _SSFCfgUTStrictCraft(0, 0, 8, 3, 0xfffffffful);
+    _SSFCfgUTStrictCraft(0, 0, len, 3, 0xfffffffful);
     _SSFCfgUTStrictReadFails(0);
 
-    /* The block of another ID, made by hand and as a sector image copied from the first ID */
-    _SSFCfgUTStrictCraft(last, 0, 8, 3, magic);
-    _SSFCfgUTStrictReadFails(last);
-    SSF_ASSERT(_SSFCfgUTStrictWrite(_ssfCfgUTOut, 8, 0, 3));
+#if SSF_CFG_MAX_SECTORS > 1
+    /* The block of another ID, made by hand and as a sector image copied from the first ID. With */
+    /* 1 sector there is no other ID.                                                            */
+    _SSFCfgUTStrictCraft(SSF_CFG_UT_LAST_ID, 0, len, 3, magic);
+    _SSFCfgUTStrictReadFails(SSF_CFG_UT_LAST_ID);
+    SSF_ASSERT(_SSFCfgUTStrictWrite(_ssfCfgUTOut, len, 0, 3));
     _SSFCfgUTStrictCheck(1, 2);
-    memcpy(_ssfCfgUTFlash[last], _ssfCfgUTFlash[0], SSF_CFG_MAX_STORAGE_SIZE);
-    _SSFCfgUTStrictReadFails(last);
+    memcpy(_ssfCfgUTFlash[SSF_CFG_UT_LAST], _ssfCfgUTFlash[0], SSF_CFG_MAX_STORAGE_SIZE);
+    _SSFCfgUTStrictReadFails(SSF_CFG_UT_LAST_ID);
     SSF_ASSERT(_SSFCfgUTStrictRead(_ssfCfgUTIn, &inLen, sizeof(_ssfCfgUTIn), 0) == 3);
+#endif /* SSF_CFG_MAX_SECTORS */
 
     /* A length 1 byte past the sector, that fits the buffer */
     _SSFCfgUTStrictCraft(0, 0, (uint16_t)(SSF_CFG_UT_MAX_DATA + 1u), 3, magic);
@@ -446,11 +525,12 @@ static void _SSFCfgUTStrictBadBlock(void)
     SSF_ASSERT(inLen == SSF_CFG_UT_MAX_DATA);
 
     /* A buffer 1 byte too small, then a wrong data bit: the length out is left as it was */
-    _SSFCfgUTStrictCraft(0, 0, 8, 3, magic);
+    _SSFCfgUTStrictCraft(0, 0, len, 3, magic);
     inLen = 0x5a5au;
-    SSF_ASSERT(_SSFCfgUTStrictRead(_ssfCfgUTIn, &inLen, 7, 0) == SSF_CFG_DATA_VERSION_INVALID);
+    SSF_ASSERT(_SSFCfgUTStrictRead(_ssfCfgUTIn, &inLen, len - 1u, 0) ==
+               SSF_CFG_DATA_VERSION_INVALID);
     SSF_ASSERT(inLen == 0x5a5au);
-    _ssfCfgUTFlash[0][SSF_CFG_UT_HEADER_SIZE + 7u] ^= 0x80u;
+    _ssfCfgUTFlash[0][SSF_CFG_UT_HEADER_SIZE + len - 1u] ^= 0x80u;
     _SSFCfgUTStrictReadFails(0);
     /* A sector never erased, and an erased one */
     memset(_ssfCfgUTFlash[0], 0x00, SSF_CFG_MAX_STORAGE_SIZE);
@@ -460,16 +540,203 @@ static void _SSFCfgUTStrictBadBlock(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests, on the strict flash, that the stored bytes of a block are the documented format:  */
+/* a write makes these bytes, and these bytes read as that block. The bytes, CRC and all, are    */
+/* constants worked out outside the module, one image for each byte order.                       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFCfgUTStrictFormat(void)
+{
+#if SSF_CONFIG_LITTLE_ENDIAN == 1
+    static const uint8_t image[] = { 0x01u, 0x00u, 0x34u, 0x12u, 0x00u, 0x00u, 0x00u, 0x00u,
+                                     0x57u, 0x4fu, 0x50u, 0x52u, 0xfdu, 0xebu, 0xc3u, 0x62u,
+                                     0xa5u };
+#else
+    static const uint8_t image[] = { 0x00u, 0x01u, 0x12u, 0x34u, 0x00u, 0x00u, 0x00u, 0x00u,
+                                     0x52u, 0x50u, 0x4fu, 0x57u, 0xa2u, 0x0du, 0x90u, 0xa5u,
+                                     0xa5u };
+#endif /* SSF_CONFIG_LITTLE_ENDIAN */
+    uint8_t data = 0xa5u;
+    uint16_t inLen = 0;
+
+    /* 1 byte of data, so that it fits the smallest sector */
+    _SSFCfgUTStrictRewrite(&data, 1, 0, 0x1234);
+    _SSFCfgUTStrictCheck(1, 2);
+    SSF_ASSERT(memcmp(_ssfCfgUTFlash[0], image, sizeof(image)) == 0);
+
+    memset(_ssfCfgUTFlash[0], 0xff, SSF_CFG_MAX_STORAGE_SIZE);
+    memcpy(_ssfCfgUTFlash[0], image, sizeof(image));
+    SSF_ASSERT(_SSFCfgUTStrictRead(_ssfCfgUTIn, &inLen, sizeof(_ssfCfgUTIn), 0) == 0x1234);
+    SSF_ASSERT((inLen == 1u) && (_ssfCfgUTIn[0] == data));
+    _SSFCfgUTStrictCheck(0, 0);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests, on the strict flash, that a block is read at most twice, by a read and by the     */
+/* unchanged check of a write, and that no read is longer than the header or a chunk.            */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFCfgUTStrictReadTries(void)
+{
+    uint16_t len = (uint16_t)SSF_CFG_UT_LEN40;
+    uint16_t chunk = (uint16_t)SSF_CFG_UT_MIN(SSF_CFG_WRITE_CHECK_CHUNK_SIZE, SSF_CFG_UT_LEN40);
+    uint32_t chunks = (uint32_t)((len + chunk - 1u) / chunk);
+    uint16_t inLen = 0;
+    uint16_t i;
+
+    for (i = 0; i < len; i++) _ssfCfgUTOut[i] = (uint8_t)(i + 11u);
+
+    /* A blank sector: the header twice, by a read and by a write's check */
+    memset(_ssfCfgUTFlash[0], 0xff, SSF_CFG_MAX_STORAGE_SIZE);
+    SSF_ASSERT(_SSFCfgUTStrictRead(_ssfCfgUTIn, &inLen, sizeof(_ssfCfgUTIn), 0) ==
+               SSF_CFG_DATA_VERSION_INVALID);
+    SSF_ASSERT(_ssfCfgUTFlashStats.reads == 2u);
+    _SSFCfgUTStrictCheck(0, 0);
+    SSF_ASSERT(_SSFCfgUTStrictWrite(_ssfCfgUTOut, len, 0, 1));
+    SSF_ASSERT(_ssfCfgUTFlashStats.reads == 2u);
+    _SSFCfgUTStrictCheck(1, 2);
+
+    /* A good block: once, the data in one read by a read and in chunks by the check */
+    SSF_ASSERT(_SSFCfgUTStrictRead(_ssfCfgUTIn, &inLen, sizeof(_ssfCfgUTIn), 0) == 1);
+    SSF_ASSERT(_ssfCfgUTFlashStats.reads == 2u);
+    _SSFCfgUTStrictCheck(0, 0);
+    SSF_ASSERT(_SSFCfgUTStrictWrite(_ssfCfgUTOut, len, 0, 1) == false);
+    SSF_ASSERT(_ssfCfgUTFlashStats.reads == (1u + chunks));
+    SSF_ASSERT(_ssfCfgUTFlashStats.maxDataRead == chunk);
+    _SSFCfgUTStrictCheck(0, 0);
+
+    /* A wrong data bit: the header and the data twice */
+    _ssfCfgUTFlash[0][SSF_CFG_UT_HEADER_SIZE] ^= 0x01u;
+    SSF_ASSERT(_SSFCfgUTStrictRead(_ssfCfgUTIn, &inLen, sizeof(_ssfCfgUTIn), 0) ==
+               SSF_CFG_DATA_VERSION_INVALID);
+    SSF_ASSERT(_ssfCfgUTFlashStats.reads == 4u);
+    _SSFCfgUTStrictCheck(0, 0);
+    SSF_ASSERT(_SSFCfgUTStrictWrite(_ssfCfgUTOut, len, 0, 1));
+    SSF_ASSERT(_ssfCfgUTFlashStats.reads == 4u);
+    _SSFCfgUTStrictCheck(1, 2);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests, on the strict flash, that a port read which delivers nothing, leaving the buffer  */
+/* as it was, is not answered with what the buffer held before (C2-01).                          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFCfgUTStrictDeadRead(void)
+{
+    uint16_t len = (uint16_t)SSF_CFG_UT_LEN40;
+    uint16_t inLen = 0;
+    uint16_t i;
+
+    for (i = 0; i < len; i++) _ssfCfgUTOut[i] = 0x5au;
+    _SSFCfgUTStrictRewrite(_ssfCfgUTOut, len, 0, 2);
+    _SSFCfgUTStrictCheck(1, 2);
+
+    /* A good read, then the same read with every port read dead: not found */
+    SSF_ASSERT(_SSFCfgUTStrictRead(_ssfCfgUTIn, &inLen, sizeof(_ssfCfgUTIn), 0) == 2);
+    inLen = 0x5a5au;
+    _ssfCfgUTDeadRead = 1;
+    SSF_ASSERT(_SSFCfgUTStrictRead(_ssfCfgUTIn, &inLen, sizeof(_ssfCfgUTIn), 0) ==
+               SSF_CFG_DATA_VERSION_INVALID);
+    SSF_ASSERT(inLen == 0x5a5au);
+    _ssfCfgUTDeadRead = 0;
+    _SSFCfgUTStrictCheck(0, 0);
+
+    /* A good unchanged write, then the same write with every port read dead: written */
+    SSF_ASSERT(_SSFCfgUTStrictWrite(_ssfCfgUTOut, len, 0, 2) == false);
+    _ssfCfgUTDeadRead = 1;
+    SSF_ASSERT(_SSFCfgUTStrictWrite(_ssfCfgUTOut, len, 0, 2));
+    _ssfCfgUTDeadRead = 0;
+    _SSFCfgUTStrictCheck(1, 2);
+
+#if SSF_CFG_WRITE_CHECK_CHUNK_SIZE < (SSF_CFG_MAX_STORAGE_SIZE - 16)
+    /* The second chunk's read dead, with a wrong bit stored there: written. The data repeats, so */
+    /* the first chunk left in the buffer would match. A sector of 1 chunk has no second one.     */
+    len = (uint16_t)SSF_CFG_UT_MIN(2u * SSF_CFG_WRITE_CHECK_CHUNK_SIZE, SSF_CFG_UT_MAX_DATA);
+    for (i = 0; i < len; i++) _ssfCfgUTOut[i] = 0x5au;
+    _SSFCfgUTStrictRewrite(_ssfCfgUTOut, len, 0, 2);
+    _SSFCfgUTStrictCheck(1, 2);
+    _ssfCfgUTFlash[0][SSF_CFG_UT_HEADER_SIZE + SSF_CFG_WRITE_CHECK_CHUNK_SIZE] ^= 0x01u;
+    _ssfCfgUTDeadRead = 3;
+    SSF_ASSERT(_SSFCfgUTStrictWrite(_ssfCfgUTOut, len, 0, 2));
+    _ssfCfgUTDeadRead = 0;
+    _SSFCfgUTStrictCheck(1, 2);
+#endif /* SSF_CFG_WRITE_CHECK_CHUNK_SIZE */
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests, on the strict flash, a power cut after each bit that a write changes, the bits    */
+/* taken from the first byte and from the last: a read then gives the old block, the new one or  */
+/* none, and the next write stores the new one.                                                  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFCfgUTStrictCut(void)
+{
+    uint8_t oldData[8];
+    uint8_t newData[8];
+    uint16_t oldLen = (uint16_t)SSF_CFG_UT_MIN(sizeof(oldData), SSF_CFG_UT_MAX_DATA);
+    uint16_t newLen = (uint16_t)((oldLen > 1u) ? (oldLen - 1u) : 1u);
+    uint16_t inLen;
+    dataVersion_t version;
+    uint32_t cut;
+    uint32_t olds = 0;
+    uint32_t news = 0;
+    uint32_t nones = 0;
+    uint8_t down;
+    bool isDone;
+
+    memset(oldData, 0x3c, sizeof(oldData));
+    memset(newData, 0xc5, sizeof(newData));
+    for (down = 0; down < 2u; down++)
+    {
+        isDone = false;
+        for (cut = 0; isDone == false; cut++)
+        {
+            (void)_SSFCfgUTStrictWrite(oldData, oldLen, 0, 1);
+            memset(&_ssfCfgUTFlashStats, 0, sizeof(_ssfCfgUTFlashStats));
+
+            _ssfCfgUTCut = cut;
+            _ssfCfgUTCutDown = (down != 0);
+            (void)_SSFCfgUTStrictWrite(newData, newLen, 0, 2);
+            isDone = (_ssfCfgUTCut != 0);
+            _ssfCfgUTCut = SSF_CFG_UT_NO_CUT;
+            _ssfCfgUTCutDown = false;
+
+            inLen = 0;
+            version = _SSFCfgUTStrictRead(_ssfCfgUTIn, &inLen, sizeof(_ssfCfgUTIn), 0);
+            if (version == 1)
+            {
+                SSF_ASSERT((inLen == oldLen) && (memcmp(_ssfCfgUTIn, oldData, oldLen) == 0));
+                olds++;
+            }
+            else if (version == 2)
+            {
+                SSF_ASSERT((inLen == newLen) && (memcmp(_ssfCfgUTIn, newData, newLen) == 0));
+                news++;
+            }
+            else
+            {
+                SSF_ASSERT(version == SSF_CFG_DATA_VERSION_INVALID);
+                nones++;
+            }
+            if (isDone) SSF_ASSERT(version == 2);
+            SSF_ASSERT(_ssfCfgUTFlashStats.boundsFaults == 0);
+            SSF_ASSERT(_ssfCfgUTFlashStats.lockFaults == 0);
+
+            /* The power is back: the block is stored */
+            (void)_SSFCfgUTStrictWrite(newData, newLen, 0, 2);
+            SSF_ASSERT(_SSFCfgUTStrictRead(_ssfCfgUTIn, &inLen, sizeof(_ssfCfgUTIn), 0) == 2);
+            SSF_ASSERT((inLen == newLen) && (memcmp(_ssfCfgUTIn, newData, newLen) == 0));
+            memset(&_ssfCfgUTFlashStats, 0, sizeof(_ssfCfgUTFlashStats));
+        }
+    }
+    SSF_ASSERT((olds > 0) && (news > 0) && (nones > 0));
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests ssfcfg on the strict flash port: every sector starts as never erased, all bits 0,  */
 /* so a program without an erase before it is a fault. In builds with thread support the lock is */
 /* made once by Init, free between calls and destroyed by DeInit.                                */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFCfgUTStrict(void)
 {
-    dataId_t id;
-
     memset(_ssfCfgUTFlash, 0x00, sizeof(_ssfCfgUTFlash));
-    for (id = 0; id < SSF_CFG_MAX_SECTORS; id++) _ssfCfgUTFlashState[id] = SSF_CFG_UT_FLASH_FULL;
+    memset(_ssfCfgUTFlashState, SSF_CFG_UT_FLASH_FULL, sizeof(_ssfCfgUTFlashState));
     memset(&_ssfCfgUTFlashStats, 0, sizeof(_ssfCfgUTFlashStats));
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
     SSF_ASSERT(_ssfCfgUTMutexCount == 0);
@@ -479,6 +746,10 @@ static void _SSFCfgUTStrict(void)
 
     _SSFCfgUTStrictMaxLen();
     _SSFCfgUTStrictBadBlock();
+    _SSFCfgUTStrictFormat();
+    _SSFCfgUTStrictReadTries();
+    _SSFCfgUTStrictDeadRead();
+    _SSFCfgUTStrictCut();
 
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
     _SSFCfgUTStrictDeInit();
@@ -488,8 +759,13 @@ static void _SSFCfgUTStrict(void)
 }
 
 #if SSF_CFG_ENABLE_STORAGE_RAM == 1
-/* Data longer than one chunk of Write's check, which differs after the first chunk only */
-#define SSF_CFG_UT_LONG (SSF_CFG_WRITE_CHECK_CHUNK_SIZE + 8u)
+/* Data longer than one chunk of Write's check, which differs after the first chunk only; in a  */
+/* sector of 1 chunk, the most data.                                                             */
+#define SSF_CFG_UT_LONG \
+    SSF_CFG_UT_MIN(SSF_CFG_WRITE_CHECK_CHUNK_SIZE + 8u, SSF_CFG_UT_MAX_DATA)
+
+/* Under 5 data bytes no 2 blocks of one length have one CRC-32 */
+#if SSF_CFG_MAX_STORAGE_SIZE >= 21
 
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests that new data is stored when its CRC-32 is that of the stored data (CFG-1).        */
@@ -498,9 +774,9 @@ static void _SSFCfgUTSameCRC(void)
 {
     /* The CRC-32 polynomial: changing these bits of any data leaves its CRC as it was */
     static const uint8_t poly[] = { 0x41u, 0x06u, 0x71u, 0xdbu, 0x01u };
-    uint8_t old[SSF_CFG_UT_LONG];
-    uint8_t data[SSF_CFG_UT_LONG];
-    uint8_t in[SSF_CFG_UT_LONG];
+    static uint8_t old[SSF_CFG_UT_LONG];
+    static uint8_t data[SSF_CFG_UT_LONG];
+    static uint8_t in[SSF_CFG_UT_LONG];
     uint16_t lens[2];
     uint16_t len;
     uint16_t inLen;
@@ -529,13 +805,15 @@ static void _SSFCfgUTSameCRC(void)
     }
 }
 
+#endif /* SSF_CFG_MAX_STORAGE_SIZE */
+
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests that a read rejects a block with any one bit of its header, CRC or data flipped    */
 /* (CFG-3), and that writing the same data repairs it (CFG-2).                                   */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFCfgUTFlippedBit(void)
 {
-    uint8_t data[4];
+    uint8_t data[SSF_CFG_UT_MIN(4u, SSF_CFG_UT_MAX_DATA)];
     uint8_t in[64];
     uint16_t inLen;
     uint16_t bit;
@@ -561,7 +839,7 @@ static void _SSFCfgUTFlippedBit(void)
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFCfgUTReadAgain(void)
 {
-    uint8_t data[40];
+    uint8_t data[SSF_CFG_UT_LEN40];
     uint8_t in[64];
     uint16_t inLen;
     uint8_t n;
@@ -593,20 +871,23 @@ static void _SSFCfgUTReadAgain(void)
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFCfgUTUnchangedReadAgain(void)
 {
-    uint8_t data[40];
+    uint8_t data[SSF_CFG_UT_LEN40];
+    /* Reads of an unchanged write's check: the header and each data chunk */
+    uint32_t reads = 1u + ((SSF_CFG_UT_LEN40 + SSF_CFG_WRITE_CHECK_CHUNK_SIZE - 1u) /
+                           SSF_CFG_WRITE_CHECK_CHUNK_SIZE);
     uint8_t n;
     uint8_t i;
 
     for (i = 0; i < sizeof(data); i++) data[i] = (uint8_t)(i + 5u);
     (void)SSFCfgWrite(data, sizeof(data), 0, 9);
-    for (n = 1; n <= 3u; n++)
+    for (n = 1; (n <= 3u) && (n <= reads); n++)
     {
         /* Read n of the call is wrong once: 1 the header, 2 and 3 a data chunk */
         _ssfCfgReadFaultForTest = n;
         SSF_ASSERT(SSFCfgWrite(data, sizeof(data), 0, 9) == false);
         SSF_ASSERT(_ssfCfgReadFaultForTest == 0);
     }
-    data[39] ^= 0x10u;
+    data[sizeof(data) - 1u] ^= 0x10u;
     SSF_ASSERT(SSFCfgWrite(data, sizeof(data), 0, 9));
     SSF_ASSERT(SSFCfgWrite(data, sizeof(data), 0, 9) == false);
     SSF_ASSERT(SSFCfgWrite(data, sizeof(data), 0, 10));
@@ -618,28 +899,31 @@ static void _SSFCfgUTUnchangedReadAgain(void)
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFCfgUTRewrite(void)
 {
+    /* Shorter than the most data, so that a byte of the sector lies past the block */
+    uint16_t len = (uint16_t)SSF_CFG_UT_MIN(40u, SSF_CFG_UT_MAX_DATA - 1u);
+    uint16_t newLen = (uint16_t)((len > 0) ? (len - 1u) : 1u);
     uint8_t data[40];
     uint8_t in[64];
     uint16_t inLen;
     uint8_t i;
 
     for (i = 0; i < sizeof(data); i++) data[i] = (uint8_t)(i + 7u);
-    (void)SSFCfgWrite(data, sizeof(data), 0, 4);
+    (void)SSFCfgWrite(data, len, 0, 4);
     /* A mark past the block shows an erase of the sector */
     _ssfCfgStorageRAM[0][SSF_CFG_MAX_STORAGE_SIZE - 1u] = 0x00u;
-    SSF_ASSERT(SSFCfgWrite(data, sizeof(data), 0, 4) == false);
+    SSF_ASSERT(SSFCfgWrite(data, len, 0, 4) == false);
     SSF_ASSERT(_ssfCfgStorageRAM[0][SSF_CFG_MAX_STORAGE_SIZE - 1u] == 0x00u);
-    SSFCfgRewrite(data, sizeof(data), 0, 4);
+    SSFCfgRewrite(data, len, 0, 4);
     SSF_ASSERT(_ssfCfgStorageRAM[0][SSF_CFG_MAX_STORAGE_SIZE - 1u] == 0xffu);
     SSF_ASSERT(SSFCfgRead(in, &inLen, sizeof(in), 0) == 4);
-    SSF_ASSERT((inLen == sizeof(data)) && (memcmp(in, data, sizeof(data)) == 0));
-    SSF_ASSERT(SSFCfgWrite(data, sizeof(data), 0, 4) == false);
+    SSF_ASSERT((inLen == len) && (memcmp(in, data, len) == 0));
+    SSF_ASSERT(SSFCfgWrite(data, len, 0, 4) == false);
 
     /* New data and version */
     data[0] ^= 0xffu;
-    SSFCfgRewrite(data, sizeof(data) - 1u, 0, 5);
+    SSFCfgRewrite(data, newLen, 0, 5);
     SSF_ASSERT(SSFCfgRead(in, &inLen, sizeof(in), 0) == 5);
-    SSF_ASSERT((inLen == (sizeof(data) - 1u)) && (memcmp(in, data, inLen) == 0));
+    SSF_ASSERT((inLen == newLen) && (memcmp(in, data, inLen) == 0));
     SSF_ASSERT_TEST(SSFCfgRewrite(NULL, 1, 0, 0));
     SSF_ASSERT_TEST(SSFCfgRewrite(data, 1, SSF_CFG_MAX_SECTORS, 0));
     SSF_ASSERT_TEST(SSFCfgRewrite(data, 1, 0, -1));
@@ -696,20 +980,23 @@ void SSFCfgUnitTest(void)
 
     /* Check basic write then read cases */
     memset(data1, 0x01, sizeof(data1));
-    SSF_ASSERT(SSFCfgWrite(data1, sizeof(data1), 0, 0));
+    SSF_ASSERT(SSFCfgWrite(data1, SSF_CFG_UT_LEN, 0, 0));
     memset(data2, 0x02, sizeof(data2));
     SSF_ASSERT(SSFCfgRead(data2, &data2Len, sizeof(data2), 0) == 0);
-    SSF_ASSERT(data2Len == sizeof(data1));
+    SSF_ASSERT(data2Len == SSF_CFG_UT_LEN);
     SSF_ASSERT(memcmp(data1, data2, data2Len) == 0);
-    SSF_ASSERT(SSFCfgWrite(data1, sizeof(data1), 0, 0) == false);
+    SSF_ASSERT(SSFCfgWrite(data1, SSF_CFG_UT_LEN, 0, 0) == false);
 
+/* A sector of 5 data bytes or fewer has no block that is 5 shorter and not the empty one below */
+#if SSF_CFG_MAX_STORAGE_SIZE > 21
     memset(data1, 0x01, sizeof(data1));
-    SSF_ASSERT(SSFCfgWrite(data1, sizeof(data1) - 5, 0, 0));
+    SSF_ASSERT(SSFCfgWrite(data1, SSF_CFG_UT_LEN - 5u, 0, 0));
     memset(data2, 0x02, sizeof(data2));
     SSF_ASSERT(SSFCfgRead(data2, &data2Len, sizeof(data2), 0) == 0);
-    SSF_ASSERT(data2Len == sizeof(data1) - 5);
+    SSF_ASSERT(data2Len == SSF_CFG_UT_LEN - 5u);
     SSF_ASSERT(memcmp(data1, data2, data2Len) == 0);
-    SSF_ASSERT(SSFCfgWrite(data1, sizeof(data1) - 5, 0, 0) == false);
+    SSF_ASSERT(SSFCfgWrite(data1, SSF_CFG_UT_LEN - 5u, 0, 0) == false);
+#endif /* SSF_CFG_MAX_STORAGE_SIZE */
 
     memset(data1, 0x01, sizeof(data1));
     SSF_ASSERT(SSFCfgWrite(data1, 0, 0, 0));
@@ -720,20 +1007,20 @@ void SSFCfgUnitTest(void)
     SSF_ASSERT(SSFCfgWrite(data1, 0, 0, 0) == false);
 
     memset(data1, 0x01, sizeof(data1));
-    SSF_ASSERT(SSFCfgWrite(data1, sizeof(data1), 0, 0));
+    SSF_ASSERT(SSFCfgWrite(data1, SSF_CFG_UT_LEN, 0, 0));
     memset(data2, 0x02, sizeof(data2));
     SSF_ASSERT(SSFCfgRead(data2, &data2Len, sizeof(data2), 0) == 0);
-    SSF_ASSERT(data2Len == sizeof(data1));
+    SSF_ASSERT(data2Len == SSF_CFG_UT_LEN);
     SSF_ASSERT(memcmp(data1, data2, data2Len) == 0);
-    SSF_ASSERT(SSFCfgWrite(data1, sizeof(data1), 0, 0) == false);
+    SSF_ASSERT(SSFCfgWrite(data1, SSF_CFG_UT_LEN, 0, 0) == false);
 
     memset(data1, 0x01, sizeof(data1));
-    SSF_ASSERT(SSFCfgWrite(data1, sizeof(data1), 0, 1));
+    SSF_ASSERT(SSFCfgWrite(data1, SSF_CFG_UT_LEN, 0, 1));
     memset(data2, 0x02, sizeof(data2));
     SSF_ASSERT(SSFCfgRead(data2, &data2Len, sizeof(data2), 0) == 1);
-    SSF_ASSERT(data2Len == sizeof(data1));
+    SSF_ASSERT(data2Len == SSF_CFG_UT_LEN);
     SSF_ASSERT(memcmp(data1, data2, data2Len) == 0);
-    SSF_ASSERT(SSFCfgWrite(data1, sizeof(data1), 0, 1) == false);
+    SSF_ASSERT(SSFCfgWrite(data1, SSF_CFG_UT_LEN, 0, 1) == false);
 
     /* Zero both bytes of header dataLen so the corruption is the same on either byte order */
     _ssfCfgStorageRAM[0][0] = 0;
@@ -741,75 +1028,84 @@ void SSFCfgUnitTest(void)
     SSF_ASSERT(SSFCfgRead(data2, &data2Len, sizeof(data2), 0) == SSF_CFG_DATA_VERSION_INVALID);
 
     memset(data1, 0x01, sizeof(data1));
-    SSF_ASSERT(SSFCfgWrite(data1, sizeof(data1), 0, 1));
+    SSF_ASSERT(SSFCfgWrite(data1, SSF_CFG_UT_LEN, 0, 1));
     memset(data2, 0x02, sizeof(data2));
     SSF_ASSERT(SSFCfgRead(data2, &data2Len, sizeof(data2), 0) == 1);
-    SSF_ASSERT(data2Len == sizeof(data1));
+    SSF_ASSERT(data2Len == SSF_CFG_UT_LEN);
     SSF_ASSERT(memcmp(data1, data2, data2Len) == 0);
-    SSF_ASSERT(SSFCfgWrite(data1, sizeof(data1), 0, 1) == false);
+    SSF_ASSERT(SSFCfgWrite(data1, SSF_CFG_UT_LEN, 0, 1) == false);
 
+#if SSF_CFG_MAX_SECTORS > 1 /* With 1 sector there is no second block */
     memset(data1, 0x11, sizeof(data1));
-    SSF_ASSERT(SSFCfgWrite(data1, sizeof(data1), 1, 2));
+    SSF_ASSERT(SSFCfgWrite(data1, SSF_CFG_UT_LEN, 1, 2));
     memset(data2, 0x02, sizeof(data2));
     SSF_ASSERT(SSFCfgRead(data2, &data2Len, sizeof(data2), 1) == 2);
-    SSF_ASSERT(data2Len == sizeof(data1));
+    SSF_ASSERT(data2Len == SSF_CFG_UT_LEN);
     SSF_ASSERT(memcmp(data1, data2, data2Len) == 0);
-    SSF_ASSERT(SSFCfgWrite(data1, sizeof(data1), 1, 2) == false);
+    SSF_ASSERT(SSFCfgWrite(data1, SSF_CFG_UT_LEN, 1, 2) == false);
+#endif /* SSF_CFG_MAX_SECTORS */
 
     memset(data1, 0x01, sizeof(data1));
     memset(data2, 0x02, sizeof(data2));
     SSF_ASSERT(SSFCfgRead(data2, &data2Len, sizeof(data2), 0) == 1);
-    SSF_ASSERT(data2Len == sizeof(data1));
+    SSF_ASSERT(data2Len == SSF_CFG_UT_LEN);
     SSF_ASSERT(memcmp(data1, data2, data2Len) == 0);
-    SSF_ASSERT(SSFCfgWrite(data1, sizeof(data1), 0, 1) == false);
+    SSF_ASSERT(SSFCfgWrite(data1, SSF_CFG_UT_LEN, 0, 1) == false);
+#if SSF_CFG_MAX_SECTORS > 1
     memset(data1, 0x11, sizeof(data1));
-    SSF_ASSERT(SSFCfgWrite(data1, sizeof(data1), 1, 2) == false);
+    SSF_ASSERT(SSFCfgWrite(data1, SSF_CFG_UT_LEN, 1, 2) == false);
+#endif /* SSF_CFG_MAX_SECTORS */
 
     /* Read with dataSize too small for stored data */
     memset(data1, 0xAA, sizeof(data1));
-    SSF_ASSERT(SSFCfgWrite(data1, sizeof(data1), 0, 3));
-    SSF_ASSERT(SSFCfgRead(data2, &data2Len, sizeof(data1) - 1, 0) == SSF_CFG_DATA_VERSION_INVALID);
-    SSF_ASSERT(SSFCfgRead(data2, &data2Len, 1, 0) == SSF_CFG_DATA_VERSION_INVALID);
-    SSF_ASSERT(SSFCfgRead(data2, &data2Len, sizeof(data1), 0) == 3);
-    SSF_ASSERT(data2Len == sizeof(data1));
+    SSF_ASSERT(SSFCfgWrite(data1, SSF_CFG_UT_LEN, 0, 3));
+    SSF_ASSERT(SSFCfgRead(data2, &data2Len, SSF_CFG_UT_LEN - 1u, 0) ==
+               SSF_CFG_DATA_VERSION_INVALID);
+    SSF_ASSERT(SSFCfgRead(data2, &data2Len, 0, 0) == SSF_CFG_DATA_VERSION_INVALID);
+    SSF_ASSERT(SSFCfgRead(data2, &data2Len, SSF_CFG_UT_LEN, 0) == 3);
+    SSF_ASSERT(data2Len == SSF_CFG_UT_LEN);
 
     /* Read from pristine/erased sector (never written, all 0xFF) */
-    memset(_ssfCfgStorageRAM[1], 0xFF, SSF_CFG_MAX_STORAGE_SIZE);
-    SSF_ASSERT(SSFCfgRead(data2, &data2Len, sizeof(data2), 1) == SSF_CFG_DATA_VERSION_INVALID);
+    memset(_ssfCfgStorageRAM[SSF_CFG_UT_LAST_ID], 0xFF, SSF_CFG_MAX_STORAGE_SIZE);
+    SSF_ASSERT(SSFCfgRead(data2, &data2Len, sizeof(data2), SSF_CFG_UT_LAST_ID) ==
+               SSF_CFG_DATA_VERSION_INVALID);
     /* All zeros is also invalid (magic won't match) */
-    memset(_ssfCfgStorageRAM[1], 0x00, SSF_CFG_MAX_STORAGE_SIZE);
-    SSF_ASSERT(SSFCfgRead(data2, &data2Len, sizeof(data2), 1) == SSF_CFG_DATA_VERSION_INVALID);
+    memset(_ssfCfgStorageRAM[SSF_CFG_UT_LAST_ID], 0x00, SSF_CFG_MAX_STORAGE_SIZE);
+    SSF_ASSERT(SSFCfgRead(data2, &data2Len, sizeof(data2), SSF_CFG_UT_LAST_ID) ==
+               SSF_CFG_DATA_VERSION_INVALID);
 
     /* Write different data to same sector overwrites previous */
     memset(data1, 0xBB, sizeof(data1));
-    SSF_ASSERT(SSFCfgWrite(data1, sizeof(data1), 0, 4));
+    SSF_ASSERT(SSFCfgWrite(data1, SSF_CFG_UT_LEN, 0, 4));
     memset(data1, 0xCC, sizeof(data1));
-    SSF_ASSERT(SSFCfgWrite(data1, sizeof(data1), 0, 4));
+    SSF_ASSERT(SSFCfgWrite(data1, SSF_CFG_UT_LEN, 0, 4));
     memset(data2, 0, sizeof(data2));
     SSF_ASSERT(SSFCfgRead(data2, &data2Len, sizeof(data2), 0) == 4);
-    SSF_ASSERT(data2Len == sizeof(data1));
+    SSF_ASSERT(data2Len == SSF_CFG_UT_LEN);
     SSF_ASSERT(memcmp(data1, data2, data2Len) == 0);
     SSF_ASSERT(data2[0] == 0xCC);
 
     /* Write same data but different version succeeds (returns true) */
     memset(data1, 0xDD, sizeof(data1));
-    SSF_ASSERT(SSFCfgWrite(data1, sizeof(data1), 0, 5));
-    SSF_ASSERT(SSFCfgWrite(data1, sizeof(data1), 0, 5) == false);
-    SSF_ASSERT(SSFCfgWrite(data1, sizeof(data1), 0, 6));
+    SSF_ASSERT(SSFCfgWrite(data1, SSF_CFG_UT_LEN, 0, 5));
+    SSF_ASSERT(SSFCfgWrite(data1, SSF_CFG_UT_LEN, 0, 5) == false);
+    SSF_ASSERT(SSFCfgWrite(data1, SSF_CFG_UT_LEN, 0, 6));
     SSF_ASSERT(SSFCfgRead(data2, &data2Len, sizeof(data2), 0) == 6);
-    SSF_ASSERT(data2Len == sizeof(data1));
+    SSF_ASSERT(data2Len == SSF_CFG_UT_LEN);
     SSF_ASSERT(memcmp(data1, data2, data2Len) == 0);
 
     /* Write different data same id/version succeeds (data changed, CRC differs) */
     memset(data1, 0xEE, sizeof(data1));
-    SSF_ASSERT(SSFCfgWrite(data1, sizeof(data1), 0, 6));
+    SSF_ASSERT(SSFCfgWrite(data1, SSF_CFG_UT_LEN, 0, 6));
     memset(data2, 0, sizeof(data2));
     SSF_ASSERT(SSFCfgRead(data2, &data2Len, sizeof(data2), 0) == 6);
-    SSF_ASSERT(data2Len == sizeof(data1));
+    SSF_ASSERT(data2Len == SSF_CFG_UT_LEN);
     SSF_ASSERT(memcmp(data1, data2, data2Len) == 0);
     SSF_ASSERT(data2[0] == 0xEE);
 
+#if SSF_CFG_MAX_STORAGE_SIZE >= 21
     _SSFCfgUTSameCRC();
+#endif /* SSF_CFG_MAX_STORAGE_SIZE */
     _SSFCfgUTFlippedBit();
     _SSFCfgUTReadAgain();
     _SSFCfgUTUnchangedReadAgain();

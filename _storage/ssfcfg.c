@@ -61,6 +61,12 @@ SSF_CFG_TYPEDEF_STRUCT SSFCfgHeader
 #endif
 #define SSF_MAX_CFG_DATA_SIZE (SSF_CFG_MAX_STORAGE_SIZE - sizeof(SSFCfgHeader_t))
 #define SSF_CFG_MAGIC (0x52504F57ul)
+/* The limit of 17 above and the stored format take the header as 16 bytes */
+typedef char SSFCfgHeaderSizeCheck_t[(sizeof(SSFCfgHeader_t) == 16u) ? 1 : -1];
+/* dataId_t is 32 bits */
+#if (SSF_CFG_MAX_SECTORS < 1) || (SSF_CFG_MAX_SECTORS > 4294967295)
+#error SSF_CFG_MAX_SECTORS must be 1 to 4294967295
+#endif
 
 /* --------------------------------------------------------------------------------------------- */
 /* Virtual NV Storage in RAM                                                                     */
@@ -169,6 +175,7 @@ static bool _SSFCfgWrite(uint8_t *data, uint16_t dataLen, dataId_t dataId,
     {
         /* Is the same header, and so length, version and CRC, stored? */
         offset = 0;
+        memset(&stored, 0xff, sizeof(stored)); /* As in SSFCfgRead() */
         SSF_CFG_READ((uint8_t *)&stored, sizeof(stored), dataId, offset);
         if (memcmp(&stored, &header, sizeof(header)) != 0) continue;
 
@@ -179,6 +186,7 @@ static bool _SSFCfgWrite(uint8_t *data, uint16_t dataLen, dataId_t dataId,
         {
             chunkLen = (uint16_t) sizeof(tmp);
             if (chunkLen > remainingLen) chunkLen = remainingLen;
+            memset(tmp, 0xff, chunkLen); /* Not the chunk before, if the read delivers nothing */
             SSF_CFG_READ(tmp, chunkLen, dataId, offset);
             if (memcmp(tmp, &data[offset - sizeof(header)], chunkLen) != 0) break;
             offset += chunkLen;
@@ -223,6 +231,8 @@ void SSFCfgRewrite(uint8_t *data, uint16_t dataLen, dataId_t dataId, dataVersion
     (void)_SSFCfgWrite(data, dataLen, dataId, dataVersion, true);
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* Returns SSF_CFG_DATA_VERSION_INVALID if cfg bad, else version with dataOut and dataLenOut     */
 /* set. A block that does not check is read once more: one wrong read is not a bad block, and    */
 /* callers answer "not found" by writing defaults over it (A2-01).                               */
 /* --------------------------------------------------------------------------------------------- */
@@ -244,7 +254,9 @@ dataVersion_t SSFCfgRead(uint8_t *dataOut, uint16_t *dataLenOut, size_t dataSize
     for (tries = 0; (tries < SSF_CFG_READ_TRIES) && (dataVersion == SSF_CFG_DATA_VERSION_INVALID);
          tries++)
     {
-        /* Read Header */
+        /* Read Header. A port read that fails may deliver nothing: what the buffer held, maybe */
+        /* the header of the read before, must not pass for it, so it reads as erased (C2-01)    */
+        memset(&header, 0xff, sizeof(header));
         SSF_CFG_READ((uint8_t *)&header, sizeof(header), dataId, 0);
 
         /* Is header OK? */

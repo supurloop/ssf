@@ -721,6 +721,13 @@ static void _DSPass(uint32_t x)
     _DSRun("ssffsr Format", _DSFsrFormat);
     _DSRun("ssffsr Mount", _DSFsrMount);
     _DSRun("ssffsr Append", _DSFsrAppend);
+    /* An Append whose second program fails: the record is then checked against its tag below */
+    /* the writer's frames, and the head goes on after it (C6-01)                             */
+    SSFFSSimFailKindAt(&_dsFsrSim, 1, SSF_FS_SIM_FAIL_TORN);
+    _DSRun("ssffsr Append failed", _DSFsrAppend);
+    if ((_dsFsrOut != SSF_FSR_OUTCOME_DEVICE) || _dsFsr.isHeadClosed ||
+        (_dsFsr.isLastTorn == false))
+    { printf("FAIL\tssffsr Append failed: the head did not go on\n"); }
     _DSRun("ssffsr ReaderInit", _DSFsrReaderInit);
     _DSRun("ssffsr ReadRecord", _DSFsrRead);
     _DSFsrReaderInit();

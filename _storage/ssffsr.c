@@ -258,10 +258,10 @@ static bool _SSFFSRRecHdrDecode(const uint8_t *buf, size_t bufLen, SSFFSRRecHdr_
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if len bytes of data were programmed at offset and read back equal. A chunk that */
-/* fails to read or reads different is read once more: one bad read is not a bad program (LR14). */
+/* Returns true if the len bytes at offset read back equal to data. A chunk that fails to read   */
+/* or reads different is read once more: one bad read is not a bad program (LR14).               */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSRProgramVerify(void *ctx, uint32_t offset, const uint8_t *data, size_t len)
+static bool _SSFFSRIsProgrammed(void *ctx, uint32_t offset, const uint8_t *data, size_t len)
 {
     uint8_t work[SSF_FSR_WORK_BUF_SIZE];
     size_t done;
@@ -269,9 +269,8 @@ static bool _SSFFSRProgramVerify(void *ctx, uint32_t offset, const uint8_t *data
     uint8_t tries;
 
     SSF_REQUIRE(data != NULL);
-    SSF_REQUIRE((len > 0) && ((len % SSF_FSR_PROGRAM_UNIT) == 0));
+    SSF_REQUIRE(len > 0);
 
-    if (SSF_FSR_PORT_PROGRAM(ctx, offset, data, len) == false) return false;
     for (done = 0; done < len; done += chunk)
     {
         chunk = SSF_MIN(len - done, sizeof(work));
@@ -283,6 +282,18 @@ static bool _SSFFSRProgramVerify(void *ctx, uint32_t offset, const uint8_t *data
         if (tries == 2u) return false;
     }
     return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if len bytes of data were programmed at offset and read back equal.              */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRProgramVerify(void *ctx, uint32_t offset, const uint8_t *data, size_t len)
+{
+    SSF_REQUIRE(data != NULL);
+    SSF_REQUIRE((len > 0) && ((len % SSF_FSR_PROGRAM_UNIT) == 0));
+
+    return SSF_FSR_PORT_PROGRAM(ctx, offset, data, len) &&
+           _SSFFSRIsProgrammed(ctx, offset, data, len);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -794,6 +805,21 @@ static bool _SSFFSRReadRecHdr(SSFFSRVol_t *vol, uint32_t offset, SSFFSRRecHdr_t 
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns the size of the first program of a record with length payload bytes, or of the first  */
+/* programs when the work buffer is shorter than the record header: they hold its header.        */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFFSRFirstProgram(const SSFFSRVol_t *vol, uint16_t length)
+{
+    SSF_REQUIRE(vol != NULL);
+
+    /* Was the header programmed alone, the payload straight from the caller's buffer? */
+    if ((vol->encrypted == false) && ((SSF_FSR_REC_HDR_SIZE % SSF_FSR_PROGRAM_UNIT) == 0) &&
+        (length >= SSF_FSR_PROGRAM_UNIT)) return SSF_FSR_REC_HDR_SIZE;
+    return ((SSF_FSR_REC_HDR_SIZE + SSF_FSR_WORK_BUF_SIZE - 1u) / SSF_FSR_WORK_BUF_SIZE) *
+           SSF_FSR_WORK_BUF_SIZE;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if the head's bad last record, at pos, has bytes past its first program: each    */
 /* program is verified before the next, so its header landed whole and its size can be trusted.  */
 /* Else the header may have weak bits, which could hide records written after it (F9-03).        */
@@ -801,16 +827,13 @@ static bool _SSFFSRReadRecHdr(SSFFSRVol_t *vol, uint32_t offset, SSFFSRRecHdr_t 
 static bool _SSFFSRIsHeaderWhole(SSFFSRVol_t *vol, uint32_t pos, const SSFFSRRecHdr_t *rec)
 {
     uint32_t size;
-    uint32_t first = ((SSF_FSR_REC_HDR_SIZE + SSF_FSR_WORK_BUF_SIZE - 1u) / SSF_FSR_WORK_BUF_SIZE) *
-                     SSF_FSR_WORK_BUF_SIZE;
+    uint32_t first;
 
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(rec != NULL);
 
     size = SSF_FSR_RECORD_SIZE((uint32_t)rec->length, _SSFFSRCheckSize(vol));
-    /* Was the header programmed alone, the payload straight from the caller's buffer? */
-    if ((vol->encrypted == false) && ((SSF_FSR_REC_HDR_SIZE % SSF_FSR_PROGRAM_UNIT) == 0) &&
-        (rec->length >= SSF_FSR_PROGRAM_UNIT)) first = SSF_FSR_REC_HDR_SIZE;
+    first = _SSFFSRFirstProgram(vol, rec->length);
     return (size > first) &&
            (_SSFFSRIsBlank(vol, vol->ctx, SSF_FSR_SECTOR_OFFSET(vol->head) + pos + first,
                            size - first) == false);
@@ -1338,20 +1361,37 @@ typedef struct
 {
     void *ctx;
     uint32_t offset;                   /* Flash offset of the next program */
+    uint32_t checkEnd;                 /* Flash offset after the record's check, before padding */
+    bool isWhole;                      /* The record may read whole though a program failed */
     size_t wLen;                       /* Bytes waiting in w */
     uint8_t w[SSF_FSR_WORK_BUF_SIZE];
 } SSFFSRRecWriter_t;
 
 /* --------------------------------------------------------------------------------------------- */
-/* Programs and verifies the bytes waiting in the writer; returns false on a device failure.     */
+/* Programs and verifies the bytes waiting in the writer; returns false on a device failure,     */
+/* with isWhole set if the record may read whole all the same.                                   */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSRWriterFlush(SSFFSRRecWriter_t *wr)
 {
+    uint32_t end;
+
     SSF_REQUIRE(wr != NULL);
     SSF_REQUIRE((wr->wLen % SSF_FSR_PROGRAM_UNIT) == 0);
 
     if (wr->wLen == 0) return true;
-    if (_SSFFSRProgramVerify(wr->ctx, wr->offset, wr->w, wr->wLen) == false) return false;
+    /* Did the program fail? */
+    if (_SSFFSRProgramVerify(wr->ctx, wr->offset, wr->w, wr->wLen) == false)
+    {
+        /* Yes, the record may read whole all the same: if this program's bytes are on flash   */
+        /* up to the end of the check (padding is not checked) and fewer bytes than a CRC-32   */
+        /* are left to program after it, which may all be meant to read erased                 */
+        end = wr->offset + (uint32_t)wr->wLen;
+        wr->isWhole = ((end >= wr->checkEnd) ||
+                       ((wr->checkEnd - end) < SSF_FSR_REC_CRC_SIZE)) &&
+                      _SSFFSRIsProgrammed(wr->ctx, wr->offset, wr->w,
+                                          (size_t)(SSF_MIN(end, wr->checkEnd) - wr->offset));
+        return false;
+    }
     wr->offset += (uint32_t)wr->wLen;
     wr->wLen = 0;
     return true;
@@ -1377,6 +1417,7 @@ static bool _SSFFSRWriterPut(SSFFSRRecWriter_t *wr, const uint8_t *src, size_t n
             /* Yes, flush what waits, then program them */
             if (_SSFFSRWriterFlush(wr) == false) return false;
             chunk = n - (n % SSF_FSR_PROGRAM_UNIT);
+            /* If it fails the record cannot read whole: its CRC-32 is still to program */
             if (_SSFFSRProgramVerify(wr->ctx, wr->offset, src, chunk) == false) return false;
             wr->offset += (uint32_t)chunk;
         }
@@ -1451,7 +1492,9 @@ static bool _SSFFSRPutEncrypted(SSFFSRVol_t *vol, SSFFSRRecWriter_t *wr, const u
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
 
 /* --------------------------------------------------------------------------------------------- */
-/* Programs one record at the head's position, moving head and end; closes the head on failure.  */
+/* Programs one record at the head's position, moving head and end. On a failure the record is   */
+/* passed over as torn if its header was verified and it does not read whole, else the head is   */
+/* closed.                                                                                       */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSRProgramRecord(SSFFSRVol_t *vol, uint8_t type, uint8_t consumer,
                                  const uint8_t *data, uint16_t len)
@@ -1461,6 +1504,7 @@ static bool _SSFFSRProgramRecord(SSFFSRVol_t *vol, uint8_t type, uint8_t consume
     SSFFSRRecHdr_t rec;
     uint8_t hdr[SSF_FSR_REC_HDR_SIZE];
     uint8_t check[SSF_FSR_REC_CRC_SIZE];
+    uint32_t base;
     uint32_t size;
     uint32_t used;
     bool isOK;
@@ -1477,8 +1521,11 @@ static bool _SSFFSRProgramRecord(SSFFSRVol_t *vol, uint8_t type, uint8_t consume
     rec.consumer = consumer;
     _SSFFSRRecHdrEncode(&rec, hdr, sizeof(hdr));
 
+    base = SSF_FSR_SECTOR_OFFSET(vol->head) + vol->headPos;
     wr.ctx = vol->ctx;
-    wr.offset = SSF_FSR_SECTOR_OFFSET(vol->head) + vol->headPos;
+    wr.offset = base;
+    wr.checkEnd = base + used;
+    wr.isWhole = false;
     wr.wLen = 0;
     isOK = _SSFFSRWriterPut(&wr, hdr, sizeof(hdr), false);
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
@@ -1501,13 +1548,21 @@ static bool _SSFFSRProgramRecord(SSFFSRVol_t *vol, uint8_t type, uint8_t consume
     /* Did a program fail? */
     if (isOK == false)
     {
-        /* Yes, the rest of the head cannot be programmed again before an erase */
-        vol->isHeadClosed = true;
-        return false;
+        /* Yes, was it in the record's first program, whose header may then have weak bits, or */
+        /* does the record read whole all the same?                                            */
+        if (((wr.offset - base) < _SSFFSRFirstProgram(vol, len)) || wr.isWhole)
+        {
+            /* Yes, the head is closed: nothing after the record could be trusted to be found, */
+            /* and no reader of this mount may see a record that was answered false (LR04)     */
+            vol->isHeadClosed = true;
+            return false;
+        }
+        /* No, its header was verified: the head goes on after it, as after a Mount (C6-01) */
+        vol->isLastTorn = (type == SSF_FSR_REC_TYPE_DATA);
     }
     vol->headPos += size;
     vol->endOffset += size;
-    return true;
+    return isOK;
 }
 
 /* --------------------------------------------------------------------------------------------- */

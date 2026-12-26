@@ -36,7 +36,7 @@ SCALES
 
 COUNTS
   High 3   Medium 7 (6 causes: C8-01 is C3-02 found again)   Low 61   Info 32   Total 103
-  Added while fixing: C3-20 (Medium).
+  Added while fixing: C3-20, C6-13, C6-14 (Medium).
 
   Slice                      High  Medium  Low  Info
   1 simulators                 0      0      9     3
@@ -102,7 +102,8 @@ C3-04  FIXED 2026-12-26  High, P3  [reproduced, rechecked]  ssfnand: compaction 
           from a cut page that changes between Mount's own reads of it (0 of 250 with no
           change inside Mount; 54 before). That is a separate fault in Mount, left open.
 
-C6-01  High, P4  [reproduced, rechecked]  ssffsr: one failed record program drops the oldest sector
+C6-01  FIXED 2026-12-26  High, P4  [reproduced, rechecked]  ssffsr: one failed record program drops
+        the oldest sector
   Where:  ssffsr.c _SSFFSRProgramRecord (isHeadClosed set on any failed program).
   Rule:   LR04 ("other records harmed", under F03). LR02's limit and ssffsr.md:64-73 state this
           cost for power cuts only; ssffsr.md:162 says "try again".
@@ -117,6 +118,15 @@ C6-01  High, P4  [reproduced, rechecked]  ssffsr: one failed record program drop
           head open, as Mount does; document the remaining case.
   Note:   The same loss after a cut in a first program is an accepted limit (decision 19); the
           reviewer rated this High by the letter of the scale.
+  Done:   _SSFFSRProgramRecord goes on after the record, head open and isLastTorn set, when the
+          failed program was past the record's first (_SSFFSRFirstProgram, shared with Mount's
+          _SSFFSRIsHeaderWhole) and the record cannot read whole (a failed program that ends
+          under 4 bytes before the record's check ends is read back). The head is still closed
+          after a failed first program or a record that may have landed whole: stated as limits
+          in LR04 and LR05 (decision 27) and in ssffsr.md (Durability, DEVICE row, Append,
+          Service, Stat). Tests _SSFFSRUTFailGoesOn and _SSFFSRUTAppendFail; a failed Append
+          added to tools/deadstack; fsrfuzz knows the LR05 limit. s6/t_bad -1 3: 4 records
+          kept, not 1. Flash +136 B, RAM 0, peak stack unchanged. No format change.
 
 ====================================================================================================
 MEDIUM
@@ -199,6 +209,27 @@ C3-20  Medium, P3  [found while fixing C3-04; fuzz]  ssfnand: Mount reads a cut 
   Evidence: /var/tmp/ssf-audit3/fix/C3-04: fuzz mode 513, 56 of 250 seeds (seed 184 is short);
           0 of 250 with the page held steady inside Mount.
   Fix:    MountWeak decides once per page, from what ScanLog indexed plus one read.
+
+C6-13  Medium, P2  [found while fixing C6-01; reproduced on 7ddff4e8]  ssffsr: a reader skips a
+        sector of acknowledged records after a passed-over sector whose header landed
+  Where:  ssffsr.c _SSFFSRFindNext (reader), after a sector open that passed two sectors.
+  Rule:   LR01 (every acknowledged record is read, in order).
+  What:   A sector erase fails; the next sector's header program is reported failed but landed;
+          the open moves two sectors on. The reader takes the stale passed-over sector for the
+          next one, cannot chain from it, returns CORRUPT once and jumps to the head: one sector
+          of acknowledged records is never read. Mount's window is right.
+  Events: two device failures in one sector open.
+  Evidence: /var/tmp/ssf-audit3/fix/C6-01/rep (./rep_base 2 1: 7 records acknowledged into
+          sector 0, read 8 records and 1 CORRUPT); fuzzer ssffsr_c4 --seed 424473 --count 1
+          --mode 2.
+  Fix:    The reader takes as next only a sector whose sequence and start chain from the one
+          it leaves.
+
+C6-14  Medium (unrated until diagnosed)  [fuzz, on 7ddff4e8 and after]  ssffsr: fsrfuzz reports a
+        missing record
+  Evidence: /var/tmp/ssf-audit3/fix/C6-01/fz/ssffsr_c1 --seed 424242 --count 600 --mode 3:
+          "MISSING (exact): record offset 233450 serial 1568". Not diagnosed: a module fault
+          or a fault of the fuzzer's model.
 
 C2-01  Medium, P2  [reproduced]  ssfcfg: a header never initialized is checked when the port's read
         delivers nothing

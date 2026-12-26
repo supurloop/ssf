@@ -123,6 +123,15 @@ static uint32_t g_serial;
 static uint64_t g_cur[4];                 /* model cursors */
 static long g_openCount; static uint16_t g_prevHead; static long g_sectOpen[MAXSECT];
 static uint64_t g_prevStart, g_prevEnd, g_maxEnd;
+/* A failed Append or Service moved the end past its record, and no record was written since: */
+/* the next Mount may end the log before that record, at g_backFloor or above (LR04's limit)   */
+static bool g_backOk; static uint64_t g_backFloor;
+static void BackNote(uint64_t endBefore)
+{
+    SSFFSRStat_t st;
+    SSFFSRStat(&g_vol, &st);
+    if ((st.endOffset > endBefore) && !g_backOk) { g_backOk = true; g_backFloor = endBefore; }
+}
 
 typedef struct { uint32_t serial; uint16_t len; } PApp;
 static PApp g_pApp[4096]; static int g_npApp;          /* since last mount */
@@ -475,8 +484,9 @@ static void Verify(bool atMount)
 
     if (Strict())
     {
-        CHECK(st.endOffset >= g_prevEnd, "end went backwards: %llu < %llu",
-              (unsigned long long)st.endOffset, (unsigned long long)g_prevEnd);
+        CHECK(st.endOffset >= ((atMount && g_backOk) ? g_backFloor : g_prevEnd),
+              "end went backwards: %llu < %llu", (unsigned long long)st.endOffset,
+              (unsigned long long)g_prevEnd);
         CHECK(st.startOffset >= g_prevStart, "start went backwards");
         ReadAll(SSF_FSR_FROM_OLDEST, 0, atMount);
         /* exactness: every model record at or after start, in order; at most one pending extra */
@@ -588,7 +598,7 @@ static void Verify(bool atMount)
         }
         ReadAll(SSF_FSR_FROM_OLDEST, 0, atMount);   /* twice: a second pass must be as safe */
     }
-    if (atMount) { g_npApp = 0; g_npSvc = 0; g_pReset = false; }
+    if (atMount) { g_npApp = 0; g_npSvc = 0; g_pReset = false; g_backOk = false; }
     g_prevStart = st.startOffset; g_prevEnd = st.endOffset;
     if (st.endOffset > g_maxEnd) g_maxEnd = st.endOffset;
 }
@@ -848,8 +858,10 @@ static void OpAppend(bool light)
 {
     static uint8_t data[65536]; uint16_t len = PickLen(); uint32_t serial = ++g_serial;
     SSFFSROutcome_t oc = SSF_FSR_OUTCOME_MAX; SSFFSRStat_t st; bool ok, fired; uint32_t fs;
+    uint64_t endBefore;
 
     Gen(serial, len, data);
+    SSFFSRStat(&g_vol, &st); endBefore = st.endOffset;
     OpBegin();
     g_inWrite = true;
     ok = SSFFSRAppend(&g_vol, data, len, &oc);
@@ -875,6 +887,7 @@ static void OpAppend(bool light)
         EAAdd(g_recs[g_nrec].off, serial, len);
         g_nrec++;
         g_prevEnd = st.endOffset; if (st.endOffset > g_maxEnd) g_maxEnd = st.endOffset;
+        g_backOk = false;
         /* confidentiality: the plaintext must not be on flash */
         if (Enc() && (len >= 16) && (rnd(4) == 0))
         {
@@ -891,7 +904,7 @@ static void OpAppend(bool light)
         CHECK(g_npApp < 4096, "pending full");
         g_pApp[g_npApp].serial = serial; g_pApp[g_npApp].len = len; g_npApp++;
         EverPAdd(serial, len);
-        if (!Off()) TrackHead();
+        if (!Off()) { TrackHead(); BackNote(endBefore); }
     }
     if (Off()) { AfterCut(); return; }
     if (!light && Strict()) CheckCursorsEqualModel("after Append");
@@ -900,7 +913,7 @@ static void OpAppend(bool light)
 static void OpService(void)
 {
     RC rc; Got g; SSFFSROutcome_t oc = SSF_FSR_OUTCOME_MAX; uint8_t c = (uint8_t)rnd((uint32_t)NCONS);
-    uint64_t through; uint32_t k, how = rnd(10); bool ok, fired; SSFFSRStat_t st;
+    uint64_t through, endBefore; uint32_t k, how = rnd(10); bool ok, fired; SSFFSRStat_t st;
 
     if (how < 6) { RCInit(&rc, SSF_FSR_FROM_SERVICE, c);
                    for (k = rnd(6); k > 0; k--) { if (StepRead(&rc, &g, false) == SSF_FSR_OUTCOME_END) break; } }
@@ -910,6 +923,7 @@ static void OpService(void)
     else RCInit(&rc, SSF_FSR_FROM_LAST, 0);
     through = SSFFSRTell(&rc.r);
     CHAdd(c, through);
+    SSFFSRStat(&g_vol, &st); endBefore = st.endOffset;
     OpBegin();
     g_inWrite = true;
     ok = SSFFSRService(&g_vol, c, through, &oc);
@@ -927,7 +941,8 @@ static void OpService(void)
                   "cursor %llu", OC(oc), (unsigned long long)through, (unsigned long long)g_cur[c]);
         }
         if (oc == SSF_FSR_OUTCOME_OK)
-        { CHECK(SSFFSRServiceTell(&g_vol, c) == through, "ServiceTell after Service"); g_cur[c] = through; }
+        { CHECK(SSFFSRServiceTell(&g_vol, c) == through, "ServiceTell after Service"); g_cur[c] = through;
+          g_backOk = false; }
         TrackHead();
         SSFFSRStat(&g_vol, &st); g_prevEnd = st.endOffset; if (st.endOffset > g_maxEnd) g_maxEnd = st.endOffset;
     }
@@ -937,7 +952,7 @@ static void OpService(void)
         CHECK(g_npSvc < 4096, "pending full");
         g_pSvc[g_npSvc].c = c; g_pSvc[g_npSvc].through = through; g_npSvc++;
         if (!Off()) { TrackHead(); CHECK(SSFFSRServiceTell(&g_vol, c) == g_cur[c] || !Strict(),
-                                         "failed Service moved the cursor"); }
+                                         "failed Service moved the cursor"); BackNote(endBefore); }
     }
     if (Off()) { AfterCut(); return; }
     if (Strict()) CheckCursorsEqualModel("after Service");
@@ -973,6 +988,7 @@ static void OpReset(void)
         TrackHead();
         if (oc == SSF_FSR_OUTCOME_OK)
         {
+            g_backOk = false;
             ClearModelToEmpty(st.startOffset);
             for (c = 0; c < NCONS; c++)
             { CHECK(SSFFSRServiceTell(&g_vol, (uint8_t)c) == st.endOffset, "Reset cursor %d", c); }
@@ -1241,7 +1257,7 @@ static void History(uint64_t seed, long nops)
     memset(g_ea, 0, sizeof(EA) * EA_CAP); memset(g_ne, 0, sizeof(NE) * NE_CAP); g_nne = 0;
     g_nrec = g_first = 0; g_serial = 0; g_npApp = g_npSvc = 0; g_nEverP = 0; g_pReset = false;
     g_pf.active = false; g_silentOut = 0; g_openCount = 0; g_maxEnd = 0; g_mountCtr = 0;
-    g_prevStart = g_prevEnd = 0; g_keyHistoryMixed = false; g_prevKey = -2; g_tail.valid = false;
+    g_prevStart = g_prevEnd = 0; g_backOk = false; g_keyHistoryMixed = false; g_prevKey = -2; g_tail.valid = false;
     for (c = 0; c < 4; c++) g_nch[c] = 0;
     for (c = 0; c < MAXSECT; c++) g_sectOpen[c] = -1000000;
     for (c = 0; c < 3; c++) { for (i = 0; i < 32; i++) g_keys[c][i] = (uint8_t)R64(); }

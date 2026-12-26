@@ -522,7 +522,7 @@ LR02 [D] Atomic append
        that follows a sector's opening, after Append has returned, does the same at the next
        Mount, and the Append after it starts the next erase-ahead: sectorCount - 2 such boots
        in a row leave only their own records. The window is the whole erase (amended
-       2026-12-25, A6-01).
+       2026-12-25, A6-01). A program that reports failure (F03) is covered by LR04.
      Refuted by: a partial record read as OK; an earlier record lost (except by LR06).
 
 LR03 [D] Records read back exactly, in order
@@ -535,16 +535,28 @@ LR03 [D] Records read back exactly, in order
 
 LR04 [D] Failed append
      Shall: after false no reader of this mount sees the record. After DEVICE it may appear after a
-       later Mount, whole; a retry may then duplicate it. After MISMATCH it never appears.
+       later Mount, whole; a retry may then duplicate it. After MISMATCH it never appears. A failed
+       program costs that record only: the head goes on after it, as Mount does after a torn one
+       (LR02), and the record reads once as CORRUPT.
      Under: F02, F03.
-     Refuted by: a partial or altered record later, or other records harmed.
+     Limits: the failure ends the sector, with the cost LR02's limit gives for a cut in a first
+       program, when the failed program was the record's first; when the record may read whole all
+       the same (the failed program landed, and was the record's last or left under 4 bytes of it
+       to program: going on would show it to this mount's readers); when a
+       Service follows the failed Append with no Append between (LR19 passes over a torn record only
+       if it is the last); and at a Mount that comes before the next record, if nothing past the
+       first program landed: Mount cannot know that the header was verified (decision 27).
+     Refuted by: a partial or altered record later, or other records harmed outside the limits.
 
 LR05 [D] Offsets only increase
      Shall: every record gets a 64-bit offset above all earlier ones, across sectors, cuts, Reset,
        Format and Mount. No offset is used for two different records a reader can see.
      Under: F02, F03, F04, F06.
      Limits: a Format of a volume whose counters cannot rise restarts at 0 (crafted flash only). After
-       the newest header decays, the offsets of the records lost with it can be used again.
+       the newest header decays, the offsets of the records lost with it can be used again. The end
+       offset can be lower after a Mount than before it, by the failed records at the end that RAM
+       went on after and Mount does not (LR04's last limit); no record had those offsets, and none
+       gets them.
      Refuted by: a lower or repeated offset outside the limits.
 
 LR06 [D] Bounded, oldest-first loss in the ring
@@ -989,6 +1001,21 @@ DECISIONS (the owner's)
     wrong through a whole Mount, with the index full, is lost at that change. A suspect whose
     records cannot be voided (a sector excluded, a status unit not erased) keeps its entry. Not
     chosen: documenting only. Changes C10. Finding A4-01 of wip/fs_audit_2.txt.
+27  2026-12-26  ssffsr: after a program of a record fails past the record's first program, RAM
+    goes on after the record in the same sector, as Mount does (decision 19): the header was
+    verified, so its size can be trusted. Before, any failed program closed the head, and the retry
+    dropped the oldest sector of a full ring early. The head is still closed when the first program
+    failed, and when the record may read whole after the failure, which keeps LR04's "no reader of
+    this mount sees the record": the failed program is read back up to the end of the record's
+    check when under 4 bytes of the record come after it. RAM goes on also when nothing past the
+    first program landed, where a Mount would end the sector: the end offset can then be lower
+    after the next Mount (LR05). Not chosen:
+    documenting only; going on after a record that landed whole (this mount's readers would get a
+    record answered false) or answering true for it (a device that reports failure is not to be
+    trusted with an acknowledged record); the record's own check to find it whole (on an encrypted
+    volume it used the key deeper than the end-of-call stack wipe reaches); a blank check as in
+    Mount before going on (a failure that left nothing would still cost a sector). Changes LR02,
+    LR04, LR05. Finding C6-01 of wip/fs_audit_3.txt.
 
 =====================================================================================================
 OUT OF SCOPE

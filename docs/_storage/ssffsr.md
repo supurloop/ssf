@@ -71,6 +71,14 @@ encryption. No heap.
   ring drops the oldest. So power that fails at the start of a write boot after boot, with little
   logged between, can empty the log: about `sectorCount` such cuts in a row. Log less at boot, or
   wait for the supply to be stable first.
+  A program that reports failure (`DEVICE`) costs what a cut there costs: that record only, which
+  reads once as `CORRUPT`, and the retry goes on after it in the same sector. The rest of the
+  sector is given up, as after a cut in the first program, in four cases: the failed program was
+  the record's first; the record may read whole all the same (the failed program landed, and it
+  was the record's last or left under 4 bytes of it to program), so that no
+  reader of this mount gets a record whose Append returned `false`; a Service comes after a
+  failed Append with no Append between; or a Mount comes before the next record and nothing past
+  the record's first program had landed (Mount cannot know that the header was verified).
   The erase-ahead a call started may still be running: Unmount does not wait for it, and the
   next open erases a spare that a cut left unfinished. A cut during that erase costs no record
   at once, but the next Mount gives up the rest of the newest sector, so in a full ring the next
@@ -159,7 +167,7 @@ encryption. No heap.
   | `LOST` | `ReadRecord` (false) | The reader's record was dropped (ring or `Reset`); the reader moved to the oldest record. |
   | `CORRUPT` | `ReadRecord` (false) | A record or the rest of a sector failed its checks, or a record is longer than `SSF_FSR_MAX_RECORD` and `bufOut`, and was skipped; `*recordLen` is 0. The buffer is zeroed for a bad or too long data record, and left as it was for a bad record header, sector header or service record. |
   | `AUTH_FAIL` | `ReadRecord` (false) | An encrypted record failed authentication and was skipped; `*recordLen` is 0. The buffer is zeroed, or for a service record left as it was. |
-  | `DEVICE` | `Format`, `Mount`, `Append`, `Reset`, `Service`, `Task`, `ReadRecord` (false) | A program or erase failed (read-back verify included): try again; a bad sector is passed over. Over [`ssfnand`](ssfnand.md), first see whether the [layer needs a remount](ssfnand.md#ssfnandisremountneeded): until then every write returns `DEVICE`. `Mount`, `Format`: the flash is not answering; nothing written: try again, never format on it. `Append`: the record is not confirmed; it may still appear after a remount. `Task`: the spare did not read back erased; the next sector open erases it again. `ReadRecord`: a read failed; the record was not passed. |
+  | `DEVICE` | `Format`, `Mount`, `Append`, `Reset`, `Service`, `Task`, `ReadRecord` (false) | A program or erase failed (read-back verify included): try again; a bad sector is passed over. Over [`ssfnand`](ssfnand.md), first see whether the [layer needs a remount](ssfnand.md#ssfnandisremountneeded): until then every write returns `DEVICE`. `Mount`, `Format`: the flash is not answering; nothing written: try again, never format on it. `Append`: the record is not confirmed; it may still appear after a remount. The retry goes on in the same sector unless the record's first program failed (Durability, above). `Task`: the spare did not read back erased; the next sector open erases it again. `ReadRecord`: a read failed; the record was not passed. |
   | `NOT_FORMATTED` | `Mount` (false) | No valid sector header. |
   | `MISMATCH` | `Mount`, `Format`, `Append`, `Reset`, `Service` (false) | `Mount`: another geometry or format version, or a crafted header. `Append`, `Reset`, `Service`: counters exhausted, which honest flash never reaches; format again. `Format`: counters exhausted and the salt is already on flash; format with a new salt. |
   | `KEY` | `Mount` (false) | Key missing for an encrypted volume, wrong, or given for an unencrypted one. With the right key, the flash was altered: never mount without the key. |
@@ -581,7 +589,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 9.8–12.3 KB | — | 1.1–2.9 KB | — |
+| 9.9–12.4 KB | — | 1.1–2.9 KB | — |
 
 - **Levers:** low end without encryption and one consumer; high end with encryption and 4.
 - **Peak Stack** is ssffsr's own; add the port's program call. Without encryption the peak is
@@ -736,7 +744,10 @@ is full). Returns after the record is programmed and read back. A sector open st
 spare's erase and returns without waiting for it; the first open after a Mount also erases the
 spare it opens, in the call. After `false` readers do not see the record in this mount; after
 `DEVICE` it may still appear after a remount (a program that landed but failed its read-back),
-so a retry can duplicate it.
+so a retry can duplicate it. A retry after `DEVICE` lands in the same sector, after the failed
+record, which reads once as `CORRUPT`. If the failed program was the record's first, or the
+record may have landed whole, the retry opens the next sector instead, which in a full ring
+drops the oldest one sector early.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -820,7 +831,7 @@ Fills `*statOut`:
 | Field | Description |
 |-------|-------------|
 | `startOffset` | Offset of the oldest record |
-| `endOffset` | Offset after the newest record. An Append that returned `DEVICE` can move it with no record added: offsets are spent by a sector it opened or a torn record it passed |
+| `endOffset` | Offset after the newest record. An Append or Service that returned `DEVICE` can move it with no record added: offsets are spent by a sector it opened or a failed record it passed. If no record follows, the next Mount may end the log before that failed record, with a lower `endOffset`; no record had or gets the offsets between |
 | `freeLen` | Flash bytes that fit before the oldest sector is dropped; capped at `0xFFFFFFFF`. One sector's worth low after a Reset that found the head sector empty, until the next sector opens |
 | `sectorCount` | Sector count |
 | `encrypted` | Encrypted volume |
@@ -931,7 +942,8 @@ Records that `consumer` has handled every record before `throughOffset`, with on
 (or a sector open when the sector is full or its
 newest record is torn). A cut or failure keeps the previous cursor, or the new one if the record
 reached the flash: after `DEVICE` the cursor is unchanged in this mount, and may have moved after
-the next.
+the next. A retry after `DEVICE` goes on in the same sector, or opens the next, as for
+[`SSFFSRAppend()`](#ssffsrappend).
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

@@ -5592,6 +5592,7 @@ static bool _SSFFSRemoveBody(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_
     SSFFSOutcome_t result;
     SSFFSLoc_t loc;
     SSFFSLoc_t copyLoc;
+    uint32_t steps;
     int16_t f;
     uint8_t n;
     bool isCounted;
@@ -5623,7 +5624,17 @@ static bool _SSFFSRemoveBody(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_
         return false;
     }
     (void)_SSFFSFinishIdle(vol);
-    result = _SSFFSMakeRoom(vol, 0, true, pieces, &n);
+    /* Does the pair fit nowhere while a sector erases? Wait for the erase in the port and plan  */
+    /* again: its end can release deletion records and give reclaim a destination, and with no   */
+    /* fault before it the pair then fits, so the records are not voided in place (C4-01)        */
+    for (steps = 0; ; steps++)
+    {
+        result = _SSFFSMakeRoom(vol, 0, true, pieces, &n);
+        if ((result != SSF_FS_OUTCOME_FULL) || (_SSFFSIsAnyErasing(vol) == false) ||
+            (steps >= SSF_FS_RECLAIM_MAX_STEPS(vol->sectorCount))) break;
+        result = _SSFFSFinishErases(vol, true);
+        if (result != SSF_FS_OUTCOME_OK) break;
+    }
     /* Did reclaim find the file's record decayed and free the entry? It is still the name's: its */
     /* tombstone is written from the entry later (F5-01)                                          */
     if ((ent->flags & SSF_FS_ENTRY_IN_USE) == 0)
@@ -5631,7 +5642,8 @@ static bool _SSFFSRemoveBody(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_
         memset(ent, 0, sizeof(SSFFSEntry_t));
         memcpy(ent->name, nameStr, strlen(nameStr));
     }
-    /* Does the pair fit only in the reserve? The records are voided in place (FS-36) */
+    /* Does the pair fit only in the reserve? The records are voided in place (FS-36). No        */
+    /* deletion record then keeps the file removed: a stated limit of AR11 (C4-01)               */
     if (result == SSF_FS_OUTCOME_FULL)
     {
         result = _SSFFSVoidName(vol, f);

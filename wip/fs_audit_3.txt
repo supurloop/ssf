@@ -202,7 +202,8 @@ C3-03  FIXED 2026-12-26  Medium, P2  [reproduced, rechecked]  ssfnand: the sessi
           pages carry 16 more bytes, a new Format is needed; the blockCount bound is now
           pageSize - 80. Flash +154 B, RAM +20 B, peak stack unchanged.
 
-C4-01  Medium, P2  [reproduced, rechecked]  ssffs: a removed file reads again after a cut erase
+C4-01  FIXED 2026-12-26  Medium, P2  [reproduced, rechecked]  ssffs: a removed file reads again
+        after a cut erase
   Where:  ssffs.c:5634-5647 (Remove voids records in place when no deletion record fits).
   Rule:   AR11 with F02's "any subset of its bits"; undeclared. ssffs.md:72-74 says voiding in
           place could let a record read whole again; lines 84-85 and 848-850 give no limit.
@@ -214,6 +215,14 @@ C4-01  Medium, P2  [reproduced, rechecked]  ssffs: a removed file reads again af
   Fix:    Keep the entry and write the deletion records once they fit, or wait for the erase
           in flight before voiding; else state the limit in ssffs.md and AR11.
   Note:   Rated P2 because the cut must leave one particular pattern.
+  Done:   SSFFSRemove, when its deletion records fit nowhere while an erase is in flight, waits
+          for the erase in the port and plans again (the erase's end releases deletion records
+          and gives reclaim a destination). Reviewer 4's 800-run matrix: 31 deviations before,
+          0 after; records voided in place 4,502 times before (all with an erase in flight), 0
+          after. The void in place with no erase in flight (seen only after cuts or device
+          failures) stays, stated as a limit in ssffs.md (Remove) and in AR11 and AR17;
+          ssffs.md's "Wear of removes" and timing notes corrected: a Remove on a non-blocking
+          port can take up to one erase time more. Test: _SSFFSUTReleaseAfterOpen.
 
 C5-01  Medium, P4  [reproduced]  ssffs: one bad read excludes a sector until the next Mount
   Where:  ssffs.c _SSFFSIsSectorBlank (via _SSFFSFinishErase) and reclaim's source read.

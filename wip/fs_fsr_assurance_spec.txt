@@ -331,7 +331,13 @@ AR11 [D] Deletion lasts
      Shall: a removed file stays removed until written again, through reclaims, cuts and Mounts,
        whatever older records of it remain. A lost deletion record is written again from the index.
      Under: F02, F03, F04, F07 (limits of AR05).
-     Refuted by: a removed name that reads or lists again.
+     Limits: a Remove that finds no room for its deletion records, even after reclaim and after
+       waiting for an erase in flight, voids the file's records in place and writes none (seen
+       only after cuts or device failures). A later erase of their sector, cut so that the void
+       mark and both retirement units read erased again and the record stays whole, brings the
+       file back (C4-01, added 2026-12-26).
+     Refuted by: a removed name that reads or lists again outside that limit; records voided in
+       place while an erase is in flight.
 
 AR12 [D] Format is all or nothing
      Shall: a cut in Format leaves the old volume whole or the new empty one. Once the new one has
@@ -384,7 +390,9 @@ AR17 [D] Worn sectors are fenced off and reported
        sector's erase keeps failing, each removed name with older records in it keeps its index
        entry, through Mount and Reclaim: new names can get TOO_MANY_FILES with fewer than
        SSF_FS_MAX_FILES files. Voiding those records in place is not done: a cut in it can let
-       one read whole later and fail Mount (amended 2026-12-25, A5-02).
+       one read whole later and fail Mount (amended 2026-12-25, A5-02). A Remove with no room for
+       its deletion records does void in place, though not while a sector is excluded (DEVICE):
+       AR11's limit then applies (C4-01).
      Refuted by: a record placed in an excluded sector; a file lost with it.
 
 AR18 [D] Counter exhaustion is safe

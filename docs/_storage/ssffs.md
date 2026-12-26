@@ -69,20 +69,23 @@ encryption; no heap.
   or erased first), so cuts never leave the volume `NOT_FORMATTED` or bring back the one before
   the last Format; if none can get one, the erase waits and reclaim returns `DEVICE`. Wear leveling is dynamic only: sectors holding
   only unchanging files are not erased.
-- **Wear of removes:** a removed file's index entry stays in use until the sector that held its
-  records is erased; voiding them in place instead could, after a cut, let one read whole again
-  and need an entry the index no longer has. When a new name finds no free entry, a sector is
-  erased to free one. Names written once and removed therefore cost one erase for every *spare*
-  removes, *spare* being the index entries no file uses: an erase for each remove with one spare
-  entry, one in four with four. A name that is written again costs none, unless its entry is the
-  only spare one and `SSFFSReclaim()` runs after the remove. Use the same names again, or give
-  `SSF_FS_MAX_FILES` spare entries.
+- **Wear of removes:** a removed file's index entry stays in use, for its deletion record, until
+  the sector that held its records is erased. Marking them void in place instead frees the entry
+  at once, but a cut can then let one read whole again; it is done only when the deletion
+  records fit nowhere (see [`SSFFSRemove()`](#ssffsremove)). When a new name finds no free entry,
+  a sector is erased to free one. Names written once and removed therefore cost one erase for
+  every *spare* removes, *spare* being the index entries no file uses: an erase for each remove
+  with one spare entry, one in four with four. A name that is written again costs none, unless
+  its entry is the only spare one and `SSFFSReclaim()` runs after the remove. Use the same names
+  again, or give `SSF_FS_MAX_FILES` spare entries.
 - **Timing** with `SSFFSReclaim()` run until `moreWork` is `false` between calls:
   - A write that fits `SSFFSStat()`'s `freeBytes` starts no erase and waits for none.
   - A Remove, or a write that fits, programs at most one sector's relocation plus its own
     records. A Remove whose deletion records fit nowhere but the reserve first reclaims into it
-    until they fit elsewhere, and may wait for those erases; if they still do not fit, it marks
-    the file's records void in place, after waiting for any erase in flight.
+    until they fit elsewhere, and may wait for those erases. If they still do not fit while an
+    erase is in flight, it waits for that erase and tries again: with an `ERASE_START` that does
+    not block, a Remove can take up to one erase time more. Only if they then do not fit does it
+    mark the file's records void in place.
   - A write of a new name when every index entry is in use may wait for the erases that free
     an entry held by a deletion record, a sector marked for erase first.
   - A write larger than `freeBytes` reclaims in the call as often as it needs and may wait
@@ -583,7 +586,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 19.7–22.1 KB | — | 1.1–2.9 KB | — |
+| 19.7–22.2 KB | — | 1.1–2.9 KB | — |
 
 - Low end: no encryption, 4 sectors, 8 files. High end: encryption, 32 sectors, 32 files.
   Encryption adds about 2.3 KB here plus its dependencies.
@@ -846,8 +849,15 @@ bool SSFFSRemove(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_t *outcomeOu
 ```
 
 Deletes the file by writing a deletion record; reclaim recovers the space later. A full volume
-does not stop a delete: reclaim makes room first; if it cannot, the file's records are marked
-void in place, which uses no space and keeps the reserve sector empty.
+does not stop a delete: reclaim makes room first, waiting for an erase in flight if it must; if
+it cannot, the file's records are marked void in place, which uses no space and keeps the
+reserve sector empty.
+
+**Limit:** a file removed by marking its records void has no deletion record. If a later erase
+of the sector that holds them is cut so that the void mark and the sector's two retirement
+units read erased again while the record stays whole, the file reads again after the next
+Mount, with the content it had when removed. No room for the deletion records with no erase in
+flight is expected only after a cut or a device failure (it was not seen without one in test).
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

@@ -645,6 +645,7 @@ static void _SSFFSUTFormatDBC(void)
 static bool _SSFFSUTMount(SSFFSVol_t *vol, uint16_t sectorCount, SSFFSOutcome_t *outcome);
 static void _SSFFSUTRestoreN(SSFFSVol_t *vol, uint16_t sectorCount);
 static void _SSFFSUTCheckAbsent(SSFFSVol_t *vol, const char *nameStr);
+static bool _SSFFSUTIsVoided(uint16_t i, uint16_t k);
 static uint64_t _SSFFSUTWrites(void);
 static bool _SSFFSUTWrite(SSFFSVol_t *vol, const char *nameStr, size_t len, uint8_t seed,
                           SSFFSOutcome_t expect);
@@ -3968,10 +3969,13 @@ static void _SSFFSUTCheckTombsAsMount(const SSFFSVol_t *vol)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Unit tests tombstone release around an erase left in flight (FS-17, FS-36). A Remove with no  */
-/* room outside the erasing reserve voids the file in place, leaving the reserve empty; it      */
-/* finishes the erase first, releasing the tombstone of "x", needed only by x's record in the   */
-/* erased sector, as a fresh Mount finds. A release owed waits while a sector erases.           */
+/* Unit tests tombstone release around an erase left in flight (FS-17, C4-01). A Remove with no  */
+/* room while the reserve erases finishes the erase first, releasing the tombstone of "x",      */
+/* needed only by x's record in the erased sector, as a fresh Mount finds; its own deletion     */
+/* records then fit, so no record is voided in place, and the file's sector put back as it was  */
+/* before the call, as a cut of its erase could leave it, does not bring the file back. Before  */
+/* the fix the Remove voided the file in place and freed its entry, and it then read again. A   */
+/* release owed waits while a sector erases.                                                     */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSUTReleaseAfterOpen(void)
 {
@@ -3979,6 +3983,7 @@ static void _SSFFSUTReleaseAfterOpen(void)
     const SSFFSEntry_t *ent;
     SSFFSOutcome_t outcome;
     size_t readLen;
+    uint16_t k;
     bool more;
 
     /* Sector 1: x's record only (removed); sector 0: x's tombstone pair and "B", which leaves */
@@ -3997,13 +4002,16 @@ static void _SSFFSUTReleaseAfterOpen(void)
     SSFFSSimSetEraseBusy(&_ssfFSUTSim, 50u);
     SSF_ASSERT(SSFFSReclaim(&vol, &more, NULL));
     SSF_ASSERT(vol.sector[1].state == SSF_FS_SECTOR_ERASING);
+    memcpy(_ssfFSUTSnap, _ssfFSUTMem, SSF_FS_SECTOR_SIZE);
 
-    /* B's tombstone pair fits only in the reserve: the Remove voids B in place instead, */
-    /* finishing the erase first, which releases x's tombstone, as a fresh Mount has it  */
+    /* B's tombstone pair fits nowhere while sector 1 erases: the Remove finishes the erase, */
+    /* which releases x's tombstone, as a fresh Mount has it, and so makes room for the pair */
+    /* (C4-01)                                                                               */
     SSF_ASSERT(SSFFSRemove(&vol, "B", NULL));
-    SSF_ASSERT(_SSFFSUTEntry(&vol, "B") == NULL);
-    SSF_ASSERT((vol.sector[1].state != SSF_FS_SECTOR_ERASING) &&
-               (vol.sector[1].slotCount == 0));
+    ent = _SSFFSUTEntry(&vol, "B");
+    SSF_ASSERT((ent != NULL) && (ent->flags & SSF_FS_ENTRY_HAS_TOMB));
+    SSF_ASSERT((vol.sector[1].state == SSF_FS_SECTOR_DATA) && (ent->tomb.sector == 1u));
+    for (k = 0; k < 3u; k++) SSF_ASSERT(_SSFFSUTIsVoided(0, k) == false);
     SSF_ASSERT(_SSFFSUTEntry(&vol, "x") == NULL);
     while (SSFFSSimIsBusy(&_ssfFSUTSim)) {}
     _SSFFSUTRemount(&vol);
@@ -4011,6 +4019,12 @@ static void _SSFFSUTReleaseAfterOpen(void)
                              &outcome) == false);
     SSF_ASSERT(outcome == SSF_FS_OUTCOME_NOT_FOUND);
     SSF_ASSERT(_SSFFSUTEntry(&vol, "x") == NULL);
+    SSFFSUnmount(&vol);
+
+    /* A cut of sector 0's erase leaves it as it was before the Remove: B stays removed */
+    memcpy(_ssfFSUTMem, _ssfFSUTSnap, SSF_FS_SECTOR_SIZE);
+    _SSFFSUTRemountRaw(&vol, 2u);
+    _SSFFSUTCheckAbsent(&vol, "B");
     SSFFSUnmount(&vol);
 
     /* Sector 0: y's record only (removed); sector 1: y's tombstone pair. Reclaim starts      */

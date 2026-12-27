@@ -4,7 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -502,8 +502,7 @@ static SSF_NOINLINE bool _SSFFSIsSlotAut
+@@ -559,8 +559,7 @@ static SSF_NOINLINE bool _SSFFSIsSlotAut
  
      if (vol->encrypted == false) return true;
  #if SSF_FS_ENABLE_ENCRYPTION == 1
@@ -12,5 +12,5 @@ Caught-by: unit
 -    return _SSFFSIsTagGood(tag, &buf[SSF_FS_SLOT_TAG_AT]);
 +    return true;
  #else
-     SSF_UNUSED_INT(i);
-     SSF_UNUSED_INT(k);
+     (void)i;
+     (void)k;

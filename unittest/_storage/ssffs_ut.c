@@ -3236,7 +3236,12 @@ static void _SSFFSUTSlotDecayAtMount(void)
 
     for (keyed = 0; keyed < 2u; keyed++)
     {
+#if SSF_FS_ENABLE_ENCRYPTION == 1
         _ssfFSUTKeyOpt = (keyed != 0u) ? _ssfFSUTKey : NULL;
+#else
+        if (keyed > 0) break;
+        _ssfFSUTKeyOpt = NULL;
+#endif
         for (older = 0; older < 2u; older++)
         {
             for (byte = 0; byte < SSF_FS_SLOT_SIZE; byte++)

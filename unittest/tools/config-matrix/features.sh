@@ -220,6 +220,11 @@
 #   fsrcons4     SSF_FSR_MAX_CONSUMERS 4, the most
 #   fsrenc0      SSF_FSR_ENABLE_ENCRYPTION 0
 #
+# The NAND simulator's error list past 8 bits; this row runs only the ssfnandsim test:
+#
+#   nandsimerr257  SSF_NAND_SIM_MAX_ERRORS 257 (the default 16 compiles the test of 257 errors
+#                  in one codeword out)
+#
 # The curve / RSA-size combinations and crypto profiles of run.sh (which needs MSBuild on
 # Windows and runs the full suite), here with the targeted tests:
 #
@@ -370,6 +375,7 @@ fsrwb16|SSF_FSR_WORK_BUF_SIZE=16
 fsrwb4k|SSF_FSR_WORK_BUF_SIZE=4096
 fsrcons4|SSF_FSR_MAX_CONSUMERS=4
 fsrenc0|SSF_FSR_ENABLE_ENCRYPTION=0
+nandsimerr257|SSF_NAND_SIM_MAX_ERRORS=257
 mqttcbig|SSF_MQTTC_CONFIG_MAX_CLIENT_ID_SIZE=65536 SSF_MQTTC_CONFIG_MAX_TOPIC_SIZE=65536 SSF_MQTTC_CONFIG_MAX_USERNAME_SIZE=65536 SSF_MQTTC_CONFIG_MAX_PASSWORD_LEN=65535
 ecc-both|$RSA_OFF
 ecc-p256|$RSA_OFF SSF_EC_CONFIG_ENABLE_P384=0
@@ -457,6 +463,7 @@ _opt_header() {
         SSF_FS_*)           echo _opt/ssffs_opt.h ;;
         SSF_FSR_*)          echo _opt/ssffsr_opt.h ;;
         SSF_CFG_*)          echo _opt/ssfcfg_opt.h ;;
+        SSF_NAND_*)         echo _opt/ssfnand_opt.h ;;
         SSF_ISO8601_*)      echo _opt/ssfiso8601_opt.h ;;
         SSF_TICKS_PER_SEC)  echo ssfport.h ;;
         SSF_CONFIG_*)       echo ssfport.h ;;
@@ -547,6 +554,7 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
         cfgnoram) vt="SSFCfgUnitTest" ;;
         fsr*) vt="$FSR_TESTS" ;;
         fs*) vt="$FS_TESTS" ;;
+        nandsim*) vt="SSFNANDSimUnitTest" ;;
         sntpc*) vt="$SNTP_TESTS" ;;
         ticks*|iso*) vt="SSFDTimeUnitTest SSFISO8601UnitTest" ;;
         hmacsha3) vt="$HMAC_TESTS" ;;

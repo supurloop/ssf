@@ -1256,9 +1256,11 @@ static void _SSFFSRUTMountTorn(void)
         }
         else if (kind == 5)
         {
-            /* Unreadable last record: its check cannot be verified */
+            /* Unreadable last record: its check cannot be verified. The end is before it too */
+            /* where the unreadable unit also holds its header                               */
             SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSRUTSim, p1 + SSF_FSR_REC_HDR_SIZE));
-            isOpen = _SSFFSRUTIsTornOpen(SSF_FSR_UT_LEN(20u));
+            isOpen = (SSF_FSR_PROGRAM_UNIT <= SSF_FSR_REC_HDR_SIZE) &&
+                     _SSFFSRUTIsTornOpen(SSF_FSR_UT_LEN(20u));
             pos = isOpen ? p2 : p1;
             lastPos = SSF_FSR_RECORD_AREA;
             lastLen = SSF_FSR_UT_LEN(10u);

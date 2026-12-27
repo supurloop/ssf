@@ -1342,6 +1342,9 @@ int main(void)
 
     for (keyed = 0; keyed < 2u; keyed++)
     {
+#if (SSF_FS_ENABLE_ENCRYPTION == 0) || (SSF_FSR_ENABLE_ENCRYPTION == 0)
+        if (keyed > 0) break;
+#endif
         cuts = _NUPRunAll(keyed == 1u, NUP_CUT);
         fails = _NUPRunAll(keyed == 1u, NUP_FAIL);
         SSF_ASSERT((cuts > (500u / NUP_STRIDE)) && (cuts == fails));

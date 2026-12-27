@@ -340,8 +340,9 @@ unittest/tools/fuzz/run.sh controls              # ssffs / ssffsr controls, 120 
 patch in `controls/` breaks one check in a copy of `ssffs.c` or `ssffsr.c` (the sources are not
 touched) and names its harness and the abort it must cause (`Expect:`, an extended regex on the
 log). One container builds each library once, then each patched copy, and fuzzes it from the
-seeds; a control not caught within the time is reported as `MISSED` and the run exits 1. Logs
-are in `build/fuzz/controls/<name>/log`. The nine controls: the slot extent-count bound removed
+seeds; a control not caught within the time, or whose patch no longer applies with no fuzz, is
+reported as `MISSED` and the run goes on, then exits 1. Logs are in
+`build/fuzz/controls/<name>/log`. The nine controls: the slot extent-count bound removed
 (sanitizer report), the ssffsr service-record check removed (ASan), an assertion on a bad slot
 CRC or on a bad ssffsr record-header CRC (must abort as accidental damage), a loop on a bad
 slot CRC (must be stopped by the 2 s limit, not by libFuzzer's 30 s timeout), a ReadFile

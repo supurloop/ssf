@@ -45,7 +45,8 @@
 #         <seconds> — wall-clock budget per harness  (default: 60)
 #         run.sh controls [<seconds>]: each patch in tools/fuzz/controls/ breaks one check in a
 #         copy of ssffs.c or ssffsr.c; the harness must abort as the patch's Expect line says
-#         within <seconds> (default 120). Exits 1 if any control is missed.
+#         within <seconds> (default 120). A patch that does not apply with no fuzz is missed
+#         too. Exits 1 if any control is missed.
 #         FUZZ_FS_DEFS adds defines to the ssffs and ssffsr builds, for example
 #         FUZZ_FS_DEFS="-DSSF_FS_PROGRAM_UNIT=16u -DSSF_FSR_PROGRAM_UNIT=16u" for program unit 16.
 #
@@ -307,7 +308,11 @@ for p in tools/fuzz/controls/*.patch; do
     d=$out/$name
     mkdir -p $d/corpus
     cp ../_storage/$h.c $d/$h.c
-    patch -s $d/$h.c < "$p"
+    if ! patch -s -f -F0 $d/$h.c < "$p" > $d/log 2>&1; then
+        echo "MISSED  $name (the patch does not apply to $h.c; log: unittest/$d/log)"
+        missed=$((missed + 1))
+        continue
+    fi
     clang -O1 -g $INCS $defs -fsanitize=fuzzer $SAN $d/$h.c tools/fuzz/fuzz_$h.c \
           $out/lib_$h.a -Wl,--allow-multiple-definition $XLD -lssl -lcrypto -o $d/fuzz
     (ASAN_OPTIONS="halt_on_error=1:abort_on_error=1" UBSAN_OPTIONS="halt_on_error=1" \

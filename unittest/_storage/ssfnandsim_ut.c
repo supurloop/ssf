@@ -639,7 +639,7 @@ static void _SSFNANDSimUTEcc(bool isBitCountReported)
     SSF_ASSERT(_SSFNANDSimUTRead(&sim, 3, 0, NULL) == SSF_NAND_ECC_UNCORRECTABLE);
     SSF_ASSERT(SSFNANDSimBlockErase(&sim, 3));
 
-#if SSF_NAND_SIM_MAX_ERRORS >= 256
+#if SSF_NAND_SIM_MAX_ERRORS > 256
     /* 256 and 257 errors in one codeword are uncorrectable: the count does not wrap (A1-05) */
     for (i = 0; i < 257u; i++)
     {

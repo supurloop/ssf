@@ -509,14 +509,24 @@ Over ssfnand, tools, documents
          bytes, measured; ssffssim.md said 400 for SSFFSSim_t, which is 448 with the new counter
          (440 before).
 Test evidence
-  C9-01  The ssffs unit test traps with encryption compiled out (matrix row fsenc0 fails).
-  C9-02  Matrix row fsrwb16 fails: the test's expectation is wrong for that buffer.
+  C9-01  The ssffs unit test traps with encryption compiled out (matrix row fsenc0 fails). FIXED
+         2026-12-27: the keyed pass of the ssffs test and of ssfnand-upper runs only with encryption
+         built.
+  C9-02  Matrix row fsrwb16 fails: the test's expectation is wrong for that buffer. FIXED
+         2026-12-27: kind 5 expects an open record only where the unreadable unit does not hold the
+         header (program unit 8 or less).
   C9-03  3 of the 304 mutants no longer apply; the harness exits 1 and the T01 trace is refused.
-  C9-04  Hostile-image control ssffs_extcount.patch no longer applies; run.sh controls stops.
+         FIXED 2026-12-27: the two AS10 patches rebased (all 314 apply; the 19 AS10 mutants as
+         expected); the third was repaired earlier. wip/fs_t01_trace.txt not regenerated.
+  C9-04  Hostile-image control ssffs_extcount.patch no longer applies; run.sh controls stops. FIXED
+         2026-12-27: both controls regenerated (all nine apply with no fuzz); run.sh counts a patch
+         that does not apply as missed and goes on.
   C9-05  Unit tests fail at documented option values nothing builds (MAX_FILES 64 to 128,
          MAX_RECORD 1, PRE_ERASED 0 and 1, SPARE_BLOCKS 0 and 2, minimum sizes).
   C9-06  ssfnand has no mutants, matrix rows, build-check cases or threaded test.
-  C9-07  The "256/257 errors" test of ssfnandsim is compiled out in every build that is run.
+  C9-07  The "256/257 errors" test of ssfnandsim is compiled out in every build that is run. FIXED
+         2026-12-27: the test is built above 256 errors; matrix row nandsimerr257 builds and runs
+         it.
   C9-08  Lines no unit test runs: 7 real gaps in ssffs.c; ssffsr.c:1210, ssfnand.c:381, 1743.
   C9-09  No ssffsr C03 mutant and no ssffs C15 mutant.
   C9-10  No test or argument for a failed read that writes to the buffer (T03).

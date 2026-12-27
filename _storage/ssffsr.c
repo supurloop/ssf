@@ -822,7 +822,8 @@ static uint32_t _SSFFSRFirstProgram(const SSFFSRVol_t *vol, uint16_t length)
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if the head's bad last record, at pos, has bytes past its first program: each    */
 /* program is verified before the next, so its header landed whole and its size can be trusted.  */
-/* Else the header may have weak bits, which could hide records written after it (F9-03).        */
+/* Else the header may have weak bits, which could hide records written after it (F9-03): one    */
+/* wrong read must not keep the head open (C6-02).                                               */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSRIsHeaderWhole(SSFFSRVol_t *vol, uint32_t pos, const SSFFSRRecHdr_t *rec)
 {
@@ -835,8 +836,8 @@ static bool _SSFFSRIsHeaderWhole(SSFFSRVol_t *vol, uint32_t pos, const SSFFSRRec
     size = SSF_FSR_RECORD_SIZE((uint32_t)rec->length, _SSFFSRCheckSize(vol));
     first = _SSFFSRFirstProgram(vol, rec->length);
     return (size > first) &&
-           (_SSFFSRIsBlank(vol, vol->ctx, SSF_FSR_SECTOR_OFFSET(vol->head) + pos + first,
-                           size - first) == false);
+           (_SSFFSRIsBlankVoted(vol, SSF_FSR_SECTOR_OFFSET(vol->head) + pos + first,
+                                size - first) == false);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1993,6 +1994,21 @@ static void _SSFFSRReaderAt(SSFFSRReader_t *reader, uint16_t i, uint32_t seq, ui
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if start, of a sector after the reader's, lies from the reader to the head's     */
+/* start. One of crafted flash that does not would send the reader back to records it has read,  */
+/* by LOST too, or past the end (C6-05).                                                         */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRIsStartAhead(const SSFFSRVol_t *vol, const SSFFSRReader_t *reader,
+                                uint64_t start)
+{
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(reader != NULL);
+
+    /* The reader is never past the head's start: a start before the reader wraps to more */
+    return (start - reader->offset) <= (vol->headStart - reader->offset);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Moves reader to the next readable window sector: OK if the next one, CORRUPT if any skipped.  */
 /* On DEVICE reader->skip says where to go on: sectors already passed are not read again, or two */
 /* bad ones would take turns to fail for ever (F7-02).                                           */
@@ -2015,7 +2031,8 @@ static SSFFSROutcome_t _SSFFSRReaderSkipSector(SSFFSRVol_t *vol, SSFFSRReader_t 
     if (k == 1u)
     {
         /* Yes, or the one after bad ones the writer passed over: nothing is lost */
-        if (_SSFFSRFindNext(vol, reader->sector, seq, &i, &hdr, &isFail))
+        if (_SSFFSRFindNext(vol, reader->sector, seq, &i, &hdr, &isFail) &&
+            _SSFFSRIsStartAhead(vol, reader, hdr.sectorStart))
         {
             _SSFFSRReaderAt(reader, i, hdr.sequence, hdr.nonce, hdr.sectorStart);
             return SSF_FSR_OUTCOME_OK;
@@ -2045,7 +2062,8 @@ static SSFFSROutcome_t _SSFFSRReaderSkipSector(SSFFSRVol_t *vol, SSFFSRReader_t 
         /* Past an unreadable one, any newer of ours */
         isOurs = _SSFFSRReadHeaderOrFail(vol, vol->ctx, i, &hdr, NULL, &isFail) &&
                  _SSFFSRIsHeaderOurs(&hdr, i, vol->sectorCount) && (hdr.sequence > seq) &&
-                 (hdr.sequence < vol->headSequence);
+                 (hdr.sequence < vol->headSequence) &&
+                 _SSFFSRIsStartAhead(vol, reader, hdr.sectorStart);
         /* Did the read fail other than at the known damage? */
         if (isFail && (SSF_FSR_SECTOR_OFFSET(i) != damageAt))
         {

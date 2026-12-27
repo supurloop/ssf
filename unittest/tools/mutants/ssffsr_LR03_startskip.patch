@@ -1,0 +1,16 @@
+Control: After a loss a reader goes on to a sector whatever start its header gives (C6-05).
+Entry: LR03
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2062,8 +2062,7 @@
+         /* Past an unreadable one, any newer of ours */
+         isOurs = _SSFFSRReadHeaderOrFail(vol, vol->ctx, i, &hdr, NULL, &isFail) &&
+                  _SSFFSRIsHeaderOurs(&hdr, i, vol->sectorCount) && (hdr.sequence > seq) &&
+-                 (hdr.sequence < vol->headSequence) &&
+-                 _SSFFSRIsStartAhead(vol, reader, hdr.sectorStart);
++                 (hdr.sequence < vol->headSequence);
+         /* Did the read fail other than at the known damage? */
+         if (isFail && (SSF_FSR_SECTOR_OFFSET(i) != damageAt))
+         {

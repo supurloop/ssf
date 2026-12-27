@@ -1,0 +1,11 @@
+Control: A reader goes on to a sector that starts past the head (C6-05).
+Entry: LR03
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2007,3 +2007,3 @@
+     /* The reader is never past the head's start: a start before the reader wraps to more */
+-    return (start - reader->offset) <= (vol->headStart - reader->offset);
++    return start >= reader->offset;
+ }

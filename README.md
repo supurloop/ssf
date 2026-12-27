@@ -322,7 +322,7 @@ Reliable non-volatile storage with versioning and integrity checking for configu
 |--------|-------------|-------|------------|------------|------|-----------|
 | [Storage](docs/_storage/ssfcfg.md) | Versioned, CRC-checked configuration blocks in NV storage, one sector and one copy each; a power cut during a write can lose the block | 520–570 B | 4.0–12 KB | 140 B | — | Yes⁷⁴ |
 | [Flash File System](docs/_storage/ssffs.md) | Power-fail-safe file system for small configuration files on NOR flash: atomic replace, previous-version fallback, wear levelling, optional AES-SIV encryption | 19.7–22.2 KB | — | 1.1–2.9 KB⁶⁸ | — | Yes⁶⁶ |
-| [Flash Record Log](docs/_storage/ssffsr.md) | Power-fail-safe record log for event and data logging on NOR flash: atomic appends, a ring with even wear, persistent service cursors for uploaders, optional AES-CTR / AES-CMAC encryption | 10.2–12.7 KB | — | 1.1–2.9 KB⁷⁰ | — | Yes⁶⁹ |
+| [Flash Record Log](docs/_storage/ssffsr.md) | Power-fail-safe record log for event and data logging on NOR flash: atomic appends, a ring with even wear, persistent service cursors for uploaders, optional AES-CTR / AES-CMAC encryption | 10.2–12.8 KB | — | 1.1–2.9 KB⁷⁰ | — | Yes⁶⁹ |
 | [NAND-to-NOR Layer](docs/_storage/ssfnand.md) | Runs the file system and record log unchanged on raw SLC NAND: whole-page writes, power-cut safe, bad-block retirement, ECC scrubbing, wear spread over the device | 9.5 KB | — | 536 B⁷¹ | — | Yes⁷² |
 | [NOR Flash Simulator](docs/_storage/ssffssim.md) | Strict NOR flash simulator with power-cut and fault injection, for host builds and tests of the file system and record log | 5.1 KB | — | 700–710 B | — | No⁶⁷ |
 | [SLC NAND Flash Simulator](docs/_storage/ssfnandsim.md) | Strict SLC NAND flash simulator with ECC, power-cut, fault and bad-block injection, for host builds and tests of the NAND-to-NOR layer | 3.4 KB | — | 630–650 B | — | No⁶⁷ |
@@ -331,11 +331,11 @@ Reliable non-volatile storage with versioning and integrity checking for configu
 
 ⁶⁷ An instance has no lock; one `ssffs` or `ssffsr` volume per instance is safe because the volume lock covers it. An `ssfnandsim` instance has no lock either: serialize its calls.
 
-⁶⁸ ssffs's own frames; add the port's program call. With [`ssffssim`](docs/_storage/ssffssim.md) as the port the measured peak is 1.7–2.9 KB, for up to 32 files. See [ssffs Resources](docs/_storage/ssffs.md#resources).
+⁶⁸ ssffs's own frames; add the port's program call. With [`ssffssim`](docs/_storage/ssffssim.md) as the port the measured peak is 1.8–2.9 KB, for up to 32 files. See [ssffs Resources](docs/_storage/ssffs.md#resources).
 
 ⁶⁹ Each mounted volume has its own lock with `SSF_CONFIG_ENABLE_THREAD_SUPPORT` enabled; a reader is used by one thread at a time; `SSFFSRFormat()` takes no lock, and two volumes on one device need the port to lock the bus. See [ssffsr Threads](docs/_storage/ssffsr.md#notes).
 
-⁷⁰ ssffsr's own frames; add the port's program call. With [`ssffssim`](docs/_storage/ssffssim.md) as the port the measured peak is 1.7–2.9 KB. See [ssffsr Resources](docs/_storage/ssffsr.md#resources).
+⁷⁰ ssffsr's own frames; add the port's program call. With [`ssffssim`](docs/_storage/ssffssim.md) as the port the measured peak is 1.8–2.9 KB. See [ssffsr Resources](docs/_storage/ssffsr.md#resources).
 
 ⁷¹ ssfnand's own frames; add the port's deepest call. With [`ssfnandsim`](docs/_storage/ssfnandsim.md) as the port the measured peak is 1.0 KB. See [ssfnand Resources](docs/_storage/ssfnand.md#resources).
 

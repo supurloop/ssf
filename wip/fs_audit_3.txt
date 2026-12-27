@@ -36,7 +36,7 @@ SCALES
 
 COUNTS
   High 3   Medium 7 (6 causes: C8-01 is C3-02 found again)   Low 61   Info 32   Total 103
-  Added while fixing: C3-20, C6-13, C6-14 (Medium), C3-21 (Low).
+  Added while fixing: C3-20, C6-13, C6-14, C6-15 (Medium), C3-21 (Low).
 
   Slice                      High  Medium  Low  Info
   1 simulators                 0      0      9     3
@@ -328,6 +328,18 @@ C3-21  FIXED 2026-12-26  Low, P2  [noticed while fixing C3-20; code read]  ssfna
           Limit stated in ssfnand.md: a block that holds only the commit of an erased sector is
           still left out of that mount. Tests _SSFNANDUTMarkUnread and _SSFNANDUTMarkBits.
 
+C6-15  Medium, P2  [found while fixing the ssffsr Lows; reproduced, also on 7ddff4e8]  ssffsr: a
+        torn sector header accepted on one wrong read loses acknowledged records
+  Where:  ssffsr.c, Mount's choice of the head sector (a header taken on one read).
+  Rule:   LR01, LR02 (an acknowledged record is not lost); LR14 (one wrong read).
+  What:   A cut leaves one 0 bit of a new sector's header unprogrammed. Mount misreads that bit
+          once, the header decodes, and that sector becomes the head. Appends into it return
+          true. The next Mount reads the header as torn, goes back to the older head, and those
+          records are gone.
+  Events: a power cut in a sector header program and one wrong read of the same bit at Mount.
+  Evidence: /var/tmp/ssf-audit3/fix/C6-low/hdr1 (hdr1.c): 0 of 5 acknowledged records read back.
+  Fix:    Take a head header only if it decodes on two reads, or close a head with no record.
+
 C2-01  FIXED 2026-12-26  Medium, P2  [reproduced]  ssfcfg: a header never initialized is checked
         when the port's read delivers nothing
   Where:  ssfcfg.c:231,248 (Read) and :140,172 (Write); the port contract at ssfcfg.md:76-88
@@ -449,17 +461,34 @@ ssffs calls
   C5-06  At 512-byte sectors nearly all call tests are compiled out: 12 of 58 mutants caught.
   C5-07  ssffs.md:911-913, :447 and C14: Reclaim can start two erases, wait and poll twice.
 ssffsr
-  C6-02  Mount decides on one read whether the head goes on after a torn last record.
+  C6-02  Mount decides on one read whether the head goes on after a torn last record. FIXED
+         2026-12-26: _SSFFSRIsHeaderWhole takes two reads that agree, of up to three
+         (_SSFFSRIsBlankVoted), and ssffsr.md lists the decision. Reviewer 6's sweep over 900
+         histories (19.6 million faulted Mounts): 8256 Mounts differed before, 22 after: 11 of
+         C6-09's kind, and 11 where a torn record header decodes once and the head is closed at the
+         same place all the same; 3 histories stop at a cut Service's cursor, also C6-09. Test
+         _SSFFSRUTMountCutMisread.
   C6-03  ssffsr.md:824: freeLen stays one sector low for sectorCount - 2 opens after a Reset.
-  C6-04  A work buffer of 15874 bytes or more fails to compile on the stack-wipe size.
-  C6-05  A crafted unencrypted image makes ReadRecord return LOST for ever, reader not moved.
+         DOCUMENTED 2026-12-26: ssffsr.md (freeLen) says until sectorCount - 2 more sectors have
+         opened, checked with t_free at 3, 4 and 6 sectors.
+  C6-04  A work buffer of 15874 bytes or more fails to compile on the stack-wipe size. FIXED
+         2026-12-26: the limit is 15872, not 15873 (the default wipe is 4 bytes for each byte over
+         64 and stops at 65536): #error naming SSF_FSR_WORK_BUF_SIZE past it, with or without
+         encryption, and the wipe's own check silent there; range in the option table; 4
+         fsbuildcheck cases.
+  C6-05  A crafted unencrypted image makes ReadRecord return LOST for ever, reader not moved. FIXED
+         2026-12-26: the endless loop itself was gone with C6-13/C6-14 (d9d0d932). Left was a reader
+         sent back once, by LOST or CORRUPT, or past the end, when a header in the window decays
+         after Mount: a reader now goes on only to a sector that starts from its place to the head's
+         start, else CORRUPT and the next one. Test _SSFFSRUTReadOverlap.
   C6-06  The read-back after the erase in a sector open (C09, LR16) is untested by the unit test.
   C6-07  Two bad-sector rules in the sector open have no test.
   C6-08  Three more survivors (sequence check at the counter end, cursor in the unused end,
          isLastTorn after a good Append).
 Security
-  C7-01  Encrypted ssffsr: bytes written after the newest record without the key move the end
-         offset forward (LS03); the span reads AUTH_FAIL, no forged content is returned.
+  C7-01  Encrypted ssffsr: bytes written after the newest record without the key move the end offset
+         forward (LS03); the span reads AUTH_FAIL, no forged content is returned. DOCUMENTED
+         2026-12-26: a limit of LS03 in the standard, and in ssffsr.md under Not protected.
   C7-02  No crafted-flash sanitizer test for ssfnand or ssfcfg; three sector-number bounds in
          ssfnand.c can be removed with its unit test passing.
 Over ssfnand, tools, documents
@@ -532,15 +561,28 @@ INFO (one line each)
   C5-09  *readLenOut is untouched on four failing outcomes; the table does not say so.
   C5-10  A bad read during a write has more outcomes than the rows suggest, none with loss.
   C5-11  Pumping after every remove with one spare index entry costs about 17 times the wear.
-  C6-09  One wrong read in Mount can make a torn record pass its CRC for that mount.
-  C6-10  A length query reports the length of a record not yet checked.
-  C6-11  The buffer wipe after a DEVICE read has no test and no document sentence.
-  C6-12  No data-race tool was available to reviewer 6.
+  C6-09  One wrong read in Mount can make a torn record pass its CRC for that mount. NO ACTION:
+         DOCUMENTED 2026-12-26 in ssffsr.md (Wrong reads) and LR14. Voting on each record check
+         closes it and costs no flash, but every Mount then checks each service record of the head
+         and the newest record twice (up to 1.9 times the Mount time with a key), for a case that
+         needs a cut and a wrong read on the same bit. Its worst result: a cut Service repeated in
+         that mount returns true and writes nothing, so the next Mount has the older cursor and
+         those records are delivered again.
+  C6-10  A length query reports the length of a record not yet checked. DOCUMENTED 2026-12-26:
+         ssffsr.md (ReadRecord, BUF_TOO_SMALL row).
+  C6-11  The buffer wipe after a DEVICE read has no test and no document sentence. FIXED 2026-12-26:
+         asserted in _SSFFSRUTFailWipes, stated in ssffsr.md (DEVICE row, ReadRecord).
+  C6-12  No data-race tool was available to reviewer 6. FIXED 2026-12-26: tools/fsrace
+         (ThreadSanitizer, clang) run for ssffs and ssffsr at program units 1 and 16: no report.
   C7-03  ssffsr.md:358-360 says each sector header gets a random nonce; Format writes nonce 0.
+         DOCUMENTED 2026-12-26: ssffsr.md says Format's header has nonce 0 and why: Format takes no
+         seed, and its new salt gives new keys.
   C8-06  No range for SSF_NAND_PRE_ERASED and SSF_NAND_SPARE_BLOCKS in the option table. DOCUMENTED
          2026-12-26: 0 to 65534 for both in ssfnand.md's option table; the #error checks were there
          already.
-  C8-07  ssffsr's stack low end with ssffssim is 1.8 KB, not 1.7 KB.
+  C8-07  ssffsr's stack low end with ssffssim is 1.8 KB, not 1.7 KB. FIXED 2026-12-26: 1.8 KB in
+         ssffsr.md and README.md, and for ssffs too (fsresources: 1856 B and 1808 B; ranges.py: 1840
+         B and 1792 B).
   C8-08  No tool compares documented option defaults with _opt/*.h; they agree today.
   C9-14  T01 says each entry names its tests; the names live only in the generated trace.
   C9-15  T13's second half (examples follow P10) has no tool.

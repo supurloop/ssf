@@ -592,7 +592,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
   Encryption adds about 2.3 KB here plus its dependencies.
 - Peak stack is for up to 32 files: each file above that adds 24 bytes, in Mount (see
   `SSF_FS_MAX_FILES`). It excludes the port's program call; with `ssffssim` as the port it is
-  1.7–2.9 KB.
+  1.8–2.9 KB.
   `tools/fsresources/run.sh` fails on a peak above this range, a heap call, static RAM, a
   variable shared with another module, recursion or a VLA.
 - **Stack wipe** (`SSF_FS_STACK_WIPE_SIZE`, encrypted volumes only): the default covers gcc and

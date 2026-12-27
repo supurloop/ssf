@@ -27,7 +27,8 @@ extern "C" {
 #define SSF_FSR_MAX_RECORD          (4096u)
 #endif
 
-/* Stack buffer used for chunked flash reads and copies, bytes */
+/* Stack buffer used for chunked flash reads and copies, bytes; at most 15872, the largest whose */
+/* SSF_FSR_STACK_WIPE_SIZE default is within that option's limit                                 */
 #ifndef SSF_FSR_WORK_BUF_SIZE
 #define SSF_FSR_WORK_BUF_SIZE       (64u)
 #endif
@@ -102,14 +103,16 @@ extern "C" {
     (SSF_FSR_MAX_RECORD >= SSF_FSR_SECTOR_SIZE)
 #error SSF_FSR_MAX_RECORD must be 1..65535 and less than SSF_FSR_SECTOR_SIZE.
 #endif
-#if (SSF_FSR_WORK_BUF_SIZE < SSF_FSR_PROGRAM_UNIT) || \
+#if (SSF_FSR_WORK_BUF_SIZE < SSF_FSR_PROGRAM_UNIT) || (SSF_FSR_WORK_BUF_SIZE > 15872ul) || \
     ((SSF_FSR_WORK_BUF_SIZE % SSF_FSR_PROGRAM_UNIT) != 0u)
-#error SSF_FSR_WORK_BUF_SIZE must be a multiple of SSF_FSR_PROGRAM_UNIT.
+#error SSF_FSR_WORK_BUF_SIZE must be a multiple of SSF_FSR_PROGRAM_UNIT, at most 15872.
 #endif
 #if (SSF_FSR_MAX_CONSUMERS < 1u) || (SSF_FSR_MAX_CONSUMERS > 4u)
 #error SSF_FSR_MAX_CONSUMERS must be 1..4.
 #endif
-#if (SSF_FSR_STACK_WIPE_SIZE > 65536ul) || ((SSF_FSR_STACK_WIPE_SIZE % 8u) != 0u)
+/* The default passes 65536 only with a work buffer too large, reported above (C6-04) */
+#if (SSF_FSR_WORK_BUF_SIZE <= 15872ul) && \
+    ((SSF_FSR_STACK_WIPE_SIZE > 65536ul) || ((SSF_FSR_STACK_WIPE_SIZE % 8u) != 0u))
 #error SSF_FSR_STACK_WIPE_SIZE must be 0..65536 and a multiple of 8.
 #endif
 #if (SSF_FSR_ENABLE_ENCRYPTION != 0u) && (SSF_FSR_ENABLE_ENCRYPTION != 1u)

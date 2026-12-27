@@ -120,6 +120,13 @@ case_ ssffsr "SSF_FSR_WORK_BUF_SIZE must be" -DSSF_FSR_WORK_BUF_SIZE=24 -DSSF_FS
 # A work buffer smaller than the 8-byte record header builds (A6-08)
 case_ ssffsr ok -DSSF_FSR_WORK_BUF_SIZE=4
 case_ ssffsr ok -DSSF_FSR_WORK_BUF_SIZE=6 -DSSF_FSR_PROGRAM_UNIT=2
+# The largest one, with and without encryption: past it the default stack wipe is too large (C6-04)
+case_ ssffsr ok -DSSF_FSR_WORK_BUF_SIZE=15872
+case_ ssffsr ok -DSSF_FSR_WORK_BUF_SIZE=15872 -DSSF_FSR_PROGRAM_UNIT=16 \
+    -DSSF_FSR_ENABLE_ENCRYPTION=0
+case_ ssffsr "SSF_FSR_WORK_BUF_SIZE must be" -DSSF_FSR_WORK_BUF_SIZE=15873
+case_ ssffsr "SSF_FSR_WORK_BUF_SIZE must be" -DSSF_FSR_WORK_BUF_SIZE=16384 \
+    -DSSF_FSR_ENABLE_ENCRYPTION=0
 case_ ssffsr ok -DSSF_FSR_MAX_CONSUMERS=4
 case_ ssffsr "SSF_FSR_MAX_CONSUMERS must be" -DSSF_FSR_MAX_CONSUMERS=0
 case_ ssffsr "SSF_FSR_MAX_CONSUMERS must be" -DSSF_FSR_MAX_CONSUMERS=5

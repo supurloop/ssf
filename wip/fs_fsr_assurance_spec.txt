@@ -642,7 +642,10 @@ LR14 [D] One bad read is not a loss
        header reads, it gives DEVICE each time and passes nothing.
      Under: F06.
      Limits: a record header that reads all 0xFF once at Mount, more than F06's one wrong bit, is taken
-       as the end: later records are hidden in that mount, and a cursor can stay back.
+       as the end: later records are hidden in that mount, and a cursor can stay back. A wrong read
+       of just the bit a cut left out can make the torn newest record pass its check in that mount:
+       FROM_LAST then starts at it and reads CORRUPT, or a cut Service's cursor counts, a repeat of
+       that Service writes nothing, and the next Mount has the cursor before it (C6-09).
      Refuted by: a record lost, skipped or overwritten after one bad read or in an outage; a reader
        that never moves on though a sector header reads.
 
@@ -729,7 +732,12 @@ LS03 [D] Headers, window and cursors are authentic
      Under: F09.
      Limits: genuine old headers and service records can be replayed (N04). A forged header with our
        key check value and a higher sequence can hide a newer unencrypted one: Mount gives OK, not KEY.
-     Refuted by: a window, cursor or head that comes from bytes ssffsr did not write.
+       Record headers carry a CRC-32 only: bytes written after the newest record without the key can
+       move the end of the log forward, by at most the rest of the head sector. They read AUTH_FAIL,
+       nothing of them is returned, and genuine records before and after them still read (amended
+       2026-12-26, C7-01).
+     Refuted by: a window, cursor or head sector that comes from bytes ssffsr did not write, or an
+       end moved beyond that limit.
 
 LS04 [D] Authentication failure is closed
      Shall: the tag is verified before any plaintext reaches the caller's buffer; on AUTH_FAIL the

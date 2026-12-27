@@ -1,0 +1,16 @@
+Control: A reader goes on to a next sector whatever start its header gives (C6-05).
+Entry: LR03
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2031,8 +2031,7 @@
+     if (k == 1u)
+     {
+         /* Yes, or the one after bad ones the writer passed over: nothing is lost */
+-        if (_SSFFSRFindNext(vol, reader->sector, seq, &i, &hdr, &isFail) &&
+-            _SSFFSRIsStartAhead(vol, reader, hdr.sectorStart))
++        if (_SSFFSRFindNext(vol, reader->sector, seq, &i, &hdr, &isFail))
+         {
+             _SSFFSRReaderAt(reader, i, hdr.sequence, hdr.nonce, hdr.sectorStart);
+             return SSF_FSR_OUTCOME_OK;

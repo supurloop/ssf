@@ -4,12 +4,11 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -1345,8 +1345,6 @@ static bool _SSFFSRProgramRecord(SSFFSRV
-     /* Did a program fail? */
-     if (isOK == false)
-     {
--        /* Yes, the rest of the head cannot be programmed again before an erase */
--        vol->isHeadClosed = true;
-         return false;
-     }
-     vol->headPos += size;
+@@ -1555,7 +1555,6 @@
+         {
+             /* Yes, the head is closed: nothing after the record could be trusted to be found, */
+             /* and no reader of this mount may see a record that was answered false (LR04)     */
+-            vol->isHeadClosed = true;
+             return false;
+         }
+         /* No, its header was verified: the head goes on after it, as after a Mount (C6-01) */

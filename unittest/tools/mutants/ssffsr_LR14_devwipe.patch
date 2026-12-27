@@ -1,0 +1,14 @@
+Control: A ReadRecord that gives DEVICE leaves what the failed read put in bufOut (C6-11).
+Entry: LR14
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -3060,7 +3060,6 @@
+         if ((isGood == false) && (failAt != damageAt))
+         {
+             /* Yes, nothing partly read is left in dst */
+-            if (rec.length > 0) memset(dst, 0, rec.length);
+             return _SSFFSRReadFailed(reader, failAt, outcomeOutOpt);
+         }
+         outcome = SSF_FSR_OUTCOME_CORRUPT;

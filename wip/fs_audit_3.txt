@@ -463,18 +463,44 @@ ssfnand
          _SSFNANDUTCraftedFields, _SSFNANDUTCraftedLog, _SSFNANDUTRecordEnds and _SSFNANDUTDirty;
          the threads are in tools/fsrace (C8-04).
 ssffs format and Mount
-  C4-02  Mount's second completeness check (AR19) can be removed with the unit test passing.
-  C4-03  Format's erase ranking (AR12) can be changed with the unit test passing.
-  C4-04  Five crafted-record checks can be removed with the tests passing (C04, T08).
-  C4-05  Six more single changes pass: dead weight or untested.
+  C4-02  Mount's second completeness check (AR19) can be removed with the unit test passing. FIXED
+         2026-12-27: _SSFFSUTMountDataMisread fails each read of a two-extent version once; mutant
+         ssffs_AR19_twice is now caught by the unit test.
+  C4-03  Format's erase ranking (AR12) can be changed with the unit test passing. FIXED 2026-12-27:
+         _SSFFSUTFormatOrder and _SSFFSUTFormatLostHeader check the order of the erases; mutants
+         ssffs_AR12_partial, _nohdr_late, _erased_newest and _again.
+  C4-04  Five crafted-record checks can be removed with the tests passing (C04, T08). FIXED
+         2026-12-27: _SSFFSUTMountCraftedFields, _SSFFSUTSlotCodec and _SSFFSUTMountExtentBounds;
+         mutants ssffs_C04_tombcrc, _mixed, _toolong, _shorttag and ssffs_AR11_tie.
+  C4-05  Six more single changes pass: dead weight or untested. FIXED 2026-12-27: none is dead
+         weight. Tests for all six (_SSFFSUTMountCopies, _SSFFSUTMountLostErasedLook and the tests
+         of C4-03 and C4-04); mutants ssffs_AR11_tombcopy, ssffs_AR19_source and
+         ssffs_AR14_lostplace, and those of C4-03.
 ssffs calls
-  C5-02  Remove's void-in-place: isGone set in any pass survives the unit test (AR11).
-  C5-03  Four steps can be deleted unseen; one changes documented wear (ssffs.md:77-78).
-  C5-04  Of ReadFile's slot identity checks only the sequence is tested.
-  C5-05  Four more survivors (moreWork after DEVICE, erase-count saturation, live bytes on
-         fallback, HAS_PREVIOUS during a void).
-  C5-06  At 512-byte sectors nearly all call tests are compiled out: 12 of 58 mutants caught.
+  C5-02  Remove's void-in-place: isGone set in any pass survives the unit test (AR11). FIXED
+         2026-12-27: _SSFFSUTRemoveVoid with two older versions and each void failing; mutant
+         ssffs_AR11_voidgone.
+  C5-03  Four steps can be deleted unseen; one changes documented wear (ssffs.md:77-78). FIXED
+         2026-12-27: _SSFFSUTRemoveWear counts the erases of the documented case (one name, one
+         spare entry, pumped) and of two spare entries; _SSFFSUTRemoveTombRoom,
+         _SSFFSUTSilentRelease and _SSFFSUTCallFinishes test the other three. Mutants
+         ssffs_AR14_idlerelease, ssffs_AR11_tombroom, ssffs_AR14_statowed and
+         ssffs_C10_removefinish. ssffs.md agrees with the behaviour and gives the figures.
+  C5-04  Of ReadFile's slot identity checks only the sequence is tested. FIXED 2026-12-27:
+         _SSFFSUTReadSlotChanged changes one field of a slot at a time while the volume is mounted;
+         mutants ssffs_AR06_cnt, _ext, _name, _seq, _tomb, _extcrc and _len.
+  C5-05  Four more survivors (moreWork after DEVICE, erase-count saturation, live bytes on fallback,
+         HAS_PREVIOUS during a void). FIXED 2026-12-27: _SSFFSUTReclaimDeviceMore,
+         _SSFFSUTEraseCountEnd, _SSFFSUTWriteSame and _SSFFSUTRemoveVoid; mutants
+         ssffs_C01_moredevice, ssffs_AR18_erases, ssffs_AR14_fallbacklive and ssffs_AR07_voidprev.
+         ssffs.md states moreWork for a call that returns false.
+  C5-06  At 512-byte sectors nearly all call tests are compiled out: 12 of 58 mutants caught. FIXED
+         2026-12-27: the tests whose sizes follow the sector size run from 512 bytes up
+         (SSF_FS_UT_SCALED). The 512-byte build catches 47 of the 58 mutants.
   C5-07  ssffs.md:911-913, :447 and C14: Reclaim can start two erases, wait and poll twice.
+         DOCUMENTED 2026-12-27: the behaviour is sound (without the first erase a cut could leave
+         the volume NOT_FORMATTED). The exception is in ssffs.md (Timing, What waits where,
+         SSFFSReclaim) and in the Limits of C14.
 ssffsr
   C6-02  Mount decides on one read whether the head goes on after a torn last record. FIXED
          2026-12-26: _SSFFSRIsHeaderWhole takes two reads that agree, of up to three
@@ -536,7 +562,10 @@ Test evidence
          that does not apply as missed and goes on.
   C9-05  Unit tests fail at documented option values nothing builds (MAX_FILES 64 to 128, MAX_RECORD
          1, PRE_ERASED 0 and 1, SPARE_BLOCKS 0 and 2, minimum sizes). ssfnand part FIXED 2026-12-27:
-         its test passes with PRE_ERASED 0 and 1, SPARE_BLOCKS 0 and 2, and SIM_MAX_ERRORS 1.
+         its test passes with PRE_ERASED 0 and 1, SPARE_BLOCKS 0 and 2, and SIM_MAX_ERRORS 1. ssffs
+         part FIXED 2026-12-27: its test passes with SSF_FS_MAX_FILES 64, 100, 128, 256 and 2000 at
+         program units 1 and 16; matrix rows fsfiles128, fsfiles2000 and fsfiles2000s32k. The rows
+         fswb1 and fsminext64, which failed, and fsfiles1, which gave warnings, pass.
   C9-06  ssfnand has no mutants, matrix rows, build-check cases or threaded test. FIXED 2026-12-27:
          50 mutants, seven matrix rows (nandpre0 to nandmax), the cases of C8-03 and the threads of
          C8-04.
@@ -545,12 +574,21 @@ Test evidence
          it.
   C9-08  Lines no unit test runs: 7 real gaps in ssffs.c; ssffsr.c:1210, ssfnand.c:381, 1743.
          ssfnand part FIXED 2026-12-27: header copy B served from the page cache (mutant
-         ssfnand_ND07_cached), and a port read that fails on the commit after an image.
-  C9-09  No ssffsr C03 mutant and no ssffs C15 mutant.
+         ssfnand_ND07_cached), and a port read that fails on the commit after an image. ssffs part
+         FIXED 2026-12-27: tests for the lines a call can reach (mutants ssffs_AR15_failedread,
+         ssffs_AR05_gapread, _gapunit, ssffs_AR19_waslost, ssffs_AR11_rebuildowed,
+         ssffs_C01_claimfail, ssffs_AR03_voidcopy and ssffs_AR14_voidlive). The live bytes of an old
+         deletion record in Remove's void in place had no effect, as all are counted again after it,
+         and are gone. Not run: five failure returns of the test-only checker _SSFFSCheckForTest,
+         which mean that the module is wrong, and _SSFFSReclaimPlan finding no plan, an unreachable
+         guard that stays (argument in the mutants README).
+  C9-09  No ssffsr C03 mutant and no ssffs C15 mutant. ssffs part FIXED 2026-12-27: mutant
+         ssffs_C15_shared, caught by tools/fsrace.
   C9-10  No test or argument for a failed read that writes to the buffer (T03).
   C9-11  No dated record of exhaustive, endurance or cross-target runs (T12).
   C9-12  PU 1 and nand-upper combinations no script runs; they pass.
-  C9-13  The ssffs model test uses 3 of the 7 cut shapes (T04).
+  C9-13  The ssffs model test uses 3 of the 7 cut shapes (T04). FIXED 2026-12-27: it draws from all
+         7 shapes and passes at program units 1 and 16; no fault in the module or the model.
 
 ====================================================================================================
 INFO (one line each)
@@ -590,13 +628,21 @@ INFO (one line each)
          values and at the other ends of the ranges.
   C3-19  A trap on a logged all-0xFF record was not reproduced through ssffs. NO ACTION: not
          reproduced by the reviewer or since; nothing to change.
-  C4-06  Three survivors with no observable change or covered elsewhere.
-  C4-07  ssffs.md gives no byte layout; two pinned test images stand in for it.
-  C4-08  Remove returning FULL repeatedly after a cut void mark matches ssffs.md:161.
-  C5-08  maxWriteBytes can change over a remount of an idle volume.
-  C5-09  *readLenOut is untouched on four failing outcomes; the table does not say so.
+  C4-06  Three survivors with no observable change or covered elsewhere. NO ACTION 2026-12-27: two
+         change nothing that can be seen, and _SSFFSUTEmptyAtTop tests the third with 64 KB sectors,
+         the only size where it matters (row fssec64k).
+  C4-07  ssffs.md gives no byte layout; two pinned test images stand in for it. DOCUMENTED
+         2026-12-27: section Flash Layout in ssffs.md, checked against the encoders.
+  C4-08  Remove returning FULL repeatedly after a cut void mark matches ssffs.md:161. NO ACTION
+         2026-12-27: documented behaviour (the FULL row in ssffs.md).
+  C5-08  maxWriteBytes can change over a remount of an idle volume. DOCUMENTED 2026-12-27 in
+         ssffs.md (Sizing; SSFFSReclaim).
+  C5-09  *readLenOut is untouched on four failing outcomes; the table does not say so. DOCUMENTED
+         2026-12-27 in ssffs.md (SSFFSReadFile, readLenOut).
   C5-10  A bad read during a write has more outcomes than the rows suggest, none with loss.
+         DOCUMENTED 2026-12-27 in ssffs.md (SSFFSWriteFile).
   C5-11  Pumping after every remove with one spare index entry costs about 17 times the wear.
+         DOCUMENTED 2026-12-27 in ssffs.md (Wear of removes), with the figures.
   C6-09  One wrong read in Mount can make a torn record pass its CRC for that mount. NO ACTION:
          DOCUMENTED 2026-12-26 in ssffsr.md (Wrong reads) and LR14. Voting on each record check
          closes it and costs no flash, but every Mount then checks each service record of the head

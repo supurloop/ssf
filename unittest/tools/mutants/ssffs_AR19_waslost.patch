@@ -1,0 +1,16 @@
+Control: The slot of a previous version that did not read at first is voided.
+Entry: AR07 AR19
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -3853,8 +3853,7 @@ static bool _SSFFSWasLost(const SSFFSVol
+     }
+     return (((ent->flags & SSF_FS_ENTRY_HAS_CURRENT) == 0) ||
+             (slot->sequence != ent->current.sequence)) &&
+-           (((ent->flags & SSF_FS_ENTRY_HAS_PREVIOUS) == 0) ||
+-            (slot->sequence != ent->previous.sequence));
++           true;
+ }
+ 
+ /* --------------------------------------------------------------------------------------------- */

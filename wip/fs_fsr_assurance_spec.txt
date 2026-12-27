@@ -219,6 +219,9 @@ C14  [D] No busy loop
        and returns while an erase runs. Waiting is the port's, so a watchdog can be kicked there.
      Under: F01, F03.
      Limits: an ssffs Remove can poll twice for one erase (small sectors or program unit 16 seen).
+       An ssffs Reclaim that would leave no sector with a header (in practice 2 sectors, after a
+       fault) first gives one to another sector: that can start a second erase, wait for it in the
+       port and poll twice in one call (C5-07).
      Refuted by: more than one IS_BUSY per erase state in one call with the port always busy.
 
 =====================================================================================================

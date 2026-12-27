@@ -17,7 +17,7 @@ C04).
 ## Running
 
 ```sh
-unittest/tools/mutants/run.sh                 # all 364, about 4 minutes on 24 CPUs
+unittest/tools/mutants/run.sh                 # all 401, about 4 minutes on 24 CPUs
 unittest/tools/mutants/run.sh 'ssffsr_LR14'   # those whose name matches a regex
 ```
 
@@ -38,7 +38,8 @@ unittest/tools/mutants/trace.py /tmp/trace.txt
 
 Builds: each module at program unit 1 with its default geometry, at program unit 16
 (ssffsr: 4 KB sectors), and with 512-byte sectors; ssffsr also with 1-byte records. The ssffs
-unit test is written for 4 KB sectors and skips most cases at 512 bytes. Today, the first two
+unit test runs the cases whose sizes follow the sector size at 512 bytes, about half of them; the
+others need 4 KB sectors. Today, the first two
 builds catch every mutant that is caught but `ssffsr_LR07_short`, which needs 1-byte records.
 ssfnand is built with its default options, with no spare and no pre-erased block, and with the
 largest blocks and pages; each build catches every ssfnand mutant that is caught.
@@ -75,47 +76,47 @@ survives is a missing test: write the test, show it failing on the mutant, then 
 
 ## By entry
 
-314 mutants of ssffs and ssffsr cover 74 of the 76 entries. The unit tests catch 287; the
-tools catch 18 more. The last column names the mutants that survive the unit tests; the
+351 mutants of ssffs and ssffsr cover 74 of the 76 entries. The unit tests catch 326; the
+tools catch 19 more. The last column names the mutants that survive the unit tests; the
 sections after the table say why.
 
 | Entry | Promise | Mutants | Caught | Survive |
 |---|---|---|---|---|
-| C01 | Outcome contract | 8 | 8 |  |
+| C01 | Outcome contract | 10 | 10 |  |
 | C02 | Misuse traps | 12 | 12 |  |
 | C03 | No trap, hang or reset from damage | 2 | 2 |  |
-| C04 | Memory safety against any flash contents | 7 | 5 | `ssffs_C04_rd`, `ssffsr_C04_fit` |
+| C04 | Memory safety against any flash contents | 18 | 17 | `ssffsr_C04_fit` |
 | C05 | Mount writes nothing | 2 | 2 |  |
 | C06 | Failed Mount is clean | 2 | 2 |  |
 | C07 | Unmount writes nothing and is optional | 2 | 2 |  |
-| C08 | Flash rules | 7 | 7 |  |
+| C08 | Flash rules | 8 | 8 |  |
 | C09 | Verified writes | 4 | 4 |  |
-| C10 | Damage does not stop the volume | 11 | 10 | `ssffs_C10_held` |
+| C10 | Damage does not stop the volume | 12 | 11 | `ssffs_C10_held` |
 | C11 | Build and volume compatibility | 6 | 6 |  |
 | C12 | Thread safety | 5 | 3 | `ssffs_C12_size`, `ssffsr_C12_stat` |
 | C13 | No heap, bounded RAM | 5 | 0 | `ssffs_C13_heap`, `ssffs_C13_static`, `ssffs_C13_stack`, `ssffsr_C13_vla`, `ssffsr_C13_rec` |
-| C14 | No busy loop | 2 | 2 |  |
-| C15 | Volumes are independent | 3 | 3 |  |
-| AR01 | Durability | 3 | 3 |  |
+| C14 | No busy loop | 3 | 3 |  |
+| C15 | Volumes are independent | 4 | 3 | `ssffs_C15_shared` |
+| AR01 | Durability | 4 | 4 |  |
 | AR02 | Atomic replace | 2 | 2 |  |
-| AR03 | A failed change is not made | 2 | 2 |  |
+| AR03 | A failed change is not made | 3 | 3 |  |
 | AR04 | Isolation between files | 1 | 1 |  |
-| AR05 | Marginal records never win | 21 | 20 | `ssffs_AR05_AR11_noretired` |
-| AR06 | Damaged content is detected | 2 | 1 | `ssffs_AR06` |
-| AR07 | Fallback to the previous version | 5 | 5 |  |
+| AR05 | Marginal records never win | 23 | 22 | `ssffs_AR05_AR11_noretired` |
+| AR06 | Damaged content is detected | 9 | 9 |  |
+| AR07 | Fallback to the previous version | 7 | 7 |  |
 | AR08 | One decay event damages at most one file | 11 | 11 |  |
 | AR09 | The volume stays mountable | 2 | 2 |  |
 | AR10 | Reclaim loses nothing | 7 | 7 |  |
-| AR11 | Deletion lasts | 16 | 15 | `ssffs_AR05_AR11_noretired` |
-| AR12 | Format is all or nothing | 4 | 4 |  |
+| AR11 | Deletion lasts | 22 | 21 | `ssffs_AR05_AR11_noretired` |
+| AR12 | Format is all or nothing | 8 | 8 |  |
 | AR13 | Too large, too many, too full are refused whole | 2 | 2 |  |
-| AR14 | Space promises hold | 7 | 7 |  |
-| AR15 | Unchanged write costs nothing | 2 | 2 |  |
+| AR14 | Space promises hold | 12 | 12 |  |
+| AR15 | Unchanged write costs nothing | 3 | 3 |  |
 | AR16 | Listing is stable | 1 | 1 |  |
 | AR17 | Worn sectors are fenced off and reported | 2 | 2 |  |
-| AR18 | Counter exhaustion is safe | 2 | 2 |  |
-| AR19 | A transient bad read does not become a loss | 9 | 8 | `ssffs_AR19_twice` |
-| AR20 | Flash that does not answer is not a blank volume | 10 | 10 |  |
+| AR18 | Counter exhaustion is safe | 3 | 3 |  |
+| AR19 | A transient bad read does not become a loss | 11 | 11 |  |
+| AR20 | Flash that does not answer is not a blank volume | 11 | 11 |  |
 | AS01 | Content confidentiality | 1 | 1 |  |
 | AS02 | Content authenticity, bound to the name | 1 | 1 |  |
 | AS03 | Authentication failure is closed | 1 | 1 |  |
@@ -224,20 +225,10 @@ here. They fall into these groups:
 Second guards: the code checks the same thing twice, and the mutant removes only the check
 that a fault in the spec cannot reach.
 
-- `ssffs_C04_rd`: ReadFile's check that an extent ends within the file length. Mount built the
-  length from the same slots. A slot read again has to pass its CRC and match name, sequence,
-  index and count. To give a different length it would have to change, with a good CRC, while
-  the volume is mounted. F09 writes the flash only while the device is off.
 - `ssffsr_C04_fit`: the reader's check that a record fits in its sector. Within a sector, the
   offset and the position move together, so the window-bound check just before it gives the
-  same answer. They can differ only if a header changed since Mount, which is again outside F09.
-- `ssffs_AR06`: ReadFile without the file CRC. Every extent is still checked against its own
-  CRC on every read, and Mount accepted the version only with its file CRC good. The file CRC
-  fails at read time only for an extent that passes its own CRC with other bytes: a CRC-32
-  escape, or the flash changed while mounted.
-- `ssffs_AR19_twice`: Mount checks a whole version once, not twice. Each slot and data read
-  inside the check is already made again when it fails (three mutants caught), so one wrong
-  read cannot fail the check.
+  same answer. They can differ only if a header changed since Mount, which F09 rules out: it
+  writes the flash only while the device is off.
 - `ssffs_C10_held`: a suspect's entry is taken without the check that a sector waiting for its
   erase, or excluded, still holds the name (FS-45). Since A4-01 the records of the name are
   voided before the entry goes: that voids one in a sector waiting for its erase, and refuses
@@ -273,12 +264,19 @@ Caught by a tool:
 - `ssffs_C12_size`, `ssffsr_C12_stat`: a read-only call without the lock. The unit tests'
   threads see no wrong result; `tools/fsrace`, built with ThreadSanitizer, reports the race
   between its watcher thread (read-only calls only) and the writers, at both program units.
+- `ssffs_C15_shared`: a static that every volume counts in, outside the lock. No result changes;
+  `tools/fsrace`, whose volumes run on their own threads, reports the race at both program units.
 - `ssffs_C13_heap`, `ssffs_C13_static`, `ssffs_C13_stack`, `ssffsr_C13_vla`, `ssffsr_C13_rec`:
   heap, static RAM, a frame 256 bytes larger, a VLA and recursion change no result. C13 is a
   promise about the build, not behaviour: `tools/fsresources` compiles each module for
   Cortex-M4 -Os at its doc's low and high configurations and fails on an allocator reference,
   a .data or .bss section, a VLA or alloca, recursion, or a peak stack above the doc's range
   (the heap one only with encryption, where the buffer's wipe keeps the allocation).
+
+One check has no mutant because no caller can reach it: `_SSFFSReclaimPlan` gives false when no
+step can take the sector's live records. The space step and the release step both take a victim
+only after the same `_SSFFSStepPlan` has found a plan for it, and nothing changes the sectors in
+between. It stays, so that a new caller gets an outcome and not a wrong plan.
 
 ## Entries with no mutant
 

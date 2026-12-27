@@ -1,0 +1,18 @@
+Control: Stat counts its calls in a static that every volume shares, outside the lock.
+Entry: C15
+Caught-by: fsrace
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -5023,8 +5023,11 @@ static void _SSFFSStatBody(SSFFSVol_t *v
+ /* --------------------------------------------------------------------------------------------- */
+ /* Locked entry point for SSFFSStat.                                                             */
+ /* --------------------------------------------------------------------------------------------- */
++static uint32_t _ssfFSPlantedShared;
+ void SSFFSStat(SSFFSVol_t *vol, SSFFSStat_t *statOut)
+ {
++    _ssfFSPlantedShared++;
++
+     SSF_REQUIRE(vol != NULL);
+     SSF_REQUIRE(vol->magic == SSF_FS_INIT_MAGIC);
+     SSF_REQUIRE(statOut != NULL);

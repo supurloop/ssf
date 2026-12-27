@@ -5666,12 +5666,10 @@ static bool _SSFFSRemoveBody(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_
         result = _SSFFSVoidName(vol, f);
         if (result == SSF_FS_OUTCOME_OK)
         {
-            /* Commit in RAM: the entry goes, an older deletion record no longer needed */
-            isCounted = _SSFFSAdjustLive(vol, &ent->current, false);
-            if (ent->flags & SSF_FS_ENTRY_TOMB_NEEDED)
-            { _SSFFSSubLive(&vol->sector[ent->tomb.sector], SSF_FS_TOMB_REGION); }
+            /* Commit in RAM: the entry goes, an older deletion record no longer needed. A void   */
+            /* slot does not tell its length, so the live bytes are counted again                */
             memset(ent, 0, sizeof(SSFFSEntry_t));
-            if (isCounted == false) _SSFFSCountLive(vol);
+            _SSFFSCountLive(vol);
             _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_OK);
             return true;
         }

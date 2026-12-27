@@ -1,0 +1,14 @@
+Control: Mount takes an encrypted version shorter than its tag.
+Entry: C04
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1874,7 +1874,6 @@ static bool _SSFFSIsVersionCompleteOnce(
+     if (crc != scr->fileCRC) return false;
+     /* Is the length out of range? */
+     if (length > (SSF_FS_MAX_FILE_SIZE + (vol->encrypted ? SSF_FS_TAG_SIZE : 0u))) return false;
+-    if (vol->encrypted && (length < SSF_FS_TAG_SIZE)) return false;
+     _SSFFSVerSetLength(ver, length);
+     return true;
+ }

@@ -1,0 +1,15 @@
+Control: A failed read in the compare of a rewrite counts as equal data.
+Entry: AR01 AR15
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -3514,7 +3514,7 @@ static bool _SSFFSIsSame(SSFFSVol_t *vol
+             chunk = SSF_MIN((uint32_t)slot.length - done, (uint32_t)sizeof(work));
+             if (SSF_FS_PORT_READ(vol->ctx, SSF_FS_SECTOR_OFFSET(ent->current.ext[x].sector) +
+                                  slot.offset + done, work, chunk) == false)
+-            { isSame = false; break; }
++            { break; }
+             _SSFFSSrcRead(&src, want, chunk);
+             if (_SSFFSIsEqual(work, want, chunk) == false) isEqual = false;
+         }

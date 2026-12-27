@@ -1,0 +1,15 @@
+Control: Format erases a sector with files as early when it has a header as when not.
+Entry: AR12
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -935,7 +935,7 @@ static uint8_t _SSFFSFormatRank(void *ct
+     SSFFSHeader_t hdr;
+     bool hasHeader = _SSFFSReadAnyHeader(ctxOpt, NULL, i, &hdr, NULL);
+ 
+-    if (_SSFFSSectorHasFiles(ctxOpt, i, maxGen)) return hasHeader ? 4u : 3u;
++    if (_SSFFSSectorHasFiles(ctxOpt, i, maxGen)) return 3u;
+     if (hasHeader == false) return 0;
+     return (hdr.generation == maxGen) ? 2u : 1u;
+ }

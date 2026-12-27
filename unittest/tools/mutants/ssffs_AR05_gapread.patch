@@ -1,0 +1,15 @@
+Control: A gap with a chunk that did not read is taken as blank.
+Entry: AR05 AR20
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1245,7 +1245,7 @@ static uint32_t _SSFFSGapBottom(SSFFSVol
+                 if (_SSFFSIsErased(work, SSF_FS_PROGRAM_UNIT) == false)
+                 { return pos + (uint32_t)j; }
+             }
+-            return pos;
++            continue;
+         }
+         for (j = 0; j < chunk; j++)
+         {

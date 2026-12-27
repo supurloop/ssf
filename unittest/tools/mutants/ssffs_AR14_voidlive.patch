@@ -1,0 +1,14 @@
+Control: A Remove that voids in place leaves the live bytes of the file counted.
+Entry: AR14
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -5669,7 +5669,6 @@ static bool _SSFFSRemoveBody(SSFFSVol_t
+             /* Commit in RAM: the entry goes, an older deletion record no longer needed. A void   */
+             /* slot does not tell its length, so the live bytes are counted again                */
+             memset(ent, 0, sizeof(SSFFSEntry_t));
+-            _SSFFSCountLive(vol);
+             _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_OK);
+             return true;
+         }

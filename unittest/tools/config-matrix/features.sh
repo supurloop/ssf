@@ -202,6 +202,9 @@
 #   fsfsize100k  SSF_FS_MAX_FILE_SIZE 100000 in 64 KB sectors (stored length past 16 bits)
 #   fsmaxsec2    SSF_FS_MAX_SECTORS 2, the smallest
 #   fsfiles1     SSF_FS_MAX_FILES 1
+#   fsfiles128, fsfiles2000   SSF_FS_MAX_FILES 128 and 2000 (tests that fill the index run where
+#                a full index fits their volume)
+#   fsfiles2000s32k   SSF_FS_MAX_FILES 2000 in 32 KB sectors, where a full index of 2000 fits
 #   fsfsize1     SSF_FS_MAX_FILE_SIZE 1
 #   fsminext64   SSF_FS_MIN_EXTENT 64
 #
@@ -377,6 +380,9 @@ fssec64k|SSF_FS_SECTOR_SIZE=65536
 fsfsize100k|SSF_FS_SECTOR_SIZE=65536 SSF_FS_MAX_FILE_SIZE=100000 SSF_FS_MIN_EXTENT=1024
 fsmaxsec2|SSF_FS_MAX_SECTORS=2
 fsfiles1|SSF_FS_MAX_FILES=1
+fsfiles128|SSF_FS_MAX_FILES=128
+fsfiles2000|SSF_FS_MAX_FILES=2000
+fsfiles2000s32k|SSF_FS_SECTOR_SIZE=32768 SSF_FS_MAX_FILES=2000
 fsfsize1|SSF_FS_MAX_FILE_SIZE=1
 fsminext64|SSF_FS_MIN_EXTENT=64
 fsrp2|SSF_FSR_PROGRAM_UNIT=2

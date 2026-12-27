@@ -1,0 +1,14 @@
+Control: ReadFile does not compare the CRC of each extent.
+Entry: AR06
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -3386,7 +3386,6 @@ static SSFFSOutcome_t _SSFFSReadVersionO
+             extCRC = SSFCRC32(&bufOut[(at + k) - skip], slot.length - k, extCRC);
+             fileCRC = SSFCRC32(&bufOut[(at + k) - skip], slot.length - k, fileCRC);
+         }
+-        if (extCRC != slot.extCRC) isOK = false;
+         expect = slot.fileCRC;
+         at += slot.length;
+     }

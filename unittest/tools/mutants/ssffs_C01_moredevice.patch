@@ -1,0 +1,15 @@
+Control: Reclaim says there is more work when it fails with DEVICE.
+Entry: C01 C14
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -5824,7 +5824,7 @@ static bool _SSFFSReclaimBody(SSFFSVol_t
+     }
+     if (moreWorkOutOpt != NULL)
+     {
+-        *moreWorkOutOpt = (result != SSF_FS_OUTCOME_DEVICE) &&
++        *moreWorkOutOpt = 
+                        (_SSFFSIsAnyErasing(vol) ||
+                         (_SSFFSAppStep(vol, false) == SSF_FS_OUTCOME_OK));
+     }

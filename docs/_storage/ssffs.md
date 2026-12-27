@@ -6,7 +6,7 @@ A small file system for configuration files on NOR flash. Files are written whol
 atomically, so a power cut leaves either the old or the new content; optional AES-SIV
 encryption; no heap.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Usage](#usage) | [Encryption](#encryption) | [Porting](#porting) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Usage](#usage) | [Encryption](#encryption) | [Porting](#porting) | [Configuration](#configuration) | [Resources](#resources) | [Flash Layout](#layout) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -76,8 +76,11 @@ encryption; no heap.
   a sector is erased to free one. Names written once and removed therefore cost one erase for
   every *spare* removes, *spare* being the index entries no file uses: an erase for each remove
   with one spare entry, one in four with four. A name that is written again costs none, unless
-  its entry is the only spare one and `SSFFSReclaim()` runs after the remove. Use the same names
-  again, or give `SSF_FS_MAX_FILES` spare entries.
+  its entry is the only spare one and `SSFFSReclaim()` runs after the remove: reclaim then frees
+  the entry at once, for the next new name, and each remove costs an erase. Writing and removing a
+  20-byte file 400 times took 400 erases that way, and 16 with two spare entries or without the
+  `SSFFSReclaim()` calls. Use the same names again and leave at least two spare entries in
+  `SSF_FS_MAX_FILES`.
 - **Timing** with `SSFFSReclaim()` run until `moreWork` is `false` between calls:
   - A write that fits `SSFFSStat()`'s `freeBytes` starts no erase and waits for none.
   - A Remove, or a write that fits, programs at most one sector's relocation plus its own
@@ -91,13 +94,15 @@ encryption; no heap.
   - A write larger than `freeBytes` reclaims in the call as often as it needs and may wait
     for each erase; so may the first write after a cut, which restores the reserve first.
   - Without the pump, any call may wait for the erase before it.
-  - When no other sector holds a header (in practice on 2 sectors), a reclaim may wait for
-    the other sector's erase before starting its own.
+  - When no other sector holds a header (in practice on 2 sectors, after a fault), a reclaim, or
+    a call of `SSFFSReclaim()`, may start and wait for the other sector's erase before it starts
+    its own: two erases in that call.
   - On SPI NOR with defaults a write that fits takes up to about 50 ms typical, 200 ms max;
     each erase it waits for adds about 45 ms typical, 400 ms max.
 - **Sizing:** a replace needs room for the new copy before the old one is freed;
   `SSFFSStat()`'s `maxWriteBytes` is the largest file a write can store now
-  ([Sizing a volume](#ex-sizing)).
+  ([Sizing a volume](#ex-sizing)). A Mount can change it, on an idle volume too: ask again after
+  one.
 - **Flash rules:** each program unit is programmed at most once between erases, so ECC MCU
   flash and serial NOR with partial-page limits both work. One exception: a unit that a cut or
   failed program left reading erased can be programmed again. Every program is read back, so a bad
@@ -447,7 +452,8 @@ example in `_opt/ssffs_opt.h`):
 - **The port decides what waits:** `ERASE_START` may return at once or erase before
   returning; `READ` and `PROGRAM` must wait while the device is still erasing. A port with
   only a blocking erase erases in `ERASE_START` and returns `false` from `IS_BUSY`.
-- **What waits where:** ssffs never polls `IS_BUSY` in a loop (a Remove may poll twice). With a
+- **What waits where:** ssffs never polls `IS_BUSY` in a loop. A Remove may poll twice, and so may
+  a reclaim that first has to give another sector a header ([Timing](#notes)). With a
   non-blocking `ERASE_START`, a call that reads or programs while an erase runs waits in the port's
   `READ` or `PROGRAM`; pump `SSFFSReclaim()` until `moreWork` is `false` to keep that rare. Kick the
   watchdog in the port's wait.
@@ -586,7 +592,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 19.7–22.2 KB | — | 1.1–2.9 KB | — |
+| 19.7–22.1 KB | — | 1.1–2.9 KB | — |
 
 - Low end: no encryption, 4 sectors, 8 files. High end: encryption, 32 sectors, 32 files.
   Encryption adds about 2.3 KB here plus its dependencies.
@@ -607,6 +613,56 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 - `SSFFSVol_t` is caller-owned: about 52 + 96 x `SSF_FS_MAX_FILES` + 16 x `SSF_FS_MAX_SECTORS`
   bytes with default sizes, plus 120 with encryption and a mutex with thread support (880 B to
   3.7 KB).
+
+<a id="layout"></a>
+
+## [↑](#ssffs--power-fail-safe-flash-file-system) Flash Layout
+
+Format version 1. Numbers are little endian. *PU* is `SSF_FS_PROGRAM_UNIT`; "padded" means with
+zeros to a multiple of it. Each sector holds, from its start:
+
+| Part | Bytes | Content |
+|------|-------|---------|
+| Header, twice | 72, padded, each | The same bytes in both copies; one good copy is enough |
+| Retirement marks | 2 x PU | Erased until reclaim retires the sector, then programmed to 0 |
+| Slots, growing up | (59, padded) + PU, each | A slot, then its status unit: erased, or programmed to 0 when the record is void (two cleared bits are enough) |
+| Free | | Erased |
+| Data, growing down | padded, each | The extents, the first at the end of the sector. An encrypted file is its 16-byte tag, then the ciphertext. |
+
+| Header byte | Size | Field |
+|-------------|------|-------|
+| 0 | 4 | Magic: `53 46 53 53` |
+| 4 | 1 | Format version, 1 |
+| 5 | 1 | Flags: bit 0 set on an encrypted volume |
+| 6 | 1 | `SSF_FS_PROGRAM_UNIT` |
+| 7 | 1 | `SSF_FS_NAME_MAX_LEN` |
+| 8 | 4 | `SSF_FS_SECTOR_SIZE` |
+| 12 | 2 | Sectors in the volume |
+| 14 | 2 | Index of this sector |
+| 16 | 4 | Generation: one more at each Format |
+| 20 | 4 | Erase count of this sector |
+| 24 | 8 | Key check value; 0 without a key |
+| 32 | 4 | `SSF_FS_MAX_FILE_SIZE` at Format |
+| 36 | 16 | Salt; 0 without a key |
+| 52 | 16 | AES-256-CMAC of bytes 0 to 51; 0 without a key |
+| 68 | 4 | CRC-32 of bytes 0 to 67 |
+
+| Slot byte | Size | Field |
+|-----------|------|-------|
+| 0 | 1 | Magic: `5A` |
+| 1 | 1 | Flags: bit 0 a deletion record, bits 1 and 2 count the times reclaim moved the record, modulo 4 |
+| 2 | 1 | Extent index |
+| 3 | 1 | Extents of the version |
+| 4 | 8 | Sequence number; the highest one of a name wins |
+| 12 | 2 | Offset of the data in the sector; 0 means 65536 (an empty file at the end of a 64 KB sector) |
+| 14 | 2 | Length of the data, without padding |
+| 16 | 4 | CRC-32 of this extent |
+| 20 | 4 | CRC-32 of the whole file as stored |
+| 24 | 15 | Name, zero filled |
+| 39 | 16 | AES-256-CMAC of bytes 0 to 38, the sector index (2 bytes) and the slot index (2 bytes); 0 without a key |
+| 55 | 4 | CRC-32 of bytes 0 to 54 |
+
+A deletion record has one extent of length 0 and both CRCs 0. It is written twice, in two slots.
 
 <a id="api-summary"></a>
 
@@ -780,7 +836,7 @@ bad, returns the previous one.
 | `nameStr` | in | `const char *` | Valid file name |
 | `bufOut` | out | `uint8_t *` | File content; zeroed on `CORRUPT`, `AUTH_FAIL` and `DEVICE`, and possibly on `BUF_TOO_SMALL`. On `OLDER_VERSION`, the bytes past `*readLenOut` that the bad newer version filled are zeroed. Non-`NULL`. |
 | `bufSize` | in | `size_t` | Size of `bufOut` |
-| `readLenOut` | out | `size_t *` | File size, also on `BUF_TOO_SMALL`. Non-`NULL`. |
+| `readLenOut` | out | `size_t *` | File size, also on `BUF_TOO_SMALL`. Not written on any other `false` outcome. Non-`NULL`. |
 | `outcomeOutOpt` | out | `SSFFSOutcome_t *` | Outcome. May be `NULL`. |
 
 **Returns:** `true` (`OK` or `OLDER_VERSION`); `false` with `NOT_FOUND`, `BUF_TOO_SMALL`,
@@ -796,7 +852,9 @@ bool SSFFSWriteFile(SSFFSVol_t *vol, const char *nameStr, const uint8_t *data, s
 ```
 
 Creates or atomically replaces the file, reclaiming first if needed. Identical data writes
-nothing, unless the file is in fallback. On `false` the file keeps its previous content.
+nothing, unless the file is in fallback. On `false` the file keeps its previous content. A bad read
+during the call loses nothing, but it can make identical data be written again (`OK`), or give
+`DEVICE`, or `FULL` for a size that fits.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -920,15 +978,18 @@ bool SSFFSReclaim(SSFFSVol_t *vol, bool *moreWorkOutOpt, SSFFSOutcome_t *outcome
 ```
 
 Runs one reclaim step: finishes erases the device has completed, then starts at most one
-more erase and returns without waiting for it, or writes a deletion record's missing copy. While an erase is still running it only polls
-`IS_BUSY` and returns `true` with `moreWork` `true`. Call it until `moreWork` is `false`.
+more erase and returns without waiting for it, or writes a deletion record's missing copy. One
+exception: when no other sector holds a header (in practice on 2 sectors, after a fault), it first
+gives one to another sector, which can take a second erase that the call waits for. While an erase
+is still running it only polls `IS_BUSY` and returns `true` with `moreWork` `true`. Call it until
+`moreWork` is `false`. There can be work right after a Mount, on a volume that had none before it.
 After a read that failed or returned wrong bytes, a call can find nothing to do (`UNCHANGED`)
 while `moreWork` is `true`: the next call reads again.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `vol` | in | `SSFFSVol_t *` | Mounted volume |
-| `moreWorkOutOpt` | out | `bool *` | `true` if another call would do useful work. May be `NULL`. |
+| `moreWorkOutOpt` | out | `bool *` | `true` if another call would do useful work; `false` when the call returns `false`. May be `NULL`. |
 | `outcomeOutOpt` | out | `SSFFSOutcome_t *` | Outcome. May be `NULL`. |
 
 **Returns:** `true` (`OK`, or `UNCHANGED` with nothing reclaimed); `false` with `DEVICE`.

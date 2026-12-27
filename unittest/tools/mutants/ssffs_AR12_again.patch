@@ -1,0 +1,15 @@
+Control: Format writes the headers of the sectors it kept a second time.
+Entry: AR12
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1000,7 +1000,7 @@ static SSFFSOutcome_t _SSFFSFormatSector
+         for (i = 0; (i < sectorCount) && (empties < 2u); i++)
+         {
+             /* Does the sector already have a new header? */
+-            if (isBlank[i] || (_SSFFSReadHeader(ctxOpt, i, &hdr) && (hdr.generation == newGen)))
++            if (isBlank[i])
+             { continue; }
+             hasHeader = _SSFFSReadAnyHeader(ctxOpt, NULL, i, &hdr, NULL);
+             /* Are other sectors taken first? */

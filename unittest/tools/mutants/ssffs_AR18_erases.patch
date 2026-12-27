@@ -1,0 +1,15 @@
+Control: The erase count of a sector wraps to 0.
+Entry: AR18
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -2951,7 +2951,7 @@ static bool _SSFFSFinishErase(SSFFSVol_t
+     /* Its lost slots are gone, and their places can be used again */
+     for (n = 0; n < vol->lostCount; n++)
+     { if (vol->lost[n].sector == i) vol->lost[n].sector = SSF_FS_NO_SECTOR; }
+-    if (sec->eraseCount < 0xfffffffful) sec->eraseCount++;
++    sec->eraseCount++;
+     sec->state = SSF_FS_SECTOR_ERASED;
+     sec->marks = 0;
+     sec->slotCount = 0;

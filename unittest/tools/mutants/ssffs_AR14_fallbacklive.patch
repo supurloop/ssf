@@ -1,0 +1,14 @@
+Control: The live bytes of a version that a read falls back to are not counted.
+Entry: AR14
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -5101,7 +5101,6 @@ static bool _SSFFSReadFileBody(SSFFSVol_
+         memset(&ent->previous, 0, sizeof(SSFFSVersion_t));
+         ent->flags &= (uint8_t)((~SSF_FS_ENTRY_HAS_PREVIOUS) & 0xFFu);
+         ent->flags |= SSF_FS_ENTRY_OLDER_VERSION;
+-        (void)_SSFFSAdjustLive(vol, &ent->current, true);
+         if (isCounted == false) _SSFFSCountLive(vol);
+     }
+     _SSFFSSetOutcome(outcomeOutOpt, result);

@@ -1,0 +1,15 @@
+Control: A version with the sequence of a deletion record of its name counts.
+Entry: C04 AR11
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1941,7 +1941,7 @@ static int16_t _SSFFSResolveTarget(SSFFS
+     if ((f < 0) || (scr[f].isPending == false) || scr[f].isDone) return -1;
+     ent = &vol->entry[f];
+     /* Is the slot no newer than the entry's tombstone? */
+-    if ((ent->flags & SSF_FS_ENTRY_HAS_TOMB) && (slot->sequence <= ent->tombSequence))
++    if ((ent->flags & SSF_FS_ENTRY_HAS_TOMB) && (slot->sequence < ent->tombSequence))
+     {
+         /* Yes, a record older than the tombstone keeps it needed */
+         if (slot->sequence < ent->tombSequence) ent->flags |= SSF_FS_ENTRY_TOMB_NEEDED;

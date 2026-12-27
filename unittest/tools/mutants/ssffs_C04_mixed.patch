@@ -1,0 +1,16 @@
+Control: The slots of a version may differ in extent count and file CRC.
+Entry: C04
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -2096,8 +2096,7 @@ static void _SSFFSResolveExtents(SSFFSVo
+         if ((sc->hasCandidate == false) || sc->isBad || (slot.sequence != ver->sequence))
+         { continue; }
+         /* Does it disagree with the candidate (only then is extIndex in range)? */
+-        if ((slot.extCount != SSF_FS_VER_EXT_COUNT(ver)) || (slot.fileCRC != sc->fileCRC))
+-        { continue; }
++
+ 
+         /* Is the extent found already, and this copy not its relocation source? */
+         if ((sc->mask & (1ul << slot.extIndex)) &&

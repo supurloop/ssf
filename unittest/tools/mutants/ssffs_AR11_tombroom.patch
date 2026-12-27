@@ -1,0 +1,15 @@
+Control: A Remove does not reclaim to make room for its deletion record.
+Entry: AR11
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -4848,7 +4848,7 @@ static SSFFSOutcome_t _SSFFSMakeRoom(SSF
+         /* copy into a reserve that holds the pair can leave no step that fits (FS-14)           */
+         for (steps = 0; steps < SSF_FS_RECLAIM_MAX_STEPS(vol->sectorCount); steps++)
+         {
+-            result = _SSFFSTombRoomStep(vol);
++            result = SSF_FS_OUTCOME_UNCHANGED;
+             if (result == SSF_FS_OUTCOME_UNCHANGED) break;
+             if (result != SSF_FS_OUTCOME_OK) return result;
+             *nOut = _SSFFSPlan(vol, len, true, 1u, piecesOut);

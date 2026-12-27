@@ -1,0 +1,15 @@
+Control: Mount keeps the first copy of a moved deletion record it meets.
+Entry: AR11
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1976,7 +1976,7 @@ static void _SSFFSResolveTombs(SSFFSVol_
+         ent = &vol->entry[f];
+         /* Is it the highest tombstone so far, or the relocation source of an equal one? */
+         if (((ent->flags & SSF_FS_ENTRY_HAS_TOMB) == 0) || (slot.sequence > ent->tombSequence) ||
+-            ((slot.sequence == ent->tombSequence) && _SSFFSIsPreferred(vol, i, &slot, &ent->tomb)))
++            false)
+         {
+             /* Yes, it is the entry's tombstone */
+             ent->flags |= SSF_FS_ENTRY_HAS_TOMB;

@@ -1,0 +1,15 @@
+Control: The second copy of a rewritten deletion record fails and is not owed.
+Entry: AR11
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -4075,7 +4075,7 @@ static SSFFSOutcome_t _SSFFSRebuildTomb(
+     _SSFFSMoveLive(vol, v, dest, SSF_FS_TOMB_REGION);
+     if (_SSFFSWriteExtent(vol, dest, &slot, NULL, 0, &copyLoc, NULL) == false)
+     {
+-        vol->isTombOwed = true;
++        vol->isTombOwed = false;
+         return SSF_FS_OUTCOME_DEVICE;
+     }
+     return SSF_FS_OUTCOME_OK;

@@ -3,7 +3,7 @@ SLOW RUNS OF THE STORAGE TESTS (T12 of wip/fs_fsr_assurance_spec.txt)
 The parts of the evidence for ssffs, ssffsr and ssfnand that no quick run covers. Run them again
 after a change to one of the modules or to a simulator, and replace the entry below.
 
-2026-12-27  833d1824 with the changes of audit 3, C9-10 to C9-19, in the working tree (git
+2026-12-27  160e6913, run before it was committed on the same sources (git
             hash-object: ssffs.c 7a17438f, ssffsr.c 3b2d4c0a, ssfnand.c 11833af2, ssffssim.c
             5ab89f25, ssfnandsim.c 3deb1dbe). x86-64, Fedora 45, gcc 16.2.1, clang 23.1.6. All pass.
 

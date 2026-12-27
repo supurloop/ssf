@@ -287,3 +287,37 @@ between. It stays, so that a new caller gets an outcome and not a wrong plan.
   ciphertext. The unit test checks keys, header tags and records against vectors made outside
   SSF (`unittest/_storage/fsr_oracle.h`, from `unittest/tools/gen_fsr_oracle.py`), which then
   fail, as they do for `ssffsr_LS02_non` and `ssffsr_LS07_hdr`.
+
+## The simulators
+
+The tests of ssffs, ssffsr and ssfnand trust `_storage/ssffssim.c` and `_storage/ssfnandsim.c`, so
+their own unit tests were checked the same way: every comparison, constant, flag and statement
+changed, one at a time, the unit test run plain and with sanitizers. No patch is kept here.
+
+| Simulator | Mutants | Do not compile | Survive |
+|---|---|---|---|
+| ssffssim | 984 | 67 | 47 |
+| ssfnandsim | 627 | 49 | 9 |
+
+Those of ssffssim that survive fall into these groups:
+
+- Checks at the start of static functions (pointers, a length above 0, the kind of cut, an erase
+  in progress): each caller has made the same check or cannot break it.
+- The random mask is filled at most 16 bytes at a time, and no mask is longer: one pass does it.
+- Values nothing reads before they are set again: the first mask, change and flip counts; the
+  silent erase flag cleared when an erase ends, as each start sets it; the generator's context
+  wiped just before it is zeroed or started again.
+- The search for a bit that an op changes goes one byte further only where the op changes none.
+- `offset <= size` for `<` in a call with a length above 0: the check of the length refuses it.
+- The mark of a programmed unit cleared where it is clear already.
+- The limits of a device of 4 GB, and of 512 MB for marginal bits: too large for a test.
+
+Those of ssfnandsim:
+
+- The same pass of the random mask, and the generator's context, as above.
+- The bytes of the largest geometry overflow `size_t` only where that has 32 bits; the test expects
+  the trap there and the exact size elsewhere.
+- Of the pages of an erased block, only the first forgets that a read showed its errors: the erase
+  has cleared the states of all.
+- `>=` for `>` in the worst codeword's count: a tie.
+- Page 0 of a block made factory bad is marked programmed: nothing can program or erase it after.

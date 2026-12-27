@@ -51,6 +51,7 @@
 #define SSF_NAND_UT_PAGE     (512u)
 #define SSF_NAND_UT_SPARE    (16u)
 #define SSF_NAND_UT_PAYLOAD  (SSF_NAND_UT_PAGE - 48u)
+#define SSF_NAND_UT_CW       SSF_MIN(SSF_NAND_SIM_MAX_CODEWORDS, 2u) /* 2, if the simulator can */
 #define SSF_NAND_UT_MEM_SIZE ((SSF_NAND_UT_BLOCKS * SSF_NAND_UT_PPB * \
                                (SSF_NAND_UT_PAGE + SSF_NAND_UT_SPARE + 1u)) + \
                               (SSF_NAND_UT_BLOCKS * 3u))
@@ -63,6 +64,15 @@
 #define SSF_NAND_UT_SECTORS    (SSF_NAND_UT_P0_SECTORS + SSF_NAND_UT_P1_SECTORS)
 #define SSF_NAND_UT_MODEL_SIZE ((SSF_NAND_UT_P0_SECTORS * SSF_NAND_UT_P0_SIZE) + \
                                 (SSF_NAND_UT_P1_SECTORS * SSF_NAND_UT_P1_SIZE))
+
+/* The largest SSF_NAND_SPARE_BLOCKS the device holds beside its sectors and the two bad blocks */
+/* the tests make                                                                               */
+#define SSF_NAND_UT_MAX_SPARE  (SSF_NAND_UT_BLOCKS - SSF_NAND_UT_SECTORS - 2u)
+
+/* Blocks SSFNANDTask() can erase ahead on the device, and steps in which it surely comes to a */
+/* scrub that is due                                                                           */
+#define SSF_NAND_UT_AHEAD      SSF_MIN(SSF_NAND_PRE_ERASED, SSF_NAND_UT_BLOCKS)
+#define SSF_NAND_UT_STEPS      (8u + SSF_NAND_UT_AHEAD)
 
 /* A virtual sector's log room: every page after the commit at page 0 */
 #define SSF_NAND_UT_LOG_PAGES  (SSF_NAND_UT_PPB - 1u)
@@ -126,7 +136,7 @@ static uint8_t _ssfNANDUTNew[SSF_NAND_UT_MODEL_SIZE];
 static uint8_t _ssfNANDUTBuf[SSF_NAND_UT_P0_SIZE * 2u];
 static uint8_t _ssfNANDUTData[SSF_NAND_UT_P0_SIZE];
 static uint16_t _ssfNANDUTCursor[SSF_NAND_UT_SECTORS];   /* Next erased byte per sector */
-static uint8_t _ssfNANDUTCodewords = 2u;                 /* Of the unit test device */
+static uint8_t _ssfNANDUTCodewords = SSF_NAND_UT_CW;     /* Of the unit test device */
 static bool _ssfNANDUTIsBitCount = true;                 /* The device reports corrected bits */
 static uint8_t _ssfNANDUTCraft[SSF_NAND_UT_PPB][SSF_NAND_UT_PAGE + SSF_NAND_UT_SPARE];
 static bool _ssfNANDUTCraftUsed[SSF_NAND_UT_PPB];
@@ -138,7 +148,8 @@ static const SSFNANDPartConfig_t _ssfNANDUTParts[2] =
 
 /* --------------------------------------------------------------------------------------------- */
 /* Sets geoOut and simGeoOut to the unit test device: 2 codewords of 256 + 8 bytes, 2 bits each, */
-/* or the codewords and the bit count reporting a test has set.                                  */
+/* or the codewords and the bit count reporting a test has set (1 codeword of the whole page if  */
+/* the simulator is built for no more).                                                          */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFNANDUTGeo(SSFNANDGeometry_t *geoOut, SSFNANDSimGeometry_t *simGeoOut)
 {
@@ -165,6 +176,16 @@ static void _SSFNANDUTGeo(SSFNANDGeometry_t *geoOut, SSFNANDSimGeometry_t *simGe
         simGeoOut->bbmOffset = 0;
         simGeoOut->isBitCountReported = _ssfNANDUTIsBitCount;
     }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the offset of header copy B in a page: at the start of the last codeword, or at the   */
+/* page end with one.                                                                            */
+/* --------------------------------------------------------------------------------------------- */
+static uint16_t _SSFNANDUTCopyB(void)
+{
+    if (_ssfNANDUTCodewords == 1u) return SSF_NAND_UT_PAGE - SSF_NAND_UT_HDR_SIZE;
+    return (uint16_t)(SSF_NAND_UT_PAGE - (SSF_NAND_UT_PAGE / _ssfNANDUTCodewords));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -378,9 +399,9 @@ static void _SSFNANDUTDBC(void)
     SSFNANDGeometry_t geo;
     SSFNANDGeometry_t g;
     SSFNANDPartConfig_t pc[SSF_NAND_MAX_PARTS + 1u];
+    uint16_t n;
     SSFNANDPart_t *part;
     SSFNAND_t *nand = &_ssfNANDUTNand;
-    uint8_t i;
 
     _SSFNANDUTGeo(&geo, NULL);
     _SSFNANDUTSimInit();
@@ -394,9 +415,10 @@ static void _SSFNANDUTDBC(void)
     SSF_ASSERT_TEST(SSFNANDFormat(nand, &_ssfNANDUTSim, NULL, _ssfNANDUTParts, 2));
     SSF_ASSERT_TEST(SSFNANDFormat(nand, &_ssfNANDUTSim, &geo, NULL, 2));
     SSF_ASSERT_TEST(SSFNANDFormat(nand, &_ssfNANDUTSim, &geo, _ssfNANDUTParts, 0));
-    for (i = 0; i <= SSF_NAND_MAX_PARTS; i++) { pc[i].sectorCount = 1; pc[i].sectorSize = 512; }
+    for (n = 0; n <= SSF_NAND_MAX_PARTS; n++) { pc[n].sectorCount = 1; pc[n].sectorSize = 512; }
+    /* At SSF_NAND_MAX_PARTS 255 one more is a count of 0, which traps too */
     SSF_ASSERT_TEST(SSFNANDMount(nand, &_ssfNANDUTSim, &geo, pc,
-                                 (uint8_t)(SSF_NAND_MAX_PARTS + 1u)));
+                                 (uint8_t)((SSF_NAND_MAX_PARTS + 1u) & 0xffu)));
 
     /* Each geometry field out of range asserts, in Mount and in Format */
 #define SSF_NAND_UT_BAD_GEO(field, val) do { \
@@ -406,12 +428,14 @@ static void _SSFNANDUTDBC(void)
     } while (0)
     SSF_NAND_UT_BAD_GEO(blockCount, 1);
     SSF_NAND_UT_BAD_GEO(blockCount, SSF_NAND_MAX_BLOCKS + 1u);
-    SSF_NAND_UT_BAD_GEO(blockCount, SSF_NAND_UT_SECTORS + SSF_NAND_SPARE_BLOCKS - 1u);
+    SSF_NAND_UT_BAD_GEO(blockCount, (uint16_t)(SSF_NAND_UT_SECTORS + SSF_NAND_SPARE_BLOCKS - 1u));
     SSF_NAND_UT_BAD_GEO(pagesPerBlock, 2);
     SSF_NAND_UT_BAD_GEO(pagesPerBlock, SSF_NAND_MAX_PAGES_PER_BLOCK + 1u);
     SSF_NAND_UT_BAD_GEO(pageSize, 511);
     SSF_NAND_UT_BAD_GEO(pageSize, SSF_NAND_MAX_PAGE_SIZE + 2u);
+    geo.codewords = 2u;
     SSF_NAND_UT_BAD_GEO(pageSize, 513);
+    geo.codewords = _ssfNANDUTCodewords;
     SSF_NAND_UT_BAD_GEO(spareSize, 0);
     SSF_NAND_UT_BAD_GEO(spareSize, SSF_NAND_MAX_SPARE_SIZE + 1u);
     SSF_NAND_UT_BAD_GEO(codewords, 0);
@@ -523,17 +547,19 @@ static void _SSFNANDUTFormat(void)
     }
     _SSFNANDUTCheck();
 
-    /* Format does not erase a marked block, though it holds a commit (the simulator traps) */
+    /* Format does not erase a marked block, though it holds a commit (the simulator traps); it */
+    /* fails if that leaves too few                                                             */
     SSF_ASSERT(_SSFNANDUTErase(0));
     SSF_ASSERT(_SSFNANDUTProgram(0, 0, 10, 1));
     b = _ssfNANDUTNand.sector[0].block;
     SSFNANDUnmount(&_ssfNANDUTNand);
     SSFNANDSimSetFactoryBad(&_ssfNANDUTSim, b);
-    SSF_ASSERT(SSFNANDFormat(&_ssfNANDUTNand, &_ssfNANDUTSim, &geo, _ssfNANDUTParts, 2));
+    SSF_ASSERT(SSFNANDFormat(&_ssfNANDUTNand, &_ssfNANDUTSim, &geo, _ssfNANDUTParts, 2) ==
+               (SSF_NAND_SPARE_BLOCKS < SSF_NAND_UT_MAX_SPARE));
 
     /* Format takes a device whose good blocks just cover every sector plus the reserve... */
     _SSFNANDUTSimInit();
-    for (b = 0; b < (SSF_NAND_UT_BLOCKS - SSF_NAND_UT_SECTORS - SSF_NAND_SPARE_BLOCKS); b++)
+    for (b = 0; (b + SSF_NAND_SPARE_BLOCKS) < (SSF_NAND_UT_MAX_SPARE + 2u); b++)
     { SSFNANDSimSetFactoryBad(&_ssfNANDUTSim, b); }
     SSF_ASSERT(SSFNANDFormat(&_ssfNANDUTNand, &_ssfNANDUTSim, &geo, _ssfNANDUTParts, 2));
 
@@ -922,7 +948,8 @@ static void _SSFNANDUTEcc(void)
     SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, 2, 5, 0));
     SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, 2, 6, 0));
     SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, 2, 7, 0));
-    SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, 2, 256u + 5u, 0));
+    SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, 2, (uint16_t)(_SSFNANDUTCopyB() + 5u),
+                                 0));
     SSF_ASSERT(_SSFNANDUTMount());
     SSF_ASSERT(SSFNANDRead(part, off + 150u, _ssfNANDUTBuf, 1) == false);
     SSF_ASSERT(SSFNANDRead(part, off + 300u, _ssfNANDUTBuf, 1) == false);
@@ -1133,7 +1160,8 @@ static void _SSFNANDUTCompactBad(void)
     SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, k, 5, 0));
     SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, k, 6, 0));
     SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, k, 7, 0));
-    SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, k, 256u + 5u, 0));
+    SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, k, (uint16_t)(_SSFNANDUTCopyB() + 5u),
+                                 0));
     SSF_ASSERT(_SSFNANDUTMount());
     SSF_ASSERT(_SSFNANDUTReads(0, 920, 10));
     SSF_ASSERT(_SSFNANDUTReads(0, 940, 4));
@@ -1188,7 +1216,8 @@ static void _SSFNANDUTLostKept(void)
     SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, k, 5, 0));
     SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, k, 6, 0));
     SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, k, 7, 0));
-    SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, k, 256u + 5u, 0));
+    SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, k, (uint16_t)(_SSFNANDUTCopyB() + 5u),
+                                 0));
     SSF_ASSERT(_SSFNANDUTMount());
 
     for (n = 0; n < 5u; n++)
@@ -1280,7 +1309,7 @@ static void _SSFNANDUTGrownBad(void)
 
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests SSFNANDTask (ND11, plan 9.3, 9.4): it pre-erases up to SSF_NAND_PRE_ERASED blocks, */
-/* which allocation then uses without an erase; a remount forgets them.                          */
+/* or every free one, which allocation then uses without an erase; a remount forgets them.       */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFNANDUTTask(void)
 {
@@ -1291,10 +1320,10 @@ static void _SSFNANDUTTask(void)
     _SSFNANDUTFresh();
     SSFNANDSimGetCounters(&_ssfNANDUTSim, &c0);
     while (SSFNANDTask(&_ssfNANDUTNand)) steps++;
-    SSF_ASSERT(steps == SSF_NAND_PRE_ERASED);
+    SSF_ASSERT(steps == SSF_NAND_UT_AHEAD);
     SSF_ASSERT(SSFNANDTask(&_ssfNANDUTNand) == false);
     SSFNANDSimGetCounters(&_ssfNANDUTSim, &c1);
-    SSF_ASSERT(c1.erases == (c0.erases + SSF_NAND_PRE_ERASED));
+    SSF_ASSERT(c1.erases == (c0.erases + steps));
 
     /* An allocation and a virtual erase take pre-erased blocks: no erase while there are some */
     SSF_ASSERT(_SSFNANDUTProgram(1, 0, 10, 1));
@@ -1311,7 +1340,7 @@ static void _SSFNANDUTTask(void)
     SSF_ASSERT(c1.erases == (c0.erases + 2u));
     steps = 0;
     while (SSFNANDTask(&_ssfNANDUTNand)) steps++;
-    SSF_ASSERT(steps == SSF_NAND_PRE_ERASED);
+    SSF_ASSERT(steps == SSF_MIN(SSF_NAND_PRE_ERASED, SSF_NAND_UT_BLOCKS - 2u));
     _SSFNANDUTCheck();
 }
 
@@ -2349,7 +2378,7 @@ static void _SSFNANDUTFirm(void)
             SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, blocks[0], 1, 30, 1));
             SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, blocks[0], 1, 31, 2));
             SSF_ASSERT(_SSFNANDUTReads(0, 0, 100));
-            for (s = 0; s < 10u; s++) (void)SSFNANDTask(&_ssfNANDUTNand);
+            for (s = 0; s < SSF_NAND_UT_STEPS; s++) (void)SSFNANDTask(&_ssfNANDUTNand);
         }
         if (how == 3u)
         {
@@ -2701,7 +2730,7 @@ static void _SSFNANDUTAfterFailure(void)
             SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, 1, 30, 1));
             SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, 1, 31, 2));
             SSF_ASSERT(_SSFNANDUTSectorIs(0, _ssfNANDUTModel));
-            for (n = 0; (n < 10u) && (_ssfNANDUTNand.sector[0].block == block); n++)
+            for (n = 0; (n < SSF_NAND_UT_STEPS) && (_ssfNANDUTNand.sector[0].block == block); n++)
             { (void)SSFNANDTask(&_ssfNANDUTNand); }
         }
         SSF_ASSERT(_ssfNANDUTNand.sector[0].block != block);
@@ -2965,7 +2994,11 @@ static void _SSFNANDUTDecay(uint16_t block, uint16_t page, bool isHdrLost)
 
     for (i = 0; i < 3u; i++)
     { SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, page, (uint16_t)(at + i), 0)); }
-    if (isHdrLost) SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, page, 256u + 5u, 0));
+    if (isHdrLost)
+    {
+        SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, page,
+                                     (uint16_t)(_SSFNANDUTCopyB() + 5u), 0));
+    }
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3548,7 +3581,10 @@ static void _SSFNANDUTPortDown(void)
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests the wear spread over reboots with the task pumped (A3-05): a block erased ahead    */
 /* and not yet used has no count at the next mount; it is not taken as the least worn block,     */
-/* so the same few blocks are not erased at every boot.                                          */
+/* so the same few blocks are not erased at every boot. It takes the lowest count read, so the   */
+/* spread depends on SSF_NAND_PRE_ERASED, and 3 is the most uneven: over runs of 4,000 to 40,000 */
+/* steps the most worn block settles at 1.4 times the mean at 2, at 1.49 at 3 and at 1.42 at 4   */
+/* (1.7, 1.75 and 1.6 with a count of 0). Fewer than 12,000 steps have not settled (C9-05).      */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFNANDUTRebootWear(void)
 {
@@ -3560,7 +3596,7 @@ static void _SSFNANDUTRebootWear(void)
     uint16_t b;
 
     _SSFNANDUTFresh();
-    for (step = 0; step < 4000u; step++)
+    for (step = 0; step < 12000u; step++)
     {
         r = (r * 1103515245u) + 12345u;
         s = (uint16_t)((r >> 16) % SSF_NAND_UT_SECTORS);
@@ -4514,13 +4550,8 @@ static void _SSFNANDUTCraftHdr(uint16_t page, uint8_t at, uint8_t width, uint32_
 
     for (i = 0; i < 2u; i++)
     {
-        /* Copy A at the page start; copy B at the last codeword's, or at the page end with one */
-        hdr = _ssfNANDUTCraft[page];
-        if (i != 0)
-        {
-            hdr = &hdr[(_ssfNANDUTCodewords == 1u) ? (SSF_NAND_UT_PAGE - SSF_NAND_UT_HDR_SIZE) :
-                       (SSF_NAND_UT_PAGE - (SSF_NAND_UT_PAGE / _ssfNANDUTCodewords))];
-        }
+        /* Copy A at the page start, then copy B */
+        hdr = &_ssfNANDUTCraft[page][(i == 0) ? 0 : _SSFNANDUTCopyB()];
         for (k = 0; k < width; k++) hdr[at + k] = (uint8_t)(value >> (8u * k));
         crc = SSFCRC16(hdr, SSF_NAND_UT_HDR_SIZE - 2u, SSF_CRC16_INITIAL);
         hdr[SSF_NAND_UT_HDR_SIZE - 2u] = (uint8_t)crc;
@@ -5178,8 +5209,7 @@ static void _SSFNANDUTMarkBits(void)
     block = _SSFNANDUTCompacted(&old);
     _SSFNANDUTCraftGet(block);
     _ssfNANDUTCraft[0][0] ^= 0xffu;
-    _ssfNANDUTCraft[0][(_ssfNANDUTCodewords == 1u) ? (SSF_NAND_UT_PAGE - SSF_NAND_UT_HDR_SIZE) :
-                       (SSF_NAND_UT_PAGE - (SSF_NAND_UT_PAGE / _ssfNANDUTCodewords))] ^= 0xffu;
+    _ssfNANDUTCraft[0][_SSFNANDUTCopyB()] ^= 0xffu;
     _SSFNANDUTCraftPut(block);
     _SSFNANDUTFlipMark(block, 3);
     SSF_ASSERT(_SSFNANDUTMount());
@@ -5626,6 +5656,7 @@ static void _SSFNANDUTDeviceReads(void)
 static void _SSFNANDUTOneCodeword(void)
 {
     uint16_t block;
+    uint16_t i;
 
     _ssfNANDUTCodewords = 1u;
     _SSFNANDUTBasic();
@@ -5633,7 +5664,11 @@ static void _SSFNANDUTOneCodeword(void)
     _SSFNANDUTCuts(SSF_NAND_SIM_CUT_TORN);
     _SSFNANDUTFailures(SSF_NAND_SIM_FAIL_STATUS);
     _SSFNANDUTTask();
-    if (SSF_NAND_SIM_MAX_ERRORS < SSF_NAND_UT_ERRORS) { _ssfNANDUTCodewords = 2u; return; }
+    if (SSF_NAND_SIM_MAX_ERRORS < SSF_NAND_UT_ERRORS)
+    {
+        _ssfNANDUTCodewords = SSF_NAND_UT_CW;
+        return;
+    }
 
     /* A page that lost copy A and does not correct keeps its header in copy B: the last log */
     /* page of a sector with a newer page elsewhere is a decayed one, and its bytes fail      */
@@ -5642,19 +5677,22 @@ static void _SSFNANDUTOneCodeword(void)
     SSF_ASSERT(_SSFNANDUTProgram(0, 10, 10, 2));
     SSF_ASSERT(_SSFNANDUTProgram(1, 0, 10, 3));
     block = _ssfNANDUTNand.sector[0].block;
-    _SSFNANDUTDecay(block, 2, true);
+    for (i = 5u; i < 8u; i++)
+    { SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, 2, i, 0)); }
     SSF_ASSERT(_SSFNANDUTMount());
     SSF_ASSERT(_SSFNANDUTReads(0, 0, 10));
     SSF_ASSERT(_SSFNANDUTReads(0, 10, 10) == false);
     SSF_ASSERT(_SSFNANDUTSectorIs(1, _ssfNANDUTModel));
-    _ssfNANDUTCodewords = 2u;
+    _ssfNANDUTCodewords = SSF_NAND_UT_CW;
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Geometries (C3-12): each at an end of a bound the configuration check has, as far as the      */
-/* options reach. A block count holds the sectors, the reserve or 4 blocks, and a bad block.     */
+/* options reach. A block count holds the sectors, the reserve or 4 blocks, and a bad block. A   */
+/* reserve above 64 is held by the row with the most blocks alone, for the memory of the others. */
 /* --------------------------------------------------------------------------------------------- */
-#define SSF_NAND_UT_GEO_SPARE  (((SSF_NAND_SPARE_BLOCKS > 4u) ? SSF_NAND_SPARE_BLOCKS : 4u) + 1u)
+#define SSF_NAND_UT_GEO_SPARE  (((SSF_NAND_SPARE_BLOCKS <= 4u) ? 4u : \
+                                 SSF_MIN(SSF_NAND_SPARE_BLOCKS, 64u)) + 1u)
 /* The most blocks whose map, with the floors and 3 pages' marks, fills the payload of 512 bytes */
 #define SSF_NAND_UT_GEO_BLOCKS SSF_MIN(SSF_NAND_MAX_BLOCKS, 3448u)
 #define SSF_NAND_UT_GEO_PPB    SSF_MIN(SSF_NAND_MAX_PAGES_PER_BLOCK, 512u)
@@ -5844,7 +5882,8 @@ static void _SSFNANDUTGeometry(const SSFNANDUTGeo_t *row)
     for (p = 0; p < row->partCount; p++) total = (uint16_t)(total + row->parts[p].sectorCount);
     if ((row->blockCount > SSF_NAND_MAX_BLOCKS) || (row->pageSize > SSF_NAND_MAX_PAGE_SIZE) ||
         (row->pagesPerBlock > SSF_NAND_MAX_PAGES_PER_BLOCK) || (total > SSF_NAND_MAX_SECTORS) ||
-        (row->spareSize > SSF_NAND_MAX_SPARE_SIZE) || (row->partCount > SSF_NAND_MAX_PARTS) ||
+        (row->spareSize > SSF_NAND_MAX_SPARE_SIZE) ||
+        (((uint32_t)row->partCount - 1u) >= SSF_NAND_MAX_PARTS) ||
         (row->codewords > SSF_NAND_SIM_MAX_CODEWORDS) ||
         (((uint32_t)total + SSF_NAND_SPARE_BLOCKS) > row->blockCount)) return;
 
@@ -6426,7 +6465,7 @@ static void _SSFNANDUTCraftedFields(void)
         block = _SSFNANDUTThreeRecords();
         _SSFNANDUTCraftGet(block);
         _ssfNANDUTCraft[2][SSF_NAND_UT_HDR_SIZE - 2u + i] ^= 0x01u;
-        _ssfNANDUTCraft[2][(SSF_NAND_UT_PAGE / 2u) + SSF_NAND_UT_HDR_SIZE - 2u + i] ^= 0x01u;
+        _ssfNANDUTCraft[2][_SSFNANDUTCopyB() + SSF_NAND_UT_HDR_SIZE - 2u + i] ^= 0x01u;
         _SSFNANDUTCraftPut(block);
         SSF_ASSERT(_SSFNANDUTMount());
         SSF_ASSERT((_ssfNANDUTNand.sector[0].flags & SSF_NAND_UT_SECTOR_LOST) != 0);
@@ -6625,6 +6664,7 @@ static void _SSFNANDUTHostilePage(uint16_t block, uint16_t page, uint8_t kind, u
     uint32_t size = (sector < SSF_NAND_UT_P0_SECTORS) ? SSF_NAND_UT_P0_SIZE : SSF_NAND_UT_P1_SIZE;
     uint32_t crc;
     uint32_t i;
+    uint16_t copyB;
 
     /* The bytes of the payload are never 0xFF: a byte that reads 0xFF is in no record. That of */
     /* a commit is mostly a map, floors and marks of 0                                          */
@@ -6647,10 +6687,13 @@ static void _SSFNANDUTHostilePage(uint16_t block, uint16_t page, uint8_t kind, u
         value[i] = wild[_SSFNANDUTRand() % 8u];
         if ((_SSFNANDUTRand() % 2u) == 0) value[i] = _SSFNANDUTRand();
     }
-    crc = SSFCRC32(&data[SSF_NAND_UT_HDR_SIZE], (SSF_NAND_UT_PAGE / 2u) - SSF_NAND_UT_HDR_SIZE,
-                   SSF_CRC32_INITIAL);
-    crc = SSFCRC32(&data[(SSF_NAND_UT_PAGE / 2u) + SSF_NAND_UT_HDR_SIZE],
-                   (SSF_NAND_UT_PAGE / 2u) - SSF_NAND_UT_HDR_SIZE, crc);
+    copyB = _SSFNANDUTCopyB();
+    crc = SSFCRC32(&data[SSF_NAND_UT_HDR_SIZE], copyB - SSF_NAND_UT_HDR_SIZE, SSF_CRC32_INITIAL);
+    if (_ssfNANDUTCodewords > 1u)
+    {
+        crc = SSFCRC32(&data[copyB + SSF_NAND_UT_HDR_SIZE],
+                       (SSF_NAND_UT_PAGE - copyB) - SSF_NAND_UT_HDR_SIZE, crc);
+    }
     _SSFNANDUTCraftHdr(0, SSF_NAND_UT_HDR_KIND, 1u, value[0]);
     _SSFNANDUTCraftHdr(0, SSF_NAND_UT_HDR_FLAGS, 1u, value[1]);
     _SSFNANDUTCraftHdr(0, SSF_NAND_UT_HDR_SECTOR, 2u, value[2]);
@@ -6753,6 +6796,24 @@ static void _SSFNANDUTHostile(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests a device with fewer blocks than its sectors and the reserve: Mount and Format trap */
+/* it. With a reserve the unit test device does not hold, or holds with no block to go bad, its  */
+/* tests cannot run: this and the geometries do.                                                 */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTReserve(void)
+{
+    SSFNANDGeometry_t geo;
+
+    _SSFNANDUTGeo(&geo, NULL);
+    if ((SSF_NAND_UT_SECTORS + SSF_NAND_SPARE_BLOCKS) <= SSF_NAND_UT_BLOCKS)
+    { geo.blockCount = (uint16_t)((SSF_NAND_UT_SECTORS + SSF_NAND_SPARE_BLOCKS - 1u) & 0xffffu); }
+    _SSFNANDUTSimInit();
+    SSF_ASSERT_TEST(SSFNANDMount(&_ssfNANDUTNand, &_ssfNANDUTSim, &geo, _ssfNANDUTParts, 2));
+    SSF_ASSERT_TEST(SSFNANDFormat(&_ssfNANDUTNand, &_ssfNANDUTSim, &geo, _ssfNANDUTParts, 2));
+    _SSFNANDUTGeometries();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Performs unit tests for ssfnand's external interface.                                         */
 /* --------------------------------------------------------------------------------------------- */
 void SSFNANDUnitTest(void)
@@ -6760,6 +6821,11 @@ void SSFNANDUnitTest(void)
     SSFNANDSimCut_t cut;
     SSFNANDSimFail_t fail;
 
+    if (SSF_NAND_SPARE_BLOCKS > SSF_NAND_UT_MAX_SPARE)
+    {
+        _SSFNANDUTReserve();
+        return;
+    }
     _SSFNANDUTDBC();
     _SSFNANDUTFormat();
     _SSFNANDUTBasic();
@@ -6814,7 +6880,7 @@ void SSFNANDUnitTest(void)
         _SSFNANDUTAfterFailure();
         _SSFNANDUTLastDecay();
         _SSFNANDUTCutTwice(SSF_NAND_SIM_CUT_TORN);
-    _SSFNANDUTCutTwice(SSF_NAND_SIM_CUT_MARGINAL);
+        _SSFNANDUTCutTwice(SSF_NAND_SIM_CUT_MARGINAL);
         _SSFNANDUTNewestDue(false);
         _SSFNANDUTNewestDue(true);
         _SSFNANDUTHiddenTorn();

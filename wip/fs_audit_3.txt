@@ -400,9 +400,20 @@ Simulators
          (sparePrograms keeps counting every call, the stricter check, now pinned by a test); d) in
          the code, as C1-01: a failure armed for an op wins over a worn block (test in
          _SSFNANDSimUTBadBlocks, red on the old code).
-  C1-07  ssffssim unit test gaps: 160 of 980 mutants survive.
-  C1-08  ssfnandsim unit test gaps: 80 of 597 mutants survive.
-  C1-09  The simulators' unit tests fail at the ends of the documented option ranges.
+  C1-07  ssffssim unit test gaps: 160 of 980 mutants survive. FIXED 2026-12-27: tests for an
+         instance that is not initialized, sectors of one unit, seeded cuts pinned by a hash, cuts
+         that change few bits, marginal bits and held data, at program units 1 to 16. Of 984 mutants
+         153 survived with sanitizers, 47 now; none has an effect a caller can see on the host
+         (reasons in unittest/tools/mutants/README.md).
+  C1-08  ssfnandsim unit test gaps: 80 of 597 mutants survive. FIXED 2026-12-27: tests for an
+         instance that is not initialized, the ends of the geometry, a block of more than 256 pages,
+         torn erases pinned by a hash, single bit errors and a full error list. Of 627 mutants 82
+         survived with sanitizers, 9 now; reasons in the same file.
+  C1-09  The simulators' unit tests fail at the ends of the documented option ranges. FIXED
+         2026-12-27: they pass at SSF_FS_SIM_MAX_UNREADABLE 1 and 255, SSF_NAND_SIM_MAX_ERRORS 1,
+         256, 257, 1000 and 65535 and SSF_NAND_SIM_MAX_CODEWORDS 1 and 16 (rows fssimunread1,
+         fssimunread255, nandsimerr1, nandsimerr65535, nandsimcw1). The tests followed the defaults;
+         the simulators are unchanged.
 ssfcfg
   C2-02  The unit test needs a sector of 57 bytes or more, a chunk of 39 or less, and 2 sectors.
          FIXED 2026-12-26: the test takes its sizes from the options; it passes, plain and with ASan
@@ -577,9 +588,19 @@ Test evidence
          fswb1 and fsminext64, which failed, and fsfiles1, which gave warnings, pass. ssffsr part
          FIXED 2026-12-27: its test passes with SSF_FSR_MAX_RECORD 1 at program unit 1 and 64 KB
          sectors (matrix row fsrrec1p1), and at each other program unit. ssffs also at both ends of
-         SSF_FS_MIN_EXTENT, 1 and 4095, at each program unit (rows fsminext1p1, fsminext4095p1).
-         Open: the simulators and ssfcfg; and two ssffs tests (_SSFFSUTReclaimCuts and
-         _SSFFSUTReclaimFaults) at SSF_FS_MIN_EXTENT 1024 with program unit 16, not an end.
+         SSF_FS_MIN_EXTENT, 1 and 4095, at each program unit (rows fsminext1p1, fsminext4095p1). The
+         simulators FIXED 2026-12-27: see C1-09. ssfnand also FIXED 2026-12-27 at SIM_MAX_CODEWORDS
+         1, MAX_PARTS 255, PRE_ERASED 3 to 65534 and SPARE_BLOCKS 6 to 65534 (above 8 its device is
+         too small: the refusals and the geometries run; rows nandcw1, nandparts255, nandpre3,
+         nandpre65534, nandspare8, nandspare65534). PRE_ERASED 3 was the test: its wear run was too
+         short to settle (1.51 times the mean at 4,000 steps, 1.47 at 12,000; the limit of 1.5
+         stays). ssfcfg FIXED 2026-12-27 by C2-02: its test passes at SSF_CFG_MAX_STORAGE_SIZE 17
+         and 65536, WRITE_CHECK_CHUNK_SIZE 1 and 65535 and MAX_SECTORS 1 and 4294967295. At
+         MAX_SECTORS 2 the later test of C9-16 failed (it took the last sector for one that is not
+         there); it passes now (rows cfgmin, cfgsec2). ssffs at SSF_FS_MIN_EXTENT 1024 with program
+         unit 16 FIXED 2026-12-27: the test's last write already reclaimed the sector the two tests
+         measure, so it is smaller now; it passes at 256, 512, 1024 and 2048 at program units 1, 4,
+         8 and 16 (row fsminext1024).
   C9-06  ssfnand has no mutants, matrix rows, build-check cases or threaded test. FIXED 2026-12-27:
          50 mutants, seven matrix rows (nandpre0 to nandmax), the cases of C8-03 and the threads of
          C8-04.

@@ -396,7 +396,7 @@ static void _SSFCfgUTStrictFaults(void)
 {
     static const uint8_t zeros[SSF_CFG_UT_HEADER_SIZE + 1u];
     static const uint8_t one = 0x01u;
-    const dataId_t none = (dataId_t)1u;   /* Backed by no sector */
+    const dataId_t none = (dataId_t)((SSF_CFG_UT_LAST_ID == 1u) ? 2u : 1u);   /* In no sector */
     uint8_t b[SSF_CFG_UT_HEADER_SIZE + 1u];
 
     SSF_ASSERT(_SSFCfgUTSlot(none) < 0);

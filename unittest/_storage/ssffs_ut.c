@@ -6181,11 +6181,13 @@ typedef struct
 
 /* Mixed victim A (4 sectors): a sector with stale and live data; its live records fit in a     */
 /* data sector. Mixed victim B (3 sectors): the live records only fit in the reserve. No file of */
-/* B needs a split, so it is built at any SSF_FS_MIN_EXTENT (C9-05).                             */
+/* B needs a split, so it is built at any SSF_FS_MIN_EXTENT (C9-05). The last file of A fits, at */
+/* any too, without a reclaim in its write, which would leave no mixed victim: beside it a slot  */
+/* and a deletion record, of up to 80 bytes a slot, and the 272 bytes of "a" a split may leave.  */
 #define SSF_FS_UT_MIX_SECTORS (4u)
 static const SSFFSUTWrite_t _ssfFSUTMixA[] =
 {
-    { "a", 1500, 1 }, { "b", 1500, 3 }, { "c", 2500, 4 }, { "a", 1500, 2 }, { "d", 3500, 5 }
+    { "a", 1500, 1 }, { "b", 1500, 3 }, { "c", 2500, 4 }, { "a", 1500, 2 }, { "d", 3300, 5 }
 };
 static const SSFFSUTWrite_t _ssfFSUTMixB[] = { { "a", 1800, 1 }, { "b", 1800, 3 },
                                                { "a", 2500, 2 } };

@@ -128,10 +128,13 @@
 #   thread0      SSF_CONFIG_ENABLE_THREAD_SUPPORT 0 (ssfsm handles an event at once when no
 #                handler is running; build-arm.sh builds this way but runs no tests)
 #
-# Configuration storage on a port's own NV storage instead of RAM (F3b); runs only the ssfcfg
-# test (the dataId bound, and reads of the shipped blank-storage port macros):
+# Configuration storage on a port's own NV storage instead of RAM (F3b), and at its smallest sizes;
+# these rows run only the ssfcfg test (the dataId bound, and in cfgnoram reads of the shipped
+# blank-storage port macros):
 #
 #   cfgnoram     SSF_CFG_ENABLE_STORAGE_RAM 0
+#   cfgmin       SSF_CFG_MAX_STORAGE_SIZE 17, WRITE_CHECK_CHUNK_SIZE 1, MAX_SECTORS 1: the smallest
+#   cfgsec2      SSF_CFG_MAX_SECTORS 2
 #
 # HTTP client and parser options at their edges (HTTPC-V03); these rows run only the ssfhttphdr
 # and ssfhttpc tests (httpcmqttc also the MQTT ones), since the ssfsm pools may be too small for
@@ -207,7 +210,10 @@
 #   fsfiles2000s32k   SSF_FS_MAX_FILES 2000 in 32 KB sectors, where a full index of 2000 fits
 #   fsfsize1     SSF_FS_MAX_FILE_SIZE 1
 #   fsminext64   SSF_FS_MIN_EXTENT 64
+#   fsminext1024 SSF_FS_MIN_EXTENT 1024 (the splits of a reclaim's victim differ there)
 #   fsminext1p1, fsminext4095p1   SSF_FS_MIN_EXTENT 1 and 4095, its ends, at program unit 1
+#   fssimunread1, fssimunread255  SSF_FS_SIM_MAX_UNREADABLE 1 and 255, its ends; these rows run
+#                only the ssffssim test
 #
 # ssffsr options at their edges (wip/stream_plan.txt 23, SS-V04); these rows run the ssffsr and
 # ssffssim tests, which scale with the options (S39). The main build sets program unit 16, 4 KB
@@ -226,16 +232,26 @@
 #   fsrcons4     SSF_FSR_MAX_CONSUMERS 4, the most
 #   fsrenc0      SSF_FSR_ENABLE_ENCRYPTION 0
 #
-# The NAND simulator's error list past 8 bits; this row runs only the ssfnandsim test:
+# The NAND simulator's options at their ends, and its error list past 8 bits; these rows run only
+# the ssfnandsim test:
 #
+#   nandsimerr1    SSF_NAND_SIM_MAX_ERRORS 1
 #   nandsimerr257  SSF_NAND_SIM_MAX_ERRORS 257 (the default 16 compiles the test of 257 errors
 #                  in one codeword out)
+#   nandsimerr65535  SSF_NAND_SIM_MAX_ERRORS 65535
+#   nandsimcw1     SSF_NAND_SIM_MAX_CODEWORDS 1
 #
 # ssfnand options at the ends of their ranges, or as near as the test's device fits; these rows
 # run only the ssfnand test:
 #
 #   nandpre0, nandpre1       SSF_NAND_PRE_ERASED 0 and 1 (0: the task erases nothing ahead)
+#   nandpre3     SSF_NAND_PRE_ERASED 3 (the most uneven wear)
+#   nandpre65534 SSF_NAND_PRE_ERASED 65534 (the task erases every free block ahead)
 #   nandspare0, nandspare2   SSF_NAND_SPARE_BLOCKS 0 and 2
+#   nandspare8   SSF_NAND_SPARE_BLOCKS 8, the most the test's device holds with two bad blocks
+#   nandspare65534  SSF_NAND_SPARE_BLOCKS 65534 (no device is that large: only the refusals run)
+#   nandparts255 SSF_NAND_MAX_PARTS 255
+#   nandcw1      SSF_NAND_SIM_MAX_CODEWORDS 1 (the test's device then has 1 codeword, not 2)
 #   nanderr1     SSF_NAND_SIM_MAX_ERRORS 1 (the cases that need more bit errors at once are left
 #                out)
 #   nandmin      SSF_NAND_MAX_BLOCKS 16, MAX_PAGES_PER_BLOCK 8, MAX_PAGE_SIZE 512, MAX_SPARE_SIZE
@@ -370,6 +386,8 @@ mqttcsmall|SSF_AWSPROV_CONFIG_THING_NAME_SIZE=64 SSF_MQTTC_CONFIG_MAX_CLIENT_ID_
 mqttctopic64k|SSF_MQTTC_CONFIG_MAX_TOPIC_SIZE=65535
 thread0|SSF_CONFIG_ENABLE_THREAD_SUPPORT=0
 cfgnoram|SSF_CFG_ENABLE_STORAGE_RAM=0
+cfgmin|SSF_CFG_MAX_STORAGE_SIZE=17 SSF_CFG_WRITE_CHECK_CHUNK_SIZE=1 SSF_CFG_MAX_SECTORS=1
+cfgsec2|SSF_CFG_MAX_SECTORS=2
 fsp2|SSF_FS_PROGRAM_UNIT=2
 fsp4|SSF_FS_PROGRAM_UNIT=4
 fsp8|SSF_FS_PROGRAM_UNIT=8
@@ -388,6 +406,7 @@ fsfiles2000|SSF_FS_MAX_FILES=2000
 fsfiles2000s32k|SSF_FS_SECTOR_SIZE=32768 SSF_FS_MAX_FILES=2000
 fsfsize1|SSF_FS_MAX_FILE_SIZE=1
 fsminext64|SSF_FS_MIN_EXTENT=64
+fsminext1024|SSF_FS_MIN_EXTENT=1024
 fsminext1p1|SSF_FS_PROGRAM_UNIT=1 SSF_FS_MIN_EXTENT=1
 fsminext4095p1|SSF_FS_PROGRAM_UNIT=1 SSF_FS_MIN_EXTENT=4095
 fsrp2|SSF_FSR_PROGRAM_UNIT=2
@@ -403,11 +422,22 @@ fsrwb16|SSF_FSR_WORK_BUF_SIZE=16
 fsrwb4k|SSF_FSR_WORK_BUF_SIZE=4096
 fsrcons4|SSF_FSR_MAX_CONSUMERS=4
 fsrenc0|SSF_FSR_ENABLE_ENCRYPTION=0
+fssimunread1|SSF_FS_SIM_MAX_UNREADABLE=1
+fssimunread255|SSF_FS_SIM_MAX_UNREADABLE=255
+nandsimerr1|SSF_NAND_SIM_MAX_ERRORS=1
 nandsimerr257|SSF_NAND_SIM_MAX_ERRORS=257
+nandsimerr65535|SSF_NAND_SIM_MAX_ERRORS=65535
+nandsimcw1|SSF_NAND_SIM_MAX_CODEWORDS=1
 nandpre0|SSF_NAND_PRE_ERASED=0
 nandpre1|SSF_NAND_PRE_ERASED=1
+nandpre3|SSF_NAND_PRE_ERASED=3
+nandpre65534|SSF_NAND_PRE_ERASED=65534
 nandspare0|SSF_NAND_SPARE_BLOCKS=0
 nandspare2|SSF_NAND_SPARE_BLOCKS=2
+nandspare8|SSF_NAND_SPARE_BLOCKS=8
+nandspare65534|SSF_NAND_SPARE_BLOCKS=65534
+nandparts255|SSF_NAND_MAX_PARTS=255
+nandcw1|SSF_NAND_SIM_MAX_CODEWORDS=1
 nanderr1|SSF_NAND_SIM_MAX_ERRORS=1
 nandmin|$NAND_MIN
 nandmax|$NAND_MAX
@@ -586,7 +616,8 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
         mqttc*)  vt="$TESTS $MQTTC_TESTS" ;;
         thread0) vt="$TESTS $MQTTC_TESTS SSFSMUnitTest $HTTP_TESTS $SNTP_TESTS $FS_TESTS"
                  vt="$vt SSFFSRUnitTest" ;;
-        cfgnoram) vt="SSFCfgUnitTest" ;;
+        cfg*) vt="SSFCfgUnitTest" ;;
+        fssim*) vt="SSFFSSimUnitTest" ;;
         fsr*) vt="$FSR_TESTS" ;;
         fs*) vt="$FS_TESTS" ;;
         nandsim*) vt="SSFNANDSimUnitTest" ;;

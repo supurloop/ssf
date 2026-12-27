@@ -1177,6 +1177,8 @@ static void _NUPLooseRecords(void)
     SSF_ASSERT(guard < 4096u);
 }
 
+static uint32_t _nupReformats;   /* Times _NUPLooseMount() formatted ssffsr again */
+
 /* --------------------------------------------------------------------------------------------- */
 /* Lost page history: mounts all again. The layer and ssffs mount; ssffsr may report             */
 /* NOT_FORMATTED where the page held its only header (ssffsr.md, on SLC NAND) and is then        */
@@ -1192,6 +1194,7 @@ static void _NUPLooseMount(void)
 
     if (_NUPTryMount(&fo, &ro)) return;
     SSF_ASSERT((fo == SSF_FS_OUTCOME_OK) && (ro == SSF_FSR_OUTCOME_NOT_FORMATTED));
+    _nupReformats++;
     _NUPGeometry(&geo);
     SSF_ASSERT(SSFNANDMount(&_nupNand, &_nupSim, &geo, _nupParts, 2));
     SSF_ASSERT(SSFFSRFormat(SSFNANDGetPart(&_nupNand, 1), NUP_FSR_SECTORS, key, keyLen,
@@ -1280,6 +1283,19 @@ static uint32_t _NUPRunLostPage(uint32_t x, uint8_t cw)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Loses each page of a fresh device in turn. One holds the only header of ssffsr: the log is    */
+/* NOT_FORMATTED then, Format makes it again, and all runs on (C9-16).                           */
+/* --------------------------------------------------------------------------------------------- */
+static void _NUPRunLostHeader(void)
+{
+    uint32_t reformats = _nupReformats;
+    uint32_t x;
+
+    for (x = 0; x < (NUP_BLOCKS * NUP_PPB); x++) (void)_NUPRunLostPage(x, 0);
+    SSF_ASSERT(_nupReformats > reformats);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Runs the read fault histories over the stream on a fresh device; returns their number.        */
 /* --------------------------------------------------------------------------------------------- */
 static uint32_t _NUPRunFaults(bool isKeyed)
@@ -1297,6 +1313,7 @@ static uint32_t _NUPRunFaults(bool isKeyed)
     _NUPFresh(isKeyed);
     _nupRng = 2026u;
     _NUPSave(&_nupSnapA, _nupMemA, 0, 0);
+    _NUPRunLostHeader();
     for (seg = 0; ; seg++)
     {
         _NUPAdvance();

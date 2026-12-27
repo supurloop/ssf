@@ -1,0 +1,15 @@
+Control: A reader takes a header out of sequence as its next sector (C9-08).
+Entry: LR03
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1928,7 +1928,7 @@ static bool _SSFFSRFindNext(SSFFSRVol_t
+             return expect == seq;
+         }
+     }
+-    return false;
++    return true;
+ }
+ 
+ /* --------------------------------------------------------------------------------------------- */

@@ -1,0 +1,14 @@
+Control: The first open that fails tries every bad sector it may ever pass, not one more a call (C6-07).
+Entry: LR15
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1798,7 +1798,6 @@ static SSFFSROutcome_t _SSFFSROpenSector
+ 
+     /* Never as far as the head, the only sector sure to hold the volume */
+     max = SSF_MIN((uint16_t)(vol->sectorCount - 2u), (uint16_t)SSF_FSR_MAX_PASSED);
+-    max = SSF_MIN(max, (uint16_t)vol->spareFails);
+     passed = vol->spareBase;
+     for (;;)
+     {

@@ -523,9 +523,18 @@ ssffsr
          after Mount: a reader now goes on only to a sector that starts from its place to the head's
          start, else CORRUPT and the next one. Test _SSFFSRUTReadOverlap.
   C6-06  The read-back after the erase in a sector open (C09, LR16) is untested by the unit test.
-  C6-07  Two bad-sector rules in the sector open have no test.
+         FIXED 2026-12-27: _SSFFSRUTSilentErase makes an erase report success and do nothing in the
+         first open after a Mount, in the erase-ahead and the open after it, and in Format; mutant
+         ssffsr_C09_LR16_erase.
+  C6-07  Two bad-sector rules in the sector open have no test. FIXED 2026-12-27:
+         _SSFFSRUTOpenBounds. Of three bad sectors in a row each call passes one more and touches
+         none after it; while the flash does not answer no sector is passed or counted. Mutants
+         ssffsr_LR15_all, ssffsr_LR13_open and _count.
   C6-08  Three more survivors (sequence check at the counter end, cursor in the unused end,
-         isLastTorn after a good Append).
+         isLastTorn after a good Append). FIXED 2026-12-27: _SSFFSRUTAppend uses the last sequence,
+         _SSFFSRUTServiceCrafted has a cursor in the unused end; mutants ssffsr_LR21_end and
+         ssffsr_LR08_end. The third is caught since C6-01; _SSFFSRUTTornGoesOn now checks it after a
+         Mount too, and it is kept as ssffsr_LR20_torn.
 Security
   C7-01  Encrypted ssffsr: bytes written after the newest record without the key move the end offset
          forward (LS03); the span reads AUTH_FAIL, no forged content is returned. DOCUMENTED
@@ -565,7 +574,12 @@ Test evidence
          its test passes with PRE_ERASED 0 and 1, SPARE_BLOCKS 0 and 2, and SIM_MAX_ERRORS 1. ssffs
          part FIXED 2026-12-27: its test passes with SSF_FS_MAX_FILES 64, 100, 128, 256 and 2000 at
          program units 1 and 16; matrix rows fsfiles128, fsfiles2000 and fsfiles2000s32k. The rows
-         fswb1 and fsminext64, which failed, and fsfiles1, which gave warnings, pass.
+         fswb1 and fsminext64, which failed, and fsfiles1, which gave warnings, pass. ssffsr part
+         FIXED 2026-12-27: its test passes with SSF_FSR_MAX_RECORD 1 at program unit 1 and 64 KB
+         sectors (matrix row fsrrec1p1), and at each other program unit. ssffs also at both ends of
+         SSF_FS_MIN_EXTENT, 1 and 4095, at each program unit (rows fsminext1p1, fsminext4095p1).
+         Open: the simulators and ssfcfg; and two ssffs tests (_SSFFSUTReclaimCuts and
+         _SSFFSUTReclaimFaults) at SSF_FS_MIN_EXTENT 1024 with program unit 16, not an end.
   C9-06  ssfnand has no mutants, matrix rows, build-check cases or threaded test. FIXED 2026-12-27:
          50 mutants, seven matrix rows (nandpre0 to nandmax), the cases of C8-03 and the threads of
          C8-04.
@@ -581,9 +595,14 @@ Test evidence
          deletion record in Remove's void in place had no effect, as all are counted again after it,
          and are gone. Not run: five failure returns of the test-only checker _SSFFSCheckForTest,
          which mean that the module is wrong, and _SSFFSReclaimPlan finding no plan, an unreachable
-         guard that stays (argument in the mutants README).
+         guard that stays (argument in the mutants README). ssffsr part FIXED 2026-12-27:
+         _SSFFSRUTMountHeadMisread misreads the head twice, _SSFFSRUTReadPassed stops the walk to
+         the next sector at a bad header, _SSFFSRUTServiceCrafted services through a sector whose
+         header decayed; mutants ssffsr_LR05_newer, ssffsr_LR03_nonext and ssffsr_C03_lookup. The
+         test now runs every line of ssffsr.c.
   C9-09  No ssffsr C03 mutant and no ssffs C15 mutant. ssffs part FIXED 2026-12-27: mutant
-         ssffs_C15_shared, caught by tools/fsrace.
+         ssffs_C15_shared, caught by tools/fsrace. ssffsr part FIXED 2026-12-27: mutants
+         ssffsr_C03_crc and ssffsr_C03_lookup.
   C9-10  No test or argument for a failed read that writes to the buffer (T03).
   C9-11  No dated record of exhaustive, endurance or cross-target runs (T12).
   C9-12  PU 1 and nand-upper combinations no script runs; they pass.
@@ -668,8 +687,18 @@ INFO (one line each)
   C8-08  No tool compares documented option defaults with _opt/*.h; they agree today.
   C9-14  T01 says each entry names its tests; the names live only in the generated trace.
   C9-15  T13's second half (examples follow P10) has no tool.
-  C9-16  Values computed and never compared; test lines that never run in the default suite.
-  C9-17  Two ssffsr read faults are armed and never fire; both are guards by design.
+  C9-16  Values computed and never compared; test lines that never run in the default suite. FIXED
+         2026-12-27: the ssffsr decay cases are counted against a bound; the ssffsr test of wear
+         under cuts reads the log after each cut Append and finds torn records; ssffs's appBytes and
+         full are built only for the endurance report, and each record's bytes are checked against
+         its length. Now run: the ssffs decay case's second write, the use of a full volume
+         (_SSFFSUTUseFull), a second cut whose page lands (ssfnand), NOT_FORMATTED after a lost page
+         (ssfnand-upper, _NUPRunLostHeader), and each fault count of the strict ssfcfg port
+         (_SSFCfgUTStrictFaults). Left: lines of the endurance reports, of failure printers and of
+         geometries other builds have.
+  C9-17  Two ssffsr read faults are armed and never fire; both are guards by design. FIXED
+         2026-12-27: both assert that the fault is still armed afterwards; the first then makes it
+         fire.
   C9-18  The tools work under /tmp unless TMPDIR is set; two ignore the job limit at start.
 
 ====================================================================================================

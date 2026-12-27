@@ -1,0 +1,15 @@
+Control: A Service through an offset whose sector header decayed asserts (C9-08, C9-09).
+Entry: C03
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2108,7 +2108,7 @@ static bool _SSFFSRIsBoundary(SSFFSRVol_
+     if ((throughOffset < vol->startOffset) || (throughOffset >= vol->endOffset)) return true;
+     if (_SSFFSRFindSector(vol, throughOffset, &i, &seq, &nonce, &start, &failAt) !=
+         SSF_FSR_OUTCOME_OK)
+-    { return true; }
++    { return false; }
+     for (cur = start; cur < throughOffset;)
+     {
+         /* Does no header fit before the sector end? Then throughOffset is inside the end */

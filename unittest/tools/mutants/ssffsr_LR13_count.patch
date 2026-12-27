@@ -1,0 +1,15 @@
+Control: An open that fails as the flash does not answer counts its sector as bad (C6-07).
+Entry: LR13
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1818,7 +1818,7 @@ static SSFFSROutcome_t _SSFFSROpenSector
+         if (passed >= max) break;
+         passed++;
+     }
+-    if (isAnswering && (vol->spareFails < SSF_FSR_MAX_PASSED)) vol->spareFails++;
++    if (vol->spareFails < SSF_FSR_MAX_PASSED) vol->spareFails++;
+ 
+     /* Was a sector after the spare tried? It may have been erased: the window as Mount sees it */
+     if (isAnswering && (passed > 0))

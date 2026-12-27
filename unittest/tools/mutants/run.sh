@@ -99,6 +99,8 @@ lib="$lib _crypto/ssfprng.c _crypto/ssfaes.c"
 lib="$lib _crypto/ssfcrypt.c _crypto/ssfaessiv.c _crypto/ssfaescmac.c _crypto/ssfaesctr.c"
 lib="$lib _crypto/ssfhkdf.c _crypto/ssfhmac.c _crypto/ssfsha2.c _crypto/ssfsha1.c"
 lib="$lib _crypto/ssfsha3.c"
+echo 'void SSFNANDUnitTest(void);' > "$work/ssfnand_main.c"
+echo 'int main(void) { SSFNANDUnitTest(); }' >> "$work/ssfnand_main.c"
 for m in ssffs ssffsr ssfnand; do
     for b in $(builds $m); do
         mkdir -p "$work/$b/lib"
@@ -106,9 +108,7 @@ for m in ssffs ssffsr ssfnand; do
             $cc $(flags $b) -c "$root/$f" -o "$work/$b/lib/$(basename "$f" .c).o" &
         done
         case $m in
-        ssfnand) main=$work/ssfnand_main.c
-                 echo 'void SSFNANDUnitTest(void);' > "$main"
-                 echo 'int main(void) { SSFNANDUnitTest(); }' >> "$main" ;;
+        ssfnand) main=$work/ssfnand_main.c ;;
         *)       main=$root/unittest/_storage/${m}_p1_main.c ;;
         esac
         $cc $(flags $b) -c "$main" -o "$work/$b/lib/main.o" &

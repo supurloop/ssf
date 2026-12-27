@@ -3151,10 +3151,12 @@ static void _SSFNANDUTLastDecay(void)
 /* Unit tests a second cut, at every op of the first program after a cut tore sector 2's last    */
 /* page: the sector with the torn page is rewritten before any other takes a newer page, so the  */
 /* next mount still takes the page for a cut program and the sector reads as before it (A3-03).  */
+/* The second cut tears its op, or lets it land weak: only then may sector 4 read new (C9-16).   */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFNANDUTCutTwice(void)
+static void _SSFNANDUTCutTwice(SSFNANDSimCut_t kind)
 {
     uint32_t op;
+    uint32_t landed = 0;
     uint16_t b;
     uint16_t pg;
     bool isDone = false;
@@ -3178,7 +3180,7 @@ static void _SSFNANDUTCutTwice(void)
         SSF_ASSERT(_SSFNANDUTMount());
         SSF_ASSERT(_SSFNANDUTSectorIs(2, _ssfNANDUTModel));
 
-        SSFNANDSimCutAt(&_ssfNANDUTSim, op, SSF_NAND_SIM_CUT_TORN);
+        SSFNANDSimCutAt(&_ssfNANDUTSim, op, kind);
         isDone = _SSFNANDUTProgram(4, 0, 10, 4);
         if (isDone)
         {
@@ -3196,12 +3198,14 @@ static void _SSFNANDUTCutTwice(void)
             _SSFNANDUTFill(4);
             memcpy(&_ssfNANDUTModel[SSF_NAND_UT_P0_SECTORS * SSF_NAND_UT_P0_SIZE],
                    _ssfNANDUTData, 10);
+            landed++;
         }
         _SSFNANDUTCheck();
         SSF_ASSERT(_SSFNANDUTProgram(2, 100, 10, 5));
         _SSFNANDUTCheck();
     }
     SSF_ASSERT(op > 4u);
+    SSF_ASSERT((landed > 0) == (kind == SSF_NAND_SIM_CUT_MARGINAL));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -6809,7 +6813,8 @@ void SSFNANDUnitTest(void)
         _SSFNANDUTScrubRate();
         _SSFNANDUTAfterFailure();
         _SSFNANDUTLastDecay();
-        _SSFNANDUTCutTwice();
+        _SSFNANDUTCutTwice(SSF_NAND_SIM_CUT_TORN);
+    _SSFNANDUTCutTwice(SSF_NAND_SIM_CUT_MARGINAL);
         _SSFNANDUTNewestDue(false);
         _SSFNANDUTNewestDue(true);
         _SSFNANDUTHiddenTorn();

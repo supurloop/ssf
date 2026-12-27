@@ -375,6 +375,76 @@ static void _SSFCfgUTStrictReadFails(dataId_t dataId)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Requires that the strict port counted the faults given and no other; then zeroes the counts.  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFCfgUTStrictFaultsAre(uint32_t bounds, uint32_t bits, uint32_t order,
+                                     uint32_t header, uint32_t lock)
+{
+    SSF_ASSERT(_ssfCfgUTFlashStats.boundsFaults == bounds);
+    SSF_ASSERT(_ssfCfgUTFlashStats.bitFaults == bits);
+    SSF_ASSERT(_ssfCfgUTFlashStats.orderFaults == order);
+    SSF_ASSERT(_ssfCfgUTFlashStats.headerFaults == header);
+    SSF_ASSERT(_ssfCfgUTFlashStats.lockFaults == lock);
+    memset(&_ssfCfgUTFlashStats, 0, sizeof(_ssfCfgUTFlashStats));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests the strict port itself: each wrong use counts its fault, so that the counts of 0   */
+/* the other tests require say something (C9-16). Leaves the first ID's sector erased.           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFCfgUTStrictFaults(void)
+{
+    static const uint8_t zeros[SSF_CFG_UT_HEADER_SIZE + 1u];
+    static const uint8_t one = 0x01u;
+    const dataId_t none = (dataId_t)1u;   /* Backed by no sector */
+    uint8_t b[SSF_CFG_UT_HEADER_SIZE + 1u];
+
+    SSF_ASSERT(_SSFCfgUTSlot(none) < 0);
+#if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
+    /* Each operation without the lock */
+    _SSFCfgUTFlashErase(0);
+    _SSFCfgUTFlashProgram(zeros, 0, 0, 0);
+    _SSFCfgUTFlashRead(b, SSF_CFG_UT_HEADER_SIZE, 0, 0);
+    _SSFCfgUTStrictFaultsAre(0, 0, 0, 0, 3u);
+    _ssfCfgUTLockDepth++;
+#endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT */
+    _SSFCfgUTFlashErase(0);
+    _SSFCfgUTStrictFaultsAre(0, 0, 0, 0, 0);
+
+    /* No sector, and past the end of one: a program there stores nothing */
+    _SSFCfgUTFlashErase(none);
+    _SSFCfgUTFlashProgram(zeros, 1u, none, 0);
+    _SSFCfgUTFlashProgram(zeros, 1u, 0, SSF_CFG_MAX_STORAGE_SIZE + 1u);
+    _SSFCfgUTFlashProgram(zeros, 2u, 0, SSF_CFG_MAX_STORAGE_SIZE - 1u);
+    SSF_ASSERT(_ssfCfgUTFlash[0][SSF_CFG_MAX_STORAGE_SIZE - 1u] == 0xffu);
+    _SSFCfgUTFlashRead(b, SSF_CFG_UT_HEADER_SIZE, none, 0);
+    b[0] = 0;
+    b[1] = 0;
+    _SSFCfgUTFlashRead(b, 2u, 0, SSF_CFG_MAX_STORAGE_SIZE - 1u);
+    SSF_ASSERT((b[0] == 0xffu) && (b[1] == 0xffu));
+    _SSFCfgUTStrictFaultsAre(6u, 0, 0, 0, 0);
+
+    /* A read at offset 0 that is not of a header */
+    _SSFCfgUTFlashRead(b, SSF_CFG_UT_HEADER_SIZE + 1u, 0, 0);
+    _SSFCfgUTStrictFaultsAre(0, 0, 0, 1u, 0);
+
+    /* The data before the header, the header after it, and bits that the first program cleared */
+    _SSFCfgUTFlashProgram(zeros, 1u, 0, SSF_CFG_UT_HEADER_SIZE);
+    _SSFCfgUTFlashProgram(zeros, SSF_CFG_UT_HEADER_SIZE, 0, 0);
+    _SSFCfgUTStrictFaultsAre(0, 0, 1u, 0, 0);
+    _SSFCfgUTFlashProgram(&one, 1u, 0, SSF_CFG_UT_HEADER_SIZE);
+    _SSFCfgUTStrictFaultsAre(0, 1u, 0, 0, 0);
+    _SSFCfgUTFlashProgram(&one, 1u, 0, SSF_CFG_UT_HEADER_SIZE);
+    _SSFCfgUTStrictFaultsAre(0, 1u, 1u, 0, 0);
+
+    _SSFCfgUTFlashErase(0);
+#if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
+    _ssfCfgUTLockDepth--;
+#endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT */
+    memset(&_ssfCfgUTFlashStats, 0, sizeof(_ssfCfgUTFlashStats));
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests, on the strict flash, that a write of 1 byte more than the most data traps and     */
 /* that nothing is erased or programmed.                                                         */
 /* --------------------------------------------------------------------------------------------- */
@@ -822,6 +892,7 @@ static void _SSFCfgUTStrict(void)
 #endif /* SSF_CONFIG_ENABLE_THREAD_SUPPORT */
     _SSFCfgUTStrictCheck(0, 0);
 
+    _SSFCfgUTStrictFaults();
     _SSFCfgUTStrictMaxLen();
     _SSFCfgUTStrictBadBlock();
     _SSFCfgUTStrictFormat();

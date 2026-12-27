@@ -1,0 +1,15 @@
+Control: An erase is not read back: one that did nothing is taken as done (C6-06).
+Entry: C09 LR16
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -407,7 +407,7 @@ static bool _SSFFSREraseVerify(void *ctx
+     SSF_REQUIRE(((uint64_t)SSF_FSR_SECTOR_OFFSET(i) + SSF_FSR_SECTOR_SIZE) <= 0xfffffffful);
+ 
+     if (SSF_FSR_PORT_ERASE_START(ctx, SSF_FSR_SECTOR_OFFSET(i)) == false) return false;
+-    return _SSFFSRIsBlank(NULL, ctx, SSF_FSR_SECTOR_OFFSET(i), SSF_FSR_SECTOR_SIZE);
++    return true;
+ }
+ 
+ #if SSF_FSR_ENABLE_ENCRYPTION == 1

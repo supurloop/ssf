@@ -207,6 +207,7 @@
 #   fsfiles2000s32k   SSF_FS_MAX_FILES 2000 in 32 KB sectors, where a full index of 2000 fits
 #   fsfsize1     SSF_FS_MAX_FILE_SIZE 1
 #   fsminext64   SSF_FS_MIN_EXTENT 64
+#   fsminext1p1, fsminext4095p1   SSF_FS_MIN_EXTENT 1 and 4095, its ends, at program unit 1
 #
 # ssffsr options at their edges (wip/stream_plan.txt 23, SS-V04); these rows run the ssffsr and
 # ssffssim tests, which scale with the options (S39). The main build sets program unit 16, 4 KB
@@ -217,6 +218,8 @@
 #   fsrsec512    SSF_FSR_SECTOR_SIZE 512, SSF_FSR_MAX_RECORD 100 (the smallest sector)
 #   fsrsec128k   SSF_FSR_SECTOR_SIZE 131072
 #   fsrrec1      SSF_FSR_MAX_RECORD 1
+#   fsrrec1p1    SSF_FSR_MAX_RECORD 1 at program unit 1 in 64 KB sectors: the most records a
+#                sector holds, about 5,000
 #   fsrrec64k    SSF_FSR_MAX_RECORD 65535 with SSF_FSR_SECTOR_SIZE 131072
 #   fsrwb1       SSF_FSR_WORK_BUF_SIZE 1 at program unit 1 (the buffer must hold a unit)
 #   fsrwb16, fsrwb4k   SSF_FSR_WORK_BUF_SIZE 16 (one unit) and 4096
@@ -385,12 +388,15 @@ fsfiles2000|SSF_FS_MAX_FILES=2000
 fsfiles2000s32k|SSF_FS_SECTOR_SIZE=32768 SSF_FS_MAX_FILES=2000
 fsfsize1|SSF_FS_MAX_FILE_SIZE=1
 fsminext64|SSF_FS_MIN_EXTENT=64
+fsminext1p1|SSF_FS_PROGRAM_UNIT=1 SSF_FS_MIN_EXTENT=1
+fsminext4095p1|SSF_FS_PROGRAM_UNIT=1 SSF_FS_MIN_EXTENT=4095
 fsrp2|SSF_FSR_PROGRAM_UNIT=2
 fsrp4|SSF_FSR_PROGRAM_UNIT=4
 fsrp8|SSF_FSR_PROGRAM_UNIT=8
 fsrsec512|SSF_FSR_SECTOR_SIZE=512 SSF_FSR_MAX_RECORD=100
 fsrsec128k|SSF_FSR_SECTOR_SIZE=131072
 fsrrec1|SSF_FSR_MAX_RECORD=1
+fsrrec1p1|SSF_FSR_PROGRAM_UNIT=1 SSF_FSR_SECTOR_SIZE=65536 SSF_FSR_MAX_RECORD=1
 fsrrec64k|SSF_FSR_SECTOR_SIZE=131072 SSF_FSR_MAX_RECORD=65535
 fsrwb1|SSF_FSR_PROGRAM_UNIT=1 SSF_FSR_WORK_BUF_SIZE=1
 fsrwb16|SSF_FSR_WORK_BUF_SIZE=16

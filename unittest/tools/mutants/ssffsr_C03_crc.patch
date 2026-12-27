@@ -1,0 +1,15 @@
+Control: A record header with a bad CRC asserts instead of being skipped (C9-09).
+Entry: C03
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -248,7 +248,7 @@ static bool _SSFFSRRecHdrDecode(const ui
+     SSF_REQUIRE(recOut != NULL);
+ 
+     memset(recOut, 0, sizeof(SSFFSRRecHdr_t));
+-    if (SSF_GETU32LE(&buf[4]) != SSFCRC32(buf, 4u, SSF_CRC32_INITIAL)) return false;
++    SSF_ASSERT(SSF_GETU32LE(&buf[4]) == SSFCRC32(buf, 4u, SSF_CRC32_INITIAL));
+     recOut->length = _SSFFSRGetU16(&buf[0]);
+     recOut->type = buf[2];
+     recOut->consumer = buf[3];

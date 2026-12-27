@@ -1,0 +1,14 @@
+Control: A good Append does not end the torn record before it: Service opens a sector (C6-08).
+Entry: LR20
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2538,7 +2538,6 @@ static bool _SSFFSRAppendBody(SSFFSRVol_
+         return false;
+     }
+     vol->lastOffset = start;
+-    vol->isLastTorn = false;
+ 
+     /* Was a sector opened? Erase ahead after the record, so the record is durable first */
+     if (isOpened) _SSFFSREraseAhead(vol);

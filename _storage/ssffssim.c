@@ -588,6 +588,23 @@ static bool _SSFFSSimReadFaults(SSFFSSim_t *sim, uint32_t offset, size_t len,
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Fills the len bytes at dataOut for a read that fails, as a real port may leave other bytes    */
+/* there: in turn a pattern, erased bytes and zeros (T03). Returns false, the read's result.     */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSSimBadRead(SSFFSSim_t *sim, uint32_t offset, uint8_t *dataOut, size_t len)
+{
+    size_t i;
+
+    SSF_REQUIRE((sim != NULL) && (dataOut != NULL));
+
+    if (sim->badReadFill == 0)
+    { for (i = 0; i < len; i++) dataOut[i] = (uint8_t)(0x5au ^ (uint8_t)(offset + i)); }
+    else memset(dataOut, (sim->badReadFill == 1u) ? 0xff : 0x00, len);
+    sim->badReadFill = (uint8_t)((sim->badReadFill + 1u) % 3u);
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if len bytes at offset were copied to dataOut, false if powered off, unreadable, */
 /* in a read outage, or an armed read fault of kind FAIL fired.                                  */
 /* --------------------------------------------------------------------------------------------- */
@@ -602,7 +619,7 @@ bool SSFFSSimRead(void *ctx, uint32_t offset, uint8_t *dataOut, size_t len)
     SSF_REQUIRE(len > 0);
     SSF_REQUIRE((offset < sim->memSize) && (len <= (sim->memSize - offset)));
 
-    if (sim->isPoweredOff) return false;
+    if (sim->isPoweredOff) return _SSFFSSimBadRead(sim, offset, dataOut, len);
     _SSFFSSimWait(sim);
     /* Is an outage armed? */
     if (sim->readOutageCount > 0)
@@ -614,7 +631,7 @@ bool SSFFSSimRead(void *ctx, uint32_t offset, uint8_t *dataOut, size_t len)
             sim->readOutageCount--;
             sim->counters.readFaults++;
             _SSFFSSimUnitsFault(sim);
-            return false;
+            return _SSFFSSimBadRead(sim, offset, dataOut, len);
         }
         sim->readOutageStart--;
     }
@@ -622,7 +639,7 @@ bool SSFFSSimRead(void *ctx, uint32_t offset, uint8_t *dataOut, size_t len)
         (_SSFFSSimReadFaults(sim, offset, len, flips, &flipCount) == false))
     {
         _SSFFSSimUnitsFault(sim);
-        return false;
+        return _SSFFSSimBadRead(sim, offset, dataOut, len);
     }
     memcpy(dataOut, &sim->mem[offset], len);
     _SSFFSSimReadMarginal(sim, offset, dataOut, len);

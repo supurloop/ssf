@@ -831,26 +831,32 @@ N15  AES uses table lookups indexed by the key and the data. On a part with a da
 =====================================================================================================
 T  TEST INFRASTRUCTURE
 =====================================================================================================
-T01  Traceable. Each C, AR, AS, LR and LS entry names the tests that cover it, and each Limits and N
-     line that can be observed has a test that pins the documented behaviour.
+T01  Traceable. wip/fs_t01_trace.txt names, for each C, AR, AS, LR and LS entry, the mutants that
+     break it and the tests that catch them, and for each Limits and N line that can be observed the
+     test that pins the documented behaviour. The first part is generated from a run of the mutants
+     (unittest/tools/mutants/trace.py); the entries here name no tests.
 T02  Configurations. Evidence covers: program unit 1 and 16 at least, with 2, 4 and 8 compiled and
      mounted; smallest and default sector size; the minimum sector count (2, 3) and a larger one;
      encryption on, off, and compiled out; the smallest work buffer; one and four consumers; thread
-     support on and off; 32-bit and 64-bit, little and big endian.
+     support on and off; 32-bit and 64-bit, little and big endian. The host rows, the programs at
+     program unit 1 and on ssfnand included, are in unittest/tools/config-matrix/features.sh, the
+     other word sizes and byte orders in unittest/tools/cross-test.
 T03  Faults. The simulator can produce every class F02 to F07 and every shape F02 names, and traps
      every break of C08. What it cannot produce is listed, and has a targeted test or an argument.
      Listed (ssffssim.md): pages; an op that disturbs another unit or sector; decay by wear or
-     time; stale data read as success; a busy program; a failed read that writes to the buffer; a
-     failure that lasts, other than an erase that always fails with no effect and a program that
-     always fails torn (F03 "lasting": a program that always reports success and does not land,
-     or always lands and reports failure, or always fails with no effect; an erase that always
-     fails torn, late or without a status. Argument: each kind is produced once at any operation
-     index, the two lasting forms cover a place that fails every time, and a failure armed for an
-     operation wins over them, so a test can mix the kinds on a bad unit or sector; C1-04). A
-     cut erase that clears bits is produced (SSF_FS_SIM_CUT_CLEARS), as are a unit whose programs
-     always fail and a failed program with part of its bits landed. C08 is trapped per unit with
-     SSFFSSimTrackUnits(), which the fuzzers turn on; a unit that reads erased is forgotten at a
-     simulated fault (C08's limit).
+     time; stale data read as success; a busy program; a failure that lasts, other than an erase
+     that always fails with no effect and a program that always fails torn (F03 "lasting": a
+     program that always reports success and does not land, or always lands and reports failure, or
+     always fails with no effect; an erase that always fails torn, late or without a status.
+     Argument: each kind is produced once at any operation index, the two lasting forms cover a
+     place that fails every time, and a failure armed for an operation wins over them, so a test
+     can mix the kinds on a bad unit or sector; C1-04). A cut erase that clears bits is produced
+     (SSF_FS_SIM_CUT_CLEARS), as are a unit whose programs always fail and a failed program with
+     part of its bits landed. C08 is trapped per unit with SSFFSSimTrackUnits(), which the fuzzers
+     turn on; a unit that reads erased is forgotten at a simulated fault (C08's limit). A failed
+     read writes to the buffer, in both simulators and every time: in turn a pattern, 0xFF and
+     zeros (ssfnandsim: with an ECC result of OK), so every test and fuzzer with a read fault
+     covers it (C9-10; mutants ssffs_C08_badread and ssfnand_U5_badread).
 T04  Cuts. Each call that writes is cut at every operation index it has, in each shape, from each
      state that changes its path (fresh, full, reserve in use, erase in flight, after a failure,
      during recovery), followed by Mount, a full check, and further use.
@@ -877,11 +883,15 @@ T10  Concurrency. A race detector or an equal argument covers C12, with real thr
 T11  Resources. Stack, RAM, operation counts and wear are measured and compared with the documented
      figures (C13, AR14, LR17, LR18).
 T12  Repeatable. A failure reproduces from what the run printed. Slow parts (exhaustive decay,
-     endurance, cross targets) are run and dated, not only available. The tests with real threads
+     endurance, cross targets) are run and dated, not only available: unittest/tools/slow_runs.txt
+     has the commit, commands and results of the last run. The tests with real threads
      (T10) are the exception: their interleaving is the scheduler's, so the work done differs from
      run to run (ssffsr's _SSFFSRUTThreads: its service thread loops until the writer ends; every
      other ssffsr test function programs the same count in each run, measured 2026-12-25).
 T13  Documentation. Every code example compiles; each example's handling of outcomes follows P10.
+     tools/doccheck compiles the examples and checks that one that mounts and then formats does so
+     only on NOT_FORMATTED, and never mounts both with the key and without it. A Format in a
+     function that does not mount first (ssfnand.md: AppStorageFormat) is checked by reading.
 T14  Port. The port contract P02 to P05 has a check an integrator can run on real hardware, or the
      docs say there is none.
 

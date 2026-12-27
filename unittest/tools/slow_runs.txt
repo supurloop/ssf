@@ -1,0 +1,38 @@
+SLOW RUNS OF THE STORAGE TESTS (T12 of wip/fs_fsr_assurance_spec.txt)
+====================================================================================================
+The parts of the evidence for ssffs, ssffsr and ssfnand that no quick run covers. Run them again
+after a change to one of the modules or to a simulator, and replace the entry below.
+
+2026-12-27  833d1824 with the changes of audit 3, C9-10 to C9-19, in the working tree (git
+            hash-object: ssffs.c 7a17438f, ssffsr.c 3b2d4c0a, ssfnand.c 11833af2, ssffssim.c
+            5ab89f25, ssfnandsim.c 3deb1dbe). x86-64, Fedora 45, gcc 16.2.1, clang 23.1.6. All pass.
+
+  A last correction to ssfnand.c came after the first round: nandupperall and the cross targets
+  with --nand were run again on it.
+
+  Host, one command:
+  unittest/tools/config-matrix/features.sh fsexhaust fsendure fsrexhaust fsrexhaustp1 fsrendure \
+      nandupperall
+
+  Row           What                                              Program unit   Time
+  fsexhaust     ssffs, a flip of every bit of the volume          16 and 1       9 min
+  fsendure      ssffs, 0.5 to 2 million writes a case             16 and 1       7 and 10 min
+  fsrexhaust    ssffsr, every bit, 4 KB sectors                   16             under 1 min
+  fsrexhaustp1  the same                                          1              under 1 min
+  fsrendure     ssffsr, wear and power cuts, 4 KB and 64 KB       16 and 1       24 s, 2 min
+  nandupperall  ssffs and ssffsr on ssfnand, a fault at every     16 and 1       25 s, 2 min
+                NAND operation (NUP_STRIDE 1)
+  Not covered: every bit of ssffsr in 64 KB sectors (the sector size of ssffsr-p1). That run was
+  stopped after 52 minutes, without a failure and without an end; the quick tests sample it.
+
+  Hostile images, on the host with clang, 60 s each, no abort and no time-out:
+  FUZZ_NATIVE=1 [FUZZ_FS_DEFS="-DSSF_FS_PROGRAM_UNIT=16u -DSSF_FSR_PROGRAM_UNIT=16u"] \
+      unittest/tools/fuzz/run.sh ssffs 60     (then ssffsr 60)
+  ssffs 26,107 inputs at program unit 1 and 30,835 at 16; ssffsr 47,406 and 52,350.
+  FUZZ_NATIVE=1 unittest/tools/fuzz/run.sh controls: 9 of 9 caught.
+
+  Cross targets, under qemu-user in the image localhost/ssf-cross (dadcc034), no network:
+  unittest/tools/cross-test/run.sh --ssffs <target>     (then --ssffsr and --nand), 8 targets at
+  once
+  aarch64, armhf, i686, m68k, mips, mips64, mips64el, mipsel, mipsn32, mipsn32el, powerpc and
+  riscv64: all 12 pass all three, each at program units 16 and 1. No timing failure was seen.

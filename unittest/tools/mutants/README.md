@@ -17,11 +17,12 @@ C04).
 ## Running
 
 ```sh
-unittest/tools/mutants/run.sh                 # all 412, about 4 minutes on 24 CPUs
+unittest/tools/mutants/run.sh                 # all 416, about 4 minutes on 24 CPUs
 unittest/tools/mutants/run.sh 'ssffsr_LR14'   # those whose name matches a regex
 ```
 
-`JOBS` sets the parallel runs (default: the CPU count), `LIMIT` the seconds per run (default
+`JOBS` sets the parallel builds and runs (default: the CPU count), `TMPDIR` where they are kept
+(hundreds of MB: a disk, if `/tmp` is RAM and small), `LIMIT` the seconds per run (default
 120). Needs gcc and git; `git apply` applies the patches and no repository is needed for that.
 The script first checks that the unmodified modules pass in every build. It then prints one
 line per mutant and exits 1 if any result differs from what its patch says.
@@ -32,8 +33,8 @@ line per mutant and exits 1 if any result differs from what its patch says.
 without the ssfnand mutants:
 
 ```sh
-TRACE=/tmp/trace.txt unittest/tools/mutants/run.sh
-unittest/tools/mutants/trace.py /tmp/trace.txt
+TRACE=/var/tmp/trace.txt unittest/tools/mutants/run.sh
+unittest/tools/mutants/trace.py /var/tmp/trace.txt
 ```
 
 Builds: each module at program unit 1 with its default geometry, at program unit 16
@@ -56,7 +57,9 @@ Caught-by: unit
 ...
 ```
 
-`Entry` names the spec entries the mutant breaks (for ssfnand, entries of the NAND plan).
+`Entry` names every spec entry the mutant breaks (for ssfnand, entries of the NAND plan); the file
+name need hold only one of them, and the tables below count the mutant under each (ssfnand: the
+first).
 `Caught-by` is one of:
 
 - `unit`: the unit tests must catch it.
@@ -76,7 +79,7 @@ survives is a missing test: write the test, show it failing on the mutant, then 
 
 ## By entry
 
-362 mutants of ssffs and ssffsr cover 74 of the 76 entries. The unit tests catch 337; the
+363 mutants of ssffs and ssffsr cover 74 of the 76 entries. The unit tests catch 338; the
 tools catch 19 more. The last column names the mutants that survive the unit tests; the
 sections after the table say why.
 
@@ -89,7 +92,7 @@ sections after the table say why.
 | C05 | Mount writes nothing | 2 | 2 |  |
 | C06 | Failed Mount is clean | 2 | 2 |  |
 | C07 | Unmount writes nothing and is optional | 2 | 2 |  |
-| C08 | Flash rules | 8 | 8 |  |
+| C08 | Flash rules | 9 | 9 |  |
 | C09 | Verified writes | 5 | 5 |  |
 | C10 | Damage does not stop the volume | 12 | 11 | `ssffs_C10_held` |
 | C11 | Build and volume compatibility | 6 | 6 |  |
@@ -161,13 +164,13 @@ sections after the table say why.
 
 ## ssfnand
 
-50 mutants, each named after the first entry it breaks: `U` (what an upper volume needs), `DR`
-and `ND` entries of the NAND plan. The unit tests catch 45 and `tools/fsrace` the 5 without the
+53 mutants, each named after the first entry it breaks: `U` (what an upper volume needs), `DR`
+and `ND` entries of the NAND plan. The unit tests catch 47 and `tools/fsrace` the 5 without the
 lock. The table is of first entries.
 
 | Entry | Promise | Mutants | Caught | Survive |
 |---|---|---|---|---|
-| U5 | Read, program and erase tell a failure of the device | 6 | 6 |  |
+| U5 | Read, program and erase tell a failure of the device | 7 | 7 |  |
 | U8 | Geometry and partition limits | 4 | 4 |  |
 | DR04 | Page headers, whatever they hold | 7 | 7 |  |
 | ND04 | A torn or marginal page is rewritten before it is relied on | 2 | 2 |  |
@@ -188,6 +191,7 @@ lock. The table is of first entries.
 | ND24 | Which kept block goes first | 1 | 1 |  |
 | ND25 | One scrub in a patrol round | 1 | 1 |  |
 | ND26 | A bad mark that did not read | 1 | 1 |  |
+| ND27 | A page that failed in a port outage | 2 | 2 |  |
 
 - `ssfnand_ND13_*`: a call without the lock. The unit test has one thread. `tools/fsrace` runs two
   partitions on two threads with the task on a third, and reports each of the five.

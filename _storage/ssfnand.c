@@ -106,8 +106,9 @@
 #define SSF_NAND_SECTOR_DECAYED (0x08u)    /* Newest block's commit is gone: fails until erased */
 #define SSF_NAND_SECTOR_WEAK    (0x10u)    /* Mounted: it holds the last page written, which a */
                                            /* cut may have left marginal, or has a landed block */
-                                           /* (F2-03): rewritten before any other program or    */
-                                           /* erase (F2-11)                                     */
+                                           /* (F2-03); or it ends in a page that failed and a   */
+                                           /* port outage kept it there (C9-19): rewritten      */
+                                           /* before any other program or erase (F2-11)         */
 #define SSF_NAND_SECTOR_NEWEST  (0x20u)    /* Mounted, weak: it holds the newest page that    */
                                            /* reads; rewritten after the other weak ones       */
                                            /* (A3-06)                                          */
@@ -1437,12 +1438,19 @@ static bool _SSFNANDProgramBody(SSFNAND_t *nand, uint16_t s, uint32_t within, co
     /* block's: it is compacted too, but not retired (F2-04)                                    */
     old = sec->block;
     if (nand->isPortFailed == false) nand->blockState[old] = SSF_NAND_BLOCK_FAILED;
+    nand->isPortFailed = false;           /* The compaction's from here on, if it has a block */
     if (_SSFNANDCompact(nand, s, within, data, len, false, &isMerged)) return isMerged;
 
     /* The old data stands. The next program compacts, as one logged after the failed record's */
     /* pages could be lost at a mount. The block stays marked: it is retired once the sector   */
     /* leaves it (A8-13)                                                                        */
     sec->flags |= SSF_NAND_SECTOR_SUSPECT;
+
+    /* Did the port fail in it? Then the sector goes before any other program or erase, as     */
+    /* one that ends in a cut program does: once another sector holds a newer page, a mount     */
+    /* takes a failed page whose header reads for a decayed record. Its bytes do not read then, */
+    /* and the next compaction gives up the image page they lie in, good data included (C9-19)  */
+    if (nand->isPortFailed) sec->flags |= SSF_NAND_SECTOR_WEAK;
     return false;
 }
 

@@ -593,7 +593,7 @@ is gone: read it out before such an update.
 | `SSF_FSR_WORK_BUF_SIZE` | `64` | Stack work buffer, a multiple of the program unit up to 15872, past which the default stack wipe would exceed its limit; larger is faster |
 | `SSF_FSR_MAX_CONSUMERS` | `1` | Service cursors, 1 to 4; changing it needs no Format |
 | `SSF_FSR_ENABLE_ENCRYPTION` | `0` | `1` adds [encryption](#encryption) and its dependencies, about 1.5 KB here |
-| `SSF_FSR_STACK_WIPE_SIZE` | `2304`, plus 4 for each byte of `SSF_FSR_WORK_BUF_SIZE` over 64 | Dead stack zeroed at the end of calls that use a key, a multiple of 8 up to 65536; `0` turns it off (see [Resources](#resources)) |
+| `SSF_FSR_STACK_WIPE_SIZE` | `2304`, plus 4 for each byte of `SSF_FSR_WORK_BUF_SIZE` over 64 | Dead stack zeroed at the end of calls that use a key, 0 to 65536 and a multiple of 8; `0` turns it off (see [Resources](#resources)) |
 | `SSF_FSR_ENABLE_STORAGE_SIM` | `1` | `1`: [`ssffssim`](ssffssim.md) is the port; `0`: the [`SSF_FSR_PORT_*` macros](#porting) |
 | `SSF_FSR_EXHAUSTIVE_UNIT_TEST` | `0` | Unit test: decay test on every bit (slow) |
 | `SSF_FSR_ENDURANCE_TEST` | `0` | Unit test: endurance test and wear report (slow) |

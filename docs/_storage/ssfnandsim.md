@@ -61,6 +61,10 @@ factory bad blocks and worn blocks.
   failed program always uses its page.
 - **Read outages** ([`SSFNANDSimReadFailAt()`](#ssfnandsimreadfailat)): reads that return
   `false`, as from a bus that does not answer.
+- **Failed reads write to the buffers**, as a real port may: every read that returns `false`, in an
+  outage or while off, fills the data and spare buffers it was given, in turn with a pattern, with
+  `0xFF` (looks erased) and with `0x00`, and sets the ECC result to `OK` with 0 bits. A layer that
+  uses any of them after a failed read fails its tests.
 - **Reads that do not correct** ([`SSFNANDSimReadEccFailAt()`](#ssfnandsimreadeccfailat)):
   reads of sound pages that report `UNCORRECTABLE` with wrong bits, then read as before.
 - **Read faults on one page** ([`SSFNANDSimReadFaultAt()`](#ssfnandsimreadfaultat)): a page
@@ -167,7 +171,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 3.4 KB | — | 630–650 B | — |
+| 3.5 KB | — | 630–650 B | — |
 
 - `SSFNANDSim_t` is caller-owned: 312 bytes at the defaults, plus the device memory
   ([`SSFNANDSimMemSize()`](#ssfnandsimmemsize)) and the optional erase-count array (4 bytes per
@@ -299,8 +303,9 @@ Port page read. Reads any page, including those of bad blocks (the layer reads t
 | `eccOut` | out | `SSFNANDEcc_t *` | ECC result. Non-`NULL`. |
 | `bitsOut` | out | `uint8_t *` | Bit errors corrected in the worst codeword: 0 when `OK`, `SSF_NAND_ECC_BITS_UNKNOWN` when `UNCORRECTABLE` or not reported. May be `NULL`. |
 
-**Returns:** `true` if read; `false`, nothing written or counted, while off or in a read outage
-([`SSFNANDSimReadFailAt()`](#ssfnandsimreadfailat)).
+**Returns:** `true` if read; `false`, not counted, while off or in a read outage
+([`SSFNANDSimReadFailAt()`](#ssfnandsimreadfailat)): the outputs then hold values that are not the
+page's ([Notes](#notes)).
 
 <a id="ssfnandsimpageprogram"></a>
 

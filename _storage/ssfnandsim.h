@@ -142,6 +142,7 @@ typedef struct
     uint32_t readFaultCount;
     SSFNANDSimReadFault_t readFaultKind;
     bool isPoweredOff;
+    uint8_t badReadFill;               /* What the next failed read leaves in its buffers (T03) */
     uint32_t magic;
 } SSFNANDSim_t;
 

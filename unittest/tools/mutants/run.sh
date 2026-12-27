@@ -7,7 +7,9 @@
 # catch theirs). The unmutated module must pass in every build first.
 #
 # Usage:  unittest/tools/mutants/run.sh [<regex>]   only the patches whose name matches
-# Env:    JOBS   parallel runs (default: the number of CPUs)
+# Env:    JOBS   parallel builds and runs (default: the number of CPUs)
+#         TMPDIR where the builds and copies go, hundreds of MB: set it to a disk if /tmp is RAM
+#                and small
 #         LIMIT  seconds per run before it counts as caught (default 120)
 #         TRACE  file to append "<mutant> <build> <test>" to for each caught run: the case that
 #                SSFFSUnitTest(), SSFFSRUnitTest() or SSFNANDUnitTest() was in when the run failed,
@@ -101,17 +103,26 @@ lib="$lib _crypto/ssfhkdf.c _crypto/ssfhmac.c _crypto/ssfsha2.c _crypto/ssfsha1.
 lib="$lib _crypto/ssfsha3.c"
 echo 'void SSFNANDUnitTest(void);' > "$work/ssfnand_main.c"
 echo 'int main(void) { SSFNANDUnitTest(); }' >> "$work/ssfnand_main.c"
+# Starts no compile past JOBS: each waits for the batch before it
+started=0
+slot() {
+    [ $started -gt 0 ] && [ $((started % JOBS)) -eq 0 ] && wait
+    started=$((started + 1))
+}
 for m in ssffs ssffsr ssfnand; do
     for b in $(builds $m); do
         mkdir -p "$work/$b/lib"
         for f in $lib unittest/_storage/${m}_ut.c; do
+            slot
             $cc $(flags $b) -c "$root/$f" -o "$work/$b/lib/$(basename "$f" .c).o" &
         done
         case $m in
         ssfnand) main=$work/ssfnand_main.c ;;
         *)       main=$root/unittest/_storage/${m}_p1_main.c ;;
         esac
+        slot
         $cc $(flags $b) -c "$main" -o "$work/$b/lib/main.o" &
+        slot
         $cc $(flags $b) -c "$root/_storage/$m.c" -o "$work/$b/$m.o" &
     done
 done

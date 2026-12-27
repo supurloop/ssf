@@ -150,6 +150,7 @@ typedef struct
     bool isMarginalHeld;               /* Marginal bits keep one value until the next power on */
     uint32_t badProgram[SSF_FS_SIM_MAX_BAD_PROGRAM];   /* Units whose every program fails */
     uint8_t badProgramCount;
+    uint8_t badReadFill;               /* What the next failed read leaves in dataOut (T03) */
     uint8_t *unitMap;                  /* A set bit: that unit was programmed since its erase */
     uint8_t badErase[SSF_FS_SIM_MAX_BAD_ERASE / 8u];   /* A set bit: that sector never erases */
     uint32_t eraseBusy;                /* Busy polls each erase start leaves in flight */

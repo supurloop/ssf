@@ -24,6 +24,7 @@
 #         WIPE   a stack wipe size for the "on" builds, to see what a shorter one leaves and how
 #                deep (8 for nearly none)
 #         KEEP   a directory to leave the outputs in
+#         TMPDIR where the builds go, hundreds of MB: set it to a disk if /tmp is RAM and small
 #         DEFS   more -D options for the modules, to scan another configuration
 # Exit:   0 if every build's hits are exactly its known ones and each found what was planted.
 set -eu

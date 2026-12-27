@@ -365,6 +365,62 @@ static void _SSFNANDSimUTReadFail(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Checks that a failed read of page 1 of block 0, whose data and spare are to be read as asked, */
+/* returns the bytes of the step-th one since Init, and claims a good read.                      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDSimUTBadRead(SSFNANDSim_t *sim, bool isData, bool isSpare, uint32_t step)
+{
+    SSFNANDEcc_t ecc = SSF_NAND_ECC_UNCORRECTABLE;
+    uint8_t bits = 0x77u;
+    uint8_t want = ((step % 3u) == 1u) ? 0xffu : 0x00u;
+    uint32_t i;
+
+    memset(_ssfNANDSimUTDataOut, 0xc3, sizeof(_ssfNANDSimUTDataOut));
+    memset(_ssfNANDSimUTSpareOut, 0xc3, sizeof(_ssfNANDSimUTSpareOut));
+    SSF_ASSERT(SSFNANDSimPageRead(sim, 0, 1, isData ? _ssfNANDSimUTDataOut : NULL,
+                                  isSpare ? _ssfNANDSimUTSpareOut : NULL, &ecc,
+                                  isData ? &bits : NULL) == false);
+    SSF_ASSERT((ecc == SSF_NAND_ECC_OK) && (bits == (isData ? 0u : 0x77u)));
+    for (i = 0; i < sizeof(_ssfNANDSimUTDataOut); i++)
+    {
+        if ((step % 3u) == 0) want = (uint8_t)(0x5au ^ (uint8_t)i);
+        SSF_ASSERT(_ssfNANDSimUTDataOut[i] == (isData ? want : 0xc3u));
+    }
+    for (i = 0; i < sizeof(_ssfNANDSimUTSpareOut); i++)
+    {
+        if ((step % 3u) == 0) want = (uint8_t)(0x5au ^ (uint8_t)i);
+        SSF_ASSERT(_ssfNANDSimUTSpareOut[i] == (isSpare ? want : 0xc3u));
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that a read that fails leaves bytes in every buffer it is given that are not the   */
+/* page's, in turn a pattern, erased bytes and zeros, with a good ECC result (spec T03).         */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDSimUTBadReads(void)
+{
+    SSFNANDSim_t sim;
+
+    _SSFNANDSimUTInit(&sim, true);
+    _SSFNANDSimUTFill(1);
+    SSF_ASSERT(SSFNANDSimPageProgram(&sim, 0, 1, _ssfNANDSimUTData, NULL));
+    SSFNANDSimReadFailAt(&sim, 0, 5u);
+    _SSFNANDSimUTBadRead(&sim, true, true, 0);
+    _SSFNANDSimUTBadRead(&sim, true, false, 1);
+    _SSFNANDSimUTBadRead(&sim, false, true, 2);
+    _SSFNANDSimUTBadRead(&sim, false, true, 3);
+    _SSFNANDSimUTBadRead(&sim, true, true, 4);
+
+    /* The page holds what it held, and only failed reads take a step */
+    SSF_ASSERT(_SSFNANDSimUTRead(&sim, 0, 1, NULL) == SSF_NAND_ECC_OK);
+    SSF_ASSERT(memcmp(_ssfNANDSimUTDataOut, _ssfNANDSimUTData, sizeof(_ssfNANDSimUTData)) == 0);
+    SSFNANDSimCutAt(&sim, 0, SSF_NAND_SIM_CUT_CLEAN);
+    SSF_ASSERT(SSFNANDSimBlockErase(&sim, 1) == false);
+    _SSFNANDSimUTBadRead(&sim, true, true, 5);
+    SSFNANDSimDeInit(&sim);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests a read fault on one page (A1-04): its next reads report UNCORRECTABLE or read      */
 /* erased, the count given, then the page reads what it holds with its bit errors forgotten. A   */
 /* list of 1 bit error has no room for that of the other page.                                   */
@@ -1540,6 +1596,7 @@ void SSFNANDSimUnitTest(void)
     _SSFNANDSimUTGeoEnds();
     _SSFNANDSimUTLongBlock();
     _SSFNANDSimUTReadFail();
+    _SSFNANDSimUTBadReads();
     _SSFNANDSimUTReadFault();
     _SSFNANDSimUTRules();
     if ((SSF_NAND_SIM_UT_CW > 1u) && (SSF_NAND_SIM_MAX_ERRORS >= SSF_NAND_SIM_UT_ERRORS))

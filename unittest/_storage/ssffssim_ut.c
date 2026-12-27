@@ -641,6 +641,57 @@ static void _SSFFSSimUTReadOutage(size_t pu)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Checks that a failed read of len bytes at offset fills buf, len + 2 bytes, as the step-th one */
+/* since Init, and writes nothing on either side.                                                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSSimUTBadRead(SSFFSSim_t *sim, uint32_t offset, size_t len, uint32_t step)
+{
+    uint8_t buf[34];
+    uint8_t want;
+    size_t i;
+
+    SSF_ASSERT((len + 2u) <= sizeof(buf));
+    memset(buf, 0xc3, sizeof(buf));
+    SSF_ASSERT(SSFFSSimRead(sim, offset, &buf[1], len) == false);
+    SSF_ASSERT((buf[0] == 0xc3u) && (buf[len + 1u] == 0xc3u));
+    for (i = 0; i < len; i++)
+    {
+        if ((step % 3u) == 0) want = (uint8_t)(0x5au ^ (uint8_t)(offset + i));
+        else want = ((step % 3u) == 1u) ? 0xffu : 0x00u;
+        SSF_ASSERT(buf[i + 1u] == want);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that a read that fails, for each reason, leaves bytes in dataOut that are not the  */
+/* device's: in turn a pattern, erased bytes and zeros (spec T03).                               */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSSimUTBadReads(size_t pu)
+{
+    SSFFSSim_t sim;
+    uint8_t buf[16];
+    uint32_t step;
+
+    _SSFFSSimUTInit(&sim, pu);
+    SSF_ASSERT(SSFFSSimSetUnreadable(&sim, 32));
+    for (step = 0; step < 4u; step++) _SSFFSSimUTBadRead(&sim, 32, 1, step);
+    SSFFSSimReadOutageAt(&sim, 0, 2);
+    _SSFFSSimUTBadRead(&sim, 3, 32, 4);
+    _SSFFSSimUTBadRead(&sim, 3, 32, 5);
+    SSFFSSimReadFaultAt(&sim, 64, 0, SSF_FS_SIM_READ_FAULT_FAIL);
+    _SSFFSSimUTBadRead(&sim, 60, 9, 6);
+    SSFFSSimCutNow(&sim, SSF_FS_SIM_CUT_CLEAN);
+    _SSFFSSimUTBadRead(&sim, 0, 16, 7);
+
+    /* The device holds what it held, and only failed reads take a step */
+    SSFFSSimPowerOn(&sim);
+    SSF_ASSERT(SSFFSSimRead(&sim, 0, buf, sizeof(buf)));
+    SSF_ASSERT(_SSFFSSimUTAllEqual(buf, sizeof(buf), 0xffu));
+    _SSFFSSimUTBadRead(&sim, 32, 1, 8);
+    SSFFSSimDeInit(&sim);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests SSFFSSimSetBadErase(): erases of that sector fail with no effect, others work, a   */
 /* cut still fires on it.                                                                        */
 /* --------------------------------------------------------------------------------------------- */
@@ -1559,7 +1610,7 @@ static void _SSFFSSimUTPinned(size_t pu)
     SSF_ASSERT(partial > 8u);
 
     /* A read that starts inside an unreadable unit fails; an erase clears its own sector's */
-    /* marks only; a failed read leaves the buffer alone                                    */
+    /* marks only; a failed read writes no more than its length                             */
     _SSFFSSimUTInit(&sim, pu);
     SSF_ASSERT(SSFFSSimSetUnreadable(&sim, 32));
     isTwo = SSFFSSimSetUnreadable(&sim, SSF_FS_SIM_UT_SECTOR_SIZE + 32u);
@@ -1576,7 +1627,7 @@ static void _SSFFSSimUTPinned(size_t pu)
     memset(buf, 0x33, sizeof(buf));
     SSFFSSimReadFaultAt(&sim, 4, 0, SSF_FS_SIM_READ_FAULT_FAIL);
     SSF_ASSERT(SSFFSSimRead(&sim, 0, buf, 16) == false);
-    SSF_ASSERT(_SSFFSSimUTAllEqual(buf, sizeof(buf), 0x33u));
+    SSF_ASSERT(_SSFFSSimUTAllEqual(&buf[16], sizeof(buf) - 16u, 0x33u));
     SSFFSSimDeInit(&sim);
 
     /* A program past the device traps on its range, with erased memory beyond it too */
@@ -2208,6 +2259,7 @@ void SSFFSSimUnitTest(void)
         _SSFFSSimUTReadFaults(pu);
         _SSFFSSimUTReadFaultAdd(pu);
         _SSFFSSimUTReadOutage(pu);
+        _SSFFSSimUTBadReads(pu);
         _SSFFSSimUTMarginal(pu);
         _SSFFSSimUTBadErase(pu);
         _SSFFSSimUTBusy(pu);

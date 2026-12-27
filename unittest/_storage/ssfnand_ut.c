@@ -2636,6 +2636,7 @@ static void _SSFNANDUTAfterFailure(void)
 {
     uint8_t saved[SSF_NAND_UT_BLOCKS];
     uint16_t block;
+    uint16_t page;
     uint8_t how;
     uint8_t n;
 
@@ -2742,6 +2743,38 @@ static void _SSFNANDUTAfterFailure(void)
             _SSFNANDUTCheck();
         }
     }
+
+    /* A page that a port outage kept the sector from leaving is dealt with before another     */
+    /* sector takes a newer one: a mount would take a page whose header reads and whose data   */
+    /* does not for a decayed record, and its bytes, never acknowledged, would not read (C9-19) */
+    _SSFNANDUTFresh();
+    SSF_ASSERT(_SSFNANDUTProgram(0, 0, 100, 1));
+    block = _ssfNANDUTNand.sector[0].block;
+    page = _ssfNANDUTNand.sector[0].nextPage;
+    SSFNANDSimFailAt(&_ssfNANDUTSim, 0, SSF_NAND_SIM_FAIL_LATE);
+    SSFNANDSimReadFailAt(&_ssfNANDUTSim, 3, 1000);
+    SSF_ASSERT(_SSFNANDUTProgram(0, 200, 100, 3) == false);
+    SSFNANDSimReadFailAt(&_ssfNANDUTSim, 0, 0);
+    SSF_ASSERT((_ssfNANDUTNand.sector[0].block == block) &&
+               (_ssfNANDUTNand.sector[0].nextPage == (page + 1u)));
+    for (n = 0; n < 5u; n++)
+    { SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, page, (uint16_t)(30u + n), 1)); }
+    SSF_ASSERT(_SSFNANDUTProgram(1, 0, 10, 2));
+    SSF_ASSERT(_ssfNANDUTNand.sector[0].block != block);
+    _SSFNANDUTCheck();
+
+    /* With no block to move it to, the other sectors go on, though the page's own read-back was */
+    /* what the outage met (ND27)                                                                */
+    _SSFNANDUTFresh();
+    SSF_ASSERT(_SSFNANDUTProgram(0, 0, 100, 1));
+    SSF_ASSERT(_SSFNANDUTProgram(1, 0, 100, 2));
+    _SSFNANDUTHoldBlocks(0, saved);
+    SSFNANDSimReadFailAt(&_ssfNANDUTSim, 0, 1);
+    SSF_ASSERT(_SSFNANDUTProgram(0, 200, 100, 3) == false);
+    SSF_ASSERT(_SSFNANDUTProgram(1, 200, 10, 4));
+    _SSFNANDUTGiveBlocks(0, saved);
+    SSF_ASSERT(_SSFNANDUTProgram(0, 200, 100, 3));
+    _SSFNANDUTCheck();
 }
 
 /* --------------------------------------------------------------------------------------------- */

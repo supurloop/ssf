@@ -132,7 +132,11 @@ no heap.
   program or read-back fails is retired. Every commit page carries the retired-block map, so
   it persists across reboots with no extra writes. If a page fails and the sector cannot be
   moved then (no block left, or a port outage), its block is retired when the sector next
-  moves; a reboot before that forgets the failure, until the block fails again.
+  moves; a reboot before that forgets the failure, until the block fails again. After an outage
+  the sector is moved before the next program or erase of any sector. With no block left the
+  others go on: should a reboot follow, a failed page whose header reads counts as one that
+  decayed (known limits), so its bytes, never acknowledged, return `false`, and the sector's next
+  rewrite gives up the image page they lie in, with the data on it.
 - **Port outages:** if `SSF_NAND_PORT_READ()` returns `false` while a new block is being written,
   the erase or program returns `false` and can be retried; the new block is not retired. If the
   read-back of a log page fails so, the sector moves to a new block and none is retired. If that
@@ -174,8 +178,10 @@ no heap.
   the whole device that is not kept (see power cuts). A block's count is stored with its commit,
   so a block erased ahead and not yet used, or cut before its commit, has none at the next mount:
   it takes the lowest count read, is erased again before use, and the task's erase ahead of it
-  is lost. With reboots every 20 to 1,000 programs and the task pumped, the most worn block
-  stays within about 1.2 times the mean.
+  is lost. How even the wear stays depends on the blocks, the reboots and `SSF_NAND_PRE_ERASED`.
+  With the task pumped, a reboot every 20 to 1,000 programs and enough blocks, the most worn
+  block stays within about 1.2 times the mean. The worst measured is a device of 16 blocks with a
+  reboot every 20 programs: 1.36 times the mean at `SSF_NAND_PRE_ERASED` `2`, 1.49 at `3`.
 - **Erases:** [`SSFNANDEraseStart()`](#ssfnanderasestart) is done when it returns, and
   [`SSFNANDIsBusy()`](#ssfnandisbusy) is always `false`. Pump the task in idle time so
   compactions and upper erases find blocks erased ahead (`SSF_NAND_PRE_ERASED`). Without the
@@ -463,7 +469,7 @@ Options are in [`_opt/ssfnand_opt.h`](../../_opt/ssfnand_opt.h). The `MAX` optio
 | `SSF_NAND_MAX_SECTORS` | `32` | Most virtual sectors over all partitions, 1 to 65534 |
 | `SSF_NAND_MAX_PARTS` | `2` | Most partitions, 1 to 255 |
 | `SSF_NAND_PRE_ERASED` | `2` | Blocks [`SSFNANDTask()`](#ssfnandtask) keeps erased ahead, 0 to 65534; `0`: none, compactions and upper erases erase inline |
-| `SSF_NAND_SPARE_BLOCKS` | `4` | Good blocks Format requires beyond one per virtual sector, 0 to 65534; a `blockCount` below the sectors plus this traps ([Sizing](#sizing)) |
+| `SSF_NAND_SPARE_BLOCKS` | `4` | Good blocks Format requires beyond one per virtual sector, 0 to 65533 (one sector on the most blocks, 65534); a `blockCount` below the sectors plus this traps ([Sizing](#sizing)) |
 | `SSF_NAND_SIM_MAX_ERRORS`, `SSF_NAND_SIM_MAX_CODEWORDS` | | [`ssfnandsim`](ssfnandsim.md#configuration) only |
 
 <a id="resources"></a>
@@ -474,11 +480,11 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 9.5 KB | — | 536 B | — |
+| 9.5 KB | — | 560 B | — |
 
-- Peak stack excludes the port's calls; with `ssfnandsim` as the port it is 1.0 KB. An upper
-  volume's peak stack adds `SSFNANDProgram()`'s. Mount's frame holds
-  `SSF_NAND_MAX_BLOCKS / 8` bytes of it.
+- Peak stack excludes the port's calls, made up to 536 B deep: a port that uses more than 24 B
+  adds the rest. With `ssfnandsim` as the port it is 1.0 KB. An upper volume's peak stack adds
+  `SSFNANDProgram()`'s. Mount's frame holds `SSF_NAND_MAX_BLOCKS / 8` bytes of it.
 - `SSFNAND_t` is caller-owned: about 130 + 2 x (`SSF_NAND_MAX_PAGE_SIZE` +
   `SSF_NAND_MAX_SPARE_SIZE`) + 7 x `SSF_NAND_MAX_BLOCKS` + `SSF_NAND_MAX_SECTORS` x (28 +
   6.125 x `SSF_NAND_MAX_PAGES_PER_BLOCK`) bytes, plus a mutex with thread support: 24.4 KB at

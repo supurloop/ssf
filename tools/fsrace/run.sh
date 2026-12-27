@@ -9,6 +9,7 @@
 # Usage:  tools/fsrace/run.sh [<patch>]   with a patch (as in unittest/tools/mutants), the
 #                                         modules are patched first; the mutant is caught if the
 #                                         run fails
+# Env:    TMPDIR  where the programs go, tens of MB: set it to a disk if /tmp is RAM and small
 # Exit:   0 if every build runs clean; 1 otherwise. Needs clang (or CC) with -fsanitize=thread.
 set -eu
 

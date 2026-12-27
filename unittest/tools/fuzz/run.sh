@@ -50,7 +50,11 @@
 #         FUZZ_FS_DEFS adds defines to the ssffs and ssffsr builds, for example
 #         FUZZ_FS_DEFS="-DSSF_FS_PROGRAM_UNIT=16u -DSSF_FSR_PROGRAM_UNIT=16u" for program unit 16.
 #
-# Runs inside a gcc:latest Docker container with clang + libssl-dev installed
+#         FUZZ_NATIVE=1 builds and runs on this host, with its own clang (libFuzzer, ASan and UBSan
+#         runtimes included) and OpenSSL headers, and uses no container and no network. The
+#         compiler's own files go to TMPDIR: set it to a disk if /tmp is RAM and small.
+#
+# Otherwise runs inside a gcc:latest Docker container with clang + libssl-dev installed
 # on the fly. macOS-arm64 host can't run libFuzzer natively (same dyld init
 # race that affects ASan there), so Docker is the supported path. podman's docker CLI works
 # too; on a host with SELinux enforcing the repository is mounted with the :z label.
@@ -134,14 +138,28 @@ if [ -z "$srcs" ]; then
     exit 2
 fi
 
+# box <script>: bash runs it in unittest/, in the container, or here if FUZZ_NATIVE is set. The
+# variables it reads are set on the call
+box() {
+    if [ -n "${FUZZ_NATIVE:-}" ]; then
+        SRCS="$SRCS" XDEFS="${XDEFS:-}" XLD="${XLD:-}" FS_DEFS="${FS_DEFS:-}" \
+            FSR_DEFS="${FSR_DEFS:-}" SECS="${SECS:-}" FUZZ_NATIVE=1 bash -c "$1"
+        return
+    fi
+    docker run --rm -e SRCS="$SRCS" -e XDEFS="${XDEFS:-}" -e XLD="${XLD:-}" \
+        -e FS_DEFS="${FS_DEFS:-}" -e FSR_DEFS="${FSR_DEFS:-}" -e SECS="${SECS:-}" \
+        -v "$repo_root":/work"$mount_opt" -w /work/unittest "$image" bash -c "$1"
+}
+
 # run_one <harness> [<extra defines>] [<extra link flags>]
 run_one() {
     name=$1
-    docker run --rm -e SRCS="$srcs" -e XDEFS="${2:-}" -e XLD="${3:-}" \
-        -v "$repo_root":/work"$mount_opt" -w /work/unittest "$image" bash -c '
+    SRCS="$srcs" XDEFS="${2:-}" XLD="${3:-}" box '
 set -e
-apt-get update -qq > /dev/null 2>&1
-apt-get install -y -qq clang libssl-dev > /dev/null 2>&1
+if [ -z "${FUZZ_NATIVE:-}" ]; then
+    apt-get update -qq > /dev/null 2>&1
+    apt-get install -y -qq clang libssl-dev > /dev/null 2>&1
+fi
 
 INCS="-I.. -I../_time -I../_codec -I../_crypto -I../_ecc -I../_edc -I../_fsm -I../_debug -I../_storage -I../_struct -I../_ui -I../_osal -I../_opt -I../_net -I_codec -I_crypto -I_net"
 DEFS="-DSSF_CONFIG_HAVE_OPENSSL=1 $XDEFS"
@@ -160,6 +178,7 @@ fi
 
 cd build/fuzz/'"$name"'
 mkdir -p corpus
+set -o pipefail   # an abort fails the run
 echo === fuzzing '"$name"' for '"$seconds"'s ===
 # First positional arg = writable corpus (libFuzzer accumulates discoveries here).
 # Subsequent args = read-only seed dirs (libFuzzer mutates from these but does not modify).
@@ -169,7 +188,7 @@ UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1" \
                      -timeout=10 \
                      -print_final_stats=1 \
                      corpus \
-                     /work/unittest/tools/fuzz/seed_'"$name"' 2>&1 | tail -20
+                     ../../../tools/fuzz/seed_'"$name"' 2>&1 | tail -20
 '
 }
 
@@ -274,12 +293,12 @@ fs_defs="-DSSF_FS_ENABLE_ENCRYPTION=1u ${FUZZ_FS_DEFS:-}"
 fsr_defs="-DSSF_FSR_ENABLE_ENCRYPTION=1u -DSSF_FSR_SECTOR_SIZE=4096u -DSSF_FSR_MAX_RECORD=256u"
 fsr_defs="$fsr_defs -DSSF_FSR_MAX_CONSUMERS=2u ${FUZZ_FS_DEFS:-}"
 if [ "$harness" = "controls" ]; then
-    docker run --rm -e SRCS="$srcs" -e FS_DEFS="$fs_defs" -e FSR_DEFS="$fsr_defs" \
-        -e XLD="$fs_wrap" -e SECS="$seconds" \
-        -v "$repo_root":/work"$mount_opt" -w /work/unittest "$image" bash -c '
+    SRCS="$srcs" FS_DEFS="$fs_defs" FSR_DEFS="$fsr_defs" XLD="$fs_wrap" SECS="$seconds" box '
 set -e
-apt-get update -qq > /dev/null 2>&1
-apt-get install -y -qq clang libssl-dev > /dev/null 2>&1
+if [ -z "${FUZZ_NATIVE:-}" ]; then
+    apt-get update -qq > /dev/null 2>&1
+    apt-get install -y -qq clang libssl-dev > /dev/null 2>&1
+fi
 INCS="-I../_storage -I.. -I../_time -I../_codec -I../_crypto -I../_ecc -I../_edc -I../_fsm -I../_debug -I../_struct -I../_ui -I../_osal -I../_opt -I../_net -I_codec -I_crypto -I_net"
 SAN="-fsanitize=address,undefined -fno-omit-frame-pointer"
 out=build/fuzz/controls
@@ -308,7 +327,9 @@ for p in tools/fuzz/controls/*.patch; do
     d=$out/$name
     mkdir -p $d/corpus
     cp ../_storage/$h.c $d/$h.c
-    if ! patch -s -f -F0 $d/$h.c < "$p" > $d/log 2>&1; then
+    # git apply takes no fuzz; the ceiling keeps it from the repository around the build directory
+    if ! (p=$PWD/$p; cd $d; GIT_CEILING_DIRECTORIES=$(dirname $PWD) git apply -p2 "$p") \
+        > $d/log 2>&1; then
         echo "MISSED  $name (the patch does not apply to $h.c; log: unittest/$d/log)"
         missed=$((missed + 1))
         continue

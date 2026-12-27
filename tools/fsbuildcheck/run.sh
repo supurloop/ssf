@@ -3,10 +3,13 @@
 # _opt/ssffs_opt.h, _opt/ssffsr_opt.h, _opt/ssfnand_opt.h, ssffs.c, ssffsr.c, ssffsr.h, ssfnand.c
 # and ssfcfg.c fails the build for a value just past its limit, with its own message, and a value
 # at the limit compiles.
+# Then options.py compares the option tables of the storage documents, defaults and ranges, with
+# the option files.
 # Compiles only (-fsyntax-only).
 #
 # Usage:  tools/fsbuildcheck/run.sh
-# Exit:   0 if every case is as listed; 1 otherwise, each wrong case listed with the output.
+# Exit:   0 if every case is as listed and the documents agree; 1 otherwise, each wrong case listed
+#         with the output. Needs python3.
 
 cd "$(dirname "$0")/../.." || exit 1
 cc=${CC:-gcc}
@@ -172,8 +175,8 @@ case_ ssfnand ok -DSSF_NAND_PRE_ERASED=0
 case_ ssfnand ok -DSSF_NAND_PRE_ERASED=65534
 case_ ssfnand "SSF_NAND_PRE_ERASED must be" -DSSF_NAND_PRE_ERASED=65535
 case_ ssfnand ok -DSSF_NAND_SPARE_BLOCKS=0
-case_ ssfnand ok -DSSF_NAND_SPARE_BLOCKS=65534
-case_ ssfnand "SSF_NAND_SPARE_BLOCKS must be" -DSSF_NAND_SPARE_BLOCKS=65535
+case_ ssfnand ok -DSSF_NAND_SPARE_BLOCKS=65533
+case_ ssfnand "SSF_NAND_SPARE_BLOCKS must be" -DSSF_NAND_SPARE_BLOCKS=65534
 case_ ssfnand ok -DSSF_NAND_SIM_MAX_ERRORS=1
 case_ ssfnand "SSF_NAND_SIM_MAX_ERRORS must be" -DSSF_NAND_SIM_MAX_ERRORS=0
 case_ ssfnand ok -DSSF_NAND_SIM_MAX_ERRORS=65535
@@ -197,5 +200,6 @@ case_ ssfnand "SSF_NAND_ENABLE_STORAGE_SIM is 0: define" -DSSF_NAND_ENABLE_STORA
     $nandprog $nanderase
 }
 
+python3 tools/fsbuildcheck/options.py || bad=$((bad + 1))
 echo "fsbuildcheck: $n cases, $bad wrong"
 [ $bad -eq 0 ]

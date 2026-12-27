@@ -356,6 +356,38 @@ void SSFNANDSimDeInit(SSFNANDSim_t *sim)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Fills the buffers given for a read that fails, as a real port may leave other bytes in them:  */
+/* in turn a pattern, erased bytes and zeros, with a good ECC result (T03). Returns false, the   */
+/* read's result.                                                                                */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFNANDSimBadRead(SSFNANDSim_t *sim, uint8_t *dataOut, uint8_t *spareOut,
+                               SSFNANDEcc_t *eccOut, uint8_t *bitsOut)
+{
+    uint8_t *out[2];
+    size_t len[2];
+    size_t i;
+    uint8_t k;
+
+    SSF_REQUIRE((sim != NULL) && (eccOut != NULL));
+
+    out[0] = dataOut;
+    len[0] = sim->geo.pageSize;
+    out[1] = spareOut;
+    len[1] = sim->geo.spareSize;
+    for (k = 0; k < 2u; k++)
+    {
+        if (out[k] == NULL) continue;
+        if (sim->badReadFill == 0)
+        { for (i = 0; i < len[k]; i++) out[k][i] = (uint8_t)(0x5au ^ (uint8_t)i); }
+        else memset(out[k], (sim->badReadFill == 1u) ? 0xff : 0x00, len[k]);
+    }
+    sim->badReadFill = (uint8_t)((sim->badReadFill + 1u) % 3u);
+    *eccOut = SSF_NAND_ECC_OK;
+    if (bitsOut != NULL) *bitsOut = 0;
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Port read of a whole page: copies its data to dataOut and spare to spareOut (either may be    */
 /* NULL) and sets *eccOut and *bitsOut (the worst codeword's corrected bits; optional). Returns  */
 /* false, with nothing written or counted, while powered off or in a read outage.                */
@@ -380,7 +412,7 @@ bool SSFNANDSimPageRead(void *ctx, uint16_t block, uint16_t page, uint8_t *dataO
     SSF_REQUIRE((dataOut != NULL) || (spareOut != NULL));
     SSF_REQUIRE(eccOut != NULL);
 
-    if (sim->isPoweredOff) return false;
+    if (sim->isPoweredOff) return _SSFNANDSimBadRead(sim, dataOut, spareOut, eccOut, bitsOut);
     /* Is a read outage armed? */
     if (sim->readFailCount > 0)
     {
@@ -389,7 +421,7 @@ bool SSFNANDSimPageRead(void *ctx, uint16_t block, uint16_t page, uint8_t *dataO
         {
             /* Yes, this read fails */
             sim->readFailCount--;
-            return false;
+            return _SSFNANDSimBadRead(sim, dataOut, spareOut, eccOut, bitsOut);
         }
         sim->readFailStart--;
     }

@@ -736,6 +736,20 @@ ND26 A bad mark read with a page 0 that does not correct (C3-21).
      C3-10: a failed erase in the rewrite round is the block's whatever isPortFailed holds (an
      erase makes no read); the test that returned false there is gone.
 
+ND27 A page that failed, in a sector an outage kept from moving (C9-19).
+                                                              DECIDED 2026-12-27: (a)
+     A log page fails, the compaction that is to move its sector meets a port outage, and the
+     program returns false. The sector was only suspect, so other sectors took newer pages. The
+     next mount then found a last page whose header reads and whose data does not, with a newer
+     page elsewhere: a decayed record by ND21. Its bytes, never acknowledged, read false, and the
+     sector's next compaction gave up their image page, with acknowledged data on it.
+     (a) Such a sector is weak, as one that ends in a cut program is: rewritten before any other
+         program or erase. One flag set; no RAM, no format change, no extra wear (the sector was
+         to be compacted by its next program anyway).
+     (b) The same when no block is left. Rejected: no sector could then take another program, though
+         those with room in their log can. Documented as a limit in ssfnand.md. So only a port
+         failure in the compaction counts, not one in the page's own read-back.
+
 5. SIZING (to fill once ND05, ND09, ND10 are decided)
 -----------------------------------------------------
   RAM  = two page buffers 2 x (S + O) (ND09) + block table (B x ~8 B: state, erase count, sector, generation)

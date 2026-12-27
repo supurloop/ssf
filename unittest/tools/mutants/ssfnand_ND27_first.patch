@@ -1,0 +1,14 @@
+Control: A page that failed in a port outage does not have its sector moved first.
+Entry: ND27 ND21
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -1449,7 +1449,6 @@ static bool _SSFNANDProgramBody(SSFNAND_
+     /* one that ends in a cut program does: once another sector holds a newer page, a mount     */
+     /* takes a failed page whose header reads for a decayed record. Its bytes do not read then, */
+     /* and the next compaction gives up the image page they lie in, good data included (C9-19)  */
+-    if (nand->isPortFailed) sec->flags |= SSF_NAND_SECTOR_WEAK;
+     return false;
+ }
+ 

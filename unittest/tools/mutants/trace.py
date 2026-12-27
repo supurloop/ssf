@@ -5,8 +5,8 @@
 # Limits and N lines) as it is. The mutants of ssfnand are left out: their entries are those of
 # the NAND plan, which the spec does not have.
 #
-# Usage:  TRACE=/tmp/trace.txt unittest/tools/mutants/run.sh
-#         unittest/tools/mutants/trace.py /tmp/trace.txt
+# Usage:  TRACE=/var/tmp/trace.txt unittest/tools/mutants/run.sh
+#         unittest/tools/mutants/trace.py /var/tmp/trace.txt
 # Exit:   0 when written; 1, writing nothing, when a mutant the unit tests must catch has no test
 #         in the trace or a patch names an entry the spec does not have.
 import os

@@ -222,6 +222,8 @@
 #
 #   fsrp2, fsrp4, fsrp8  SSF_FSR_PROGRAM_UNIT 2, 4, 8
 #   fsrsec512    SSF_FSR_SECTOR_SIZE 512, SSF_FSR_MAX_RECORD 100 (the smallest sector)
+#   fsr64kp2, fsr64kp4, fsr64kp8, fsr64kp16   SSF_FSR_PROGRAM_UNIT 2 to 16 in the module's default
+#                sector and record sizes, 64 KB and 4 KB (the build's own are smaller)
 #   fsrsec128k   SSF_FSR_SECTOR_SIZE 131072
 #   fsrrec1      SSF_FSR_MAX_RECORD 1
 #   fsrrec1p1    SSF_FSR_MAX_RECORD 1 at program unit 1 in 64 KB sectors: the most records a
@@ -249,8 +251,19 @@
 #   nandpre65534 SSF_NAND_PRE_ERASED 65534 (the task erases every free block ahead)
 #   nandspare0, nandspare2   SSF_NAND_SPARE_BLOCKS 0 and 2
 #   nandspare8   SSF_NAND_SPARE_BLOCKS 8, the most the test's device holds with two bad blocks
-#   nandspare65534  SSF_NAND_SPARE_BLOCKS 65534 (no device is that large: only the refusals run)
+#   nandspare65533  SSF_NAND_SPARE_BLOCKS 65533 (the test's device is too small: only the refusals
+#                run)
+#   nandupper2, nandupper4, nandupper8   ssffs and ssffsr on ssfnand at program units 2, 4 and 8
+#                (the program ssfnand-upper-p16 alone, at that unit; the build runs 1 and 16)
 #   nandparts255 SSF_NAND_MAX_PARTS 255
+#
+# Slow parts of the storage tests (spec T12), each at program units 16 and 1; minutes each, so they
+# run only when named. slow_runs.txt beside this directory has the last results:
+#
+#   fsexhaust    the decay test of ssffs on every bit
+#   fsrexhaust, fsrexhaustp1   the same for ssffsr, in 4 KB sectors (64 KB: over 50 min)
+#   fsendure, fsrendure     their endurance tests, with the wear reports
+#   nandupperall  ssffs and ssffsr on ssfnand with a fault at every NAND operation (NUP_STRIDE 1)
 #   nandcw1      SSF_NAND_SIM_MAX_CODEWORDS 1 (the test's device then has 1 codeword, not 2)
 #   nanderr1     SSF_NAND_SIM_MAX_ERRORS 1 (the cases that need more bit errors at once are left
 #                out)
@@ -286,6 +299,7 @@
 #
 # Usage:  unittest/tools/config-matrix/features.sh [variant ...]   (default: all)
 #
+# Env:    SSF_NINJA_JOBS   compile jobs at once (default: ninja's own, about the number of CPUs)
 # Exit:   0 if every selected variant builds with no errors or warnings and every test
 #         passes; 1 otherwise. Per-variant logs: unittest/build-cov/variants/<variant>/.
 
@@ -412,6 +426,10 @@ fsminext4095p1|SSF_FS_PROGRAM_UNIT=1 SSF_FS_MIN_EXTENT=4095
 fsrp2|SSF_FSR_PROGRAM_UNIT=2
 fsrp4|SSF_FSR_PROGRAM_UNIT=4
 fsrp8|SSF_FSR_PROGRAM_UNIT=8
+fsr64kp2|SSF_FSR_PROGRAM_UNIT=2 SSF_FSR_SECTOR_SIZE=65536 SSF_FSR_MAX_RECORD=4096
+fsr64kp4|SSF_FSR_PROGRAM_UNIT=4 SSF_FSR_SECTOR_SIZE=65536 SSF_FSR_MAX_RECORD=4096
+fsr64kp8|SSF_FSR_PROGRAM_UNIT=8 SSF_FSR_SECTOR_SIZE=65536 SSF_FSR_MAX_RECORD=4096
+fsr64kp16|SSF_FSR_PROGRAM_UNIT=16 SSF_FSR_SECTOR_SIZE=65536 SSF_FSR_MAX_RECORD=4096
 fsrsec512|SSF_FSR_SECTOR_SIZE=512 SSF_FSR_MAX_RECORD=100
 fsrsec128k|SSF_FSR_SECTOR_SIZE=131072
 fsrrec1|SSF_FSR_MAX_RECORD=1
@@ -435,7 +453,16 @@ nandpre65534|SSF_NAND_PRE_ERASED=65534
 nandspare0|SSF_NAND_SPARE_BLOCKS=0
 nandspare2|SSF_NAND_SPARE_BLOCKS=2
 nandspare8|SSF_NAND_SPARE_BLOCKS=8
-nandspare65534|SSF_NAND_SPARE_BLOCKS=65534
+nandspare65533|SSF_NAND_SPARE_BLOCKS=65533
+nandupper2|SSF_FS_PROGRAM_UNIT=2 SSF_FSR_PROGRAM_UNIT=2
+nandupper4|SSF_FS_PROGRAM_UNIT=4 SSF_FSR_PROGRAM_UNIT=4
+nandupper8|SSF_FS_PROGRAM_UNIT=8 SSF_FSR_PROGRAM_UNIT=8
+fsexhaust|SSF_FS_EXHAUSTIVE_UNIT_TEST=1
+fsendure|SSF_FS_ENDURANCE_TEST=1
+fsrexhaust|SSF_FSR_EXHAUSTIVE_UNIT_TEST=1
+fsrexhaustp1|SSF_FSR_PROGRAM_UNIT=1 SSF_FSR_EXHAUSTIVE_UNIT_TEST=1
+fsrendure|SSF_FSR_ENDURANCE_TEST=1
+nandupperall|NUP_STRIDE=1
 nandparts255|SSF_NAND_MAX_PARTS=255
 nandcw1|SSF_NAND_SIM_MAX_CODEWORDS=1
 nanderr1|SSF_NAND_SIM_MAX_ERRORS=1
@@ -537,6 +564,7 @@ _opt_header() {
 }
 
 want="$*"
+slow=" fsexhaust fsrexhaust fsrexhaustp1 fsendure fsrendure nandupperall "   # Not in a run of all
 fail=0
 # Working tree as a commit object, without touching the index or stash list (HEAD if clean)
 if ! tree=$(cd "$R" && git stash create); then
@@ -546,7 +574,8 @@ fi
 
 for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
     edits=$(echo "$VARIANTS" | grep "^$name|" | cut -d'|' -f2-)
-    if [ -n "$want" ]; then case " $want " in *" $name "*) ;; *) continue ;; esac; fi
+    if [ -n "$want" ]; then case " $want " in *" $name "*) ;; *) continue ;; esac
+    else case "$slow" in *" $name "*) continue ;; esac; fi
     d=$V/$name
     rm -rf -- "$d"
     mkdir -p "$d"
@@ -561,6 +590,13 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
             sed -i.bak "s|^cflags_common = |&-DSSF_CONFIG_USER_FILE=\\\\\"$val\\\\\" -Itools/config-matrix/userfile |" \
                 "$nf" && rm -f "$nf.bak"
             grep -q "^cflags_common = -DSSF_CONFIG_USER_FILE=" "$nf" || bad="$bad $mac"
+            continue
+        fi
+        # A define of the ssfnand-upper test, in no header
+        if [ "$mac" = NUP_STRIDE ]; then
+            nf=$d/unittest/$ninja_file
+            sed -i.bak "s/^cflags_common = /&-D$mac=$val /" "$nf" && rm -f "$nf.bak"
+            grep -q "^cflags_common = -D$mac=$val " "$nf" || bad="$bad $mac"
             continue
         fi
         # The main build sets the ssffs program unit on its command line, over the header
@@ -589,7 +625,8 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
         echo "[$name] option edit did not apply:$bad"; fail=1; continue
     fi
     u=$d/unittest
-    (cd "$u" && ninja -f "$ninja_file" -k 0 > build.log 2>&1)
+    (cd "$u" && ninja ${SSF_NINJA_JOBS:+-j "$SSF_NINJA_JOBS"} -f "$ninja_file" -k 0 \
+        > build.log 2>&1)
     if [ "$name" = userfile ]; then
         # Compile check.c as the build compiles its first source (its warnings count below)
         chk=$(cd "$u" && ninja -f "$ninja_file" -t commands | grep -m1 -- ' -c ' | \
@@ -611,6 +648,17 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
         fail=1; continue
     fi
     [ "$warns" -ne 0 ] && fail=1
+    # The other storage programs of the build that this row changes: ssffs and ssffsr at program
+    # unit 1, and both on ssfnand
+    progs=""
+    case "$name" in
+        thread0)  progs="ssffs-p1 ssffsr-p1 ssfnand-upper-p16 ssfnand-upper-p1" ;;
+        fsenc0|fsexhaust|fsendure) progs="ssffs-p1" ;;
+        fsrenc0|fsrendure)  progs="ssffsr-p1" ;;
+        nandupperall) progs="ssfnand-upper-p16 ssfnand-upper-p1" ;;
+        fsrcons4) progs="ssffsr-p1 ssfnand-upper-p16" ;;
+        nandpre0|nandupper*) progs="ssfnand-upper-p16" ;;
+    esac
     vt=$TESTS
     case "$name" in
         mqttc*)  vt="$TESTS $MQTTC_TESTS" ;;
@@ -618,8 +666,11 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
                  vt="$vt SSFFSRUnitTest" ;;
         cfg*) vt="SSFCfgUnitTest" ;;
         fssim*) vt="SSFFSSimUnitTest" ;;
+        fsexhaust|fsendure) vt="SSFFSUnitTest" ;;
+        fsrexhaust*|fsrendure) vt="SSFFSRUnitTest" ;;
         fsr*) vt="$FSR_TESTS" ;;
         fs*) vt="$FS_TESTS" ;;
+        nandupper*) vt="" ;;
         nandsim*) vt="SSFNANDSimUnitTest" ;;
         nand*) vt="SSFNANDUnitTest" ;;
         sntpc*) vt="$SNTP_TESTS" ;;
@@ -680,6 +731,13 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
         else
             res="$res ${t%UnitTest}=FAIL"; fail=1
         fi
+    done
+    for t in $progs; do
+        (cd "$u" && rm -f "$t.ok" && "./$t" > "$t.log" 2>&1 && : > "$t.ok") &
+    done
+    wait
+    for t in $progs; do
+        if [ -e "$u/$t.ok" ]; then res="$res $t=ok"; else res="$res $t=FAIL"; fail=1; fi
     done
     echo "[$name] build ok ($warns warnings):$res"
 done

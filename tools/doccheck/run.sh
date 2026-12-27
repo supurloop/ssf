@@ -19,10 +19,14 @@
 # (claude.ssf). A row with Direction and Type both empty (a cross-reference such as "others ... As
 # SSFX()") is allowed.
 #
+# Format lint (spec P10, T13): in a function of an example that mounts an ssffs or ssffsr volume and
+# then formats it, a line  if (... != ..._OUTCOME_NOT_FORMATTED) return  stands between the two,
+# and every Mount of the function has the key or every one has none.
+#
 # Usage:  ./tools/doccheck/run.sh <file.md> [file.md ...]
 #
-# Exit:   0 if every block compiles warning-free and every Direction value is allowed; 1 if any
-#         block or Direction fails (all blocks are still compiled, and each failure's compiler
+# Exit:   0 if every block compiles warning-free and both lints pass; 1 if any block, Direction
+#         or Format fails (all blocks are still compiled, and each failure's compiler
 #         output is shown); 2 on a usage or setup error.
 #         Run from anywhere; paths are relative to the repo root.
 
@@ -86,6 +90,27 @@ for md in "$@"; do
         }' "$md")
     if [ -n "$bad" ]; then
         echo "$bad" | sed 's/^/[doccheck] FAIL    direction /'
+        status=1
+        failed=$((failed + $(echo "$bad" | wc -l)))
+    fi
+
+    # Format lint (one line per function that breaks P10)
+    bad=$(awk '
+        /^```/ { inblk = ($0 ~ /^```c[ \t]*$/); m = ""; next }
+        !inblk || /^ *\/\*/ { next }
+        /^}/ { m = ""; keyed = 0; bare = 0; next }
+        match($0, /SSFFSR?Mount\(/) {
+            m = substr($0, RSTART, RLENGTH - 6); ok = 0
+            if ($0 ~ /NULL, 0,/) bare = 1; else keyed = 1
+            if (keyed && bare) print FILENAME ":" NR ": mounts with the key and without it"
+        }
+        /!= SSF_FSR?_OUTCOME_NOT_FORMATTED\) return/ { ok = 1 }
+        match($0, /SSFFSR?Format\(/) {
+            if (m != "" && m == substr($0, RSTART, RLENGTH - 7) && !ok)
+                print FILENAME ":" NR ": formats after a Mount, but not only on NOT_FORMATTED"
+        }' "$md")
+    if [ -n "$bad" ]; then
+        echo "$bad" | sed 's/^/[doccheck] FAIL    format /'
         status=1
         failed=$((failed + $(echo "$bad" | wc -l)))
     fi

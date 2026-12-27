@@ -1,12 +1,13 @@
 #!/bin/sh
-# Random-history testers for ssffs (fsfuzz.c) and ssffsr (fsrfuzz.c) on the ssffssim simulator.
+# Random-history testers for ssffs (fsfuzz.c) and ssffsr (fsrfuzz.c) on the ssffssim simulator, and
+# for ssfnand (nandfuzz.c) on a NAND model of its own.
 #
 # Each history is a seeded run of random calls with injected faults. Every result is checked
 # against a model: no acknowledged data lost, no content never written, no assert, and (built with
 # AddressSanitizer and UBSan) no bad access. Every call's result and outcome must also be in its
-# doc Returns row (unittest/_storage/fs_contract.h; fails as CONTRACT). ssffs and ssffsr are
-# compiled unmodified, in several configurations (program unit 1, 4 or 16; sectors of 512 to 4096
-# bytes; encryption on and off).
+# doc Returns row (unittest/_storage/fs_contract.h; fails as CONTRACT; ssffs and ssffsr). The
+# modules are compiled unmodified, ssffs and ssffsr in several configurations (program unit 1, 4 or
+# 16; sectors of 512 to 4096 bytes; encryption on and off), ssfnand for pages of 512 and 2048 bytes.
 #
 # Fault modes:
 #   ssffs:   none; cut (power cuts); fail (cuts, program and erase failures); weak (a cut leaves
@@ -25,25 +26,47 @@
 #            and bits of a cut op that read either way on each read (safety checks only)
 #            In every mode one history in four has a sector that from some step on never erases
 #            The same C08 check and held marginal bits as ssffs
-#   Both fail a history (DROPPED) in which a cut that leaves unreadable units could not mark all
-#   the units it drew, as the simulator's table was full: that cut was weaker than its shape.
+#   ssfnand: a sum of 1 cuts (a cut page reads torn, good or in part, and changes from one power
+#            cycle to the next); 2 failed programs and erases of five kinds; 4 port outages; 8 bits
+#            corrected, and single reads that do not correct; 16 a cut page reads erased at some
+#            power cycles; 32 it stops reading within a mount; 64 pages decay; 128 the page
+#            sequence near its end; 256 the sector generations near theirs; 512 a cut page may
+#            change at any read; 1024 a factory bad and a worn block; 2048 as few blocks as Format
+#            takes. Run here: 7 17 31 33 79 129 545 1055 2063. Not run, as crafted flash only: 256,
+#            whose writes may fail for good at the last generation (ssfnand.md, known limits).
+#            Each device geometry is drawn: 3 to 64 pages a block, 1 to 16 codewords, 1 or 2
+#            partitions. The model also traps a page programmed twice or out of order, a program
+#            in a block whose erase was cut, any use of a factory bad block, and a Mount that writes
+#            It finds the faults of unittest/tools/mutants about what a mount saw, the last page,
+#            the rewrite and the read-back; not ssfnand_ND16_map (the map of failed blocks)
+#   ssffs and ssffsr fail a history (DROPPED) in which a cut that leaves unreadable units could not
+#   mark all the units it drew, as the simulator's table was full: that cut was weaker than its
+#   shape.
 #
-# Usage:  ./tools/fsfuzz/run.sh [-s SEED] [-n COUNT] [-j JOBS] [fs | fsr]
+# Usage:  ./tools/fsfuzz/run.sh [-s SEED] [-n COUNT] [-j JOBS] [fs | fsr | nand]
 #
 #   -s SEED    first seed, 1 or more (default 1); use a new one to search, the same to repeat
-#   -n COUNT   histories in each ssffs job; ssffsr jobs run three times as many (default 100, about
-#              a minute on 24 processors)
-#   -j JOBS    jobs at once (default: the processors)
-#   fs | fsr   only that module (default both)
+#   -n COUNT   histories in each ssffs job; ssffsr and ssfnand jobs run three times as many (default
+#              100, about two minutes on 24 processors)
+#   -j JOBS    jobs at once, builds too (default: the processors)
+#   fs | fsr | nand   only that module (default all)
 #
 # Exit:   0 if every history passes; 1 if any fails or a build does, each failing command and its
-#         output listed; 2 on a usage error. Binaries and logs go to unittest/build-cov/fsfuzz/.
+#         output listed; 2 on a usage error. Binaries and logs go to unittest/build-cov/fsfuzz/;
+#         the compiler's own files go to TMPDIR (set it to a disk if /tmp is RAM and small).
 #
 # To repeat one failure, run the listed command with its seed, one history and -v (every step). A
 # seed repeats a history only with the same tester, simulator and configuration.
 #   fsfuzz:   -S SEED -n 1 -o OPS -m MODE -s SECTORS -e KEYED -k KIND (an SSFFSSimCut_t; 6, the
 #             default, draws one for each cut) -v
 #   fsrfuzz:  --seed SEED --count 1 --ops OPS --mode MODE -v
+#   nandfuzz: -m MODE -S SEED -n 1 -v (-o STEPS, default 3000; -x: strict, no limit below allowed)
+#
+# ssfnand limits allowed (ssfnand.md, "Not covered"), each off with -x:
+#   from the third power cut in a row with no write acknowledged between, a sector with more than
+#   one possible image may show any of them, or not read, until it is written; a cut page that has
+#   read erased stays erased after 4 mounts that wrote; a cut after the page sequence has run out
+#   ends the history
 #
 # fsfuzz stops accepted below (-i), counted as warnings: ssffs.md documents each behaviour.
 #   TMFBUSY        TOO_MANY_FILES while an erase is in flight
@@ -72,7 +95,7 @@ set -u
 repo_root=$(cd -- "$(dirname -- "$0")/../.." && pwd)
 cd "$repo_root" || exit 2
 
-usage() { echo "usage: $0 [-s SEED] [-n COUNT] [-j JOBS] [fs | fsr]" >&2; exit 2; }
+usage() { echo "usage: $0 [-s SEED] [-n COUNT] [-j JOBS] [fs | fsr | nand]" >&2; exit 2; }
 is_num() { case $1 in '' | 0* | *[!0-9]*) return 1 ;; esac; }
 
 seed=1
@@ -90,7 +113,7 @@ shift $((OPTIND - 1))
 is_num "$seed" && is_num "$count" && is_num "$jobs" || usage
 [ $# -le 1 ] || usage
 what=${1:-all}
-case $what in fs | fsr | all) ;; *) usage ;; esac
+case $what in fs | fsr | nand | all) ;; *) usage ;; esac
 
 cc=${CC:-gcc}
 out=unittest/build-cov/fsfuzz
@@ -107,6 +130,12 @@ common="_storage/ssffssim.c ssfport.c _edc/ssfcrc32.c _crypto/ssfprng.c _crypto/
     _crypto/ssfcrypt.c _crypto/ssfaessiv.c _crypto/ssfaescmac.c _crypto/ssfaesctr.c
     _crypto/ssfhkdf.c _crypto/ssfhmac.c _crypto/ssfsha2.c _crypto/ssfsha1.c _crypto/ssfsha3.c"
 
+# Starts no build past the job limit: each waits for the batch of $jobs before it
+built=0
+slot() {
+    [ $built -gt 0 ] && [ $((built % jobs)) -eq 0 ] && wait
+    built=$((built + 1))
+}
 # build MODULE NAME WRAP FLAGS...: $out/MODULE_NAME from MODULE.c and its tester
 build() {
     mod=$1 name=$2 wrap=$3
@@ -119,22 +148,35 @@ build() {
 fs() {
     n=$1
     shift
+    slot
     build ssffs "$n" "-Wl,--wrap=SSFFSSimProgram -Wl,--wrap=SSFFSSimEraseStart" "$@" &
 }
 # fsr NAME UNIT SECTOR MAX_RECORD CONSUMERS ENCRYPTION WORK_BUF
 fsr() {
+    slot
     build ssffsr "$1" "-Wl,--wrap=SSFAESCTRBegin -Wl,--wrap=SSFFSSimProgram
         -Wl,--wrap=SSFFSSimEraseStart" -DSSF_FS_PROGRAM_UNIT="$2" \
         -DSSF_FSR_PROGRAM_UNIT="$2" -DSSF_FSR_SECTOR_SIZE="$3" -DSSF_FSR_MAX_RECORD="$4" \
         -DSSF_FSR_MAX_CONSUMERS="$5" -DSSF_FSR_ENABLE_ENCRYPTION="$6" \
         -DSSF_FSR_WORK_BUF_SIZE="$7" &
 }
+# nand NAME PAGES_PER_BLOCK PAGE_SIZE SPARE_SIZE
+nand() {
+    slot
+    # shellcheck disable=SC2086
+    $cc $cflags $includes -include tools/fsfuzz/nandport.h -DSSF_NAND_ENABLE_STORAGE_SIM=0 \
+        -DSSF_NAND_MAX_BLOCKS=24 -DSSF_NAND_MAX_SECTORS=6 -DSSF_NAND_MAX_PAGES_PER_BLOCK="$2" \
+        -DSSF_NAND_MAX_PAGE_SIZE="$3" -DSSF_NAND_MAX_SPARE_SIZE="$4" tools/fsfuzz/nandfuzz.c \
+        _storage/ssfnand.c ssfport.c _edc/ssfcrc16.c _edc/ssfcrc32.c -o "$out/ssfnand_$1" \
+        -lm -lpthread > "$out/log/build_ssfnand_$1.txt" 2>&1 || : > "$out/log/build_failed" &
+}
 
 small="-DSSF_FS_SECTOR_SIZE=512 -DSSF_FS_MAX_FILES=6 -DSSF_FS_MAX_FILE_SIZE=1024
     -DSSF_FS_MIN_EXTENT=64"
 fs_names="p1s512 p16s512 p1s4k p16s4k p4s1k p1s512ne"
 fsr_names="c1 c2 c3 c4 c5"
-if [ "$what" != fsr ]; then
+nand_names="p512 p2k"
+if [ "$what" = all ] || [ "$what" = fs ]; then
     # shellcheck disable=SC2086
     {
         fs p1s512 -DSSF_FS_PROGRAM_UNIT=1 $small -DSSF_FS_WORK_BUF_SIZE=8
@@ -146,7 +188,11 @@ if [ "$what" != fsr ]; then
     fs p4s1k -DSSF_FS_PROGRAM_UNIT=4 -DSSF_FS_SECTOR_SIZE=1024 -DSSF_FS_MAX_FILES=3 \
         -DSSF_FS_MAX_FILE_SIZE=3000 -DSSF_FS_MIN_EXTENT=32
 fi
-if [ "$what" != fs ]; then
+if [ "$what" = all ] || [ "$what" = nand ]; then
+    nand p512 16 512 16
+    nand p2k 64 2048 64
+fi
+if [ "$what" = all ] || [ "$what" = fsr ]; then
     fsr c1 1 512 360 4 1 64
     fsr c2 16 512 352 2 1 16
     fsr c3 1 512 380 1 0 8
@@ -163,13 +209,22 @@ fi
 # One line per job: a log name, then the command
 accept=TMFBUSY,TMFEXCL,TMFPUMPX,TMFHELD,TMFNOROOM,TMFBADSEC,RMFULL,RMHALFVOID,MAXW,TIMING,FMTMIX,RESIDUE
 list() {
-    if [ "$what" != fs ]; then
+    if [ "$what" = all ] || [ "$what" = nand ]; then
+        for b in $nand_names; do for m in 7 17 31 33 79 129 545 1055 2063; do
+            # In parts, as one is long
+            for i in 0 1 2; do
+                echo "ssfnand_${b}_m${m}_$i $out/ssfnand_$b -m $m -S $((seed + (i * count)))" \
+                    "-n $count"
+            done
+        done; done
+    fi
+    if [ "$what" = all ] || [ "$what" = fsr ]; then
         for b in $fsr_names; do for m in 1 2 3 4; do
             echo "ssffsr_${b}_m$m $out/ssffsr_$b --seed $seed --count $((3 * count))" \
                 "--mode $m"
         done; done
     fi
-    if [ "$what" != fsr ]; then
+    if [ "$what" = all ] || [ "$what" = fs ]; then
         for b in $fs_names; do for m in none cut fail weak decay1 decayN rdfault \
             forge; do
             for s in 2 3 4 5; do for e in 0 1; do

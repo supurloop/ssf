@@ -572,15 +572,15 @@ so the formatting build can still read every file.
 |--------|---------|-------------|
 | `SSF_FS_SECTOR_SIZE` | `4096` | Erase sector size: 512 to 65536, a multiple of the program unit. A file may have at most 32 extents, so `(SSF_FS_MAX_FILE_SIZE + 16) / (SSF_FS_SECTOR_SIZE - H - R)` must be under 31 (`H`, `R`: [Sizing a volume](#ex-sizing)): with 512 the default file size does not build, and the largest is 9469, or 7423 at program unit 16. |
 | `SSF_FS_PROGRAM_UNIT` | `1` | Smallest program unit: 1, 2, 4, 8 or 16 bytes |
-| `SSF_FS_MAX_SECTORS` | `32` | Most sectors in a volume; 16 bytes each in `SSFFSVol_t` and on `SSFFSStat()`'s stack |
+| `SSF_FS_MAX_SECTORS` | `32` | Most sectors in a volume, 2 to 65535; 16 bytes each in `SSFFSVol_t` and on `SSFFSStat()`'s stack |
 | `SSF_FS_MAX_FILES` | `32` | Most files in a volume, 1 to 32767; sizes the RAM index in `SSFFSVol_t`, and adds 24 bytes each to Mount's stack (1.0 KB for its largest frame at 32, 6.2 KB at 256). Leave spare entries if files are removed ([wear of removes](#notes)) |
 | `SSF_FS_MAX_FILE_SIZE` | `12288` | Largest file in bytes; also sizes each index entry. Stored by Format (see above). |
 | `SSF_FS_MIN_EXTENT` | `256` | Smallest file piece started in a partly used sector; 1 to `SSF_FS_SECTOR_SIZE` - 1 |
 | `SSF_FS_WORK_BUF_SIZE` | `64` | Stack work buffer, a multiple of the program unit; larger is faster |
 | `SSF_FS_ENABLE_ENCRYPTION` | `0` | `1` compiles in [encryption](#encryption) (`1` in the unit-test build) |
-| `SSF_FS_STACK_WIPE_SIZE` | `2560`, plus 4 for each byte of `SSF_FS_WORK_BUF_SIZE` over 64, 24 for each file of `SSF_FS_MAX_FILES` over 32 and 16 for each extent a file can have over 5 | Dead stack zeroed at the end of calls that use a key, a multiple of 8 up to 65536, where the default stops too (about 2,650 files); `0` turns it off (see [Resources](#resources)) |
+| `SSF_FS_STACK_WIPE_SIZE` | `2560`, plus 4 for each byte of `SSF_FS_WORK_BUF_SIZE` over 64, 24 for each file of `SSF_FS_MAX_FILES` over 32 and 16 for each extent a file can have over 5 | Dead stack zeroed at the end of calls that use a key, 0 to 65536 and a multiple of 8; the default stops at 65536 too (about 2,650 files); `0` turns it off (see [Resources](#resources)) |
 | `SSF_FS_ENABLE_STORAGE_SIM` | `1` | `1` uses [`ssffssim`](ssffssim.md) as the port; `0` the [`SSF_FS_PORT_*` macros](#porting) |
-| `SSF_FS_SIM_MAX_UNREADABLE` | `8` | `ssffssim` only: units it can mark unreadable at once |
+| `SSF_FS_SIM_MAX_UNREADABLE` | `8` | `ssffssim` only: units it can mark unreadable at once, 1 to 255 |
 | `SSF_FS_EXHAUSTIVE_UNIT_TEST` | `0` | Unit test only: `1` runs the decay test on every bit (slow) |
 | `SSF_FS_ENDURANCE_TEST` | `0` | Unit test only: `1` runs the endurance test and prints a wear report (slow) |
 

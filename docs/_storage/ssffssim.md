@@ -92,8 +92,7 @@ injects power cuts, device failures, bit decay and read errors.
 - **Not modelled:** pages (a program that wraps or is split at a page boundary); a program or
   erase that disturbs another unit or sector; decay that depends on wear or time (flip the bits
   with [`SSFFSSimFlipBit()`](#ssffssimflipbit)); a read that returns stale data as success; a busy
-  program (only an erase can be in flight); a failed read leaves `dataOut` as it was, though a
-  real port may leave other bytes in it. A cut does not itself leave a marginal bit: mark one
+  program (only an erase can be in flight). A cut does not itself leave a marginal bit: mark one
   after it with `SSFFSSimSetMarginal()`. A marginal bit at or above offset 2^29 - 1 (a device of
   512 MB) cannot be marked. A failure that lasts, other than a sector whose erase always fails with
   no effect and a unit whose program always fails torn: a program that always reports success and
@@ -101,6 +100,9 @@ injects power cuts, device failures, bit decay and read errors.
   erase that always fails torn, late or without a status. Each happens once
   ([`SSFFSSimFailKindAt()`](#ssffssimfailkindat)), and a test cannot arm it again between the ops of
   one call.
+- **Failed reads write to the buffer**, as a real port may: every read that returns `false` fills
+  all `len` bytes of `dataOut`, in turn with a pattern, with `0xFF` (looks erased) and with `0x00`.
+  A module that uses the buffer after a failed read fails its tests.
 - **Deterministic:** torn patterns and marginal reads come from a PRNG seeded with zeros at init, or by
   `SSFFSSimSetSeed()`; a run is reproducible from its seed and op indexes.
 - **Counters:** an op cut other than clean counts; a clean cut, a `CLEAN` failure, or an op while
@@ -172,7 +174,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 5.1 KB | — | 700–710 B | — |
+| 5.2 KB | — | 700–710 B | — |
 
 - `SSFFSSim_t` is caller-owned: 448 bytes, plus the device memory and the optional
   erase-count array (4 bytes per sector).
@@ -285,8 +287,8 @@ Port read (`SSF_FS_PORT_READ`, `SSF_FSR_PORT_READ`).
 | `dataOut` | out | `uint8_t *` | Data read. Non-`NULL`. |
 | `len` | in | `size_t` | At least 1; within the device |
 
-**Returns:** `true` if read; `false`, `dataOut` unchanged, while off, on an unreadable unit, at
-an armed read failure or in a read outage.
+**Returns:** `true` if read; `false` while off, on an unreadable unit, at an armed read failure or
+in a read outage: `dataOut` then holds bytes that are not the device's ([Notes](#notes)).
 
 <a id="ssffssimprogram"></a>
 

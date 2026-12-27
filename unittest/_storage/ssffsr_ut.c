@@ -8915,8 +8915,12 @@ static void _SSFFSRUTEncryptNonce(void)
         r = seed >> 8;
         if ((r % 10u) == 0)
         {
-            /* A power cut at one of the next few flash ops, inside the Appends until it hits, */
-            /* then a remount                                                                 */
+            /* A power cut at one of the next few flash ops, inside the Appends until it hits,  */
+            /* then a remount. Large sectors keep their unreadable units for long: one more cut */
+            /* that leaves up to 3 must fit the simulator's table (C1-02), else the next kind   */
+            if ((kind == SSF_FS_SIM_CUT_UNREADABLE) &&
+                ((_ssfFSRUTSim.unreadableCount + 3u) > SSF_FS_SIM_MAX_UNREADABLE))
+            { kind = (SSFFSSimCut_t)((kind + 1) % SSF_FS_SIM_CUT_MAX); }
             SSFFSSimCutAt(&_ssfFSRUTSim, (r >> 4) % 6u, kind);
             kind = (SSFFSSimCut_t)((kind + 1) % SSF_FS_SIM_CUT_MAX);
             while (SSFFSRAppend(&vol, _ssfFSRUTMem, 1u + ((r >> 8) % SSF_FSR_UT_LEN(200u)), NULL))

@@ -1,7 +1,8 @@
 AUDIT 3 OF THE _storage MODULES: STANDARD, DOCUMENTS, SECURITY, CORRECTNESS, TESTING
 ====================================================================================================
 Date:     2026-12-25 to 2026-12-26
-Code:     7ddff4e8 (branch mqtt), frozen copy in /var/tmp/ssf-audit3/src. No code was changed.
+Code:     7ddff4e8 (branch mqtt), frozen copy in /var/tmp/ssf-audit3/src. The audit changed no code;
+          the fixes of 2026-12-26 and 2026-12-27 are marked at each finding.
 Modules:  ssfcfg, ssffs, ssffsr, ssfnand, ssffssim, ssfnandsim, and the storage tools and documents.
 Standard: wip/fs_fsr_assurance_spec.txt ("spec"), wip/nand_layer_plan.txt (ND decisions) and the
           module documents in docs/_storage/.
@@ -36,7 +37,9 @@ SCALES
 
 COUNTS
   High 3   Medium 7 (6 causes: C8-01 is C3-02 found again)   Low 61   Info 32   Total 103
-  Added while fixing: C3-20, C6-13, C6-14, C6-15 (Medium), C3-21 (Low).
+  Added while fixing: C3-20, C6-13, C6-14, C6-15, C9-19 (Medium), C3-21 (Low).
+  State 2026-12-27: every finding carries a status; none is open. Limits that stay are in the
+  module documents, the standard and the NAND plan.
 
   Slice                      High  Medium  Low  Info
   1 simulators                 0      0      9     3
@@ -363,6 +366,24 @@ Done:     the header is set to 0xff before each port read, in SSFCfgRead() and i
           what a port must do on a failed read. Test: a port read that delivers nothing
           (_SSFCfgUTStrictDeadRead), red on the old code in all three places.
 
+C9-19  FIXED 2026-12-27  Medium, P2  [found while fixing C8-04; fuzz; reproduced, also on 833d1824]
+        ssfnand: a failed log page that an outage keeps in place can cost acknowledged data
+  Where:  ssfnand.c _SSFNANDProgramBody (the compaction after a failed log page fails).
+  Rule:   ssfnand.md (a failed program changes nothing; unreadable bytes are those that decayed).
+  What:   A log page is programmed badly, its read-back shows it, and the compaction that is to
+          move the sector meets a port outage. The program returns false, as it should, but other
+          sectors may then be written. The next mount finds a last page whose header reads, whose
+          data does not, and which is not the newest, and takes it for a decayed one: its bytes read
+          false, and the next compaction gives up that image page, acknowledged data included.
+  Events: a failed page program, an outage right after it, and a reboot before its sector is
+          written.
+  Evidence: nandfuzz mode 7 seed 347, mode 2063 seed 34 (tools/fsfuzz); _SSFNANDUTAfterFailure, red
+          on the old code.
+  Done:   Such a sector is marked WEAK as well, so it is moved before any other program or erase
+          (ND27). Mutants ssfnand_ND27_first and _stale. No format change, no RAM. With no block
+          left the same can still happen: stated in ssfnand.md, as stopping every write would cost
+          more.
+
 ====================================================================================================
 LOW (one line each; details in the slice reports)
 ====================================================================================================
@@ -563,7 +584,12 @@ Over ssfnand, tools, documents
   C8-04  No real-thread test reaches the layer's lock; fsrace, fsfuzz, fsresources skip ssfnand.
          Thread part FIXED 2026-12-27: tools/fsrace runs two partitions and the task on three
          threads (nandrace.c), and reports each of the five locked calls without its lock. fsfuzz
-         and fsresources still skip ssfnand.
+         and fsresources parts FIXED 2026-12-27: tools/fsfuzz has a tester for ssfnand (nandfuzz.c,
+         with a device model of its own; 54 jobs in run.sh), which found C9-19; the limits it allows
+         are listed in run.sh, and mode 256 (crafted generations) is not run. It fails on 8 of 9
+         mutants tried, not on ssfnand_ND16_map. tools/fsresources checks ssfnand at its defaults:
+         peak stack is 560 B, not the 536 B of ssfnand.md and README.md (that is the depth of the
+         port call): corrected.
   C8-05  ssfnandsim.md:161: SSFNANDSim_t is 312 bytes on Cortex-M4, not 304. FIXED 2026-12-26: 312
          bytes, measured; ssffssim.md said 400 for SSFFSSim_t, which is 448 with the new counter
          (440 before).
@@ -592,15 +618,15 @@ Test evidence
          simulators FIXED 2026-12-27: see C1-09. ssfnand also FIXED 2026-12-27 at SIM_MAX_CODEWORDS
          1, MAX_PARTS 255, PRE_ERASED 3 to 65534 and SPARE_BLOCKS 6 to 65534 (above 8 its device is
          too small: the refusals and the geometries run; rows nandcw1, nandparts255, nandpre3,
-         nandpre65534, nandspare8, nandspare65534). PRE_ERASED 3 was the test: its wear run was too
-         short to settle (1.51 times the mean at 4,000 steps, 1.47 at 12,000; the limit of 1.5
-         stays). ssfcfg FIXED 2026-12-27 by C2-02: its test passes at SSF_CFG_MAX_STORAGE_SIZE 17
-         and 65536, WRITE_CHECK_CHUNK_SIZE 1 and 65535 and MAX_SECTORS 1 and 4294967295. At
-         MAX_SECTORS 2 the later test of C9-16 failed (it took the last sector for one that is not
-         there); it passes now (rows cfgmin, cfgsec2). ssffs at SSF_FS_MIN_EXTENT 1024 with program
-         unit 16 FIXED 2026-12-27: the test's last write already reclaimed the sector the two tests
-         measure, so it is smaller now; it passes at 256, 512, 1024 and 2048 at program units 1, 4,
-         8 and 16 (row fsminext1024).
+         nandpre65534, nandspare8, nandspare65534, now 65533: C8-08). PRE_ERASED 3 was the test: its
+         wear run was too short to settle (1.51 times the mean at 4,000 steps, 1.47 at 12,000; the
+         limit of 1.5 stays). ssfcfg FIXED 2026-12-27 by C2-02: its test passes at
+         SSF_CFG_MAX_STORAGE_SIZE 17 and 65536, WRITE_CHECK_CHUNK_SIZE 1 and 65535 and MAX_SECTORS 1
+         and 4294967295. At MAX_SECTORS 2 the later test of C9-16 failed (it took the last sector
+         for one that is not there); it passes now (rows cfgmin, cfgsec2). ssffs at
+         SSF_FS_MIN_EXTENT 1024 with program unit 16 FIXED 2026-12-27: the test's last write already
+         reclaimed the sector the two tests measure, so it is smaller now; it passes at 256, 512,
+         1024 and 2048 at program units 1, 4, 8 and 16 (row fsminext1024).
   C9-06  ssfnand has no mutants, matrix rows, build-check cases or threaded test. FIXED 2026-12-27:
          50 mutants, seven matrix rows (nandpre0 to nandmax), the cases of C8-03 and the threads of
          C8-04.
@@ -624,9 +650,21 @@ Test evidence
   C9-09  No ssffsr C03 mutant and no ssffs C15 mutant. ssffs part FIXED 2026-12-27: mutant
          ssffs_C15_shared, caught by tools/fsrace. ssffsr part FIXED 2026-12-27: mutants
          ssffsr_C03_crc and ssffsr_C03_lookup.
-  C9-10  No test or argument for a failed read that writes to the buffer (T03).
-  C9-11  No dated record of exhaustive, endurance or cross-target runs (T12).
-  C9-12  PU 1 and nand-upper combinations no script runs; they pass.
+  C9-10  No test or argument for a failed read that writes to the buffer (T03). FIXED 2026-12-27: a
+         failed read fills the buffer in both simulators, in turn with a pattern, 0xFF and zeros; it
+         is the only behaviour, stated in their documents and in T03. Tests _SSFFSSimUTBadReads and
+         _SSFNANDSimUTBadReads; mutants ssffs_C08_badread and ssfnand_U5_badread are caught with it
+         and were missed without. No module relied on the buffer.
+  C9-11  No dated record of exhaustive, endurance or cross-target runs (T12). FIXED 2026-12-27: run
+         and dated in unittest/tools/slow_runs.txt, to which T12 points; the runs are matrix rows
+         (fsexhaust, fsendure, fsrexhaust, fsrexhaustp1, fsrendure, nandupperall) that run only when
+         named.
+  C9-12  PU 1 and nand-upper combinations no script runs; they pass. FIXED 2026-12-27: features.sh
+         runs the program unit 1 and ssfnand-upper programs in the rows thread0, fsenc0, fsrenc0,
+         fsrcons4 and nandpre0, and has new rows nandupper2, 4 and 8 and fsr64kp2 to fsr64kp16. Row
+         fsr64kp16 first failed: _SSFFSRUTEncryptNonce filled the simulator's table of unreadable
+         units (a fault of the test, not of ssffsr); it now takes the next kind of cut when the
+         table has no room. All pass.
   C9-13  The ssffs model test uses 3 of the 7 cut shapes (T04). FIXED 2026-12-27: it draws from all
          7 shapes and passes at program units 1 and 16; no fault in the module or the model.
 
@@ -705,9 +743,21 @@ INFO (one line each)
   C8-07  ssffsr's stack low end with ssffssim is 1.8 KB, not 1.7 KB. FIXED 2026-12-26: 1.8 KB in
          ssffsr.md and README.md, and for ssffs too (fsresources: 1856 B and 1808 B; ranges.py: 1840
          B and 1792 B).
-  C8-08  No tool compares documented option defaults with _opt/*.h; they agree today.
-  C9-14  T01 says each entry names its tests; the names live only in the generated trace.
-  C9-15  T13's second half (examples follow P10) has no tool.
+  C8-08  No tool compares documented option defaults with _opt/*.h; they agree today. FIXED
+         2026-12-27: tools/fsbuildcheck/options.py, run by its run.sh, compares defaults and ranges
+         of the option tables with _opt/*.h and the #error guards; it fails on a planted default and
+         a planted range. It found four rows with no range (SSF_FS_MAX_SECTORS,
+         SSF_FS_SIM_MAX_UNREADABLE and both stack wipe sizes, worded otherwise), now given.
+         SSF_NAND_SPARE_BLOCKS is now 0 to 65533 in guard, document and row nandspare65533: 65534
+         could not mount any device.
+  C9-14  T01 says each entry names its tests; the names live only in the generated trace. DOCUMENTED
+         2026-12-27: T01 says the trace names the mutants and tests; wip/fs_t01_trace.txt is
+         generated again. The three patches are right as they are: Entry names every entry the
+         mutant breaks, the file name one of them (mutants README).
+  C9-15  T13's second half (examples follow P10) has no tool. FIXED 2026-12-27: tools/doccheck fails
+         an example that mounts and then formats on anything but NOT_FORMATTED, or that mounts both
+         with the key and without it; it fails on a planted case of each. A Format with no Mount
+         before it in its function is checked by reading (T13).
   C9-16  Values computed and never compared; test lines that never run in the default suite. FIXED
          2026-12-27: the ssffsr decay cases are counted against a bound; the ssffsr test of wear
          under cuts reads the log after each cut Append and finds torn records; ssffs's appBytes and
@@ -720,7 +770,11 @@ INFO (one line each)
   C9-17  Two ssffsr read faults are armed and never fire; both are guards by design. FIXED
          2026-12-27: both assert that the fault is still armed afterwards; the first then makes it
          fire.
-  C9-18  The tools work under /tmp unless TMPDIR is set; two ignore the job limit at start.
+  C9-18  The tools work under /tmp unless TMPDIR is set; two ignore the job limit at start. FIXED
+         2026-12-27: builds of tools/fsfuzz and of the mutants stay within the job limit; the usage
+         of fsrace, fsresources, deadstack, fsfuzz, the mutants and the hostile-image runner says
+         that TMPDIR should be a disk; FUZZ_NATIVE=1 runs that one with the host's clang, with no
+         container and no network, and an abort now makes it exit 1.
 
 ====================================================================================================
 FOUND SOUND

@@ -353,7 +353,11 @@ all five were caught in 50 s, the three CRC controls on the seeds. On 2026-12-22
 were caught, the two contract controls within 11,763 inputs and on the seeds; then, built
 natively with clang, all nine, the two marginal ones within 39 inputs.
 
-Builds inside a `gcc:latest` Docker container (apt-installs clang +
+`FUZZ_NATIVE=1 unittest/tools/fuzz/run.sh ssffs 60` builds and runs on the host with its own
+clang and OpenSSL headers: no container and no network. An abort makes the run exit 1. Set
+`TMPDIR` to a disk if `/tmp` is RAM and small.
+
+Without it, builds inside a `gcc:latest` Docker container (apt-installs clang +
 libssl-dev). podman's `docker` CLI works as well; when SELinux is enforcing
 the repository is mounted with the `:z` label. Only the sources git tracks are
 built (listed with `git ls-files` on the host), so untracked or locally excluded files

@@ -637,7 +637,10 @@ LR13 [D] Flash that does not answer is not a blank volume
 
 LR14 [D] One bad read is not a loss
      Shall: a failed read is made again, and only the same read failing twice in a row counts as
-       damage. A wrong, unreported read of the newest header at Mount does not cost its records.
+       damage. A wrong, unreported read of the newest header at Mount does not cost its records, nor
+       does one that makes a header cut short read good: the head's header must read good twice in
+       Mount, or Mount scans once more (amended 2026-12-26, C6-15). Any other sector counts only as
+       part of the window walked from that head, by its sequence.
        ReadRecord gives DEVICE at most once for each failing place, then moves on. While no sector
        header reads, it gives DEVICE each time and passes nothing.
      Under: F06.

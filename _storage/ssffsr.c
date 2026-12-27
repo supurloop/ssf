@@ -1242,7 +1242,8 @@ static bool _SSFFSRMountIsMisread(SSFFSRVol_t *vol, SSFFSRHeader_t *h)
 
 /* --------------------------------------------------------------------------------------------- */
 /* Rebuilds vol's ring from flash: head, window and head sector. Writes nothing. *isMisreadOut:  */
-/* a header after the head now reads newer than it, so the scan's read of that one was wrong.    */
+/* a header after the head now reads newer than it, or the head's own no longer reads good, so   */
+/* one of the scan's reads was wrong.                                                            */
 /* --------------------------------------------------------------------------------------------- */
 static SSFFSROutcome_t _SSFFSRMountScan(SSFFSRVol_t *vol, const uint8_t *keyOpt,
                                         bool *isMisreadOut)
@@ -1353,7 +1354,10 @@ static SSFFSROutcome_t _SSFFSRMountScan(SSFFSRVol_t *vol, const uint8_t *keyOpt,
         vol->serviceCursor[i] = _SSFFSRBoundaryAtOrBefore(vol, vol->serviceCursor[i]);
     }
 
-    *isMisreadOut = _SSFFSRMountIsMisread(vol, &h);
+    /* Or the scan's one good read of the head's header was the wrong one: a cut left it a bit */
+    /* short. Records appended after it would be gone at the next Mount (C6-15)                 */
+    *isMisreadOut = _SSFFSRMountIsMisread(vol, &h) ||
+                    (_SSFFSRReadHeaderOrFail(vol, vol->ctx, vol->head, &h, NULL, NULL) == false);
     return SSF_FSR_OUTCOME_OK;
 }
 

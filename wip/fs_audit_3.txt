@@ -328,8 +328,9 @@ C3-21  FIXED 2026-12-26  Low, P2  [noticed while fixing C3-20; code read]  ssfna
           Limit stated in ssfnand.md: a block that holds only the commit of an erased sector is
           still left out of that mount. Tests _SSFNANDUTMarkUnread and _SSFNANDUTMarkBits.
 
-C6-15  Medium, P2  [found while fixing the ssffsr Lows; reproduced, also on 7ddff4e8]  ssffsr: a
-        torn sector header accepted on one wrong read loses acknowledged records
+C6-15  FIXED 2026-12-26  Medium, P2  [found while fixing the ssffsr Lows; reproduced, also on
+        7ddff4e8]  ssffsr: a torn sector header accepted on one wrong read loses acknowledged
+        records
   Where:  ssffsr.c, Mount's choice of the head sector (a header taken on one read).
   Rule:   LR01, LR02 (an acknowledged record is not lost); LR14 (one wrong read).
   What:   A cut leaves one 0 bit of a new sector's header unprogrammed. Mount misreads that bit
@@ -339,6 +340,13 @@ C6-15  Medium, P2  [found while fixing the ssffsr Lows; reproduced, also on 7ddf
   Events: a power cut in a sector header program and one wrong read of the same bit at Mount.
   Evidence: /var/tmp/ssf-audit3/fix/C6-low/hdr1 (hdr1.c): 0 of 5 acknowledged records read back.
   Fix:    Take a head header only if it decodes on two reads, or close a head with no record.
+  Done:   The head's header is read once more at the end of Mount's scan; if it does not read good
+          Mount scans again, as it did for a newer header misread as bad (FSR-6), so a good header
+          misread there costs time only. Closing an empty head was not chosen: the next open would
+          leave the torn header inside the log, where a later Mount's window would end. One header
+          read (120 bytes) per Mount. A bit that reads good all through one mount and bad later
+          stays LR01's limit (decision 22). Test _SSFFSRUTMountHeaderMisread, red on the old code;
+          mutant ssffsr_LR14_headonce.
 
 C2-01  FIXED 2026-12-26  Medium, P2  [reproduced]  ssfcfg: a header never initialized is checked
         when the port's read delivers nothing

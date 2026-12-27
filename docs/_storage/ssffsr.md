@@ -145,6 +145,9 @@ encryption. No heap.
   record has bytes past its first program (if not, the sector is given up), and the written state
   of the sector after it are decided by two reads that agree, of up to three: closing the newest
   sector on one wrong read would cost a full ring its oldest sector at the next append.
+  The newest sector's header must read good twice, or Mount scans once more: a header that a cut
+  left incomplete, and one wrong read makes look whole, would take records that the next Mount
+  no longer finds. The other calls take a sector only as part of the log Mount found.
   A wrong read that gives the very bit a cut left out can make the torn newest record pass its
   check in that mount: `SSF_FSR_FROM_LAST` then starts at it and reads `CORRUPT`, or the cut
   Service's cursor counts. That Service repeated in the same mount returns true and writes
@@ -603,7 +606,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 10.2–12.8 KB | — | 1.1–2.9 KB | — |
+| 10.3–12.8 KB | — | 1.1–2.9 KB | — |
 
 - **Levers:** low end without encryption and one consumer; high end with encryption and 4.
 - **Peak Stack** is ssffsr's own; add the port's program call. Without encryption the peak is

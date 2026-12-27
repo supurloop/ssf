@@ -4,11 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -1202,7 +1202,6 @@ static SSFFSROutcome_t _SSFFSRMountS
-     for (i = 0; i < SSF_FSR_CURSOR_SLOTS; i++)
-     {
+@@ -1353,3 +1353,2 @@
          if (vol->serviceCursor[i] > vol->endOffset) vol->serviceCursor[i] = vol->endOffset;
 -        vol->serviceCursor[i] = _SSFFSRBoundaryAtOrBefore(vol, vol->serviceCursor[i]);
      }
- 
-     *isMisreadOut = _SSFFSRMountIsMisread(vol, &h);

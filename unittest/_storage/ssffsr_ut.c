@@ -4656,6 +4656,100 @@ static void _SSFFSRUTMountCutMisread(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests that a sector header a cut left one 0 bit short of is not taken as the head's when */
+/* one read of that bit is wrong, and so reads whole (C6-15): records appended after it would be */
+/* gone at the next Mount.                                                                       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTMountHeaderMisread(void)
+{
+    static uint8_t buf[SSF_FSR_MAX_RECORD];
+    SSFFSRVol_t ref;
+    SSFFSRVol_t vol;
+    SSFFSRReader_t reader;
+    SSFFSROutcome_t outcome;
+    size_t got;
+    const uint8_t *keyOpt = _ssfFSRUTKeyOpt;
+    const size_t len = SSF_FSR_UT_LEN(100u);
+    uint64_t start;
+    uint32_t base;
+    uint32_t off;
+    uint32_t skip;
+    uint32_t faults;
+    uint8_t *p;
+    uint8_t good;
+    uint8_t b;
+    uint8_t k;
+    uint8_t pass;
+
+    for (pass = 0; pass < 2u; pass++)
+    {
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+        _ssfFSRUTKeyOpt = (pass == 0) ? NULL : _ssfFSRUTKey;
+#else
+        if (pass > 0) break;
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
+        faults = 0;
+        for (off = 0; off < SSF_FSR_HEADER_SIZE; off += 5u)
+        {
+            for (skip = 0; skip < 8u; skip++)
+            {
+                /* The cut comes in the header program of the second sector's open */
+                _SSFFSRUTFreshVolume(&vol);
+                _SSFFSRUTFillToOpen(&vol);
+                _SSFFSRUTAppendRec(&vol, len, true);
+                SSF_ASSERT(vol.head == 1u);
+                base = SSF_FSR_SECTOR_SIZE;
+                SSFFSRUnmount(&vol);
+                memset(&_ssfFSRUTMem[base + SSF_FSR_RECORD_AREA], 0xff,
+                       SSF_FSR_SECTOR_SIZE - SSF_FSR_RECORD_AREA);
+                p = &_ssfFSRUTMem[base + off];
+                good = *p;
+                if (good == 0xffu) break;
+                for (b = 0; (good & (1u << b)) != 0; b++) { }
+                *p |= (uint8_t)(1u << b);
+                SSF_ASSERT(_SSFFSRUTMountAs(&ref, SSF_FSR_OUTCOME_OK));
+                SSF_ASSERT((ref.head == 0) && ref.isHeadClosed && ref.isSkipNext);
+
+                /* One read gives the byte as it was to be, whichever of Mount's reads it is */
+                memset(&vol, 0, sizeof(vol));
+                SSFFSSimReadFaultAdd(&_ssfFSRUTSim, base + off, skip,
+                                     SSF_FS_SIM_READ_FAULT_FLIP, b);
+                SSF_ASSERT(_SSFFSRUTMountKeyed(&vol, NULL));
+                SSFFSSimDisarm(&_ssfFSRUTSim);
+                faults++;
+
+                /* Every record acknowledged from here on is there after the next Mount */
+                start = 0;
+                for (k = 0; k < 3u; k++)
+                {
+                    _SSFFSRUTAppendRec(&vol, len, true);
+                    if (k == 0)
+                    { start = vol.endOffset - SSF_FSR_RECORD_SIZE(len, _SSFFSRUTCheckSize()); }
+                }
+                SSFFSRUnmount(&vol);
+                SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+                SSF_ASSERT(vol.startOffset == ref.startOffset);
+                SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+                while (SSFFSRTell(&reader) < start)
+                {
+                    (void)SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &got, &outcome);
+                    SSF_ASSERT((outcome == SSF_FSR_OUTCOME_OK) ||
+                               (outcome == SSF_FSR_OUTCOME_CORRUPT));
+                }
+                SSF_ASSERT(SSFFSRTell(&reader) == start);
+                for (k = 0; k < 3u; k++) _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, len);
+                _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_END, 0);
+                SSFFSRUnmount(&vol);
+                SSFFSRUnmount(&ref);
+            }
+        }
+        SSF_ASSERT(faults >= 64u);
+    }
+    _ssfFSRUTKeyOpt = keyOpt;
+    _SSFFSRUTSimDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests that one 0 bit left of a torn record in the head keeps it closed when any one read */
 /* Mount makes of it is wrong (FS-41): its units must not be programmed again.                   */
 /* --------------------------------------------------------------------------------------------- */
@@ -10081,6 +10175,7 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTMountMisread();
     _SSFFSRUTMountTearMisread();
     _SSFFSRUTMountCutMisread();
+    _SSFFSRUTMountHeaderMisread();
     _SSFFSRUTHeaderNeverReads();
     _SSFFSRUTReadQuery();
     _SSFFSRUTNoAnswer();

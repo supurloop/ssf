@@ -14,7 +14,7 @@ C04).
 ## Running
 
 ```sh
-unittest/tools/mutants/run.sh                 # all 313, about 4 minutes on 24 CPUs
+unittest/tools/mutants/run.sh                 # all 314, about 4 minutes on 24 CPUs
 unittest/tools/mutants/run.sh 'ssffsr_LR14'   # those whose name matches a regex
 ```
 
@@ -68,7 +68,7 @@ survives is a missing test: write the test, show it failing on the mutant, then 
 
 ## By entry
 
-304 mutants cover 74 of the 76 entries. The unit tests catch 276; the tools catch 18 more. The
+314 mutants cover 74 of the 76 entries. The unit tests catch 287; the tools catch 18 more. The
 last column names the mutants that survive the unit tests; the sections after the table say
 why.
 
@@ -119,20 +119,20 @@ why.
 | AS08 | No timing leak of secrets through branches | 2 | 0 | `ssffs_AS08_ct`, `ssffs_AS08_tag` |
 | AS09 | Standard constructions | 0 | 0 | No mutant: see below |
 | AS10 | Records and headers are authentic | 19 | 18 | `ssffs_AS10_k_live_unchecked` |
-| LR01 | Durability | 4 | 4 |  |
+| LR01 | Durability | 5 | 5 |  |
 | LR02 | Atomic append | 6 | 6 |  |
-| LR03 | Records read back exactly, in order | 5 | 5 |  |
+| LR03 | Records read back exactly, in order | 9 | 9 |  |
 | LR04 | Failed append | 1 | 1 |  |
 | LR05 | Offsets only increase | 3 | 3 |  |
 | LR06 | Bounded, oldest-first loss in the ring | 6 | 6 |  |
 | LR07 | At-least-once service | 3 | 3 |  |
 | LR08 | A cursor is always a record boundary | 2 | 2 |  |
 | LR09 | Damaged data is detected | 2 | 2 |  |
-| LR10 | Decay has a bounded reach | 1 | 1 |  |
+| LR10 | Decay has a bounded reach | 2 | 2 |  |
 | LR11 | Format is all or nothing | 3 | 3 |  |
 | LR12 | Reset is all or nothing | 3 | 3 |  |
 | LR13 | Flash that does not answer is not a blank volume | 7 | 6 | `ssffsr_LR13_noreread` |
-| LR14 | One bad read is not a loss | 11 | 9 | `ssffsr_LR14_failflag`, `ssffsr_LR14_norescan` |
+| LR14 | One bad read is not a loss | 16 | 15 | `ssffsr_LR14_failflag` |
 | LR15 | A lasting bad unit or sector never stops the log | 12 | 12 |  |
 | LR16 | The spare is known blank before use | 2 | 2 |  |
 | LR17 | Even wear | 2 | 2 |  |
@@ -186,9 +186,6 @@ that a fault in the spec cannot reach.
   Format uses that flag, and only to give DEVICE when every sector fails. So the mutant can
   turn OK into DEVICE, a refusal that writes nothing, and only if every sector's header read
   fails once. The simulator arms one read fault at a time.
-- `ssffsr_LR14_norescan`: Mount's second scan after a wrong read (FSR-6). Since FSR-9 each
-  record header, record and sector header read at Mount that fails its check is read again,
-  so one wrong read no longer reaches the second scan. It is kept for worse cases.
 
 Caught by a tool:
 

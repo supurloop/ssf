@@ -729,6 +729,84 @@ static void _SSFCfgUTStrictCut(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests reads of blocks made by hand (C7-02): any length, ID, version and magic, with a    */
+/* CRC that is right for them or one bit of the block changed after it, into a buffer of any     */
+/* size. Read takes exactly the blocks that are good and fit, never reads past the sector, and   */
+/* writes nothing past the buffer's size.                                                        */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFCfgUTStrictHostile(void)
+{
+    uint32_t r = 0x0c7002u;
+    uint32_t goods = 0;
+    uint32_t fits = 0;
+    uint32_t pick[6];
+    uint32_t round;
+    uint32_t i;
+    size_t dataSize;
+    dataId_t id;
+    dataId_t storedId;
+    dataVersion_t version;
+    dataVersion_t got;
+    uint32_t magic;
+    uint16_t len;
+    uint16_t inLen;
+    bool isGood;
+
+    for (round = 0; round < 6000u; round++)
+    {
+        for (i = 0; i < 6u; i++)
+        {
+            r = (r * 1103515245u) + 12345u;
+            pick[i] = r >> 8;
+        }
+        /* The length is mostly near the most data, the buffer mostly near the length */
+        id = ((pick[0] & 1u) != 0) ? SSF_CFG_UT_LAST_ID : 0;
+        len = (uint16_t)pick[1];
+        if ((pick[0] & 6u) != 0) len = (uint16_t)(pick[1] % (SSF_CFG_UT_MAX_DATA + 1u));
+        if ((pick[0] & 24u) == 0) len = (uint16_t)(SSF_CFG_UT_MAX_DATA + (pick[1] % 20u));
+        dataSize = pick[2] % (sizeof(_ssfCfgUTIn) + 1u);
+        if ((pick[0] & 32u) != 0)
+        {
+            dataSize = (size_t)len + (pick[2] % 3u);
+            if (dataSize > 0) dataSize--;
+            dataSize = SSF_CFG_UT_MIN(dataSize, sizeof(_ssfCfgUTIn));
+        }
+        storedId = ((pick[3] % 8u) == 0) ? (dataId_t)(pick[3] >> 3) : id;
+        version = (dataVersion_t)(pick[4] & 0x7fffu);
+        if (((pick[4] >> 16) % 8u) == 0) version = (dataVersion_t)(-1 - (int32_t)version);
+        magic = ((pick[5] % 8u) == 0) ? pick[5] : SSF_CFG_MAGIC;
+
+        _SSFCfgUTStrictCraft(id, storedId, len, version, magic);
+        isGood = (storedId == id) && (version >= 0) && (magic == SSF_CFG_MAGIC) &&
+                 (len <= SSF_CFG_UT_MAX_DATA);
+        if (((pick[5] >> 8) % 8u) == 0)
+        {
+            i = SSF_CFG_UT_HEADER_SIZE + SSF_CFG_UT_MIN((uint32_t)len, SSF_CFG_UT_MAX_DATA);
+            i = (pick[2] >> 4) % (i * 8u);
+            _ssfCfgUTFlash[_SSFCfgUTSlot(id)][i / 8u] ^= (uint8_t)(1u << (i % 8u));
+            isGood = false;
+        }
+        if (isGood) goods++;
+
+        memset(_ssfCfgUTIn, 0xa5, sizeof(_ssfCfgUTIn));
+        inLen = 0xa5a5u;
+        got = _SSFCfgUTStrictRead(_ssfCfgUTIn, &inLen, dataSize, id);
+        if (isGood && (len <= dataSize))
+        {
+            SSF_ASSERT((got == version) && (inLen == len));
+            i = (uint32_t)_SSFCfgUTSlot(id);
+            SSF_ASSERT(memcmp(_ssfCfgUTIn, &_ssfCfgUTFlash[i][SSF_CFG_UT_HEADER_SIZE], len) == 0);
+            fits++;
+        }
+        else SSF_ASSERT((got == SSF_CFG_DATA_VERSION_INVALID) && (inLen == 0xa5a5u));
+        for (i = (uint32_t)dataSize; i < sizeof(_ssfCfgUTIn); i++)
+        { SSF_ASSERT(_ssfCfgUTIn[i] == 0xa5u); }
+        _SSFCfgUTStrictCheck(0, 0);
+    }
+    SSF_ASSERT((fits > 0) && (goods > fits) && (round > goods));
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests ssfcfg on the strict flash port: every sector starts as never erased, all bits 0,  */
 /* so a program without an erase before it is a fault. In builds with thread support the lock is */
 /* made once by Init, free between calls and destroyed by DeInit.                                */
@@ -750,6 +828,7 @@ static void _SSFCfgUTStrict(void)
     _SSFCfgUTStrictReadTries();
     _SSFCfgUTStrictDeadRead();
     _SSFCfgUTStrictCut();
+    _SSFCfgUTStrictHostile();
 
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
     _SSFCfgUTStrictDeInit();

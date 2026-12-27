@@ -1,4 +1,4 @@
-# ssffs and ssffsr mutants
+# ssffs, ssffsr and ssfnand mutants
 
 Each patch here breaks one promise of the spec (`wip/fs_fsr_assurance_spec.txt`, entry T05) in a
 copy of `_storage/ssffs.c` or `_storage/ssffsr.c`. The module's own unit test is the judge: a
@@ -8,13 +8,16 @@ never change. A few promises are checked by a tool instead (`tools/deadstack`,
 `tools/ctcheck`, `tools/fsrace`, `tools/fsresources`); their mutants survive the unit tests
 and are caught by the tool.
 
+The `ssfnand_*` patches do the same for `_storage/ssfnand.c`. Their promises are those of the
+NAND plan (`wip/nand_layer_plan.txt`); see [ssfnand](#ssfnand) below.
+
 The hostile-image controls in `unittest/tools/fuzz/controls` do the same for the fuzzers (C03,
 C04).
 
 ## Running
 
 ```sh
-unittest/tools/mutants/run.sh                 # all 314, about 4 minutes on 24 CPUs
+unittest/tools/mutants/run.sh                 # all 364, about 4 minutes on 24 CPUs
 unittest/tools/mutants/run.sh 'ssffsr_LR14'   # those whose name matches a regex
 ```
 
@@ -24,8 +27,9 @@ The script first checks that the unmodified modules pass in every build. It then
 line per mutant and exits 1 if any result differs from what its patch says.
 
 `TRACE=<file>` also records which unit test catches each mutant (the case under
-`SSFFSUnitTest()` or `SSFFSRUnitTest()`, found with gdb), and `trace.py <file>` turns that into
-the traceability table `wip/fs_t01_trace.txt` (spec T01):
+`SSFFSUnitTest()`, `SSFFSRUnitTest()` or `SSFNANDUnitTest()`, found with gdb), and
+`trace.py <file>` turns that into the traceability table `wip/fs_t01_trace.txt` (spec T01),
+without the ssfnand mutants:
 
 ```sh
 TRACE=/tmp/trace.txt unittest/tools/mutants/run.sh
@@ -36,6 +40,8 @@ Builds: each module at program unit 1 with its default geometry, at program unit
 (ssffsr: 4 KB sectors), and with 512-byte sectors; ssffsr also with 1-byte records. The ssffs
 unit test is written for 4 KB sectors and skips most cases at 512 bytes. Today, the first two
 builds catch every mutant that is caught but `ssffsr_LR07_short`, which needs 1-byte records.
+ssfnand is built with its default options, with no spare and no pre-erased block, and with the
+largest blocks and pages; each build catches every ssfnand mutant that is caught.
 
 ## A patch
 
@@ -49,7 +55,8 @@ Caught-by: unit
 ...
 ```
 
-`Entry` names the spec entries the mutant breaks. `Caught-by` is one of:
+`Entry` names the spec entries the mutant breaks (for ssfnand, entries of the NAND plan).
+`Caught-by` is one of:
 
 - `unit`: the unit tests must catch it.
 - `argued`: it survives, and the reason is below.
@@ -68,9 +75,9 @@ survives is a missing test: write the test, show it failing on the mutant, then 
 
 ## By entry
 
-314 mutants cover 74 of the 76 entries. The unit tests catch 287; the tools catch 18 more. The
-last column names the mutants that survive the unit tests; the sections after the table say
-why.
+314 mutants of ssffs and ssffsr cover 74 of the 76 entries. The unit tests catch 287; the
+tools catch 18 more. The last column names the mutants that survive the unit tests; the
+sections after the table say why.
 
 | Entry | Promise | Mutants | Caught | Survive |
 |---|---|---|---|---|
@@ -150,6 +157,67 @@ why.
 | LS08 | Keys leave RAM | 4 | 1 | `ssffsr_LS08_ctr`, `ssffsr_LS08_fmt`, `ssffsr_LS08_wipe` |
 | LS09 | No timing leak of secrets through branches | 4 | 0 | `ssffsr_LS09_ct`, `ssffsr_LS09_hdr`, `ssffsr_LS09_head`, `ssffsr_LS09_rec` |
 | LS10 | Standard constructions | 0 | 0 | No mutant: see below |
+
+## ssfnand
+
+50 mutants, each named after the first entry it breaks: `U` (what an upper volume needs), `DR`
+and `ND` entries of the NAND plan. The unit tests catch 45 and `tools/fsrace` the 5 without the
+lock. The table is of first entries.
+
+| Entry | Promise | Mutants | Caught | Survive |
+|---|---|---|---|---|
+| U5 | Read, program and erase tell a failure of the device | 6 | 6 |  |
+| U8 | Geometry and partition limits | 4 | 4 |  |
+| DR04 | Page headers, whatever they hold | 7 | 7 |  |
+| ND04 | A torn or marginal page is rewritten before it is relied on | 2 | 2 |  |
+| ND06 | A record counts only when it is whole | 3 | 3 |  |
+| ND07 | Two header copies; a page with neither is known lost | 2 | 2 |  |
+| ND08 | Programs are read back; a copy that reads serves | 2 | 2 |  |
+| ND10 | The reserve Format checks | 2 | 2 |  |
+| ND13 | One lock for each instance | 5 | 0 | `ssfnand_ND13_erase`, `ssfnand_ND13_program`, `ssfnand_ND13_read`, `ssfnand_ND13_remount`, `ssfnand_ND13_task` |
+| ND14 | Format leaves no mounted state | 1 | 1 |  |
+| ND15 | Even wear | 3 | 3 |  |
+| ND16 | Failed blocks are remembered | 1 | 1 |  |
+| ND17 | Bytes that do not read stay unreadable | 3 | 3 |  |
+| ND19 | A log page no mount saw | 1 | 1 |  |
+| ND20 | A commit no mount saw | 2 | 2 |  |
+| ND21 | The last page is settled once | 1 | 1 |  |
+| ND22 | What a mount saw | 1 | 1 |  |
+| ND23 | A rewrite still due | 1 | 1 |  |
+| ND24 | Which kept block goes first | 1 | 1 |  |
+| ND25 | One scrub in a patrol round | 1 | 1 |  |
+| ND26 | A bad mark that did not read | 1 | 1 |  |
+
+- `ssfnand_ND13_*`: a call without the lock. The unit test has one thread. `tools/fsrace` runs two
+  partitions on two threads with the task on a third, and reports each of the five.
+
+Changing every comparison, constant, flag and statement of `ssfnand.c`, one at a time, gave 1432
+mutants. 73 of them survive the unit test in six builds (three with sanitizers). None is kept
+here. They fall into these groups:
+
+- Ties and first or last steps that change nothing: `<` for `<=` between equal counts or
+  sequences, a loop that also visits the commit page or the page after the last (their record
+  length is 0), a fourth rewrite pass (nothing is left for it).
+- Values set twice, or that nothing reads: buffers and headers cleared before every field used
+  is written, the unused rest of a commit page, a free block's state of 0, a first generation
+  of 0 in place of 1, the last generation not used.
+- Second guards. A program forgets the cached page, but an erase already did, and a page is
+  programmed once after it. A pending record is dropped at a page with no header; it could not
+  go on past that page anyway. The offset and length of an indexed page are checked again when
+  it is read; they differ only if the device changed while mounted.
+- `pages >= pagesPerBlock` in a program to a sector with no block: a sector's image fits in all
+  but two pages, and one program is at most a sector, so it is never true.
+- Port results outside the interface: an ECC result past the enumeration, and a retry that does
+  not set the ECC result. The simulator returns neither.
+- The partition size of 2^32 - 1 bytes exactly, and a spare size of 0, are refused by another
+  check or cannot be built on the host.
+- A sector with no block, or whose commit decayed, marked for a rewrite: it is rewritten as it
+  reads, erased or unreadable, at the cost of one block.
+- The mutex created and destroyed: on the host a zeroed mutex works, and destroying it frees
+  nothing.
+- Variables read before they are set (the header of a cached page whose payload is bad, the
+  patrol's old flags, a retired block's number): the stack still holds the right value. The
+  compiler warns of the last two.
 
 ## Why the survivors survive
 

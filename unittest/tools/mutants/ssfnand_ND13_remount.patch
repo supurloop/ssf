@@ -1,0 +1,16 @@
+Control: SSFNANDIsRemountNeeded does not take the instance lock.
+Entry: ND13
+Caught-by: fsrace
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -2227,9 +2227,7 @@ bool SSFNANDIsRemountNeeded(SSFNAND_t *n
+     SSF_REQUIRE(nand != NULL);
+     SSF_REQUIRE(nand->magic == SSF_NAND_MAGIC);
+ 
+-    SSF_NAND_THREAD_SYNC_ACQUIRE(nand);
+     isNeeded = nand->isRemountNeeded;
+-    SSF_NAND_THREAD_SYNC_RELEASE(nand);
+     return isNeeded;
+ }
+ 

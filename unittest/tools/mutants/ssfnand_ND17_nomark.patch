@@ -1,0 +1,14 @@
+Control: A compaction does not mark an image page whose bytes did not read.
+Entry: ND17
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -1213,7 +1213,6 @@ static bool _SSFNANDCompact(SSFNAND_t *n
+                     isRestart = true;
+                     break;
+                 }
+-                bad[k / 8u] |= (uint8_t)(1u << (k % 8u));
+                 memset(nand->writeBuf, 0xff, pe - ps);
+             }
+             if (a < e) memcpy(&nand->writeBuf[a - ps], &data[a - within], e - a);

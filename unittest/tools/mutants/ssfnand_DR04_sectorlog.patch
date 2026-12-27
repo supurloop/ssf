@@ -1,0 +1,16 @@
+Control: A log page may name a sector the device does not have.
+Entry: DR04
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -1543,8 +1543,7 @@ static bool _SSFNANDFindLog(SSFNAND_t *n
+     {
+         if (_SSFNANDReadPage(nand, b, p, &kind, hdrOut) == false) return false;
+         if (kind == SSF_NAND_PAGE_CLEAN) return true;
+-        if ((kind >= SSF_NAND_PAGE_HDR) && (hdrOut->kind == SSF_NAND_KIND_LOG) &&
+-            (hdrOut->sector < nand->sectorCount))
++        if ((kind >= SSF_NAND_PAGE_HDR) && (hdrOut->kind == SSF_NAND_KIND_LOG))
+         {
+             *isFoundOut = true;
+             return true;

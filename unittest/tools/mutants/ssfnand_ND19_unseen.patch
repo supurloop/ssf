@@ -1,0 +1,16 @@
+Control: A last log page that a mount did not see is taken when it reads later.
+Entry: ND19
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -929,8 +929,7 @@ static bool _SSFNANDScanLog(SSFNAND_t *n
+         /* Is it a log page of the sector that a mount can have seen? One that none can */
+         /* have is a cut program's, though it reads (A8-12, C3-02); so is one with no   */
+         /* header (U4)                                                                  */
+-        if (_SSFNANDIsLogHdr(nand, s, held.kind, &held.hdr) &&
+-            (_SSFNANDIsUnseen(nand, s, held.hdr.sequence) == false))
++        if (_SSFNANDIsLogHdr(nand, s, held.kind, &held.hdr))
+         {
+             /* Yes: one that reads shows how new the sector is. One that does not is */
+             /* indexed, as a page that decayed is, until every sector's last page is */

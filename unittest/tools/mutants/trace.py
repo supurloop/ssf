@@ -2,7 +2,8 @@
 # Traceability of ssffs and ssffsr (spec T01): for each C, AR, AS, LR and LS entry of
 # wip/fs_fsr_assurance_spec.txt, the mutants that break it and the unit tests that catch them.
 # Writes the generated part of wip/fs_t01_trace.txt and keeps the part written by hand (the
-# Limits and N lines) as it is.
+# Limits and N lines) as it is. The mutants of ssfnand are left out: their entries are those of
+# the NAND plan, which the spec does not have.
 #
 # Usage:  TRACE=/tmp/trace.txt unittest/tools/mutants/run.sh
 #         unittest/tools/mutants/trace.py /tmp/trace.txt
@@ -66,7 +67,7 @@ def main():
     bad = 0
     byEntry = {e: [] for e in names}
     for p in sorted(os.listdir(HERE)):
-        if not p.endswith('.patch'):
+        if not p.endswith('.patch') or p.startswith('ssfnand_'):
             continue
         n = p[:-6]
         text = open(os.path.join(HERE, p)).read()

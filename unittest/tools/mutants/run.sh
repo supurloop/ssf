@@ -1,17 +1,18 @@
 #!/bin/sh
-# Mutants of ssffs and ssffsr (spec T05): each patch here breaks one promise in a copy of
-# _storage/ssffs.c or ssffsr.c. The module's unit test runs against it in three builds (ssffsr
-# in four); the mutant is caught if any run fails or runs past the limit. A patch's Caught-by
-# line says what should happen: "unit" must be caught; "argued", "deadstack", "ctcheck",
-# "fsrace" and "fsresources" are expected to survive the unit tests (README.md says why; the
-# tools catch theirs). The unmutated module must pass in every build first.
+# Mutants of ssffs, ssffsr (spec T05) and ssfnand: each patch here breaks one promise in a copy of
+# _storage/ssffs.c, ssffsr.c or ssfnand.c. The module's unit test runs against it in three builds
+# (ssffsr in four); the mutant is caught if any run fails or runs past the limit. A patch's
+# Caught-by line says what should happen: "unit" must be caught; "argued", "deadstack", "ctcheck",
+# "fsrace" and "fsresources" are expected to survive the unit tests (README.md says why; the tools
+# catch theirs). The unmutated module must pass in every build first.
 #
 # Usage:  unittest/tools/mutants/run.sh [<regex>]   only the patches whose name matches
 # Env:    JOBS   parallel runs (default: the number of CPUs)
 #         LIMIT  seconds per run before it counts as caught (default 120)
 #         TRACE  file to append "<mutant> <build> <test>" to for each caught run: the case that
-#                SSFFSUnitTest() or SSFFSRUnitTest() was in when the run failed, in any thread ("?"
-#                if none). Builds with -g and runs each caught mutant again under gdb (spec T01)
+#                SSFFSUnitTest(), SSFFSRUnitTest() or SSFNANDUnitTest() was in when the run failed,
+#                in any thread ("?" if none). Builds with -g and runs each caught mutant again
+#                under gdb (spec T01)
 # Exit:   0 if every result is as its Caught-by line says, else 1. Needs gcc and git (git apply
 #         applies the patches; no repository is needed for that). About 3 minutes on 24 CPUs.
 set -eu
@@ -26,8 +27,9 @@ inc="$inc -I$root/_osal -I$root/_opt -I$root/_net"
 cc="gcc -O2 -w $inc -DSSF_CONFIG_HAVE_OPENSSL=0"
 if [ -n "${TRACE:-}" ]; then cc="$cc -g"; fi
 
-# The seven builds: the default and PU 16 ones of each module, the 512-byte-sector ones, and
-# ssffsr's shortest record maximum, shorter than its own Service records (FS-40).
+# The ten builds: the default and PU 16 ones of ssffs and ssffsr, the 512-byte-sector ones,
+# ssffsr's shortest record maximum, shorter than its own Service records (FS-40), and ssfnand at
+# its defaults, with no spare and no pre-erased block, and with the largest blocks and pages.
 # fs1 keeps the default 64-byte work buffer: with ssffs-p1's 8 bytes a run takes 110 s, not 17
 flags() {
     case $1 in
@@ -40,9 +42,19 @@ flags() {
                  "-DSSF_FSR_MAX_RECORD=1024" ;;
     fsr512) echo "-DSSF_FSR_PROGRAM_UNIT=1 -DSSF_FSR_SECTOR_SIZE=512 -DSSF_FSR_MAX_RECORD=100" ;;
     fsrrec1) echo "-DSSF_FSR_PROGRAM_UNIT=16 -DSSF_FSR_SECTOR_SIZE=4096 -DSSF_FSR_MAX_RECORD=1" ;;
+    nand)   echo "" ;;
+    nand0)  echo "-DSSF_NAND_SPARE_BLOCKS=0 -DSSF_NAND_PRE_ERASED=0" ;;
+    nandmax) echo "-DSSF_NAND_MAX_BLOCKS=15808 -DSSF_NAND_MAX_PAGES_PER_BLOCK=512" \
+                 "-DSSF_NAND_MAX_PAGE_SIZE=16384 -DSSF_NAND_MAX_SPARE_SIZE=2048" ;;
     esac
 }
-builds() { if [ "$1" = ssffs ]; then echo fs1 fs16 fs512; else echo fsr1 fsr16 fsr512 fsrrec1; fi; }
+builds() {
+    case $1 in
+    ssffs)  echo fs1 fs16 fs512 ;;
+    ssffsr) echo fsr1 fsr16 fsr512 fsrrec1 ;;
+    *)      echo nand nand0 nandmax ;;
+    esac
+}
 
 # One run: run.sh one <work> <patch|-> <module> <build>; prints "<build>:<result>"
 if [ "${1:-}" = one ]; then
@@ -62,7 +74,7 @@ if [ "${1:-}" = one ]; then
         # module's UnitTest() in the backtrace
         timeout -s INT "$LIMIT" gdb -nx -batch -ex 'set pagination off' -ex 'break exit' \
             -ex run -ex 'thread apply all bt' "$d/x" > "$d/bt" 2>&1 < /dev/null || true
-        c=$(awk '/ in SSFFS(R)?UnitTest \(|^#[0-9]+ +SSFFS(R)?UnitTest \(/ { print prev; exit }
+        c=$(awk '/(^#[0-9]+ | in) *SSF(FS|FSR|NAND)UnitTest \(/ { print prev; exit }
                  /^#[0-9]/ { prev = ($2 ~ /^0x/) ? $4 : $2 }' "$d/bt")
         echo "$(basename "$p" .patch) $b ${c:-?}" >> "$TRACE"
     fi
@@ -82,16 +94,24 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/ssfmutants.XXXXXX")
 [ -n "${KEEP:-}" ] || trap 'rm -r "$work"' EXIT
 
 # Each build's unit test, support objects and unmutated module, compiled once
-lib="_storage/ssffssim.c ssfport.c _edc/ssfcrc32.c _crypto/ssfprng.c _crypto/ssfaes.c"
+lib="_storage/ssffssim.c _storage/ssfnandsim.c ssfport.c _edc/ssfcrc32.c _edc/ssfcrc16.c"
+lib="$lib _crypto/ssfprng.c _crypto/ssfaes.c"
 lib="$lib _crypto/ssfcrypt.c _crypto/ssfaessiv.c _crypto/ssfaescmac.c _crypto/ssfaesctr.c"
 lib="$lib _crypto/ssfhkdf.c _crypto/ssfhmac.c _crypto/ssfsha2.c _crypto/ssfsha1.c"
 lib="$lib _crypto/ssfsha3.c"
-for m in ssffs ssffsr; do
+for m in ssffs ssffsr ssfnand; do
     for b in $(builds $m); do
         mkdir -p "$work/$b/lib"
-        for f in $lib unittest/_storage/${m}_ut.c unittest/_storage/${m}_p1_main.c; do
+        for f in $lib unittest/_storage/${m}_ut.c; do
             $cc $(flags $b) -c "$root/$f" -o "$work/$b/lib/$(basename "$f" .c).o" &
         done
+        case $m in
+        ssfnand) main=$work/ssfnand_main.c
+                 echo 'void SSFNANDUnitTest(void);' > "$main"
+                 echo 'int main(void) { SSFNANDUnitTest(); }' >> "$main" ;;
+        *)       main=$root/unittest/_storage/${m}_p1_main.c ;;
+        esac
+        $cc $(flags $b) -c "$main" -o "$work/$b/lib/main.o" &
         $cc $(flags $b) -c "$root/_storage/$m.c" -o "$work/$b/$m.o" &
     done
 done
@@ -99,7 +119,7 @@ wait
 
 # The unmutated module must pass in every build
 bad=0
-for m in ssffs ssffsr; do
+for m in ssffs ssffsr ssfnand; do
     for b in $(builds $m); do echo "$work - $m $b"; done
 done | xargs -P "$JOBS" -n 4 "$0" one > "$work/base"
 if grep -v ':survived' "$work/base"; then echo "The unmutated modules fail: none run"; exit 1; fi
@@ -108,7 +128,7 @@ if grep -v ':survived' "$work/base"; then echo "The unmutated modules fail: none
 for p in "$here"/*.patch; do
     n=$(basename "$p" .patch)
     echo "$n" | grep -q -E "$filter" || continue
-    case $n in ssffsr_*) m=ssffsr ;; *) m=ssffs ;; esac
+    case $n in ssffsr_*) m=ssffsr ;; ssfnand_*) m=ssfnand ;; *) m=ssffs ;; esac
     for b in $(builds $m); do echo "$work $p $m $b"; done
 done | xargs -P "$JOBS" -n 4 sh -c 'printf "%s %s\n" "$(basename "$2" .patch)" \
     "$("$0" one "$@")"' "$0" > "$work/res"

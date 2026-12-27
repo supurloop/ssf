@@ -1,0 +1,15 @@
+Control: Format takes a device with one good block less than the reserve needs.
+Entry: ND10
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -1655,7 +1655,7 @@ bool SSFNANDFormat(SSFNAND_t *nand, void
+         }
+         else nand->blockState[b] = SSF_NAND_BLOCK_BAD;
+     }
+-    if (isOK && (good >= need))
++    if (isOK && ((good + 1u) >= need))
+     {
+         good = 0;
+         for (b = 0; b < geo->blockCount; b++)

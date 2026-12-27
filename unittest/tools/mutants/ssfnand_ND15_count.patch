@@ -1,0 +1,15 @@
+Control: An upper erase's commit does not carry its block's erase count.
+Entry: ND15
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -839,7 +839,7 @@ static bool _SSFNANDAlloc(SSFNAND_t *nan
+         memset(&hdr, 0, sizeof(hdr));
+         hdr.sector = s;
+         hdr.generation = sec->nextGeneration;
+-        hdr.offset = nand->eraseCount[b];
++        hdr.offset = 1u;
+         sec->nextGeneration++;
+         _SSFNANDBuildCommit(nand, &hdr, 0, none);
+         if (_SSFNANDWritePage(nand, b, 0, &kind, &rhdr))

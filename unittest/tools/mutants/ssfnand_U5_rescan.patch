@@ -1,0 +1,15 @@
+Control: Mount takes a port failure in the second scan of a log for success.
+Entry: U5
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -1922,7 +1922,7 @@ static bool _SSFNANDMountWeak(SSFNAND_t
+         sec->flags &= (uint8_t)((~SSF_NAND_SECTOR_LASTBAD) & 0xFFu);
+         sec->flags |= SSF_NAND_SECTOR_WEAK;
+         memset(nand->logLen[s], 0, sizeof(nand->logLen[s]));
+-        if (_SSFNANDScanLog(nand, s, p, &seq) == false) return false;
++        if (_SSFNANDScanLog(nand, s, p, &seq) == false) return true;
+     }
+     return true;
+ }

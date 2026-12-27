@@ -1,0 +1,14 @@
+Control: A record is read again from a later copy that may not read.
+Entry: ND08
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -1073,7 +1073,6 @@ static bool _SSFNANDReadSector(SSFNAND_t
+         /* An earlier copy of the same record already served these bytes */
+         for (q = (uint16_t)(sec->commitPage + 1u); q < p; q++)
+         { if ((nand->logLen[s][q] == len) && (nand->logOffset[s][q] == off)) break; }
+-        if (q < p) continue;
+ 
+         a = SSF_MAX(off, w0);
+         e = SSF_MIN(off + len, w0 + n);

@@ -1,0 +1,15 @@
+Control: A kept block goes first when the others are 1000 erases more worn, not over 1000.
+Entry: ND15 ND24
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -736,7 +736,7 @@ static uint16_t _SSFNANDLeastWorn(const
+         return (kept != SSF_NAND_NONE) ? kept : landed;
+     }
+     if ((kept != SSF_NAND_NONE) && (nand->eraseCount[best] > nand->eraseCount[kept]) &&
+-        ((nand->eraseCount[best] - nand->eraseCount[kept]) > SSF_NAND_KEEP_WEAR)) return kept;
++        ((nand->eraseCount[best] - nand->eraseCount[kept]) >= SSF_NAND_KEEP_WEAR)) return kept;
+     return best;
+ }
+ 

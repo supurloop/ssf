@@ -1,0 +1,17 @@
+Control: A sector still due the rewrite of the last mount that wrote is not known for one.
+Entry: ND23
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -538,7 +538,9 @@ static bool _SSFNANDIsUnseen(const SSFNA
+ /* --------------------------------------------------------------------------------------------- */
+ static bool _SSFNANDIsDue(const SSFNAND_t *nand, uint32_t sequence)
+ {
+-    return nand->seen[0] == sequence;
++    (void)nand;
++    (void)sequence;
++    return false;
+ }
+ 
+ /* --------------------------------------------------------------------------------------------- */

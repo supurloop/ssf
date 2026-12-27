@@ -1,0 +1,21 @@
+Control: SSFNANDTask does not take the instance lock.
+Entry: ND13
+Caught-by: fsrace
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -2251,7 +2251,6 @@ bool SSFNANDTask(SSFNAND_t *nand)
+     SSF_REQUIRE(nand != NULL);
+     SSF_REQUIRE(nand->magic == SSF_NAND_MAGIC);
+ 
+-    SSF_NAND_THREAD_SYNC_ACQUIRE(nand);
+     for (b = 0; b < nand->geo.blockCount; b++)
+     { if (nand->blockState[b] == SSF_NAND_BLOCK_ERASED) erased++; }
+     /* Fewer than SSF_NAND_PRE_ERASED, written so that no type's range decides it at 0 (C3-18) */
+@@ -2280,6 +2279,5 @@ bool SSFNANDTask(SSFNAND_t *nand)
+         isWork = true;
+     }
+     if (isWork == false) isWork = _SSFNANDPatrol(nand);
+-    SSF_NAND_THREAD_SYNC_RELEASE(nand);
+     return isWork;
+ }

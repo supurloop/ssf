@@ -1,0 +1,16 @@
+Control: Format counts a block whose erase failed as good.
+Entry: ND10
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -1661,7 +1661,8 @@ bool SSFNANDFormat(SSFNAND_t *nand, void
+         for (b = 0; b < geo->blockCount; b++)
+         {
+             if (nand->blockState[b] == SSF_NAND_BLOCK_BAD) continue;
+-            if (SSF_NAND_PORT_ERASE(portCtx, b)) good++;
++            (void)SSF_NAND_PORT_ERASE(portCtx, b);
++            good++;
+         }
+     }
+     memset(nand, 0, sizeof(SSFNAND_t));

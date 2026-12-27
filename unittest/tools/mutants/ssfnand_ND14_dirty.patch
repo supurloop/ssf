@@ -1,0 +1,14 @@
+Control: Format leaves the instance as it used it, not zeroed.
+Entry: ND14
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -1664,7 +1664,6 @@ bool SSFNANDFormat(SSFNAND_t *nand, void
+             if (SSF_NAND_PORT_ERASE(portCtx, b)) good++;
+         }
+     }
+-    memset(nand, 0, sizeof(SSFNAND_t));
+     return isOK && (good >= need);
+ }
+ 

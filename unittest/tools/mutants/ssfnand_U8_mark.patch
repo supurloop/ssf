@@ -1,0 +1,15 @@
+Control: The bad mark is looked for in the first spare byte, wherever the part has it.
+Entry: U8 DR08
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -1775,7 +1775,7 @@ static bool _SSFNANDMountBlock(SSFNAND_t
+     /* A marked block is bad (DR08), unless the mark looks like flipped bits, or came with a */
+     /* page 0 that did not read, and the block holds the layer's data: the layer writes to   */
+     /* no bad block, and two bad reads of page 0 must not hide a sector's data (C3-21)       */
+-    mark = nand->readBuf[nand->geo.pageSize + nand->geo.bbmOffset];
++    mark = nand->readBuf[nand->geo.pageSize];
+     if (mark != 0xffu)
+     {
+         if (_SSFNANDIsMarkDoubted(nand, b, kind, mark, &isOurs) == false) return false;

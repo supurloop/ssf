@@ -1,0 +1,15 @@
+Control: Mount takes a port failure on a last page that did not read for success.
+Entry: U5
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -1911,7 +1911,7 @@ static bool _SSFNANDMountWeak(SSFNAND_t
+         if (isSeqEnd) sec->flags |= SSF_NAND_SECTOR_WEAK;
+         if ((sec->flags & SSF_NAND_SECTOR_LASTBAD) == 0) continue;
+         p = (uint16_t)(sec->nextPage - 1u);
+-        if (_SSFNANDReadPage(nand, sec->block, p, &kind, &hdr) == false) return false;
++        if (_SSFNANDReadPage(nand, sec->block, p, &kind, &hdr) == false) return true;
+ 
+         /* Older than another sector's last page: it decayed, unless that page is of a mount */
+         /* that found this one newest and did not get to rewrite its sector (C3-09)           */

@@ -1,0 +1,15 @@
+Control: A mount's floor claims that it saw every page it read, those of a cut write among them.
+Entry: ND22
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -2023,7 +2023,7 @@ bool SSFNANDMount(SSFNAND_t *nand, void
+     /* This session's floor, and the highest page it placed: every page a later mount finds */
+     /* above that, in a block committed before this mount, this mount did not see (A8-12,   */
+     /* C3-03)                                                                               */
+-    _SSFNANDFloorAdd(nand, nand->sequence, nand->placed);
++    _SSFNANDFloorAdd(nand, nand->sequence, nand->sequence);
+ 
+     for (i = 0; i < partCount; i++) nand->part[i].magic = SSF_NAND_PART_MAGIC;
+     SSF_NAND_THREAD_SYNC_INIT(nand);

@@ -1,0 +1,15 @@
+Control: The patrol reports a port failure as work done.
+Entry: U5
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -2204,7 +2204,7 @@ static bool _SSFNANDPatrol(SSFNAND_t *na
+         if (page == 0) sec->flags &= (uint8_t)((~SSF_NAND_SECTOR_SCRUBBED) & 0xFFu);
+         before = sec->flags;
+         if (nand->readBlock == sec->block) nand->isReadValid = false;
+-        if (_SSFNANDReadPage(nand, sec->block, page, &kind, &hdr) == false) return false;
++        if (_SSFNANDReadPage(nand, sec->block, page, &kind, &hdr) == false) return true;
+ 
+         /* A suspect page scrubs at any correction (ND18) */
+         if (((sec->flags & SSF_NAND_SECTOR_SUSPECT) != 0) &&

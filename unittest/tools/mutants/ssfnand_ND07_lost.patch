@@ -1,0 +1,15 @@
+Control: A page of another generation whose payload does not read is taken for a log page.
+Entry: ND07
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -635,7 +635,7 @@ static void _SSFNANDScanPage(SSFNAND_t *
+     SSFNANDSector_t *sec = &nand->sector[s];
+ 
+     /* A header that is not a log page of this sector and generation counts as none */
+-    if ((kind >= SSF_NAND_PAGE_HDR) && (_SSFNANDIsLogHdr(nand, s, kind, hdr) == false))
++    if ((kind > SSF_NAND_PAGE_HDR) && (_SSFNANDIsLogHdr(nand, s, kind, hdr) == false))
+     { kind = SSF_NAND_PAGE_NOHDR; }
+ 
+     if (kind < SSF_NAND_PAGE_HDR)

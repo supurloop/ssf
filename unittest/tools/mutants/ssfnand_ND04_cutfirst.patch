@@ -1,0 +1,16 @@
+Control: The rewrites after a mount do not start with the sector that ends in a cut program.
+Entry: ND04 ND23
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -1314,8 +1314,7 @@ static bool _SSFNANDFirm(SSFNAND_t *nand
+             if (((sec->flags & SSF_NAND_SECTOR_WEAK) == 0) ||
+                 ((sec->flags & SSF_NAND_SECTOR_LOST) != 0) ||
+                 (sec->nextGeneration > SSF_NAND_GEN_MAX)) continue;
+-            isCut = (sec->nextPage > (sec->commitPage + 1u)) &&
+-                    (nand->logLen[s][sec->nextPage - 1u] == 0);
++            isCut = false;
+             if (isCut != (pass == 0)) continue;
+             if ((pass != 0) && (((sec->flags & SSF_NAND_SECTOR_NEWEST) != 0) != (pass == 2u)))
+             { continue; }

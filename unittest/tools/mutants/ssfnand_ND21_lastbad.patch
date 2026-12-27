@@ -1,0 +1,14 @@
+Control: A last log page that does not read is not settled as cut or decayed.
+Entry: ND21
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -943,7 +943,6 @@ static bool _SSFNANDScanLog(SSFNAND_t *n
+         /* A last page that is not indexed is a cut program's, or the record it is of was */
+         /* not finished: the sector is rewritten before any other program                 */
+         if (nand->logLen[s][held.page] == 0) sec->flags |= SSF_NAND_SECTOR_WEAK;
+-        else if (held.kind != SSF_NAND_PAGE_GOOD) sec->flags |= SSF_NAND_SECTOR_LASTBAD;
+         return true;
+     }
+     _SSFNANDRecDrop(nand, s, &rec);

@@ -451,10 +451,17 @@ ssfnand
   C3-11  A sector at the end of its generations is skipped by Firm (crafted flash only). DOCUMENTED
          2026-12-26: ssfnand.md (known limits) says such a sector is not rewritten after a mount;
          failing the round instead would stop every write on the device.
-  C3-12  One geometry in the unit test: every configuration bound and bbmOffset untested.
-  C3-13  Port read failures in Mount and the patrol can be turned into success at 13 lines.
-  C3-14  The 1000-erase keep rule, the wear order and the Firm pass order are untested.
-  C3-15  No thread test; crafted header fields and Format edge paths untested.
+  C3-12  One geometry in the unit test: every configuration bound and bbmOffset untested. FIXED
+         2026-12-27: _SSFNANDUTGeometries runs six geometries, the ends of each bound the options
+         allow (row nandmax the largest), with a bad mark that is not in the first spare byte.
+  C3-13  Port read failures in Mount and the patrol can be turned into success at 13 lines. FIXED
+         2026-12-27: _SSFNANDUTMountPort fails each read of Mount and Format in turn;
+         _SSFNANDUTAfterOutage covers the patrol and the check before an erase.
+  C3-14  The 1000-erase keep rule, the wear order and the Firm pass order are untested. FIXED
+         2026-12-27: _SSFNANDUTKeepWear, _SSFNANDUTPassOrder and _SSFNANDUTOlderChoice.
+  C3-15  No thread test; crafted header fields and Format edge paths untested. FIXED 2026-12-27:
+         _SSFNANDUTCraftedFields, _SSFNANDUTCraftedLog, _SSFNANDUTRecordEnds and _SSFNANDUTDirty;
+         the threads are in tools/fsrace (C8-04).
 ssffs format and Mount
   C4-02  Mount's second completeness check (AR19) can be removed with the unit test passing.
   C4-03  Format's erase ranking (AR12) can be changed with the unit test passing.
@@ -498,13 +505,19 @@ Security
          forward (LS03); the span reads AUTH_FAIL, no forged content is returned. DOCUMENTED
          2026-12-26: a limit of LS03 in the standard, and in ssffsr.md under Not protected.
   C7-02  No crafted-flash sanitizer test for ssfnand or ssfcfg; three sector-number bounds in
-         ssfnand.c can be removed with its unit test passing.
+         ssfnand.c can be removed with its unit test passing. FIXED 2026-12-27: _SSFNANDUTHostile
+         and _SSFNANDUTCraftedSector, _SSFCfgUTStrictHostile; clean with ASan and UBSan. Mutants
+         ssfnand_DR04_sector* are the three bounds and the one of a landed block.
 Over ssfnand, tools, documents
   C8-02  A read of the cut change can fail between a mount and the first write while IsRemountNeeded
          is false; not documented. DOCUMENTED 2026-12-26: ssfnand.md, in the notes, SSFNANDRead and
          SSFNANDIsRemountNeeded.
-  C8-03  tools/fsbuildcheck tests no ssfnand #error guard.
+  C8-03  tools/fsbuildcheck tests no ssfnand #error guard. FIXED 2026-12-27: each guard of
+         ssfnand_opt.h and ssfnand.c has its cases.
   C8-04  No real-thread test reaches the layer's lock; fsrace, fsfuzz, fsresources skip ssfnand.
+         Thread part FIXED 2026-12-27: tools/fsrace runs two partitions and the task on three
+         threads (nandrace.c), and reports each of the five locked calls without its lock. fsfuzz
+         and fsresources still skip ssfnand.
   C8-05  ssfnandsim.md:161: SSFNANDSim_t is 312 bytes on Cortex-M4, not 304. FIXED 2026-12-26: 312
          bytes, measured; ssffssim.md said 400 for SSFFSSim_t, which is 448 with the new counter
          (440 before).
@@ -521,13 +534,18 @@ Test evidence
   C9-04  Hostile-image control ssffs_extcount.patch no longer applies; run.sh controls stops. FIXED
          2026-12-27: both controls regenerated (all nine apply with no fuzz); run.sh counts a patch
          that does not apply as missed and goes on.
-  C9-05  Unit tests fail at documented option values nothing builds (MAX_FILES 64 to 128,
-         MAX_RECORD 1, PRE_ERASED 0 and 1, SPARE_BLOCKS 0 and 2, minimum sizes).
-  C9-06  ssfnand has no mutants, matrix rows, build-check cases or threaded test.
+  C9-05  Unit tests fail at documented option values nothing builds (MAX_FILES 64 to 128, MAX_RECORD
+         1, PRE_ERASED 0 and 1, SPARE_BLOCKS 0 and 2, minimum sizes). ssfnand part FIXED 2026-12-27:
+         its test passes with PRE_ERASED 0 and 1, SPARE_BLOCKS 0 and 2, and SIM_MAX_ERRORS 1.
+  C9-06  ssfnand has no mutants, matrix rows, build-check cases or threaded test. FIXED 2026-12-27:
+         50 mutants, seven matrix rows (nandpre0 to nandmax), the cases of C8-03 and the threads of
+         C8-04.
   C9-07  The "256/257 errors" test of ssfnandsim is compiled out in every build that is run. FIXED
          2026-12-27: the test is built above 256 errors; matrix row nandsimerr257 builds and runs
          it.
   C9-08  Lines no unit test runs: 7 real gaps in ssffs.c; ssffsr.c:1210, ssfnand.c:381, 1743.
+         ssfnand part FIXED 2026-12-27: header copy B served from the page cache (mutant
+         ssfnand_ND07_cached), and a port read that fails on the commit after an image.
   C9-09  No ssffsr C03 mutant and no ssffs C15 mutant.
   C9-10  No test or argument for a failed read that writes to the buffer (T03).
   C9-11  No dated record of exhaustive, endurance or cross-target runs (T12).

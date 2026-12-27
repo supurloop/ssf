@@ -1,0 +1,15 @@
+Control: Mount takes a port failure on a commit after an image for a block with none.
+Entry: U5
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -1515,7 +1515,7 @@ static bool _SSFNANDFindCommit(SSFNAND_t
+     for (i = 0; i < nand->partCount; i++)
+     {
+         img = nand->part[i].imagePages;
+-        if (_SSFNANDReadPage(nand, b, img, &kind, hdrOut) == false) return false;
++        if (_SSFNANDReadPage(nand, b, img, &kind, hdrOut) == false) continue;
+         if ((kind == SSF_NAND_PAGE_GOOD) && (hdrOut->kind == SSF_NAND_KIND_COMMIT) &&
+             ((hdrOut->flags & SSF_NAND_FLAG_EMPTY) == 0) && (hdrOut->len == img) &&
+             (hdrOut->sector < nand->sectorCount) &&

@@ -1,7 +1,8 @@
 #!/bin/sh
-# Build checks of ssffs, ssffsr and ssfcfg options (spec C11): each #error guard in
-# _opt/ssffs_opt.h, _opt/ssffsr_opt.h, ssffs.c, ssffsr.c, ssffsr.h and ssfcfg.c fails the build
-# for a value just past its limit, with its own message, and a value at the limit compiles.
+# Build checks of ssffs, ssffsr, ssfnand and ssfcfg options (spec C11): each #error guard in
+# _opt/ssffs_opt.h, _opt/ssffsr_opt.h, _opt/ssfnand_opt.h, ssffs.c, ssffsr.c, ssffsr.h, ssfnand.c
+# and ssfcfg.c fails the build for a value just past its limit, with its own message, and a value
+# at the limit compiles.
 # Compiles only (-fsyntax-only).
 #
 # Usage:  tools/fsbuildcheck/run.sh
@@ -141,6 +142,60 @@ case_ ssffsr "SSF_FSR_ENABLE_STORAGE_SIM must be" -DSSF_FSR_ENABLE_STORAGE_SIM=2
 case_ ssffsr "SSF_FSR_ENABLE_STORAGE_SIM is 0: define" -DSSF_FSR_ENABLE_STORAGE_SIM=0
 case_ ssffsr "SSF_FSR_EXHAUSTIVE_UNIT_TEST must be" -DSSF_FSR_EXHAUSTIVE_UNIT_TEST=2
 case_ ssffsr "SSF_FSR_ENDURANCE_TEST must be" -DSSF_FSR_ENDURANCE_TEST=2
+
+# ssfnand: device and partition limits, blocks erased ahead, spare blocks, simulator, port
+case_ ssfnand ok -DSSF_NAND_MAX_BLOCKS=2
+case_ ssfnand "SSF_NAND_MAX_BLOCKS must be" -DSSF_NAND_MAX_BLOCKS=1
+case_ ssfnand ok -DSSF_NAND_MAX_BLOCKS=65534
+case_ ssfnand "SSF_NAND_MAX_BLOCKS must be" -DSSF_NAND_MAX_BLOCKS=65535
+case_ ssfnand ok -DSSF_NAND_MAX_PAGES_PER_BLOCK=3
+case_ ssfnand "SSF_NAND_MAX_PAGES_PER_BLOCK must be" -DSSF_NAND_MAX_PAGES_PER_BLOCK=2
+case_ ssfnand ok -DSSF_NAND_MAX_PAGES_PER_BLOCK=65535
+case_ ssfnand "SSF_NAND_MAX_PAGES_PER_BLOCK must be" -DSSF_NAND_MAX_PAGES_PER_BLOCK=65536
+case_ ssfnand ok -DSSF_NAND_MAX_PAGE_SIZE=512
+case_ ssfnand "SSF_NAND_MAX_PAGE_SIZE must be" -DSSF_NAND_MAX_PAGE_SIZE=511
+case_ ssfnand ok -DSSF_NAND_MAX_PAGE_SIZE=16384
+case_ ssfnand "SSF_NAND_MAX_PAGE_SIZE must be" -DSSF_NAND_MAX_PAGE_SIZE=16385
+case_ ssfnand ok -DSSF_NAND_MAX_SPARE_SIZE=1
+case_ ssfnand "SSF_NAND_MAX_SPARE_SIZE must be" -DSSF_NAND_MAX_SPARE_SIZE=0
+case_ ssfnand ok -DSSF_NAND_MAX_SPARE_SIZE=2048
+case_ ssfnand "SSF_NAND_MAX_SPARE_SIZE must be" -DSSF_NAND_MAX_SPARE_SIZE=2049
+case_ ssfnand ok -DSSF_NAND_MAX_SECTORS=1
+case_ ssfnand "SSF_NAND_MAX_SECTORS must be" -DSSF_NAND_MAX_SECTORS=0
+case_ ssfnand ok -DSSF_NAND_MAX_SECTORS=65534
+case_ ssfnand "SSF_NAND_MAX_SECTORS must be" -DSSF_NAND_MAX_SECTORS=65535
+case_ ssfnand ok -DSSF_NAND_MAX_PARTS=1
+case_ ssfnand "SSF_NAND_MAX_PARTS must be" -DSSF_NAND_MAX_PARTS=0
+case_ ssfnand ok -DSSF_NAND_MAX_PARTS=255
+case_ ssfnand "SSF_NAND_MAX_PARTS must be" -DSSF_NAND_MAX_PARTS=256
+case_ ssfnand ok -DSSF_NAND_PRE_ERASED=0
+case_ ssfnand ok -DSSF_NAND_PRE_ERASED=65534
+case_ ssfnand "SSF_NAND_PRE_ERASED must be" -DSSF_NAND_PRE_ERASED=65535
+case_ ssfnand ok -DSSF_NAND_SPARE_BLOCKS=0
+case_ ssfnand ok -DSSF_NAND_SPARE_BLOCKS=65534
+case_ ssfnand "SSF_NAND_SPARE_BLOCKS must be" -DSSF_NAND_SPARE_BLOCKS=65535
+case_ ssfnand ok -DSSF_NAND_SIM_MAX_ERRORS=1
+case_ ssfnand "SSF_NAND_SIM_MAX_ERRORS must be" -DSSF_NAND_SIM_MAX_ERRORS=0
+case_ ssfnand ok -DSSF_NAND_SIM_MAX_ERRORS=65535
+case_ ssfnand "SSF_NAND_SIM_MAX_ERRORS must be" -DSSF_NAND_SIM_MAX_ERRORS=65536
+case_ ssfnand ok -DSSF_NAND_SIM_MAX_CODEWORDS=1
+case_ ssfnand "SSF_NAND_SIM_MAX_CODEWORDS must be" -DSSF_NAND_SIM_MAX_CODEWORDS=0
+case_ ssfnand ok -DSSF_NAND_SIM_MAX_CODEWORDS=16
+case_ ssfnand "SSF_NAND_SIM_MAX_CODEWORDS must be" -DSSF_NAND_SIM_MAX_CODEWORDS=17
+case_ ssfnand "SSF_NAND_ENABLE_STORAGE_SIM must be" -DSSF_NAND_ENABLE_STORAGE_SIM=2
+case_ ssfnand "SSF_NAND_ENABLE_STORAGE_SIM is 0: define" -DSSF_NAND_ENABLE_STORAGE_SIM=0
+# Each of the three port macros is asked for, and the three are enough
+nandport="-DSSF_NAND_ENABLE_STORAGE_SIM=0 -DSSF_NAND_PORT_READ(c,b,p,d,s,e,n)=false"
+nandprog="-DSSF_NAND_PORT_PROGRAM(c,b,p,d,s)=false"
+nanderase="-DSSF_NAND_PORT_ERASE(c,b)=false"
+# shellcheck disable=SC2086
+{
+case_ ssfnand ok $nandport $nandprog $nanderase
+case_ ssfnand "SSF_NAND_ENABLE_STORAGE_SIM is 0: define" $nandport $nandprog
+case_ ssfnand "SSF_NAND_ENABLE_STORAGE_SIM is 0: define" $nandport $nanderase
+case_ ssfnand "SSF_NAND_ENABLE_STORAGE_SIM is 0: define" -DSSF_NAND_ENABLE_STORAGE_SIM=0 \
+    $nandprog $nanderase
+}
 
 echo "fsbuildcheck: $n cases, $bad wrong"
 [ $bad -eq 0 ]

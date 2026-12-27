@@ -1,0 +1,16 @@
+Control: A page a cut compaction left may name a sector the device does not have.
+Entry: DR04
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -1953,8 +1953,7 @@ static bool _SSFNANDMountLanded(SSFNAND_
+         /* unreadable: were it to read at a later mount, its sector would read erased after      */
+         /* writes that were acknowledged. The first program or erase erases the block (A3-07)    */
+         if (kind < SSF_NAND_PAGE_HDR) { nand->blockState[b] = SSF_NAND_BLOCK_CUT; continue; }
+-        if (((hdr.kind != SSF_NAND_KIND_IMAGE) && (hdr.kind != SSF_NAND_KIND_COMMIT)) ||
+-            (hdr.sector >= nand->sectorCount)) continue;
++        if ((hdr.kind != SSF_NAND_KIND_IMAGE) && (hdr.kind != SSF_NAND_KIND_COMMIT)) continue;
+         sec = &nand->sector[hdr.sector];
+         if ((sec->block != SSF_NAND_NONE) && (hdr.generation <= sec->generation)) continue;
+ 

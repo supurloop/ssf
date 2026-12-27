@@ -1,0 +1,15 @@
+Control: Commits do not carry the blocks that failed.
+Entry: ND16
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -558,8 +558,6 @@ static void _SSFNANDBuildCommit(SSFNAND_
+     memset(nand->writeBuf, 0, mapSize);
+     for (b = 0; b < nand->geo.blockCount; b++)
+     {
+-        if (nand->blockState[b] == SSF_NAND_BLOCK_FAILED)
+-        { nand->writeBuf[b / 8u] |= (uint8_t)(1u << (b % 8u)); }
+     }
+     for (i = 0; i < (2u * SSF_NAND_FLOORS); i++)
+     {

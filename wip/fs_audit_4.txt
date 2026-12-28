@@ -132,13 +132,17 @@ D2-02  FIXED Medium, P2  ssffsr: a read outage in a sector open drops the histor
           s2/h.c, modes 17, 19 and 131: 10 lost or passed records before, none now; the stops left are D2-03, D2-04.
           Flash 0.2 KB more for both.
 
-D3-01  OPEN  Medium, P5  ssfnand.md:102: the wear bound of 1.3 does not hold  [reproduced]
+D3-01  FIXED Medium, P5  ssfnand.md:102: the wear bound of 1.3 does not hold  [reproduced]
   Rule:   NA15 ("measured wear ... above ssfnand.md").
   What:   At SSF_NAND_PRE_ERASED 2 and a reboot every 20 to 50 programs, max/mean is 1.3 to 1.9 on 40 and 128 blocks with 8
           sectors, 1.4 to 1.47 after 300,000 programs. At 0 it stays at most 1.06, as documented.
   Evidence: s3/w5.c, w5.txt.
   Fix:    document only: a bound that holds (about 2), what it depends on, and 0 where even wear matters.
   Standard change: no.
+  FIXED   2026-12-28, document only, but not with "about 2": over some 1,150 runs (40 to 128 blocks, three write
+          patterns, PRE_ERASED 0 to 8) the ratio at 2 settles anywhere from 1.05 to 15.6, and at 0 a young device shows
+          up to 2.9. What holds is the excess over the mean: at most 60 erases at 0, and at most 0.91 per boot
+          at 1 and up. ssfnand.md now states those and when to set 0. The default stays 2.
 
 ====================================================================================================
 LOW, AND NOTES
@@ -159,10 +163,15 @@ D5-01  FIXED Low       encrypted: a slot forged without the key over a DEAD slot
               _SSFFSPlaceLost. Fix: lower proven only if the slot's tag verifies.
               FIXED 2026-12-28 so. Test _SSFFSUTForgedPlacement, mutant ssffs_AS10_l_forged_place.
 ssffsr
-D2-03  OPEN  Low, P3   outage in the read-back of a record's last program: this mount shows a record whose Append gave
+D2-03  FIXED Low, P3   outage in the read-back of a record's last program: this mount shows a record whose Append gave
               false, and a retry doubles it. Fix: what cannot be read counts as possibly landed.
-D2-04  OPEN  Low, P3   the first record in a new sector fails: no erase-ahead, so a later open waits for an erase (LR18).
+              FIXED 2026-12-28, more narrowly: only if no sector header reads either. A place that does not read while the
+              flash answers is damage, which LR04 lets cost one record, not the sector. Test _SSFFSRUTOutageRecord,
+              mutants ssffsr_LR04_silent, ssffsr_LR04_lookagain.
+D2-04  FIXED Low, P3   the first record in a new sector fails: no erase-ahead, so a later open waits for an erase (LR18).
               Fix: start it whenever a sector was opened.
+              FIXED 2026-12-28 so. Test _SSFFSRUTOpenedFails, mutant ssffsr_LR18_failed. _SSFFSRUTAppendFail expected the spare
+              not erased and now expects it erased. With D2-03: s2/h.c stopped in 36 of 84 jobs before, in none now.
 D2-05  OPEN  Low, P4   encrypted, a record torn by a cut reads AUTH_FAIL; documents, LR02 and LR04 say CORRUPT. An application may take a
               power cut for tampering. Wording only, in both.
 D2-06  OPEN  Low, P1   a new header that reads wholly erased at one Mount and whole later loses the records between. No code can tell;

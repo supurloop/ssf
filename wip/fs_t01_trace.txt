@@ -364,6 +364,8 @@ LR03  Records read back exactly, in order
       ssffsr_LR15_reader              _SSFFSRUTReadPassed
 LR04  Failed append
       ssffsr_C08_LR04                 _SSFFSRUTAppendFail
+      ssffsr_LR04_lookagain           _SSFFSRUTFlickerOutage
+      ssffsr_LR04_silent              _SSFFSRUTFlickerOutage
 LR05  Offsets only increase
       ssffsr_LR05_fmt                 _SSFFSRUTFormat
       ssffsr_LR05_newer               _SSFFSRUTMountHeadMisread
@@ -451,6 +453,7 @@ LR17  Even wear
       ssffsr_LR17_skip                _SSFFSRUTEndurance
 LR18  Bounded work per call
       ssffsr_LR17_LR18                _SSFFSRUTOpenLanded, _SSFFSRUTSilentErase
+      ssffsr_LR18_failed              _SSFFSRUTAppendFail
 LR19  Newest record
       ssffsr_LR19_find                _SSFFSRUTAppendFail
       ssffsr_LR19_run                 _SSFFSRUTTornGoesOn

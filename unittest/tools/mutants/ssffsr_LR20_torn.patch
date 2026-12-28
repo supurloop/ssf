@@ -4,11 +4,11 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -2538,7 +2538,6 @@ static bool _SSFFSRAppendBody(SSFFSRVol_
-         return false;
+@@ -2605,7 +2605,6 @@ static bool _SSFFSRAppendBody(SSFFSRVol_
+     if (isOK)
+     {
+         vol->lastOffset = start;
+-        vol->isLastTorn = false;
      }
-     vol->lastOffset = start;
--    vol->isLastTorn = false;
  
-     /* Was a sector opened? Erase ahead after the record, so the record is durable first */
-     if (isOpened) _SSFFSREraseAhead(vol);
+     /* Was a sector opened? Erase ahead after the record, so the record is durable first; also if */

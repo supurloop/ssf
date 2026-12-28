@@ -1,0 +1,16 @@
+Control: A record is not looked at again once the flash answers after an outage.
+Entry: LR04
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -341,8 +341,7 @@ static bool _SSFFSRMayBeProgrammed(void
+ 
+     if (_SSFFSRIsProgrammed(ctx, offset, data, len)) return true;
+     /* Is the flash silent? If it answers now, it may have been so just before: look again */
+-    if (_SSFFSRIsAnswering(ctx, n) == false) return true;
+-    return _SSFFSRIsProgrammed(ctx, offset, data, len);
++    return (_SSFFSRIsAnswering(ctx, n) == false);
+ }
+ 
+ /* --------------------------------------------------------------------------------------------- */

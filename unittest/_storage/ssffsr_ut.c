@@ -2177,7 +2177,8 @@ static void _SSFFSRUTAppendFail(void)
         {
             SSF_ASSERT(_SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), false) ==
                        SSF_FSR_OUTCOME_DEVICE);
-            SSF_ASSERT(vol.spareState == SSF_FSR_SPARE_NOT_BLANK);
+            /* The spare is erased ahead all the same (LR18) */
+            SSF_ASSERT(vol.spareState == SSF_FSR_SPARE_BLANK);
             SSF_ASSERT(vol.head != before.head);
             size = SSF_FSR_RECORD_SIZE(SSF_FSR_UT_LEN(10u), SSF_FSR_REC_CRC_SIZE);
             /* Did a program after the header's fail? RAM goes on after the record (C6-01) */
@@ -5672,6 +5673,105 @@ static void _SSFFSRUTOutageAgain(bool isBad)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests a flash that stops answering for some reads, from each read in turn, in an Append  */
+/* within a sector: after false no reader of this mount gets the record, and the Append made     */
+/* again gives one, not two (LR04).                                                              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTOutageRecord(void)
+{
+    static const uint32_t counts[] = { 1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 12u, 40u };
+    SSFFSRVol_t vol;
+    SSFFSRReader_t reader;
+    SSFFSROutcome_t outcome;
+    SSFFSSimCounters_t counters;
+    const size_t len = SSF_FSR_UT_LEN(100u);
+    size_t got;
+    uint32_t w;
+    uint32_t r;
+    uint32_t n;
+    uint32_t fails = 0;
+    uint8_t rec[100];
+    uint8_t buf[100];
+    uint8_t c;
+    bool isOK;
+
+    memset(rec, 0x33, sizeof(rec));
+    for (w = 0; w < (sizeof(counts) / sizeof(counts[0])); w++)
+    {
+        counters.readFaults = 1u;
+        for (r = 0; counters.readFaults != 0; r++)
+        {
+            _SSFFSRUTFreshVolume(&vol);
+            _SSFFSRUTAppendRec(&vol, len, true);
+            SSFFSSimResetCounters(&_ssfFSRUTSim);
+            SSFFSSimReadOutageAt(&_ssfFSRUTSim, r, counts[w]);
+            isOK = SSFFSRAppend(&vol, rec, len, &outcome);
+            SSFFSSimReadOutageAt(&_ssfFSRUTSim, 0, 0);
+            SSFFSSimGetCounters(&_ssfFSRUTSim, &counters);
+            SSF_ASSERT(isOK || (outcome == SSF_FSR_OUTCOME_DEVICE));
+            if (isOK == false) fails++;
+
+            /* The first record, then this one if it was acknowledged; then made again */
+            for (c = 0; c < 2u; c++)
+            {
+                SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+                n = 0;
+                do
+                {
+                    if (SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &got, &outcome)) n++;
+                    SSF_ASSERT(outcome != SSF_FSR_OUTCOME_DEVICE);
+                }
+                while (outcome != SSF_FSR_OUTCOME_END);
+                SSF_ASSERT(n == ((isOK || (c == 1u)) ? 2u : 1u));
+                if (isOK) break;
+                SSF_ASSERT(SSFFSRAppend(&vol, rec, len, NULL));
+            }
+            SSFFSRUnmount(&vol);
+        }
+    }
+    SSF_ASSERT(fails > 0u);
+    _SSFFSRUTSimDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests an Append that opens a sector and then fails at program at of its record: with     */
+/* Task run until moreWork is false, no later Append waits for an erase or starts two (LR18).    */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTOpenedFails(uint32_t at)
+{
+    SSFFSRVol_t vol;
+    SSFFSSimCounters_t counters;
+    const size_t len = SSF_FSR_UT_LEN(100u);
+    uint32_t opens = 0;
+    uint16_t head;
+    bool isMore;
+
+    _SSFFSRUTFreshVolume(&vol);
+    /* A first open, whose erase-ahead leaves the spare blank */
+    _SSFFSRUTFillToOpen(&vol);
+    _SSFFSRUTAppendRec(&vol, len, true);
+    _SSFFSRUTFillToOpen(&vol);
+    SSFFSSimSetEraseBusy(&_ssfFSRUTSim, 3u);
+    head = vol.head;
+    SSF_ASSERT(vol.spareState == SSF_FSR_SPARE_BLANK);
+    SSFFSSimFailAt(&_ssfFSRUTSim, 1u + at);   /* After the sector header */
+    _SSFFSRUTAppendRec(&vol, len, false);
+    SSF_ASSERT((vol.head != head) && (_ssfFSRUTSim.isFailArmed == false));
+    while (opens < 3u)
+    {
+        do { SSF_ASSERT(SSFFSRTask(&vol, &isMore, NULL)); } while (isMore);
+        head = vol.head;
+        SSFFSSimResetCounters(&_ssfFSRUTSim);
+        _SSFFSRUTAppendRec(&vol, len, true);
+        SSFFSSimGetCounters(&_ssfFSRUTSim, &counters);
+        SSF_ASSERT((counters.erases <= 1u) && (counters.busyWaits == 0));
+        if (vol.head != head) opens++;
+    }
+    SSFFSRUnmount(&vol);
+    _SSFFSRUTSimDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests a newer header that flickers and an outage in a sector open, plain and encrypted.  */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRUTFlickerOutage(void)
@@ -5690,6 +5790,9 @@ static void _SSFFSRUTFlickerOutage(void)
         for (mode = 0; mode < 5u; mode++) _SSFFSRUTMountFlicker(mode);
         _SSFFSRUTOutageOpen(false);
         _SSFFSRUTOutageOpen(true);
+        _SSFFSRUTOutageRecord();
+        _SSFFSRUTOpenedFails(0);
+        if (_SSFFSRUTRecPrograms(SSF_FSR_UT_LEN(100u)) > 1u) _SSFFSRUTOpenedFails(1u);
         _SSFFSRUTOutageAgain(false);
         _SSFFSRUTOutageAgain(true);
     }

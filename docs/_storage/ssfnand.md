@@ -97,12 +97,16 @@ no heap.
   both copies of the last change are lost, sectors can read older data or erased. So pump the task.
 - **Wear leveling:** dynamic. Every write that needs a block takes the least-erased free block of
   the whole device that is not kept. A block erased ahead and not used before a reboot loses its
-  count: it takes the lowest one read, and is erased again before use. With
-  `SSF_NAND_PRE_ERASED` `0`, blocks wear evenly at any reboot rate: at most 1.1 times the mean
-  measured. At `2`, with a reboot every 20 or more programs, the most worn block stays within 1.3
-  times the mean. If most boots make only one or two writes, set `0`: at `2` it was 7 times the
-  mean with one program per boot, on 40 blocks and 8 sectors, and twice the erases. More blocks
-  ahead wear less evenly: up to 2.3 times the mean at `5` and up, with a reboot every 20 programs.
+  count: it takes the lowest one read, and is erased again before use. Measured on 40 to 128
+  blocks and 8 to 32 sectors, with a boot every 1 to 300 programs:
+  - `SSF_NAND_PRE_ERASED` `0`: the most worn block stays within 60 erases of the mean at any
+    reboot rate, so the ratio nears 1 as the device ages (at most 1.4 at a mean of 100 or more).
+  - `1` and up: each boot can cost the same block one more erase, so the most worn block has up to
+    one erase per boot more than the mean, plus 60. The ratio has no useful bound: 1.1 to 6 times
+    the mean at `2` with a boot every 20 to 100 programs, highest on many blocks with few sectors;
+    16 times, and twice the erases, with one program per boot.
+  - So check the boots expected in the product's life against the block's rated erases, and set `0`
+    if they are not far fewer, or if most boots make only one or two writes.
 - **Erases:** [`SSFNANDEraseStart()`](#ssfnanderasestart) is done when it returns, and
   [`SSFNANDIsBusy()`](#ssfnandisbusy) is always `false`. Pump the task in idle time so writes find
   blocks erased ahead (`SSF_NAND_PRE_ERASED`). Without the task they erase inline.

@@ -17,7 +17,7 @@ C04).
 ## Running
 
 ```sh
-unittest/tools/mutants/run.sh                 # all 456, about 4 minutes on 24 CPUs
+unittest/tools/mutants/run.sh                 # all 459, about 4 minutes on 24 CPUs
 unittest/tools/mutants/run.sh 'ssffsr_LR14'   # those whose name matches a regex
 ```
 
@@ -79,7 +79,7 @@ survives is a missing test: write the test, show it failing on the mutant, then 
 
 ## By entry
 
-376 mutants of ssffs and ssffsr cover 74 of the 76 entries. The unit tests catch 351; the
+379 mutants of ssffs and ssffsr cover 74 of the 76 entries. The unit tests catch 354; the
 tools catch 19 more. The last column names the mutants that survive the unit tests; the
 sections after the table say why.
 
@@ -133,7 +133,7 @@ sections after the table say why.
 | LR01 | Durability | 7 | 7 |  |
 | LR02 | Atomic append | 6 | 6 |  |
 | LR03 | Records read back exactly, in order | 10 | 10 |  |
-| LR04 | Failed append | 1 | 1 |  |
+| LR04 | Failed append | 3 | 3 |  |
 | LR05 | Offsets only increase | 4 | 4 |  |
 | LR06 | Bounded, oldest-first loss in the ring | 6 | 6 |  |
 | LR07 | At-least-once service | 3 | 3 |  |
@@ -147,7 +147,7 @@ sections after the table say why.
 | LR15 | A lasting bad unit or sector never stops the log | 13 | 13 |  |
 | LR16 | The spare is known blank before use | 3 | 3 |  |
 | LR17 | Even wear | 2 | 2 |  |
-| LR18 | Bounded work per call | 1 | 1 |  |
+| LR18 | Bounded work per call | 2 | 2 |  |
 | LR19 | Newest record | 5 | 5 |  |
 | LR20 | Service records do not hide data | 2 | 2 |  |
 | LR21 | Counter exhaustion is safe | 3 | 3 |  |

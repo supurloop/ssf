@@ -74,8 +74,9 @@ encryption. No heap.
   A program that reports failure (`DEVICE`) costs what a cut there costs: that record only, which
   reads once as `CORRUPT`, and the retry goes on after it in the same sector. The rest of the
   sector is given up, as after a cut in the first program, in four cases: the failed program was
-  the record's first; the record may read whole all the same (the failed program landed, and it
-  was the record's last or left under 4 bytes of it to program), so that no
+  the record's first; the record may read whole all the same (the failed program landed, or
+  the flash does not answer to tell, and it was the record's last or left under 4 bytes of it to
+  program), so that no
   reader of this mount gets a record whose Append returned `false`; a Service comes after a
   failed Append with no Append between; or a Mount comes before the next record and nothing past
   the record's first program had landed (Mount cannot know that the header was verified).
@@ -610,7 +611,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 10.5–13.1 KB | — | 1.1–2.9 KB | — |
+| 10.6–13.1 KB | — | 1.1–2.9 KB | — |
 
 - **Levers:** low end without encryption and one consumer; high end with encryption and 4.
 - **Peak Stack** is ssffsr's own; add the port's program call. Without encryption the peak is

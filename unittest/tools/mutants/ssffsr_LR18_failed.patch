@@ -1,0 +1,15 @@
+Control: No erase-ahead after an open whose record failed.
+Entry: LR18
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2610,7 +2610,7 @@ static bool _SSFFSRAppendBody(SSFFSRVol_
+ 
+     /* Was a sector opened? Erase ahead after the record, so the record is durable first; also if */
+     /* it failed, or a later open would wait for the erase (LR18)                                 */
+-    if (isOpened) _SSFFSREraseAhead(vol);
++    if (isOpened && isOK) _SSFFSREraseAhead(vol);
+     _SSFFSRSetOutcome(outcomeOutOpt, isOK ? SSF_FSR_OUTCOME_OK : SSF_FSR_OUTCOME_DEVICE);
+     return isOK;
+ }

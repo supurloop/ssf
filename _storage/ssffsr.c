@@ -329,6 +329,23 @@ static SSF_NOINLINE bool _SSFFSRIsAnswering(void *ctx, uint16_t n)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if the len bytes of data are on flash at offset, or if the flash does not answer, */
+/* so that nothing tells. A place that does not read while the flash answers is damaged: not on  */
+/* flash.                                                                                        */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRMayBeProgrammed(void *ctx, uint16_t n, uint32_t offset, const uint8_t *data,
+                                   size_t len)
+{
+    SSF_REQUIRE(data != NULL);
+    SSF_REQUIRE(len > 0);
+
+    if (_SSFFSRIsProgrammed(ctx, offset, data, len)) return true;
+    /* Is the flash silent? If it answers now, it may have been so just before: look again */
+    if (_SSFFSRIsAnswering(ctx, n) == false) return true;
+    return _SSFFSRIsProgrammed(ctx, offset, data, len);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if len bytes at offset were read into buf. In volOpt's Mount, a failed read is   */
 /* made again once the flash is seen to answer, so a failure is the unit's; if the flash does    */
 /* not answer, the guard notes it for Mount (FS-34).                                             */
@@ -1399,6 +1416,7 @@ static SSFFSROutcome_t _SSFFSRMountScan(SSFFSRVol_t *vol, const uint8_t *keyOpt,
 typedef struct
 {
     void *ctx;
+    uint16_t sectorCount;
     uint32_t offset;                   /* Flash offset of the next program */
     uint32_t checkEnd;                 /* Flash offset after the record's check, before padding */
     bool isWhole;                      /* The record may read whole though a program failed */
@@ -1423,12 +1441,14 @@ static bool _SSFFSRWriterFlush(SSFFSRRecWriter_t *wr)
     {
         /* Yes, the record may read whole all the same: if this program's bytes are on flash   */
         /* up to the end of the check (padding is not checked) and fewer bytes than a CRC-32   */
-        /* are left to program after it, which may all be meant to read erased                 */
+        /* are left to program after it, which may all be meant to read erased. If the flash   */
+        /* does not answer it counts as whole: readers could get it once the flash answers     */
         end = wr->offset + (uint32_t)wr->wLen;
         wr->isWhole = ((end >= wr->checkEnd) ||
                        ((wr->checkEnd - end) < SSF_FSR_REC_CRC_SIZE)) &&
-                      _SSFFSRIsProgrammed(wr->ctx, wr->offset, wr->w,
-                                          (size_t)(SSF_MIN(end, wr->checkEnd) - wr->offset));
+                      _SSFFSRMayBeProgrammed(wr->ctx, wr->sectorCount, wr->offset, wr->w,
+                                              (size_t)(SSF_MIN(end, wr->checkEnd) -
+                                                       wr->offset));
         return false;
     }
     wr->offset += (uint32_t)wr->wLen;
@@ -1562,6 +1582,7 @@ static bool _SSFFSRProgramRecord(SSFFSRVol_t *vol, uint8_t type, uint8_t consume
 
     base = SSF_FSR_SECTOR_OFFSET(vol->head) + vol->headPos;
     wr.ctx = vol->ctx;
+    wr.sectorCount = vol->sectorCount;
     wr.offset = base;
     wr.checkEnd = base + used;
     wr.isWhole = false;
@@ -2559,6 +2580,7 @@ static bool _SSFFSRAppendBody(SSFFSRVol_t *vol, const uint8_t *data, size_t data
     uint64_t start;
     uint32_t size;
     bool isOpened = false;
+    bool isOK;
 
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(data != NULL);
@@ -2579,18 +2601,18 @@ static bool _SSFFSRAppendBody(SSFFSRVol_t *vol, const uint8_t *data, size_t data
     }
 
     start = vol->endOffset;
-    if (_SSFFSRProgramRecord(vol, SSF_FSR_REC_TYPE_DATA, 0, data, (uint16_t)dataLen) == false)
+    isOK = _SSFFSRProgramRecord(vol, SSF_FSR_REC_TYPE_DATA, 0, data, (uint16_t)dataLen);
+    if (isOK)
     {
-        _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_DEVICE);
-        return false;
+        vol->lastOffset = start;
+        vol->isLastTorn = false;
     }
-    vol->lastOffset = start;
-    vol->isLastTorn = false;
 
-    /* Was a sector opened? Erase ahead after the record, so the record is durable first */
+    /* Was a sector opened? Erase ahead after the record, so the record is durable first; also if */
+    /* it failed, or a later open would wait for the erase (LR18)                                 */
     if (isOpened) _SSFFSREraseAhead(vol);
-    _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_OK);
-    return true;
+    _SSFFSRSetOutcome(outcomeOutOpt, isOK ? SSF_FSR_OUTCOME_OK : SSF_FSR_OUTCOME_DEVICE);
+    return isOK;
 }
 
 /* --------------------------------------------------------------------------------------------- */

@@ -235,4 +235,35 @@ INDEPENDENT REVIEW OF d986fe42 (2026-12-28)
 fsnandcheck did not find F1 and F3 as it had no silent erase and no decays one after another. It has
 both now (-m 16, -a), and finds both faults in d986fe42. Nine new mutants, each caught by the unit test.
 Cost: each block erase is followed by a read of its pages; flash 7.9 to 8.2 KB; peak stack still 512 B.
-Results: unittest/tools/slow_runs.txt. Not run: hardware. NA09, NA13 and NA17 still have no mutant.
+Results: unittest/tools/slow_runs.txt. Not run: hardware. NA09, NA13 and NA17 had no mutant then; they
+have since (below).
+
+-----------------------------------------------------------------------------------------------------
+NT04: THE OLD FAULTS PUT BACK, ONE BY ONE (2026-12-28, on ssfnand.c 51590675)
+-----------------------------------------------------------------------------------------------------
+NT04 names eight faults of fs_audit_3.txt. The redesign has none of the code they were in, so each is
+put back as the same mistake in today's code. NT01 is tools/fsnandcheck; its job for each mutant is in
+the list of "run.sh faults". The unit tests catch all seven mutants too.
+  Fault  Mutant (unittest/tools/mutants)  NT01 reports
+  C3-01  ssfnand_NA03_mapunseen           wrong bytes; a page programmed twice, after 1 cut
+  C3-02  ssfnand_NA06_torn                acknowledged bytes read false, after 1 cut
+  C3-03  ssfnand_NA01_nofloor             no write works any more, first after 9 cuts in a row
+  C3-04  ssfnand_NA03_weakread            acknowledged bytes read false, after 1 cut
+  C3-05  ssfnand_NA07_weakhdr             no write works any more, after 1 cut
+  C3-09  ssfnand_NA03_noweak              acknowledged bytes read false, after 1 cut
+  C3-20  ssfnand_NA03_reread              acknowledged bytes read false, after 1 cut; only if a page may
+                                          change within a mount (without -S)
+  C9-19  none                             no lost data found: see below
+C9-19 (a failed log page, then an outage, writes elsewhere, a reboot) takes two events of other classes,
+which D4 leaves out: that is the bound. It was put back all the same: neither the failed page nor the
+move that the outage stopped unsettles the session.
+  One event, 1 cut, 2 writes deep: complete, clean.
+  Both events, no cut, 2 writes deep (the failed write, then one elsewhere): complete, no lost or wrong
+  bytes. The one report, a failed block used again, comes as often (60) from the unchanged layer. It
+  needs both events too, so it is out of D4 as well.
+  Both events, wider: three searches, all stopped by time, so no evidence; no lost or wrong bytes seen.
+The likely reason it loses nothing: the newest log page says how many pages of each sector count, and
+the failed one is not among them. The unit tests do fail with it, but for its other effect: failed moves
+use up blocks. ssfnand_NA07_failmove shows that already, so there is no mutant for C9-19.
+New mutants for the entries that had none: ssfnand_NA09_blank and _portread, ssfnand_NA13_mount and
+_read, ssfnand_NA17_append.

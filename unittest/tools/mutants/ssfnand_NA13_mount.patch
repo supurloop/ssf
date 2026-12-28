@@ -1,0 +1,14 @@
+Control: A mount puts what it saw on NAND at once.
+Entry: NA13
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -1602,6 +1602,7 @@ bool SSFNANDMount(SSFNAND_t *nand, void
+     for (i = 0; i < partCount; i++) nand->part[i].magic = SSF_NAND_PART_MAGIC;
+     SSF_NAND_THREAD_SYNC_INIT(nand);
+     nand->magic = SSF_NAND_MAGIC;
++    (void)_SSFNANDSettle(nand, SSF_NAND_NONE);
+     return true;
+ }
+ 

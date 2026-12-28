@@ -17,7 +17,7 @@ C04).
 ## Running
 
 ```sh
-unittest/tools/mutants/run.sh                 # all 425, about 4 minutes on 24 CPUs
+unittest/tools/mutants/run.sh                 # all 443, about 4 minutes on 24 CPUs
 unittest/tools/mutants/run.sh 'ssffsr_LR14'   # those whose name matches a regex
 ```
 
@@ -164,34 +164,37 @@ sections after the table say why.
 
 ## ssfnand
 
-71 mutants, each named after the first entry of the NAND standard it breaks. The unit tests catch
-66, each in every build, and `tools/fsrace` the 5 without the lock. The table is of first entries.
-NA09, NA13 and NA17 have no mutant of their own: a failed mount, a read that writes, and the upper
-volumes on the layer are checked by every test that mounts and reads, and by
-`unittest/_storage/ssfnand_upper_main.c`.
+80 mutants, each named after the first entry of the NAND standard it breaks. The unit tests catch
+75, each in every build, and `tools/fsrace` the 5 without the lock. The table is of first entries.
+Every NA entry has one. For NA17 `unittest/_storage/ssfnand_upper_main.c`, ssffs and ssffsr on the
+layer, fails too with `ssfnand_NA17_append`, and with 24 of the other 74 without `lock` in the name.
 
 | Entry | Promise | Mutants | Caught | Survive |
 |---|---|---|---|---|
 | NA01 | Durability | 15 | 15 |  |
 | NA02 | A cut op is done or not done | 1 | 1 |  |
-| NA03 | A cut op is settled before anything is built on it | 5 | 5 |  |
+| NA03 | A cut op is settled before anything is built on it | 7 | 7 |  |
 | NA04 | A failed call changes nothing | 2 | 2 |  |
 | NA05 | No wrong data as success | 3 | 3 |  |
-| NA06 | Programmed data does not turn into erased | 3 | 3 |  |
-| NA07 | Writes come back | 4 | 4 |  |
+| NA06 | Programmed data does not turn into erased | 4 | 4 |  |
+| NA07 | Writes come back | 5 | 5 |  |
 | NA08 | A new mount is asked for only when it helps | 1 | 1 |  |
+| NA09 | Mount succeeds | 2 | 2 |  |
 | NA10 | An outage looks like an outage | 3 | 3 |  |
 | NA11 | Damage stays where it is | 1 | 1 |  |
 | NA12 | NAND rules | 3 | 3 |  |
+| NA13 | Reads write nothing | 2 | 2 |  |
 | NA14 | Verify, retire, scrub | 16 | 16 |  |
 | NA15 | Bounded work and even wear | 4 | 4 |  |
 | NA16 | Misuse, crafted flash and threads | 8 | 3 | `ssfnand_NA16_lockerase`, `ssfnand_NA16_lockprogram`, `ssfnand_NA16_lockread`, `ssfnand_NA16_lockremount`, `ssfnand_NA16_locktask` |
+| NA17 | The upper volumes keep their promises | 1 | 1 |  |
 | NP13 | Spare blocks: what Format checks | 2 | 2 |  |
 
 - `ssfnand_NA16_lock*`: a call without the lock. The unit test has one thread. `tools/fsrace` runs
   two partitions on two threads with the task on a third, and reports each of the five.
 - `tools/fsnandcheck/run.sh faults` checks that the exhaustive and the random searches of
-  `tools/fsnandcheck` find twelve of the mutants too.
+  `tools/fsnandcheck` find 18 of the mutants too, among them
+  the faults C3-01 to C3-05, C3-09 and C3-20 of `wip/fs_audit_3.txt` put back.
 
 Changing every comparison, constant, flag and statement of `ssfnand.c`, one at a time, gave 1251
 changes, before the fixes of 2026-12-28. The unit test at its default options catches 1119, 9 do not build and 2 give the same

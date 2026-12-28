@@ -152,11 +152,17 @@ NA01_nofloor 6 -b 12 -R -Y -d 400 -i pP
 NA01_firstgone 48 -b 24 -R -a -d 1000 -i pP -e 1 -m 4 -c 0
 NA01_midgone 24 -b 24 -R -a -d 1000 -i pP -e 1 -m 4 -c 0
 NA01_prevnamed 6 -b 7 -P -R -X 256 -d 400 -i pP -e 1 -m 4
+NA03_mapunseen 6 -b 8 -S -P -d 2 -i pP
 NA03_nosettle 6 -b 8 -S -P -d 2 -i pP
+NA03_noweak 6 -b 8 -S -P -d 2 -i pP
+NA03_reread 6 -b 8 -P -d 2 -i pP -c 1
+NA03_weakread 6 -b 8 -S -P -d 2 -i pP
 NA04_logopen 6 -b 9 -S -d 2 -i pP -e 1 -m 2 -c 1
 NA06_holes 6 -b 8 -S -P -d 2 -i pP -e 1 -m 4
+NA06_torn 6 -b 8 -S -P -d 2 -i pP
 NA07_markone 6 -b 24 -R -d 1000 -i pP -e 1 -m 31
 NA07_takeout 6 -b 10 -S -d 2 -i pP -e 1 -m 8 -c 1
+NA07_weakhdr 6 -b 8 -S -d 2 -i pP -c 1
 NA12_eraseread 6 -b 8 -S -P -d 3 -i pP -e 1 -m 16 -c 1
 NA14_retire 6 -b 9 -S -d 2 -i pP -e 1 -m 1 -c 1
 END

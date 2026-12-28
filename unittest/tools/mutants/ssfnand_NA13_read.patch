@@ -1,0 +1,17 @@
+Control: A read moves a sector it finds marked for a scrub.
+Entry: NA13
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -1663,6 +1663,10 @@ bool SSFNANDRead(void *ctx, uint32_t off
+         isOK = _SSFNANDReadBytes(nand,
+                                  (uint16_t)(part->firstSector + (offset / part->sectorSize)),
+                                  within, n, dataOut, NULL);
++        hdr.sector = (uint16_t)(part->firstSector + (offset / part->sectorSize));
++        if (isOK && nand->isSettled &&
++            ((nand->sector[hdr.sector].flags & SSF_NAND_SECTOR_SCRUB) != 0))
++        { (void)_SSFNANDCompact(nand, hdr.sector, 0, NULL, 0); }
+         offset += n;
+         dataOut += n;
+         len -= n;

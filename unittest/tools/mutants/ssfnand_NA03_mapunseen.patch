@@ -1,0 +1,15 @@
+Control: A session with no log page to settle goes on in the last map, over what a cut left there (C3-01).
+Entry: NA03
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -968,6 +968,8 @@ static bool _SSFNANDSettle(SSFNAND_t *na
+     if (nand->isRemountNeeded) return false;
+     if ((nand->sequence >= SSF_NAND_COUNT_MAX) || (nand->maxEpoch >= SSF_NAND_COUNT_MAX))
+     { return false; }
++    if ((nand->weakSector == SSF_NAND_NONE) && (nand->mapBlock != SSF_NAND_NONE))
++    { nand->isSettled = true; }
+     if (nand->isSettled) return true;
+     if ((nand->weakSector != SSF_NAND_NONE) && (nand->weakSector != erased))
+     { return _SSFNANDCompact(nand, nand->weakSector, 0, NULL, 0); }

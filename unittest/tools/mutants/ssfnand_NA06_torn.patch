@@ -1,0 +1,14 @@
+Control: A cut page behind the last that counts is taken for lost data (C3-02).
+Entry: NA06, NA07
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -1495,6 +1495,7 @@ static bool _SSFNANDMountLog(SSFNAND_t *
+         if ((hdr.epoch < epoch) || ((hdr.epoch == epoch) && (hdr.commit < commit))) continue;
+         nand->logOffset[s][p] = hdr.offset;
+         nand->logLen[s][p] = hdr.len;
++        if ((kind != SSF_NAND_PAGE_GOOD) && (p >= sec->ext)) sec->ext = (uint16_t)(p + 1u);
+         if ((kind != SSF_NAND_PAGE_GOOD) || (p < sec->ext) ||
+             ((hdr.flags & SSF_NAND_FLAG_LAST) == 0) || (hdr.sequence < *newestOut)) continue;
+         *newestOut = hdr.sequence;

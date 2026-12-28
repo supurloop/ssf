@@ -832,6 +832,84 @@ static void _SSFFSSimUTMarginal(size_t pu)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests SSFFSSimSetWeak() and SSFFSSimSetWeakErased(): the programmed bits of a range read */
+/* erased or programmed together, as told, until a program of a 0 or an erase settles them.      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSSimUTWeak(size_t pu)
+{
+    SSFFSSim_t sim;
+    uint8_t map[SSF_FS_SIM_UT_MEM_SIZE / 8u];
+    uint8_t data[64];
+    uint8_t buf[64];
+    uint32_t i;
+
+    _SSFFSSimUTInit(&sim, pu);
+    SSFFSSimTrackUnits(&sim, map, sizeof(map));
+    SSF_ASSERT(SSFFSSimSetWeakErased(&sim, true) == false);
+    for (i = 0; i < sizeof(data); i++) data[i] = (uint8_t)(i * 3u);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 64, data, sizeof(data)));
+
+    /* The last 16 bytes, more bits than can be marginal, read erased at once, the rest as before */
+    SSFFSSimSetWeak(&sim, 112, 16);
+    SSF_ASSERT(SSFFSSimRead(&sim, 64, buf, sizeof(buf)));
+    SSF_ASSERT(memcmp(buf, data, 48) == 0);
+    SSF_ASSERT(_SSFFSSimUTAllEqual(&buf[48], 16, 0xffu));
+    /* Over power cycles they read as told, any number of times */
+    for (i = 0; i < 4u; i++)
+    {
+        SSFFSSimCutNow(&sim, SSF_FS_SIM_CUT_CLEAN);
+        SSFFSSimPowerOn(&sim);
+        SSF_ASSERT(SSFFSSimSetWeakErased(&sim, ((i & 1u) != 0)));
+        SSF_ASSERT(SSFFSSimRead(&sim, 64, buf, sizeof(buf)));
+        SSF_ASSERT(memcmp(buf, data, 48) == 0);
+        if ((i & 1u) != 0) SSF_ASSERT(_SSFFSSimUTAllEqual(&buf[48], 16, 0xffu));
+        else SSF_ASSERT(memcmp(buf, data, sizeof(data)) == 0);
+    }
+
+    /* Reading erased, the units take a program: its 0 bits settle, a weak bit under a 1 stays */
+    memset(buf, 0xf0, sizeof(buf));
+    SSF_ASSERT(SSFFSSimProgram(&sim, 112, buf, 16));
+    SSF_ASSERT(SSFFSSimRead(&sim, 112, buf, 16) && _SSFFSSimUTAllEqual(buf, 16, 0xf0u));
+    SSF_ASSERT(SSFFSSimSetWeakErased(&sim, false));
+    SSF_ASSERT(SSFFSSimRead(&sim, 112, buf, 16));
+    for (i = 0; i < 16u; i++) SSF_ASSERT(buf[i] == (uint8_t)(data[48u + i] & 0xf0u));
+    SSF_ASSERT(SSFFSSimSetWeakErased(&sim, true));
+    SSF_ASSERT(SSFFSSimRead(&sim, 112, buf, 16) && _SSFFSSimUTAllEqual(buf, 16, 0xf0u));
+
+    /* Reading programmed, they take none */
+    SSFFSSimSetWeak(&sim, 64, 16);
+    SSF_ASSERT(SSFFSSimSetWeakErased(&sim, false));
+    SSF_ASSERT_TEST(SSFFSSimProgram(&sim, 64, data, 16));
+
+    /* An erase of another sector keeps them, one of theirs settles them */
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, SSF_FS_SIM_UT_SECTOR_SIZE));
+    SSF_ASSERT(SSFFSSimSetWeakErased(&sim, false));
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 0));
+    SSF_ASSERT(SSFFSSimSetWeakErased(&sim, false) == false);
+    SSF_ASSERT(SSFFSSimRead(&sim, 64, buf, sizeof(buf)));
+    SSF_ASSERT(_SSFFSSimUTAllEqual(buf, sizeof(buf), 0xffu));
+
+    /* None is left once a program settled each */
+    memset(buf, 0x00, sizeof(buf));
+    SSF_ASSERT(SSFFSSimProgram(&sim, 0, buf, 16));
+    SSFFSSimSetWeak(&sim, 0, 16);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 0, buf, 16));
+    SSF_ASSERT(SSFFSSimSetWeakErased(&sim, true) == false);
+    SSF_ASSERT(SSFFSSimRead(&sim, 0, buf, 16) && _SSFFSSimUTAllEqual(buf, 16, 0x00));
+
+    SSF_ASSERT_TEST(SSFFSSimSetWeak(NULL, 0, 1));
+    SSF_ASSERT_TEST(SSFFSSimSetWeak(&sim, 0, 0));
+    SSF_ASSERT_TEST(SSFFSSimSetWeak(&sim, 0, SSF_FS_SIM_MAX_WEAK + 1u));
+    SSF_ASSERT_TEST(SSFFSSimSetWeak(&sim, (uint32_t)sim.memSize, 1));
+    SSF_ASSERT_TEST(SSFFSSimSetWeak(&sim, (uint32_t)sim.memSize - 1u, 2));
+    SSF_ASSERT_TEST(SSFFSSimSetWeak(&sim, SSF_FS_SIM_UT_SECTOR_SIZE - 1u, 2));
+    SSF_ASSERT_TEST(SSFFSSimSetWeakErased(NULL, true));
+    SSFFSSimDeInit(&sim);
+    SSF_ASSERT_TEST(SSFFSSimSetWeak(&sim, 0, 1));
+    SSF_ASSERT_TEST(SSFFSSimSetWeakErased(&sim, true));
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests SSFFSSimReadFaultAt(): the readIndex-th read covering offset fails, or returns its  */
 /* byte with bit 0 inverted; once; other reads, the device and ops are unaffected.               */
 /* --------------------------------------------------------------------------------------------- */
@@ -2261,6 +2339,7 @@ void SSFFSSimUnitTest(void)
         _SSFFSSimUTReadOutage(pu);
         _SSFFSSimUTBadReads(pu);
         _SSFFSSimUTMarginal(pu);
+        _SSFFSSimUTWeak(pu);
         _SSFFSSimUTBadErase(pu);
         _SSFFSSimUTBusy(pu);
         _SSFFSSimUTFailKinds(pu);

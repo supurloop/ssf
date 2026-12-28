@@ -309,6 +309,23 @@ static void _SSFFSSimForgetMarginal(SSFFSSim_t *sim, uint32_t offset, const uint
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Forgets the weak bits that len bytes of data programmed to 0 at offset, which now read 0.     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSSimSettleWeak(SSFFSSim_t *sim, uint32_t offset, const uint8_t *data, size_t len)
+{
+    uint32_t i;
+    uint32_t at;
+
+    SSF_REQUIRE((sim != NULL) && (data != NULL));
+
+    for (i = 0; i < sim->weakLen; i++)
+    {
+        at = sim->weakOffset + i;
+        if ((at >= offset) && ((at - offset) < len)) sim->weak[i] &= data[at - offset];
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns the marginal bits of the byte at offset as a mask, 0 if none.                         */
 /* --------------------------------------------------------------------------------------------- */
 static uint8_t _SSFFSSimMarginalMask(const SSFFSSim_t *sim, uint32_t offset)
@@ -425,6 +442,7 @@ static void _SSFFSSimEraseApply(SSFFSSim_t *sim, uint32_t offset)
     sim->unreadableCount = j;
     _SSFFSSimForgetDecayed(sim, offset, sim->sectorSize);
     _SSFFSSimForgetMarginal(sim, offset, NULL, sim->sectorSize);
+    if ((sim->weakOffset / sim->sectorSize) == sector) sim->weakLen = 0;
     _SSFFSSimUnitsErased(sim, offset);
 }
 
@@ -699,6 +717,7 @@ bool SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len
         for (i = 0; i < len; i++) sim->mem[offset + i] &= data[i];
         _SSFFSSimForgetDecayed(sim, offset, len);
         _SSFFSSimForgetMarginal(sim, offset, data, len);
+        _SSFFSSimSettleWeak(sim, offset, data, len);
         break;
     case SSF_FS_SIM_OP_FAIL_TORN:
         /* A seeded subset of the bits the op would clear lands; power stays on */
@@ -1100,6 +1119,50 @@ bool SSFFSSimSetMarginal(SSFFSSim_t *sim, uint32_t offset, uint8_t bit)
                                   ((r & 1u) << sim->marginalCount));
     sim->marginalCount++;
     return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Makes every programmed bit of the len bytes at offset, all in one sector, weak as one group,  */
+/* and read erased: a cut can leave the end of a program so. Replaces the group before, whose    */
+/* bits stay as they read.                                                                       */
+/* --------------------------------------------------------------------------------------------- */
+void SSFFSSimSetWeak(SSFFSSim_t *sim, uint32_t offset, size_t len)
+{
+    size_t i;
+
+    SSF_REQUIRE(sim != NULL);
+    SSF_REQUIRE(sim->magic == SSF_FS_SIM_MAGIC);
+    SSF_REQUIRE((len > 0) && (len <= SSF_FS_SIM_MAX_WEAK));
+    SSF_REQUIRE((offset < sim->memSize) && (len <= (sim->memSize - offset)));
+    SSF_REQUIRE((offset / sim->sectorSize) == ((offset + len - 1u) / sim->sectorSize));
+
+    sim->weakOffset = offset;
+    sim->weakLen = (uint32_t)len;
+    for (i = 0; i < len; i++) sim->weak[i] = (uint8_t)~sim->mem[offset + i];
+    (void)SSFFSSimSetWeakErased(sim, true);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Makes the weak group read erased or programmed from now on. Returns false if none is left: its */
+/* sector was erased, or programs settled each bit.                                              */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFFSSimSetWeakErased(SSFFSSim_t *sim, bool isErased)
+{
+    uint32_t i;
+    uint8_t left = 0;
+
+    SSF_REQUIRE(sim != NULL);
+    SSF_REQUIRE(sim->magic == SSF_FS_SIM_MAGIC);
+
+    for (i = 0; i < sim->weakLen; i++)
+    {
+        left |= sim->weak[i];
+        if (isErased) sim->mem[sim->weakOffset + i] |= sim->weak[i];
+        else sim->mem[sim->weakOffset + i] &= (uint8_t)~sim->weak[i];
+    }
+    /* A unit that now reads erased may be taken for an erased one (C08) */
+    _SSFFSSimUnitsFault(sim);
+    return (left != 0);
 }
 
 /* --------------------------------------------------------------------------------------------- */

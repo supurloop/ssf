@@ -120,7 +120,9 @@ encryption; no heap.
   entry left for it: once void it cannot read whole later and leave flash with more names than
   the index holds, which would fail Mount. The price is the same as for a lost record: a good
   new file whose data reads wrong through a whole Mount, with the index full, is gone at that
-  change. A sector that ends in two or more lost records takes no
+  change. New data stays clear of the space a lost record claims; if that cannot be told, the
+  sector takes no new records until reclaim has erased it, so a cut in a record's program can
+  cost the sector's free space until then. A sector that ends in two or more lost records takes no
   new ones until reclaim has erased it, or Mount might not find them once the lost ones read
   erased. A sector whose retirement mark was cut can likewise
   come back, so a deletion record is kept, with the removed file's index entry, until every

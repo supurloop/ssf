@@ -29,9 +29,10 @@
 #define HIST_MAX 400
 #define BUFSZ (SSF_FS_MAX_FILE_SIZE + 64u)
 
-typedef enum { M_CUT, M_FAIL, M_WEAK, M_DECAY1, M_DECAYN, M_RDFAULT, M_NONE, M_FORGE } Mode_t;
+typedef enum { M_CUT, M_FAIL, M_WEAK, M_DECAY1, M_DECAYN, M_RDFAULT, M_NONE, M_FORGE,
+               M_TAIL } Mode_t;
 static const char *modeNames[] = { "cut", "fail", "weak", "decay1", "decayN", "rdfault", "none",
-                                   "forge" };
+                                   "forge", "tail" };
 
 typedef struct { bool exists; uint32_t len; uint32_t seed; } Cont;
 typedef struct
@@ -87,6 +88,10 @@ static uint8_t gPre[SS];
 static bool gTornValid; static uint32_t gTornOff, gTornLen;
 static bool gRevertScheduled, gRevertDone; static uint32_t gRevertAt, gRevertEC, gRevertN;
 static uint32_t gRevertOff[64]; static uint8_t gRevertBit[64];
+/* tail mode: one cut leaves the last bytes of a slot reading erased; they read whole later, and */
+/* erased again after that, any number of times                                                  */
+static bool gTailSet, gTailDone, gTailErased; static uint32_t gTailAt, gTailChanges;
+static uint32_t gChanges;  /* Write and Remove calls that ran to their end */
 static int gForceFlipAt = -1, gForceClass = -1, gForceBusy = -1, gForceFlavour = -1;
 
 static const char *ocName(int oc)
@@ -198,6 +203,23 @@ bool __wrap_SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, siz
     if (gVerbose > 1) tr("      prog sec %u +%u len %zu -> %d%s", offset / SS, offset % SS, len, r, gSim.isPoweredOff ? " (off)" : "");
     if (!wasOff && gSim.isPoweredOff && saved)
     { gTornValid = true; gTornOff = offset; gTornLen = (uint32_t)len; }
+    if (gMode == M_TAIL && !gTailSet && !wasOff && gSim.isPoweredOff && len == SSF_FS_SLOT_PROG_SIZE &&
+        (offset % SS) >= SSF_FS_HEADER_REGION &&
+        (((offset % SS) - SSF_FS_HEADER_REGION) % SSF_FS_SLOT_REGION) == 0 && data[0] == 0x5a)
+    {
+        /* All of the slot landed, but its end is weak: the CRC, the last unit, or any more */
+        uint32_t from = SSF_FS_SLOT_SIZE - 4u;
+        uint32_t how = rnd(3);
+        if (how == 0) from = 1u + rnd(SSF_FS_SLOT_SIZE - 4u);
+        else if (how == 1) from = SSF_FS_SLOT_PROG_SIZE - SSF_FS_PROGRAM_UNIT;
+        memcpy(&gMem[offset], data, len);
+        SSFFSSimSetWeak(&gSim, offset + from, len - from);
+        gTailSet = true;
+        gTailErased = true;
+        gTailAt = gOp + 1u + rnd(40);
+        gTailChanges = gChanges;
+        tr("TAIL: slot at %u+%u landed but for bytes from %u", offset / SS, offset % SS, from);
+    }
     return r;
 }
 
@@ -258,7 +280,8 @@ static bool isStrict(void)
 {
     /* With a sector that never erases, room and outcome estimates do not hold: content checks only */
     if (gBadSector) return false;
-    if (gMode == M_CUT || gMode == M_FAIL || gMode == M_NONE || gMode == M_FORGE) return true;
+    if (gMode == M_CUT || gMode == M_FAIL || gMode == M_NONE || gMode == M_FORGE ||
+        gMode == M_TAIL) return true;
     return !gInjected;
 }
 static bool isSingleDeviant(void) { return gMode == M_WEAK || gMode == M_DECAY1; }
@@ -541,6 +564,19 @@ static void weakAfterCut(void)
     else { gRevertScheduled = true; gRevertAt = gOp + 1 + rnd(40); }
 }
 
+/* tail mode: the weak end reads whole once a change after the cut voided the slot (before that   */
+/* the change it holds may still take effect, AR02); a while later it reads erased again, and so on */
+static void tailStep(void)
+{
+    if (gMode != M_TAIL || !gTailSet || gTailDone || gSim.isErasing) return;
+    if (gOp < gTailAt || gChanges == gTailChanges) return;
+    gTailErased = !gTailErased;
+    gTailDone = !SSFFSSimSetWeakErased(&gSim, gTailErased);
+    tr("TAIL: %s", gTailDone ? "gone" : (gTailErased ? "reads erased" : "reads whole"));
+    if (!gTailDone) gSt.flips++;
+    gTailAt = gOp + 1u + rnd(20);
+}
+
 static void recover(void)
 {
     gSt.cuts++;
@@ -703,6 +739,7 @@ static void opWrite(int n, uint32_t len, uint32_t seed)
     histAdd(nm, len, seed);
     r = SSFFSWriteFile(&gVol, nm->name, gData, len, &oc);
     cut = gSim.isPoweredOff;
+    if (!cut) gChanges++;
     failFired = noteFail(wasFail);
     clean = !cut && !failFired;
     tr("W %s len=%u seed=%u -> %d %s%s%s  [free=%zu maxw=%zu files=%u]", nm->name, len, seed, r, ocName(oc),
@@ -832,6 +869,7 @@ static void opRemove(int n)
     wasFail = gSim.isFailArmed;
     r = SSFFSRemove(&gVol, nm->name, &oc);
     cut = gSim.isPoweredOff;
+    if (!cut) gChanges++;
     failFired = noteFail(wasFail);
     tr("RM %s -> %d %s%s%s", nm->name, r, ocName(oc), cut ? " CUT" : "", failFired ? " FAILFIRED" : "");
     if (r)
@@ -1196,14 +1234,16 @@ static void inject(void)
     uint32_t k;
     int kind;
 
+    tailStep();
     if (gRevertScheduled && gOp >= gRevertAt)
     {
         if (gEC[gRevertOff[0] / SS] == gRevertEC && !gSim.isErasing) applyRevert();
         else { gRevertScheduled = false; tr("WEAK: revert dropped (sector erased)"); }
     }
-    if (gMode == M_CUT || gMode == M_FAIL || gMode == M_WEAK || gMode == M_DECAYN || gMode == M_FORGE)
+    if (gMode == M_CUT || gMode == M_FAIL || gMode == M_WEAK || gMode == M_DECAYN || gMode == M_FORGE ||
+        (gMode == M_TAIL && !gTailSet))
     {
-        uint32_t period = (gMode == M_CUT || gMode == M_WEAK || gMode == M_FORGE) ? 12u : (gMode == M_FAIL ? 30u : 60u);
+        uint32_t period = (gMode == M_CUT || gMode == M_WEAK || gMode == M_FORGE || gMode == M_TAIL) ? 12u : (gMode == M_FAIL ? 30u : 60u);
         if (!gSim.isCutArmed && rnd(period) == 0)
         {
             k = (rnd(4) == 0) ? rnd(60) : rnd(7);
@@ -1357,7 +1397,7 @@ static void history(void)
         else if (r < 920) opRemount();
         else if (r < 960) { tr("VERIFY"); verifyAll(false); }
         else if (r < 975 && (gMode == M_CUT || gMode == M_FAIL || gMode == M_WEAK || gMode == M_DECAYN ||
-                              gMode == M_FORGE))
+                              gMode == M_FORGE || (gMode == M_TAIL && !gTailSet)))
         {
             int kind = (gCutKind == CUT_ANY) ? (int)rnd((uint32_t)CUT_ANY) : gCutKind;
             tr("CUTNOW kind %d (erasing=%d)", kind, gSim.isErasing);
@@ -1401,7 +1441,7 @@ int main(int argc, char **argv)
     {
         switch (c)
         {
-        case 'm': for (i = 0; i < 8; i++) { if (strcmp(optarg, modeNames[i]) == 0) gMode = (Mode_t)i; } break;
+        case 'm': for (i = 0; i < 9; i++) { if (strcmp(optarg, modeNames[i]) == 0) gMode = (Mode_t)i; } break;
         case 's': gNSec = atoi(optarg); break;
         case 'e': gEnc = atoi(optarg); break;
         case 'k': gCutKind = atoi(optarg); break;

@@ -17,7 +17,7 @@ C04).
 ## Running
 
 ```sh
-unittest/tools/mutants/run.sh                 # all 443, about 4 minutes on 24 CPUs
+unittest/tools/mutants/run.sh                 # all 445, about 4 minutes on 24 CPUs
 unittest/tools/mutants/run.sh 'ssffsr_LR14'   # those whose name matches a regex
 ```
 
@@ -79,7 +79,7 @@ survives is a missing test: write the test, show it failing on the mutant, then 
 
 ## By entry
 
-363 mutants of ssffs and ssffsr cover 74 of the 76 entries. The unit tests catch 338; the
+365 mutants of ssffs and ssffsr cover 74 of the 76 entries. The unit tests catch 340; the
 tools catch 19 more. The last column names the mutants that survive the unit tests; the
 sections after the table say why.
 
@@ -104,7 +104,7 @@ sections after the table say why.
 | AR02 | Atomic replace | 2 | 2 |  |
 | AR03 | A failed change is not made | 3 | 3 |  |
 | AR04 | Isolation between files | 1 | 1 |  |
-| AR05 | Marginal records never win | 23 | 22 | `ssffs_AR05_AR11_noretired` |
+| AR05 | Marginal records never win | 24 | 23 | `ssffs_AR05_AR11_noretired` |
 | AR06 | Damaged content is detected | 9 | 9 |  |
 | AR07 | Fallback to the previous version | 7 | 7 |  |
 | AR08 | One decay event damages at most one file | 11 | 11 |  |
@@ -129,7 +129,7 @@ sections after the table say why.
 | AS07 | No randomness needed to write | 1 | 1 |  |
 | AS08 | No timing leak of secrets through branches | 2 | 0 | `ssffs_AS08_ct`, `ssffs_AS08_tag` |
 | AS09 | Standard constructions | 0 | 0 | No mutant: see below |
-| AS10 | Records and headers are authentic | 19 | 18 | `ssffs_AS10_k_live_unchecked` |
+| AS10 | Records and headers are authentic | 20 | 19 | `ssffs_AS10_k_live_unchecked` |
 | LR01 | Durability | 5 | 5 |  |
 | LR02 | Atomic append | 6 | 6 |  |
 | LR03 | Records read back exactly, in order | 10 | 10 |  |

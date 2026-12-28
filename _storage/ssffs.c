@@ -1570,10 +1570,10 @@ static SSF_NOINLINE SSFFSOutcome_t _SSFFSMountSectors(SSFFSVol_t *vol, const uin
 /* --------------------------------------------------------------------------------------------- */
 /* Lowers sector i's data bottom to the data of its slot k, whose body does not decode; returns  */
 /* false if where that data lies cannot be told. *provenInOut, the bottom of the data known to   */
-/* be there, is lowered only if the data matches its CRC: a slot cut before its CRC has no data, */
-/* and later files use the space it seems to claim once a bit of that CRC decays (F4-03). One    */
-/* wrong bit is corrected in body first, or the walk could go on into the slot's data and take a */
-/* slot image there for a file (F4-07); the slot stays lost.                                     */
+/* be there, is lowered only if the slot's tag is good and the data matches its CRC: a forged or */
+/* cut slot has no data there (F4-03). One wrong bit is corrected in body first, or the walk     */
+/* could go on into the slot's data and take a slot image there for a file (F4-07); the slot     */
+/* stays lost.                                                                                   */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSPlaceLost(SSFFSVol_t *vol, uint16_t i, uint16_t k, uint8_t *body,
                             uint32_t *provenInOut)
@@ -1583,24 +1583,21 @@ static bool _SSFFSPlaceLost(SSFFSVol_t *vol, uint16_t i, uint16_t k, uint8_t *bo
     SSF_REQUIRE((vol != NULL) && (body != NULL) && (provenInOut != NULL));
 
     _SSFFSSlotFixBit(body);
-    /* Are the slot's placement or CRC erased, so its program, done before its data's, was cut? */
-    if (_SSFFSIsErased(&body[12], 4u) || _SSFFSIsErased(&body[SSF_FS_SLOT_SIZE - 4u], 4u))
-    {
-        /* Yes, it has no data */
-        return true;
-    }
     slot.offset = _SSFFSGetU16(&body[12]);
     slot.length = _SSFFSGetU16(&body[14]);
     slot.extCRC = SSF_GETU32LE(&body[16]);
     /* Is it a tombstone or an empty file? */
     if ((slot.offset == 0u) && (slot.length == 0u)) return true;
 
-    /* Does the data not end where the data before it starts, so a field is wrong? */
+    /* Does the data not end where the data before it starts, so a field is wrong or erased? A  */
+    /* cut slot has no data, but it may read whole at a later Mount and end the slot walk there  */
     if (((slot.offset + SSF_FS_ROUND_UP_PU((uint32_t)slot.length)) != vol->sector[i].dataBottom) ||
         (slot.offset < (SSF_FS_HEADER_REGION + (((uint32_t)k + 1u) * SSF_FS_SLOT_REGION))))
     { return false; }
     vol->sector[i].dataBottom = slot.offset;
-    if (_SSFFSIsExtentGood(vol, i, &slot)) *provenInOut = slot.offset;
+    /* Did ssffs write the slot, and is its data there? A forged one must not end the slot walk */
+    if (_SSFFSIsSlotAuthentic(vol, i, k, body) && _SSFFSIsExtentGood(vol, i, &slot))
+    { *provenInOut = slot.offset; }
     return true;
 }
 

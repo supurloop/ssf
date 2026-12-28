@@ -1,0 +1,192 @@
+AUDIT 4 OF THE _storage MODULES: SECURITY, CORRECTNESS, RELIABILITY, COMPLIANCE
+====================================================================================================
+Date:     2026-12-28
+Code:     a306f205 (branch mqtt), frozen copy in /var/tmp/ssf-audit4/src. No code was changed.
+Modules:  ssfcfg, ssffs, ssffsr, ssfnand, ssffssim, ssfnandsim, their tests, tools and documents.
+Standard: wip/fs_fsr_assurance_spec.txt, wip/fs_nand_assurance_spec.txt, claude.ssf, docs/_storage/.
+
+HOW IT WAS DONE
+  Six reviewers, at most three at a time, one slice each, on a copy without the earlier audits. A finding had to
+  be a deviation from a standard or document, a fault nothing covers, a likely field problem, or evidence
+  that does not show what the standard says it shows. Wishes for another standard were left out.
+  Slices: 1 ssffs, 2 ssffsr, 3 ssfnand, 4 ssfcfg and simulators, 5 security, 6 evidence, tools, documents.
+  Reports and programs: /var/tmp/ssf-audit4/sN/report.txt; brief: /var/tmp/ssf-audit4/brief.txt.
+  Rechecked by the lead: the reproduction of the High and of D1-02, D1-03, D2-01, D2-02, D2-03, D2-04 and
+  D2-05 was run again and gave the reported output. For D3-01 only the reviewer's logs and program were read.
+  The other Lows and the Infos were not rechecked. The proposed fixes ran only in reviewers' copies.
+
+COUNTS    High 1   Medium 5   Low 21   Note 3 (ssfnand)   Info 7
+  Severity scale as in audit 3; ssfnand by its CHANGE CONTROL.
+  Slice 4 met the High as well (D4-01), after the lead had asked it about that pattern: a confirmation
+  on another port model, not an independent discovery. D6-04 is D3-03.
+
+VERDICT
+  Converged: ssfnand (no counterexample to NA01 to NA14, NA16), ssfcfg (no functional finding), security (nothing
+  forged accepted, no memory error, no keystream repeat, no secret left outside known.txt).
+  Not converged at the audit: ssffs has one real loss path in the Mount slot walk (D1-01, fixed since); ssffs and ssffsr have narrow gaps where
+  a marginal header, a marginal erase or an outage in a sector open is not covered.
+
+====================================================================================================
+HIGH
+====================================================================================================
+D1-01  FIXED High, P3  ssffs: a void slot that reads whole again hides later slots  [reproduced, rechecked]
+  Where:  ssffs.c:1805 _SSFFSMountLayout, the branch for a slot that decodes (proven = slot.offset).
+  Rule:   AR01, AR05, C10; ssffs.md "Weak bits after a cut" ("an acknowledged result never loses to it").
+  What:   A cut in a slot's program leaves its last bytes reading erased. Mount finds the slot lost, the first change
+          voids it (completely), and later records use the space it claimed. At a later Mount the bytes read
+          programmed. The void slot decodes, its offset is believed, and the slot walk ends there: all later
+          slots of the sector are unseen. Acknowledged files are NOT_FOUND or old, removed ones are back, Mount
+          says OK; reclaim then makes it final. Mount can also fail with TOO_MANY_FILES.
+  Events: one cut, then the slot's whole 4-byte CRC reading erased at one Mount and programmed later. Lead's
+          sweep: up to 16 weak bits lose nothing, 20 lose files, at program units 1 and 16: one stray weak
+          bit is not enough. At unit 16 the CRC lies in one unit, which one cut can leave weak as a whole.
+  Evidence: s1/t2.c, lead/t2nb.c, s4/d401.c; 120 of 30,000 histories in s4/tailfuzz.c.
+  Fix:    a decoded slot that is void and whose data fails its CRC is handled as a lost one: it must not lower
+          proven. Tried in s1/ssffs_fix.c: the same 12,000 histories then pass. Do D5-01 (same walk) with it, and
+          D4-02 first, so that a test fails before the fix.
+  Standard change: no.
+  FIXED   2026-12-28, not as proposed. The proposal failed the 512-byte-sector unit test: a void slot whose own
+          data was cut part way and fills the room up to the slot table looks the same, and Mount then walks
+          into that data, where unencrypted content could pass for a slot. The space is no longer given away
+          instead: _SSFFSPlaceLost takes a slot whose CRC reads erased by its placement, so new data stays below
+          it, and one whose placement reads erased leaves the sector no room until reclaim. Price: about 0.6 %
+          more erases in fsfuzz's cut, fail and weak modes. A unit test that expected room after a torn slot
+          (028683c8) now expects none. Tests: _SSFFSUTCutSlotWhole, fsfuzz mode tail, mutant
+          ssffs_AR05_voidwhole.
+
+====================================================================================================
+MEDIUM
+====================================================================================================
+D1-02  OPEN  Medium, P2  ssffs: a cut Format's header one weak bit short counts later  [reproduced, rechecked]
+  Where:  ssffs.c Format (834 on) and Mount: a sector not blank and without a good header is left as it is.
+  Rule:   undocumented gap (AR12 claims F02 and F03 only).
+  What:   Format is cut in its header; the old volume mounts and takes acknowledged writes. Later the bit reads right,
+          the new generation wins: Mount OK with 0 files. Encrypted, second form: first Format cut, formatted
+          again with a new salt, all files gone later.
+  Evidence: s1/t1.c.
+  Fix:    erase such a sector before the first change after a Mount is acknowledged, and before Format returns OK.
+  Standard change: no with the fix.
+
+D1-03  OPEN  Medium, P2 to P3  ssffs: reclaim moves an untouched file into a sector with a weak erase
+        [reproduced, rechecked]
+  Where:  reclaim's destination: a sector that read blank at Mount gets a header without an erase.
+  Rule:   decision 24, AR01, AR05 and ssffs.md speak only of a later CHANGE stored over a weak bit; AR04.
+  What:   An erase is cut near its end and the sector reads blank with one weak bit. Reclaim moves a file into it that
+          was not written since long before the cut and erases the source. The bit reads 0: NOT_FOUND.
+  Evidence: s1/t3.c: 4,577 of 32,768 bit positions lose it, at program units 1 and 16.
+  Fix:    after a Mount erase a blank sector without a header once more before its first use (ssffsr does so for
+          its spare, LR16); or state the loss.
+  Standard change: no with the erase; one clause if only documented.
+
+D2-01  OPEN  Medium, P2  ssffsr: records lost after a newer header flickers through both Mount scans
+        [reproduced, rechecked]
+  Where:  ssffsr.c SSFFSRMount, "a second misread mounts as found"; _SSFFSRMountIsMisread (1212).
+  Rule:   undocumented gap in LR01; decision 22 states the reverse case only.
+  What:   A cut header has one weak bit: bad in the scan, good in the check, twice. Mount keeps the old head open,
+          Append there returns true, and when the header reads good later those records are gone with no gap shown.
+  Evidence: s2/t.c T4: 21,278 of 200,000 such histories, all of them with a loss.
+  Fix:    after the second scan, if still misread, close the head.
+  Standard change: no.
+
+D2-02  OPEN  Medium, P2  ssffsr: a read outage in a sector open drops the history of this mount
+        [reproduced, rechecked]
+  Where:  ssffsr.c _SSFFSROpenAt (1713), _SSFFSROpenWindow, _SSFFSRWalkWindow (1021).
+  Rule:   LR14 ("a record lost, skipped or overwritten ... in an outage").
+  What:   4 or 5 failed reads in a row at the window's headers: the window shrinks to the head and the new sector, and
+          Append returns OK. Older records read LOST until the next Mount; a consumer that services after
+          that never gets them.
+  Evidence: s2/t.c T3, s2/t3b.c.
+  Fix:    the read guard Mount uses around _SSFFSROpenWindow; DEVICE if the flash went silent. Nothing is written yet.
+  Standard change: no.
+
+D3-01  OPEN  Medium, P5  ssfnand.md:102: the wear bound of 1.3 does not hold  [reproduced]
+  Rule:   NA15 ("measured wear ... above ssfnand.md").
+  What:   At SSF_NAND_PRE_ERASED 2 and a reboot every 20 to 50 programs, max/mean is 1.3 to 1.9 on 40 and 128 blocks with 8
+          sectors, 1.4 to 1.47 after 300,000 programs. At 0 it stays at most 1.06, as documented.
+  Evidence: s3/w5.c, w5.txt.
+  Fix:    document only: a bound that holds (about 2), what it depends on, and 0 where even wear matters.
+  Standard change: no.
+
+====================================================================================================
+LOW, AND NOTES
+====================================================================================================
+ssffs
+D1-04  OPEN  Low, P1   Remove answers OK and voids nothing if the flash goes silent in _SSFFSVoidName passes 1 to 3; the file
+              is back after Mount (AR01, AR11, C09). Fix: DEVICE if readGuard is SILENT after them.
+D1-05  OPEN  Low, P1   weak bits in both copies of a cut sector header lose the sector's later files. Limit not stated (ssffsr has
+              it, decision 22). One trace, no targeted program. Standard: one limit if only documented.
+D1-06  OPEN  Low, P1   a file removed by voiding in place is back if the void mark becomes unreadable; missing in the limits of
+              AR08, AR11. Reproduced once. Standard: one clause.
+D1-07  OPEN  Low, P2   new names get TOO_MANY_FILES with fewer files than the limit, also after Reclaim and a remount: a cut leaves
+              a removed name's index entry held. Undocumented cause. No file lost. Seen at 3 sectors nearly
+              full, and by the lead at 5 sectors with 208 bytes free (s1/fz16 -m 513 -s 5 -e 0 -S 32147 -n 1). 512-byte sectors, 4
+              files. Fix: one sentence in the outcome table.
+D5-01  FIXED Low       encrypted: a slot forged without the key over a DEAD slot ends the slot walk and hides live files (F09; AS10,
+              "displaces no genuine record"). Nothing is forged, and N05 lets this attacker hide files anyway. ssffs.c:1578
+              _SSFFSPlaceLost. Fix: lower proven only if the slot's tag verifies.
+              FIXED 2026-12-28 so. Test _SSFFSUTForgedPlacement, mutant ssffs_AS10_l_forged_place.
+ssffsr
+D2-03  OPEN  Low, P3   outage in the read-back of a record's last program: this mount shows a record whose Append gave
+              false, and a retry doubles it. Fix: what cannot be read counts as possibly landed.
+D2-04  OPEN  Low, P3   the first record in a new sector fails: no erase-ahead, so a later open waits for an erase (LR18).
+              Fix: start it whenever a sector was opened.
+D2-05  OPEN  Low, P4   encrypted, a record torn by a cut reads AUTH_FAIL; documents, LR02 and LR04 say CORRUPT. An application may take a
+              power cut for tampering. Wording only, in both.
+D2-06  OPEN  Low, P1   a new header that reads wholly erased at one Mount and whole later loses the records between. No code can tell;
+              ssffs states it (AR05), ssffsr does not. Standard: one clause in LR01.
+ssfnand (Notes: no entry refuted)
+D3-02  OPEN  Note      nandcheck and nandfuzz do not check NA08 and NA11, nandcheck has no NF05 event and only one-page images;
+              mutants of these pass both (NT01, NT03, NT04). The layer is right on them in the reviewer's model.
+D3-03  OPEN  Note      ssfnand.md does not state NL01, the bound on combined faults (also D6-04).
+D3-04  OPEN  Note      SSFNANDFormat() Returns and the comment at ssfnand.c:1546: a failed read in the erase pass can still give true.
+simulators and evidence
+D4-02  FIXED Low       ssffssim holds at most 8 marginal bits, so it cannot make D1-01's slot; not in T03's list nor "Not modelled".
+              This is why no test or fuzzer found D1-01. Fix: a call that turns a range of a cut program.
+              FIXED 2026-12-28: SSFFSSimSetWeak() and SSFFSSimSetWeakErased() (up to 64 bytes as one group), used by
+              the new fsfuzz mode tail (strict): 7 failures in 6,600 histories on the old module, none on the new.
+D4-03  OPEN  Low       fsfuzz weak mode accepts loss in one file; T07 and run.sh do not say so. Stock runs: 0 such in 8,000. Fix:
+              make it strict.
+D4-04  OPEN  Low       ssfnandsim.md "Not modelled" omits erases with no effect (NF04).
+D6-01  OPEN  Low       fsfuzz/run.sh accepts TIMING, which is a break of AR14; two mutants pass by it. The module never gives it
+              (10,920 histories). Fix: take it off the list.
+D6-02  OPEN  Low       mutant ssffsr_LR14_failflag is "argued" but testable now (T05).
+D6-03  OPEN  Low       nandcheck never calls SSFNANDTask() and builds PRE_ERASED 0: scrub, patrol and erase-ahead have no NT01
+              evidence. A copy with the task finds two planted faults; the unmodified layer passes it.
+D6-07  OPEN  Low       clang: 27 and 3 array-bounds warnings in rows fsmaxsec2 and fsfsize1 (ssffs_ut.c).
+documents and rules
+D5-02  OPEN  Low       ssffsr.md has no flash layout, and neither document gives the HKDF info strings (AS09, LS10, T06).
+D6-05  OPEN  Low       fsfuzz/run.sh:59: the default of -k is 7, not 6.
+D6-06  OPEN  Low       ssffsr.md:493: wrong anchor, the text is under ssffs.md#porting.
+D6-09  OPEN  Low       about 193 comment lines carry audit, decision or plan references (claude.ssf).
+D6-10  OPEN  Low       55 functions of ssfnand.c have no assertion and are not listed in ssfnand.md; a few elsewhere.
+
+INFO
+D1-08  "Damaged free space" in ssffs.md: a cut erase can cause it too.
+D1-09  an idle SSFFSReclaim() can poll IS_BUSY 3 times; ssffs.md says 2.
+D4-05  ssfnandsim does not trap a program after an erase that failed LATE; nandcheck does.
+D4-06  wrong comment at SSFNANDSimPageRead().
+D5-03  ssffsr.md:416: a crafted header can also give MISMATCH, not only KEY.
+D6-08  stale words: NL05 (generation; the limit is 0xFFF00000), fsfuzz/run.sh, features.sh header, ssfnand_upper_main.c:1339.
+D6-11  169 of 454 function header comments are longer than one line; ssffs.c:61 has 101 characters.
+
+STANDARD: only D1-05, D1-06, D2-05, D2-06 and D6-08 need words in a standard, all to state a gap or
+  correct a word. None changes what is promised for the cases already covered.
+
+ACCEPTED AS IT IS
+  ssfcfg: a cut in a write can lose the old and the new block (4,411 of 4,413 cut points in the model gave neither). A likely
+  event, but ssfcfg.md says so first in its notes and sends data that must survive a cut to ssffs.
+
+EVIDENCE RUN (details in the reports)
+  ssffs     random histories in 12 configurations; 882,400 exhaustive cut histories, clean.
+  ssffsr    844,800 random histories (mixes with outages on a copy with the D2 fixes); 4.6 million at every cut
+            point, clean; ThreadSanitizer clean.
+  ssfnand   own device model: about 9.4 million writes, 850,000 cuts, clean; fsnandcheck, nandfuzz, ssfnand-upper pass.
+  security  30,719 codec checks both ways; 22,000 forged images; 2.25 million crafted images: no memory error.
+  tests     443 of 443 mutants apply and end as marked; 72 configurations: gcc clean, all pass; clang built all, ran 28.
+  T01       lead: all 363 ssffs and ssffsr mutants are in fs_t01_trace.txt; no row or test is missing.
+
+NOT COVERED
+  Real hardware; big endian and the cross targets (not rerun: dated 2026-12-28); the other slow rows; dead stack
+  on M0+, M3 and M33; ssffsr in 64 KB sectors at run time; ssfcfg with real threads; most weak-bit runs of slice 1
+  left out marginal bits in headers, retirement marks and blank space, and some of its hits with many
+  weak cuts were not traced.

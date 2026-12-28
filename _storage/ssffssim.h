@@ -85,6 +85,9 @@ typedef enum
 /* Most marginal bits (each read returns a seeded random value) one instance tracks at once */
 #define SSF_FS_SIM_MAX_MARGINAL (8u)
 
+/* Most bytes whose programmed bits SSFFSSimSetWeak() makes weak together */
+#define SSF_FS_SIM_MAX_WEAK (64u)
+
 /* Most read faults one instance arms at once */
 #define SSF_FS_SIM_MAX_READ_FAULTS (8u)
 
@@ -148,6 +151,9 @@ typedef struct
     uint16_t marginalCount;
     uint8_t marginalHeld;              /* Bit i: the value marginal[i] reads while held */
     bool isMarginalHeld;               /* Marginal bits keep one value until the next power on */
+    uint32_t weakOffset;               /* First byte of the weak range */
+    uint32_t weakLen;                  /* 0 if none */
+    uint8_t weak[SSF_FS_SIM_MAX_WEAK]; /* A set bit: that bit of the range is weak */
     uint32_t badProgram[SSF_FS_SIM_MAX_BAD_PROGRAM];   /* Units whose every program fails */
     uint8_t badProgramCount;
     uint8_t badReadFill;               /* What the next failed read leaves in dataOut (T03) */
@@ -190,6 +196,8 @@ bool SSFFSSimSetBadErase(SSFFSSim_t *sim, uint32_t offset);
 bool SSFFSSimSetBadProgram(SSFFSSim_t *sim, uint32_t offset);
 bool SSFFSSimSetMarginal(SSFFSSim_t *sim, uint32_t offset, uint8_t bit);
 void SSFFSSimSetMarginalHold(SSFFSSim_t *sim, bool isHeld);
+void SSFFSSimSetWeak(SSFFSSim_t *sim, uint32_t offset, size_t len);
+bool SSFFSSimSetWeakErased(SSFFSSim_t *sim, bool isErased);
 void SSFFSSimTrackUnits(SSFFSSim_t *sim, uint8_t *mapOpt, size_t mapSize);
 void SSFFSSimGetGeometry(const SSFFSSim_t *sim, uint16_t *sectorCountOut, size_t *sectorSizeOut,
                          size_t *programUnitOut);

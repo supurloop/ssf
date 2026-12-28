@@ -14,7 +14,9 @@
 #            bits that later read back as they were, or either way on each read); decay1 (one
 #            decayed bit or unreadable unit); decayN (many, with cuts); rdfault (one-time read
 #            faults); forge (cuts, and records forged or copied elsewhere without the key while
-#            unmounted; encrypted only). decayN and rdfault accept any content ever written to
+#            unmounted; encrypted only); tail (one cut leaves the last bytes of a slot, its CRC
+#            at least, reading erased; once the slot is void they read whole, then erased again,
+#            and so on: nothing acknowledged may change). decayN and rdfault accept any content ever written to
 #            the name, so a clean run is no evidence for AR11 or AR19 (deletion lasts; a
 #            transient bad read does not become a loss): the unit tests carry those, and the mutants for them are
 #            not caught here at small counts (A8-10). One fail history in four has a sector that from some step on never erases
@@ -221,7 +223,7 @@ list() {
     fi
     if [ "$what" = all ] || [ "$what" = fs ]; then
         for b in $fs_names; do for m in none cut fail weak decay1 decayN rdfault \
-            forge; do
+            forge tail; do
             for s in 2 3 4 5; do for e in 0 1; do
                 [ "$b$e" = p1s512ne1 ] && continue
                 [ "$m$e" = forge0 ] && continue

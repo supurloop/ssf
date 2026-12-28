@@ -151,7 +151,7 @@ AR05  Marginal records never win
       ssffs_AR05_gapread              _SSFFSUTGapBottom
       ssffs_AR05_gapunit              _SSFFSUTGapBottom
       ssffs_AR05_lost                 _SSFFSUTSequenceObsolete
-      ssffs_AR05_lostrun              _SSFFSUTLostAfterVoid, _SSFFSUTCutSlotRun
+      ssffs_AR05_lostrun              _SSFFSUTLostAfterVoid
       ssffs_AR05_lostvoid             _SSFFSUTLostAfterVoid
       ssffs_AR05_obs                  _SSFFSUTSequenceObsolete
       ssffs_AR05_retire_empty         _SSFFSUTRetireCut
@@ -161,6 +161,7 @@ AR05  Marginal records never win
       ssffs_AR05_retire_unit0         _SSFFSUTRetireCut
       ssffs_AR05_settle_silent        _SSFFSUTSettleLost
       ssffs_AR05_settle_write         _SSFFSUTLostAfterVoid
+      ssffs_AR05_voidwhole            _SSFFSUTMountLostSlot
 AR06  Damaged content is detected
       ssffs_AR06                      _SSFFSUTReadSlotChanged
       ssffs_AR06_both                 _SSFFSUTReadSlotChanged
@@ -241,7 +242,7 @@ AR14  Space promises hold
       ssffs_AR14_fallbacklive         _SSFFSUTWriteSame
       ssffs_AR14_free                 _SSFFSUTMountSectors, _SSFFSUTMountBasic
       ssffs_AR14_idlerelease          _SSFFSUTRemoveWear
-      ssffs_AR14_lostplace            _SSFFSUTMountLostErasedLook
+      ssffs_AR14_lostplace            _SSFFSUTMountLostSlot
       ssffs_AR14_max                  _SSFFSUTEncryptSizes
       ssffs_AR14_nocount              _SSFFSUTCountAgain
       ssffs_AR14_noundo               _SSFFSUTZeroLive
@@ -309,7 +310,7 @@ AS08  No timing leak of secrets through branches
 AS09  Standard constructions
       No mutant; the reason is in unittest/tools/mutants/README.md
 AS10  File records, deletion records and headers are authentic
-      ssffs_AS10_1_no_slot_check      _SSFFSUTEncrypt, _SSFFSUTVolumeSalt
+      ssffs_AS10_1_no_slot_check      _SSFFSUTForgedPlacement, _SSFFSUTVolumeSalt
       ssffs_AS10_2_no_hdr_check_judge _SSFFSUTAuth
       ssffs_AS10_3_no_hdr_check_read  _SSFFSUTAuth
       ssffs_AS10_4_no_slot_index      _SSFFSUTMountCraftedFields
@@ -328,6 +329,7 @@ AS10  File records, deletion records and headers are authentic
       ssffs_AS10_i_no_retry           _SSFFSUTNoAnswer
       ssffs_AS10_j_best_salt_last     _SSFFSUTAuth, _SSFFSUTForeignErase
       ssffs_AS10_k_live_unchecked     argued in the README
+      ssffs_AS10_l_forged_place       _SSFFSUTForgedPlacement
 LR01  Durability
       ssffsr_LR01_LR02_torn           _SSFFSRUTMountTorn
       ssffsr_LR01_cur                 _SSFFSRUTBadSector

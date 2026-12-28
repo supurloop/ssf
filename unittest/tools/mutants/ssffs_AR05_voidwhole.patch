@@ -1,0 +1,14 @@
+Control: A cut slot whose CRC reads erased is taken to claim no space, though it may read whole later.
+Entry: AR05
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1588,6 +1588,7 @@ static bool _SSFFSPlaceLost(SSFFSVol_t *
+     slot.extCRC = SSF_GETU32LE(&body[16]);
+     /* Is it a tombstone or an empty file? */
+     if ((slot.offset == 0u) && (slot.length == 0u)) return true;
++    if (_SSFFSIsErased(&body[SSF_FS_SLOT_SIZE - 4u], 4u)) return true;
+ 
+     /* Does the data not end where the data before it starts, so a field is wrong or erased? A  */
+     /* cut slot has no data, but it may read whole at a later Mount and end the slot walk there  */

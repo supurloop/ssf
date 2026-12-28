@@ -59,7 +59,7 @@ injects power cuts, device failures, bit decay and read errors.
   counting down through later calls and through `SSFFSSimPowerOn()`. After a sweep, end what is
   left with [`SSFFSSimDisarm()`](#ssffssimdisarm). A cut wins over a failure on the same op.
 - **No snapshot call:** a test that copies the device memory back to return to an earlier state
-  restores the contents only. Unreadable, decayed, marginal and bad marks, the unit map and an
+  restores the contents only. Unreadable, decayed, marginal, weak and bad marks, the unit map and an
   erase in flight are in the instance: end the erase first (poll
   [`SSFFSSimIsBusy()`](#ssffssimisbusy)), and start from a new Init where marks were set.
 - **Bad sectors** ([`SSFFSSimSetBadErase()`](#ssffssimsetbaderase)): every erase of a marked sector
@@ -89,11 +89,16 @@ injects power cuts, device failures, bit decay and read errors.
   a 1 does not, as it does not touch a real cell. A program may land on a byte whose only 0 bits
   are marginal. With [`SSFFSSimSetMarginalHold()`](#ssffssimsetmarginalhold) a marked bit reads one
   value for a whole power cycle.
+- **Weak end of a program** ([`SSFFSSimSetWeak()`](#ssffssimsetweak)): the programmed bits of up to
+  64 bytes (`SSF_FS_SIM_MAX_WEAK`) read erased, then programmed, all together, each time
+  [`SSFFSSimSetWeakErased()`](#ssffssimsetweakerased) says so: what a cut at the end of a program
+  can leave, and more bits than can be marginal. The memory holds what they read now, so a program
+  may land on them while they read erased. A program of a 0 or an erase of their sector settles them.
 - **Not modelled:** pages (a program that wraps or is split at a page boundary); a program or
   erase that disturbs another unit or sector; decay that depends on wear or time (flip the bits
   with [`SSFFSSimFlipBit()`](#ssffssimflipbit)); a read that returns stale data as success; a busy
   program (only an erase can be in flight). A cut does not itself leave a marginal bit: mark one
-  after it with `SSFFSSimSetMarginal()`. A marginal bit at or above offset 2^29 - 1 (a device of
+  after it with `SSFFSSimSetMarginal()`, or a range with `SSFFSSimSetWeak()`. A marginal bit at or above offset 2^29 - 1 (a device of
   512 MB) cannot be marked. A failure that lasts, other than a sector whose erase always fails with
   no effect and a unit whose program always fails torn: a program that always reports success and
   does not land, one that always lands and reports failure or always fails with no effect, and an
@@ -174,9 +179,9 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 5.2 KB | — | 700–710 B | — |
+| 5.5 KB | — | 700–710 B | — |
 
-- `SSFFSSim_t` is caller-owned: 448 bytes, plus the device memory and the optional
+- `SSFFSSim_t` is caller-owned: 520 bytes, plus the device memory and the optional
   erase-count array (4 bytes per sector).
 
 <a id="api-summary"></a>
@@ -212,6 +217,8 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | [`bool SSFFSSimSetBadProgram(sim, offset)`](#ssffssimsetbadprogram) | Make every program of a unit fail |
 | [`bool SSFFSSimSetMarginal(sim, offset, bit)`](#ssffssimsetmarginal) | Make a bit read either way at random |
 | [`void SSFFSSimSetMarginalHold(sim, isHeld)`](#ssffssimsetmarginalhold) | Make marginal bits hold a value for a power cycle |
+| [`void SSFFSSimSetWeak(sim, offset, len)`](#ssffssimsetweak) | Make the programmed bits of a range weak, reading erased |
+| [`bool SSFFSSimSetWeakErased(sim, isErased)`](#ssffssimsetweakerased) | Make the weak range read erased or programmed |
 | [`void SSFFSSimTrackUnits(sim, mapOpt, mapSize)`](#ssffssimtrackunits) | Trap a unit programmed twice between erases |
 | [`void SSFFSSimGetGeometry(sim, sectorCountOut, sectorSizeOut, programUnitOut)`](#ssffssimgetgeometry) | Read back the geometry |
 | [`void SSFFSSimGetCounters(sim, countersOut)`](#ssffssimgetcounters) | Read the op counters |
@@ -551,7 +558,7 @@ void SSFFSSimDisarm(SSFFSSim_t *sim);
 
 Ends every armed cut, failure, read fault and read outage: none of them fires. The contents, the
 power state, an erase in flight and every mark set on the device (unreadable, decayed, marginal,
-bad sector, bad unit) stay.
+weak, bad sector, bad unit) stay.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -691,6 +698,44 @@ default) every read draws again. Not an op; works while off; `SSFFSSimInit()` cl
 | `isHeld` | in | `bool` | `true`: one value per power cycle; `false`: a new value at every read |
 
 **Returns:** Nothing.
+
+<a id="ssffssimsetweak"></a>
+
+### [↑](#functions) [`void SSFFSSimSetWeak()`](#functions)
+
+```c
+void SSFFSSimSetWeak(SSFFSSim_t *sim, uint32_t offset, size_t len);
+```
+
+Makes every bit of the range that is 0 now weak, as one group, and makes them read erased from now
+on. Replaces the group set before, whose bits stay as they read. Not an op; works while off.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `sim` | in-out | `SSFFSSim_t *` | Initialized instance |
+| `offset` | in | `uint32_t` | Byte offset in the device |
+| `len` | in | `size_t` | 1 to `SSF_FS_SIM_MAX_WEAK` (64) bytes, all in one sector |
+
+**Returns:** nothing.
+
+<a id="ssffssimsetweakerased"></a>
+
+### [↑](#functions) [`bool SSFFSSimSetWeakErased()`](#functions)
+
+```c
+bool SSFFSSimSetWeakErased(SSFFSSim_t *sim, bool isErased);
+```
+
+Makes the weak group read erased or programmed from now on. Call it between power cycles, or at any
+time, as often as needed. Not an op; works while off.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `sim` | in-out | `SSFFSSim_t *` | Initialized instance |
+| `isErased` | in | `bool` | `true`: the bits read 1; `false`: they read 0 |
+
+**Returns:** `true` if a weak bit is left; `false` if none was set, or an erase or programs settled
+them all.
 
 <a id="ssffssimtrackunits"></a>
 

@@ -96,7 +96,7 @@ static void _FSPCTExpect(const char *what, bool isOK, const SSFFSPortCheckResult
 #define FSPC_NAND_SPARE (64u)
 #define FSPC_NAND_PPB (64u)
 #define FSPC_NAND_CODEWORDS (4u)
-#define FSPC_NAND_BLOCKS (16u)
+#define FSPC_NAND_BLOCKS (5u + SSF_NAND_SPARE_BLOCKS + 3u)
 
 static SSFNANDSim_t _fspctNandSim;
 static SSFNAND_t _fspctNand;

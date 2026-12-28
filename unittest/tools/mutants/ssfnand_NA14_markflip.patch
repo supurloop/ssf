@@ -1,0 +1,15 @@
+Control: One flipped bit in the bad mark of a block in use makes it bad.
+Entry: NA14
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -1156,7 +1156,7 @@ static bool _SSFNANDLook(SSFNAND_t *nand
+             if (kind == SSF_NAND_PAGE_CLEAN) return true;
+             mark = nand->readBuf[(uint32_t)nand->geo.pageSize + nand->geo.bbmOffset];
+             for (i = 0; i < 8u; i++) { if (((mark >> i) & 1u) == 0) clear++; }
+-            lookOut->isMarked = (clear > SSF_NAND_MARK_FLIPS);
++            lookOut->isMarked = (clear > 0);
+         }
+         if (kind < SSF_NAND_PAGE_HDR) continue;
+         if (hdr.kind != SSF_NAND_KIND_MAP)

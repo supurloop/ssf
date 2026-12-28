@@ -1,0 +1,14 @@
+Control: The bit of a failed block marks later ones too.
+Entry: NA14
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -727,7 +727,6 @@ static void _SSFNANDBuildMap(SSFNAND_t *
+         { bits |= (uint8_t)(1u << (b % 8u)); }
+         if (((b % 8u) != 7u) && (b != (nand->geo.blockCount - 1u))) continue;
+         _SSFNANDPayloadPut(nand, b / 8u, &bits, 1u);
+-        bits = 0;
+     }
+     for (s = 0; s < nand->sectorCount; s++)
+     {

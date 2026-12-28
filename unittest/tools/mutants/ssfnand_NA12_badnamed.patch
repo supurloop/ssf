@@ -1,0 +1,15 @@
+Control: A marked block that holds a sector is used again after it.
+Entry: NA12, NA14
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -1269,7 +1269,7 @@ static void _SSFNANDUseMap(SSFNAND_t *na
+         if ((nand->blockState[block] == SSF_NAND_BLOCK_BAD) ||
+             (nand->blockState[block] == SSF_NAND_BLOCK_FAILED) ||
+             (nand->blockState[block] == SSF_NAND_BLOCK_GONE))
+-        { nand->sector[s].flags |= SSF_NAND_SECTOR_FAILED; }
++        { }
+         nand->blockState[block] = SSF_NAND_BLOCK_ACTIVE;
+     }
+ }

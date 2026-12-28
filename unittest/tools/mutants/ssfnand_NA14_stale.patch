@@ -1,0 +1,14 @@
+Control: A read the port failed before makes a failed program one of the port.
+Entry: NA14
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -532,7 +532,6 @@ static bool _SSFNANDWritePage(SSFNAND_t
+     memcpy(&nand->writeBuf[_SSFNANDCopyB(nand)], nand->writeBuf, SSF_NAND_HDR_SIZE);
+ 
+     if (nand->readBlock == block) nand->isReadValid = false;
+-    nand->isPortFailed = false;
+     isOK = SSF_NAND_PORT_PROGRAM(nand->portCtx, block, page, nand->writeBuf, NULL);
+     if (_SSFNANDReadPage(nand, block, page, &kind, &readHdr) == false) return false;
+     return isOK && (kind == SSF_NAND_PAGE_GOOD) &&

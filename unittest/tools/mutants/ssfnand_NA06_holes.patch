@@ -1,0 +1,15 @@
+Control: A page moved with lost bytes is not marked.
+Entry: NA06
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -889,7 +889,7 @@ static bool _SSFNANDCompactPage(SSFNAND_
+     if (from < to) memcpy(&nand->writeBuf[from - start], &data[from - within], to - from);
+     _SSFNANDPayloadSpread(nand, end - start);
+     _SSFNANDDataHdr(nand, &hdr, SSF_NAND_KIND_IMAGE, s, start, end - start);
+-    if (isLost) hdr.flags = SSF_NAND_FLAG_HOLES;
++
+     return _SSFNANDWritePage(nand, block, p, &hdr);
+ }
+ 

@@ -1,0 +1,15 @@
+Control: The newest log page does not count for the other sectors.
+Entry: NA01
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -1464,7 +1464,7 @@ static bool _SSFNANDMountLogs(SSFNAND_t
+             _SSFNANDPayloadGet(nand, nand->writeBuf, SSF_NAND_VEC_ENTRY * (uint32_t)s, entry,
+                                sizeof(entry));
+             ext = SSF_MIN(_SSFNANDGet16(entry), nand->geo.pagesPerBlock);
+-            sec->ext = SSF_MAX(sec->ext, ext);
++            (void)ext;
+         }
+         sec->flags &= (uint8_t)((~SSF_NAND_SECTOR_OPEN) & 0xFFu);
+         for (p = _SSFNANDLogStart(nand, s); p < sec->ext; p++)

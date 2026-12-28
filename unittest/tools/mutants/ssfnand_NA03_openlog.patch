@@ -1,0 +1,15 @@
+Control: A mount counts log pages of a sector that no longer took any.
+Entry: NA03
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -1418,7 +1418,7 @@ static bool _SSFNANDMountLog(SSFNAND_t *
+     uint16_t p;
+     uint8_t kind;
+ 
+-    if ((sec->flags & SSF_NAND_SECTOR_OPEN) != 0) end = nand->geo.pagesPerBlock;
++    end = nand->geo.pagesPerBlock;
+     for (p = _SSFNANDLogStart(nand, s); p < end; p++)
+     {
+         if (_SSFNANDReadPage(nand, sec->block, p, &kind, &hdr) == false) return false;

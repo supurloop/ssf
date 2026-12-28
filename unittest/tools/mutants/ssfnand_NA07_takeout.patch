@@ -1,0 +1,14 @@
+Control: In an outage each free block is tried in turn.
+Entry: NA07, NA10
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -592,7 +592,6 @@ static uint16_t _SSFNANDTake(SSFNAND_t *
+         b = _SSFNANDLeastWorn(nand, SSF_NAND_BLOCK_FREE);
+         if (b == SSF_NAND_NONE) return SSF_NAND_NONE;
+         if (_SSFNANDErase(nand, b)) break;
+-        if (nand->isPortFailed) return SSF_NAND_NONE;
+         b = SSF_NAND_NONE;
+     }
+     nand->blockState[b] = SSF_NAND_BLOCK_FREE;

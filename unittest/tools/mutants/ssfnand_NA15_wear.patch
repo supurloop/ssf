@@ -1,0 +1,15 @@
+Control: The first free block is taken, not the least worn.
+Entry: NA15
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -573,7 +573,7 @@ static uint16_t _SSFNANDLeastWorn(const
+     for (b = 0; b < nand->geo.blockCount; b++)
+     {
+         if (nand->blockState[b] != state) continue;
+-        if ((best == SSF_NAND_NONE) || (nand->eraseCount[b] < nand->eraseCount[best])) best = b;
++        if (best == SSF_NAND_NONE) best = b;
+     }
+     return best;
+ }

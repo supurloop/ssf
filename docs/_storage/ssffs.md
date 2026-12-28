@@ -483,8 +483,8 @@ example in `_opt/ssffs_opt.h`):
   - *Decay reaches further.* The layer's ECC corrects weak bits and its task scrubs them, but a
     page that goes past the ECC is lost whole, and one NAND page holds several slots and both
     copies of a header or deletion record. One such page can cost several files (5 of 6 seen),
-    give an earlier version with `OK`, or bring a removed file back; a lost commit page costs the
-    sector's files. The "at most one file" of [Bit decay](#notes) holds on NOR only. Pump
+    give an earlier version with `OK`, or bring a removed file back. The "at most one file" of
+    [Bit decay](#notes) holds on NOR only. Pump
     [`SSFNANDTask()`](ssfnand.md#ssfnandtask). A write that meets such a page in free space
     returns `DEVICE`, as for [damaged free space](#notes), but can do so more than once (twice
     seen) before the record goes to another sector.

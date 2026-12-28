@@ -1,0 +1,15 @@
+Control: A program is taken over bytes that do not read.
+Entry: NA06
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -1076,7 +1076,7 @@ static bool _SSFNANDProgramBody(SSFNAND_
+     uint32_t pages = (len + nand->payloadSize - 1u) / nand->payloadSize;
+ 
+     if (_SSFNANDSettle(nand, SSF_NAND_NONE) == false) return false;
+-    if (_SSFNANDIsReadable(nand, s, within, len) == false) return false;
++
+     if ((sec->block == SSF_NAND_NONE) && (pages < nand->geo.pagesPerBlock))
+     { return _SSFNANDProgramFirst(nand, s, within, data, len); }
+ 

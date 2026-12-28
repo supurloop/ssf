@@ -55,8 +55,6 @@
 #define NUP_FAULT_FIRST_DEFAULT (29u)
 #define NUP_OUTAGE_STRIDE_DEFAULT (211u)
 #define NUP_PAGE_STRIDE_DEFAULT (13u)
-#define NUP_PIN_SEG (9u)
-#define NUP_PIN_PAGE (51u)
 #else
 #define NUP_PAGE (2048u)
 #define NUP_SPARE (64u)
@@ -66,15 +64,11 @@
 #define NUP_FAULT_STRIDE_DEFAULT (166u)
 #define NUP_FAULT_FIRST_DEFAULT (65u)
 #define NUP_OUTAGE_STRIDE_DEFAULT (2003u)
-#define NUP_PAGE_STRIDE_DEFAULT (211u)
-#define NUP_PIN_SEG (7u)
-#define NUP_PIN_PAGE (406u)
-#define NUP_HIDE_SEG (8u)
-#define NUP_HIDE_OP (94u)
+#define NUP_PAGE_STRIDE_DEFAULT (37u)
 #endif
 
-/* Faults go at every NUP_STRIDE-th NAND op; build with -DNUP_STRIDE=1 for every op (passed      */
-/* 2026-12-12: 1294 + 3770 points at program unit 16, 827 + 3826 at 1; 22 s and 101 s at -O3).   */
+/* Faults go at every NUP_STRIDE-th NAND op; build with -DNUP_STRIDE=1 for every op (the row     */
+/* nandupperall of config-matrix/features.sh; last run in unittest/tools/slow_runs.txt).         */
 #ifndef NUP_STRIDE
 #define NUP_STRIDE NUP_STRIDE_DEFAULT
 #endif
@@ -82,16 +76,8 @@
 /* The cut page histories go at every NUP_FAULT_STRIDE-th NAND op of each stream segment, from   */
 /* op NUP_FAULT_FIRST; read outages at every NUP_OUTAGE_STRIDE-th page read of the segment; the  */
 /* page histories at every NUP_PAGE_STRIDE-th page of the device. Build with -DNUP_FAULT_FIRST=0 */
-/* and the three strides at 1 for every point (the cut page histories passed so 2026-12-25,      */
-/* 29 s and 152 s at -O2). The defaults keep the run short. Their cut points take in one whose   */
-/* next NAND write is an upper erase with no program before it (keyed, the segment from stream   */
-/* op 72, NAND op 60 at program unit 16; from 60, op 231 at 1): few points are, and only they    */
-/* show an upper erase that does not rewrite the cut sector first. The page histories take in    */
-/* one more, page NUP_PIN_PAGE lost in segment NUP_PIN_SEG: a file is then written where the     */
-/* lost page was, which the layer must refuse (A8-11; unkeyed at program unit 16, keyed at 1).   */
-/* The cut page histories take in one more at program unit 1, NAND op NUP_HIDE_OP of segment     */
-/* NUP_HIDE_SEG, unkeyed: a cut Remove whose page reads erased at the mount and good at the      */
-/* next, after a write of the same file that goes to another sector (A8-12).                     */
+/* and the three strides at 1 for every point. The defaults keep the run short: the rules of the */
+/* layer itself are for its unit test and tools/fsnandcheck.                                     */
 #ifndef NUP_FAULT_STRIDE
 #define NUP_FAULT_STRIDE NUP_FAULT_STRIDE_DEFAULT
 #endif
@@ -104,9 +90,10 @@
 #ifndef NUP_PAGE_STRIDE
 #define NUP_PAGE_STRIDE NUP_PAGE_STRIDE_DEFAULT
 #endif
-#define NUP_BLOCKS (16u)
 #define NUP_FS_SECTORS (5u)
 #define NUP_FSR_SECTORS (3u)
+/* The fewest blocks for the sectors and the reserve, and 4 more; a larger reserve only builds */
+#define NUP_BLOCKS (NUP_FS_SECTORS + NUP_FSR_SECTORS + SSF_MIN(SSF_NAND_SPARE_BLOCKS, 64u) + 4u)
 #define NUP_FILES (5u)
 #define NUP_FILE_MAX (SSF_MIN(2900u, SSF_FS_MAX_FILE_SIZE))
 #define NUP_OPS (120u)                 /* Stream length */
@@ -194,6 +181,7 @@ static uint16_t _nupVerLen[NUP_OPS + NUP_TAIL]; /* a version the file may ever r
 static uint8_t _nupShadow[(NUP_FS_SECTORS * SSF_FS_SECTOR_SIZE) +
                           (NUP_FSR_SECTORS * SSF_FSR_SECTOR_SIZE)]; /* Both partitions' bytes */
 static bool _nupIsSure[NUP_FILES];     /* Lost page history: written or removed since the loss */
+static bool _nupIsFailed[NUP_FILES];   /* And a later write or remove of it failed */
 
 /* The stream op a fault struck, with its file and the record count as the model had them */
 typedef struct
@@ -1114,11 +1102,12 @@ static void _NUPLooseFiles(void)
             _NUPFill(tag, readLen);
             SSF_ASSERT(memcmp(_nupBuf, _nupData, readLen) == 0);
 
-            /* A write acknowledged after the loss reads OK as written: the layer takes no */
-            /* program where the lost page was (A8-11)                                      */
+            /* A write acknowledged after the loss reads as written, OK: the layer takes no */
+            /* program where the lost page was. OLDER_VERSION only after a later one failed */
+            /* (AR03 of the upper spec)                                                     */
             SSF_ASSERT((_nupIsSure[f] == false) ||
-                       ((outcome == SSF_FS_OUTCOME_OK) && _nupPresent[f] &&
-                        (tag == _nupFileTag[f])));
+                       (_nupPresent[f] && (tag == _nupFileTag[f]) &&
+                        ((outcome == SSF_FS_OUTCOME_OK) || _nupIsFailed[f])));
         }
         else
         {
@@ -1260,6 +1249,7 @@ static uint32_t _NUPRunLostPage(uint32_t x, uint8_t cw)
     }
     (void)_NUPShadow(true);
     memset(_nupIsSure, 0, sizeof(_nupIsSure));
+    memset(_nupIsFailed, 0, sizeof(_nupIsFailed));
     _nupIsCut = true;
     _NUPLooseFiles();
     _NUPLooseRecords();
@@ -1269,8 +1259,11 @@ static uint32_t _NUPRunLostPage(uint32_t x, uint8_t cw)
         if (op.kind == NUP_REMOUNT) _NUPLooseMount();
         else (void)_NUPRunOp(i, &op);
         if (_nupIsAcked) acked++;
-        if (_nupIsAcked && ((op.kind == NUP_WRITE) || (op.kind == NUP_REMOVE)))
-        { _nupIsSure[op.file] = true; }
+        if ((op.kind == NUP_WRITE) || (op.kind == NUP_REMOVE))
+        {
+            _nupIsFailed[op.file] = (_nupIsAcked == false);
+            if (_nupIsAcked) _nupIsSure[op.file] = true;
+        }
         _nupIsAcked = false;
         _NUPLooseFiles();
         _NUPLooseRecords();
@@ -1333,11 +1326,6 @@ static uint32_t _NUPRunFaults(bool isKeyed)
             lost++;
             acked += r;
         }
-        if (seg == NUP_PIN_SEG) (void)_NUPRunLostPage(NUP_PIN_PAGE, NUP_PIN_PAGE % NUP_CODEWORDS);
-#ifdef NUP_HIDE_SEG
-        if ((seg == NUP_HIDE_SEG) && (NUP_HIDE_OP < _nupSegOps))
-        { (void)_NUPRunComeAndGo(NUP_HIDE_OP, 1u, 1u); }
-#endif
         if (_nupSnapB.ops == UINT32_MAX) break;
         _nupSnapA = _nupSnapB;
         memcpy(_nupMemA, _nupMemB, NUP_MEM);

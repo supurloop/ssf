@@ -250,7 +250,7 @@
 #   nandpre3     SSF_NAND_PRE_ERASED 3 (the most uneven wear)
 #   nandpre65534 SSF_NAND_PRE_ERASED 65534 (the task erases every free block ahead)
 #   nandspare0, nandspare2   SSF_NAND_SPARE_BLOCKS 0 and 2
-#   nandspare8   SSF_NAND_SPARE_BLOCKS 8, the most the test's device holds with two bad blocks
+#   nandspare32  SSF_NAND_SPARE_BLOCKS 32, the most the test's device holds with two bad blocks
 #   nandspare65533  SSF_NAND_SPARE_BLOCKS 65533 (the test's device is too small: only the refusals
 #                run)
 #   nandupper2, nandupper4, nandupper8   ssffs and ssffsr on ssfnand at program units 2, 4 and 8
@@ -267,7 +267,7 @@
 #   nandcw1      SSF_NAND_SIM_MAX_CODEWORDS 1 (the test's device then has 1 codeword, not 2)
 #   nanderr1     SSF_NAND_SIM_MAX_ERRORS 1 (the cases that need more bit errors at once are left
 #                out)
-#   nandmin      SSF_NAND_MAX_BLOCKS 16, MAX_PAGES_PER_BLOCK 8, MAX_PAGE_SIZE 512, MAX_SPARE_SIZE
+#   nandmin      SSF_NAND_MAX_BLOCKS 40, MAX_PAGES_PER_BLOCK 8, MAX_PAGE_SIZE 512, MAX_SPARE_SIZE
 #                16, MAX_SECTORS 6: the test's own device exactly
 #   nandmax      SSF_NAND_MAX_BLOCKS 15808, MAX_PAGES_PER_BLOCK 512, MAX_PAGE_SIZE 16384,
 #                MAX_SPARE_SIZE 2048 (the geometry cases then reach the largest device)
@@ -330,7 +330,7 @@ MLDSA_OFF="SSF_MLDSA_CONFIG_ENABLE_44=0 SSF_MLDSA_CONFIG_ENABLE_65=0 SSF_MLDSA_C
 LMS_SHA256_OFF="SSF_LMS_CONFIG_ENABLE_SHA256_M32=0 SSF_LMS_CONFIG_ENABLE_SHA256_M24=0"
 LMS_SHAKE_OFF="SSF_LMS_CONFIG_ENABLE_SHAKE_M32=0 SSF_LMS_CONFIG_ENABLE_SHAKE_M24=0"
 SLHDSA_SHAKE_OFF="SSF_SLHDSA_CONFIG_ENABLE_SHAKE=0"
-NAND_MIN="SSF_NAND_MAX_BLOCKS=16 SSF_NAND_MAX_PAGES_PER_BLOCK=8 SSF_NAND_MAX_PAGE_SIZE=512"
+NAND_MIN="SSF_NAND_MAX_BLOCKS=40 SSF_NAND_MAX_PAGES_PER_BLOCK=8 SSF_NAND_MAX_PAGE_SIZE=512"
 NAND_MIN="$NAND_MIN SSF_NAND_MAX_SPARE_SIZE=16 SSF_NAND_MAX_SECTORS=6"
 NAND_MAX="SSF_NAND_MAX_BLOCKS=15808 SSF_NAND_MAX_PAGES_PER_BLOCK=512"
 NAND_MAX="$NAND_MAX SSF_NAND_MAX_PAGE_SIZE=16384 SSF_NAND_MAX_SPARE_SIZE=2048"
@@ -452,7 +452,7 @@ nandpre3|SSF_NAND_PRE_ERASED=3
 nandpre65534|SSF_NAND_PRE_ERASED=65534
 nandspare0|SSF_NAND_SPARE_BLOCKS=0
 nandspare2|SSF_NAND_SPARE_BLOCKS=2
-nandspare8|SSF_NAND_SPARE_BLOCKS=8
+nandspare32|SSF_NAND_SPARE_BLOCKS=32
 nandspare65533|SSF_NAND_SPARE_BLOCKS=65533
 nandupper2|SSF_FS_PROGRAM_UNIT=2 SSF_FSR_PROGRAM_UNIT=2
 nandupper4|SSF_FS_PROGRAM_UNIT=4 SSF_FSR_PROGRAM_UNIT=4

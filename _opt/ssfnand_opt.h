@@ -55,7 +55,7 @@ extern "C" {
 
 /* Good blocks Format requires beyond one per virtual sector (plan ND10) */
 #ifndef SSF_NAND_SPARE_BLOCKS
-#define SSF_NAND_SPARE_BLOCKS       (4u)
+#define SSF_NAND_SPARE_BLOCKS       (24u)
 #endif
 
 /* Most injected bit errors one ssfnandsim instance tracks at once */
@@ -74,8 +74,8 @@ extern "C" {
 #if (SSF_NAND_MAX_BLOCKS < 2u) || (SSF_NAND_MAX_BLOCKS > 65534u)
 #error SSF_NAND_MAX_BLOCKS must be 2..65534.
 #endif
-#if (SSF_NAND_MAX_PAGES_PER_BLOCK < 3u) || (SSF_NAND_MAX_PAGES_PER_BLOCK > 65535u)
-#error SSF_NAND_MAX_PAGES_PER_BLOCK must be 3..65535.
+#if (SSF_NAND_MAX_PAGES_PER_BLOCK < 4u) || (SSF_NAND_MAX_PAGES_PER_BLOCK > 65535u)
+#error SSF_NAND_MAX_PAGES_PER_BLOCK must be 4..65535.
 #endif
 #if (SSF_NAND_MAX_PAGE_SIZE < 512u) || (SSF_NAND_MAX_PAGE_SIZE > 16384u)
 #error SSF_NAND_MAX_PAGE_SIZE must be 512..16384.

@@ -1,0 +1,15 @@
+Control: The block of a commit that failed, and may be on NAND, is free.
+Entry: NA01
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -833,7 +833,7 @@ static bool _SSFNANDCommit(SSFNAND_t *na
+     if (isDone == false)
+     {
+         nand->isSettled = false;
+-        if (change->block != SSF_NAND_NONE) nand->blockState[change->block] = SSF_NAND_BLOCK_HELD;
++        if (change->block != SSF_NAND_NONE) nand->blockState[change->block] = SSF_NAND_BLOCK_FREE;
+         return false;
+     }
+     if (change->sector == SSF_NAND_NONE) return true;

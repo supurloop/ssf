@@ -32,13 +32,12 @@
 #            power cycles; 32 it stops reading within a mount; 64 pages decay; 128 the page
 #            sequence near its end; 256 the sector generations near theirs; 512 a cut page may
 #            change at any read; 1024 a factory bad and a worn block; 2048 as few blocks as Format
-#            takes. Run here: 7 17 31 33 79 129 545 1055 2063. Not run, as crafted flash only: 256,
-#            whose writes may fail for good at the last generation (ssfnand.md, known limits).
-#            Each device geometry is drawn: 3 to 64 pages a block, 1 to 16 codewords, 1 or 2
-#            partitions. The model also traps a page programmed twice or out of order, a program
-#            in a block whose erase was cut, any use of a factory bad block, and a Mount that writes
-#            It finds the faults of unittest/tools/mutants about what a mount saw, the last page,
-#            the rewrite and the read-back; not ssfnand_ND16_map (the map of failed blocks)
+#            takes. Run here: 7 17 31 33 79 129 257 545 1055 2063.
+#            Each device geometry is drawn: 4 to 64 pages a block, 1 to 16 codewords, 1 or 2
+#            partitions. In an outage reads, programs and erases all fail. The model also traps a page programmed twice or out of order, a program
+#            in a block whose erase was cut, any use of a factory bad block, a Mount that writes, and
+#            writes refused with blocks enough left: 4 good ones beyond the sectors, and 2 more
+#            for each outage since the last acknowledged write and each block a cut left unsure
 #   ssffs and ssffsr fail a history (DROPPED) in which a cut that leaves unreadable units could not
 #   mark all the units it drew, as the simulator's table was full: that cut was weaker than its
 #   shape.
@@ -60,13 +59,7 @@
 #   fsfuzz:   -S SEED -n 1 -o OPS -m MODE -s SECTORS -e KEYED -k KIND (an SSFFSSimCut_t; 6, the
 #             default, draws one for each cut) -v
 #   fsrfuzz:  --seed SEED --count 1 --ops OPS --mode MODE -v
-#   nandfuzz: -m MODE -S SEED -n 1 -v (-o STEPS, default 3000; -x: strict, no limit below allowed)
-#
-# ssfnand limits allowed (ssfnand.md, "Not covered"), each off with -x:
-#   from the third power cut in a row with no write acknowledged between, a sector with more than
-#   one possible image may show any of them, or not read, until it is written; a cut page that has
-#   read erased stays erased after 4 mounts that wrote; a cut after the page sequence has run out
-#   ends the history
+#   nandfuzz: -m MODE -S SEED -n 1 -v (-o STEPS, default 3000)
 #
 # fsfuzz stops accepted below (-i), counted as warnings: ssffs.md documents each behaviour.
 #   TMFBUSY        TOO_MANY_FILES while an erase is in flight
@@ -160,12 +153,13 @@ fsr() {
         -DSSF_FSR_MAX_CONSUMERS="$5" -DSSF_FSR_ENABLE_ENCRYPTION="$6" \
         -DSSF_FSR_WORK_BUF_SIZE="$7" &
 }
-# nand NAME PAGES_PER_BLOCK PAGE_SIZE SPARE_SIZE
+# nand NAME PAGES_PER_BLOCK PAGE_SIZE SPARE_SIZE SPARE_BLOCKS
 nand() {
     slot
     # shellcheck disable=SC2086
     $cc $cflags $includes -include tools/fsfuzz/nandport.h -DSSF_NAND_ENABLE_STORAGE_SIM=0 \
-        -DSSF_NAND_MAX_BLOCKS=24 -DSSF_NAND_MAX_SECTORS=6 -DSSF_NAND_MAX_PAGES_PER_BLOCK="$2" \
+        -DSSF_NAND_MAX_BLOCKS=48 -DSSF_NAND_MAX_SECTORS=6 -DSSF_NAND_MAX_PAGES_PER_BLOCK="$2" \
+        -DSSF_NAND_SPARE_BLOCKS="$5" \
         -DSSF_NAND_MAX_PAGE_SIZE="$3" -DSSF_NAND_MAX_SPARE_SIZE="$4" tools/fsfuzz/nandfuzz.c \
         _storage/ssfnand.c ssfport.c _edc/ssfcrc16.c _edc/ssfcrc32.c -o "$out/ssfnand_$1" \
         -lm -lpthread > "$out/log/build_ssfnand_$1.txt" 2>&1 || : > "$out/log/build_failed" &
@@ -175,7 +169,7 @@ small="-DSSF_FS_SECTOR_SIZE=512 -DSSF_FS_MAX_FILES=6 -DSSF_FS_MAX_FILE_SIZE=1024
     -DSSF_FS_MIN_EXTENT=64"
 fs_names="p1s512 p16s512 p1s4k p16s4k p4s1k p1s512ne"
 fsr_names="c1 c2 c3 c4 c5"
-nand_names="p512 p2k"
+nand_names="p512s4 p512s24 p2ks4"
 if [ "$what" = all ] || [ "$what" = fs ]; then
     # shellcheck disable=SC2086
     {
@@ -189,8 +183,9 @@ if [ "$what" = all ] || [ "$what" = fs ]; then
         -DSSF_FS_MAX_FILE_SIZE=3000 -DSSF_FS_MIN_EXTENT=32
 fi
 if [ "$what" = all ] || [ "$what" = nand ]; then
-    nand p512 16 512 16
-    nand p2k 64 2048 64
+    nand p512s4 16 512 16 4
+    nand p512s24 16 512 16 24
+    nand p2ks4 64 2048 64 4
 fi
 if [ "$what" = all ] || [ "$what" = fsr ]; then
     fsr c1 1 512 360 4 1 64
@@ -210,7 +205,7 @@ fi
 accept=TMFBUSY,TMFEXCL,TMFPUMPX,TMFHELD,TMFNOROOM,TMFBADSEC,RMFULL,RMHALFVOID,MAXW,TIMING,FMTMIX,RESIDUE
 list() {
     if [ "$what" = all ] || [ "$what" = nand ]; then
-        for b in $nand_names; do for m in 7 17 31 33 79 129 545 1055 2063; do
+        for b in $nand_names; do for m in 7 17 31 33 79 129 257 545 1055 2063; do
             # In parts, as one is long
             for i in 0 1 2; do
                 echo "ssfnand_${b}_m${m}_$i $out/ssfnand_$b -m $m -S $((seed + (i * count)))" \

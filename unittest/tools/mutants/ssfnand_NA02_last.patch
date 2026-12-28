@@ -1,0 +1,15 @@
+Control: A record counts though its last page is not on NAND.
+Entry: NA02
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -1428,7 +1428,7 @@ static bool _SSFNANDMountLog(SSFNAND_t *
+         nand->logOffset[s][p] = hdr.offset;
+         nand->logLen[s][p] = hdr.len;
+         if ((kind != SSF_NAND_PAGE_GOOD) || (p < sec->ext) ||
+-            ((hdr.flags & SSF_NAND_FLAG_LAST) == 0) || (hdr.sequence < *newestOut)) continue;
++            (hdr.sequence < *newestOut)) continue;
+         *newestOut = hdr.sequence;
+         nand->weakSector = s;
+         memcpy(nand->writeBuf, nand->readBuf, nand->geo.pageSize);

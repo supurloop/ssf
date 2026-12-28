@@ -1,0 +1,15 @@
+Control: A read of an image page that the port fails gives erased bytes.
+Entry: NA10
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -673,7 +673,7 @@ static bool _SSFNANDReadBytes(SSFNAND_t
+     bool isHole;
+ 
+     if (sec->block == SSF_NAND_NONE) { memset(out, 0xff, n); return true; }
+-    if (_SSFNANDReadImage(nand, s, within, n, out, &isHole) == false) return false;
++    if (_SSFNANDReadImage(nand, s, within, n, out, &isHole) == false) return true;
+     for (i = 0; isHole && (i < n); i++)
+     {
+         if ((out[i] != 0xffu) || _SSFNANDIsLogged(nand, s, within + i, 1u)) continue;

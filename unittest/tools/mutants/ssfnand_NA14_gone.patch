@@ -1,0 +1,15 @@
+Control: A failed block that has a map is used again after a mount.
+Entry: NA14
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -1251,7 +1251,7 @@ static void _SSFNANDUseMap(SSFNAND_t *na
+         if (((bits >> (b % 8u)) & 1u) == 0) continue;
+ 
+         /* Failed keeps a block as held does, and for good. One with a map is yet to be looked at */
+-        if (nand->blockState[b] == SSF_NAND_BLOCK_OTHER) nand->blockState[b] = SSF_NAND_BLOCK_GONE;
++
+         if ((nand->blockState[b] == SSF_NAND_BLOCK_FREE) ||
+             (nand->blockState[b] == SSF_NAND_BLOCK_HELD))
+         { nand->blockState[b] = SSF_NAND_BLOCK_FAILED; }

@@ -1,0 +1,14 @@
+Control: Each commit after a scrub of the map takes a new block.
+Entry: NA15
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -799,7 +799,6 @@ static bool _SSFNANDNewMap(SSFNAND_t *na
+     nand->epoch = nand->maxEpoch;
+     nand->floor = nand->epoch;
+     nand->isSettled = true;
+-    nand->isMapScrub = false;
+     return true;
+ }
+ 

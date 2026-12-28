@@ -3,6 +3,18 @@ SLOW RUNS OF THE STORAGE TESTS (T12 of wip/fs_fsr_assurance_spec.txt)
 The parts of the evidence for ssffs, ssffsr and ssfnand that no quick run covers. Run them again
 after a change to one of the modules or to a simulator, and replace the entry below.
 
+2026-12-27, ssfnand redesigned, run before it was committed (git hash-object: ssfnand.c bcdc213d; the other
+            four files as in the entry below). Same host. All pass.
+
+  tools/fsnandcheck/run.sh all, walks and faults, SECS=20 LIMIT=400, 2026-12-28, with the checker as
+  of D10: 16 complete searches, 24 walks, 8 faults found; 5 min.
+  ssfnand-upper with NUP_STRIDE 1 (the row nandupperall): 32 s at program unit 16, 142 s at 1.
+  ssfnand-upper with NUP_FAULT_FIRST 0 and the three fault strides 1: 110 s at 16, 640 s at 1.
+  Cross targets, 2026-12-28, image localhost/ssf-cross (dadcc034), no network, all 12 at once:
+  unittest/tools/cross-test/run.sh --nand all: 12 pass, program units 16 and 1; about 1 min.
+  unittest/tools/cross-test/run.sh --tests "SSFNANDSimUnitTest SSFNANDUnitTest" all: 12 pass; 1 min.
+  The other rows below do not use ssfnand and stand.
+
 2026-12-27  160e6913, run before it was committed on the same sources (git
             hash-object: ssffs.c 7a17438f, ssffsr.c 3b2d4c0a, ssfnand.c 11833af2, ssffssim.c
             5ab89f25, ssfnandsim.c 3deb1dbe). x86-64, Fedora 45, gcc 16.2.1, clang 23.1.6. All pass.

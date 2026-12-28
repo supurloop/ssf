@@ -1,0 +1,14 @@
+Control: The blocks a map with one readable copy names are not held.
+Entry: NA01
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -1381,7 +1381,6 @@ static bool _SSFNANDMountMaps(SSFNAND_t
+         }
+         isSure = look.isSure || (last != 0);
+         if (isSure) nand->floor = look.hdr.epoch;
+-        _SSFNANDHoldNamed(nand);
+         if (look.isWhole && (nand->mapBlock == SSF_NAND_NONE))
+         {
+             _SSFNANDUseMap(nand);

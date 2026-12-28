@@ -1,0 +1,15 @@
+Control: A map not yet sure makes every older one void.
+Entry: NA01
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -1380,7 +1380,7 @@ static bool _SSFNANDMountMaps(SSFNAND_t
+             if (isFound) last++;
+         }
+         isSure = look.isSure || (last != 0);
+-        if (isSure) nand->floor = look.hdr.epoch;
++        nand->floor = look.hdr.epoch;
+         _SSFNANDHoldNamed(nand);
+         if (look.isWhole && (nand->mapBlock == SSF_NAND_NONE))
+         {

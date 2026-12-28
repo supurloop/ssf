@@ -1,0 +1,15 @@
+Control: A new map has three copies.
+Entry: NA01
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -68,7 +68,7 @@
+ /* Each copy is verified before the next is written. A map with two copies that read is whole:   */
+ /* one alone may be a page that a cut left, whose firm copy before it decayed. With its last     */
+ /* seen, at least three are sound: neither a cut nor a page lost to decay takes it back          */
+-#define SSF_NAND_MAP_START     (4u)
++#define SSF_NAND_MAP_START     (3u)
+ #define SSF_NAND_MAP_NEXT      (2u)
+ #define SSF_NAND_MAP_ENTRY     (5u)            /* Bytes a map has for each sector */
+ #define SSF_NAND_VEC_ENTRY     (2u)            /* Bytes a log page has for each sector */

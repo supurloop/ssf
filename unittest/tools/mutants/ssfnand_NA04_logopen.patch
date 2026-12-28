@@ -1,0 +1,14 @@
+Control: A sector takes log pages after one that failed.
+Entry: NA04
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -1092,7 +1092,6 @@ static bool _SSFNANDProgramBody(SSFNAND_
+ 
+         /* The record may be on NAND, and the newest at the next mount. Till a map leaves it out  */
+         /* nothing else may be written: the sector moves now, or a new map is the next write's    */
+-        sec->flags &= (uint8_t)((~SSF_NAND_SECTOR_OPEN) & 0xFFu);
+         nand->isSettled = false;
+         if (nand->isPortFailed) return false;
+         sec->flags |= SSF_NAND_SECTOR_FAILED;

@@ -1,0 +1,18 @@
+Control: SSFNANDProgram does not take the instance lock.
+Entry: NA16
+Caught-by: fsrace
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -1625,11 +1625,9 @@ bool SSFNANDProgram(void *ctx, uint32_t
+ 
+     /* Checked under the lock: the task or another partition's write may compact sector s and */
+     /* rewrite its index entries at any time (A3-08). Asserted after the release                */
+-    SSF_NAND_THREAD_SYNC_ACQUIRE(nand);
+     isUnwritten = (nand->sector[s].block == SSF_NAND_NONE) ||
+                   (_SSFNANDIsLogged(nand, s, within, (uint32_t)len) == false);
+     if (isUnwritten) isOK = _SSFNANDProgramBody(nand, s, within, data, (uint32_t)len);
+-    SSF_NAND_THREAD_SYNC_RELEASE(nand);
+     SSF_REQUIRE(isUnwritten);
+     return isOK;
+ }

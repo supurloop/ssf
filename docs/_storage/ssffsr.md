@@ -498,9 +498,8 @@ example in `_opt/ssffsr_opt.h`):
   [NAND profile](ssfnand.md#ex-profile). Two things differ from NOR:
   - *Decay reaches further.* The layer's ECC corrects weak bits and its task scrubs them, but a
     page that goes past the ECC is lost whole: every record in it (up to 50 seen in one page),
-    not one, and without a `CORRUPT` for each. A lost commit page costs the sector's records,
-    with no `LOST` to show for the newest ones; where it held the only header, Mount returns
-    `NOT_FORMATTED`. The reach given under [Bit decay](#notes) holds on NOR only. Pump
+    not one, and without a `CORRUPT` for each. The reach given under [Bit decay](#notes) holds on
+    NOR only. Pump
     [`SSFNANDTask()`](ssfnand.md#ssfnandtask).
   - *`DEVICE` on every write* after a power cut can mean the layer asks for a remount: check
     [`SSFNANDIsRemountNeeded()`](ssfnand.md#ssfnandisremountneeded) and mount the layer and its

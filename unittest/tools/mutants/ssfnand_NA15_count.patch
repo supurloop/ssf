@@ -1,0 +1,14 @@
+Control: Pages do not carry the erase count of their block.
+Entry: NA15
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -526,7 +526,6 @@ static bool _SSFNANDWritePage(SSFNAND_t
+ 
+     nand->sequence++;
+     hdr->sequence = nand->sequence;
+-    hdr->eraseCount = nand->eraseCount[block];
+     hdr->crc = _SSFNANDPayloadCRC(nand, nand->writeBuf);
+     _SSFNANDEncodeHdr(hdr, nand->writeBuf);
+     memcpy(&nand->writeBuf[_SSFNANDCopyB(nand)], nand->writeBuf, SSF_NAND_HDR_SIZE);

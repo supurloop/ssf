@@ -1,0 +1,15 @@
+Control: A page that does not correct is not read again.
+Entry: NA05, NA14
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -60,7 +60,7 @@
+ #define SSF_NAND_MAGIC         (0x4e414e4dul)  /* 'NANM' */
+ #define SSF_NAND_PART_MAGIC    (0x4e415054ul)  /* 'NAPT' */
+ #define SSF_NAND_NONE          (0xffffu)       /* No block, no page, no sector */
+-#define SSF_NAND_READ_TRIES    (2u)            /* Reads of a page before it is uncorrectable */
++#define SSF_NAND_READ_TRIES    (1u)            /* Reads of a page before it is uncorrectable */
+ #define SSF_NAND_HDR_SIZE      (30u)           /* One page header copy */
+ #define SSF_NAND_MAX_CODEWORDS (16u)
+ 

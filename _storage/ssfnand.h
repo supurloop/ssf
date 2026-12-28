@@ -66,7 +66,7 @@ typedef enum
 typedef struct
 {
     uint16_t blockCount;               /* Blocks the layer owns, 2..SSF_NAND_MAX_BLOCKS */
-    uint16_t pagesPerBlock;            /* 3..SSF_NAND_MAX_PAGES_PER_BLOCK */
+    uint16_t pagesPerBlock;            /* 4..SSF_NAND_MAX_PAGES_PER_BLOCK */
     uint16_t pageSize;                 /* Data bytes, 512..SSF_NAND_MAX_PAGE_SIZE */
     uint16_t spareSize;                /* Spare bytes, 1..SSF_NAND_MAX_SPARE_SIZE */
     uint8_t codewords;                 /* ECC codewords per page; pageSize is a multiple */
@@ -96,23 +96,12 @@ typedef struct
     uint32_t magic;
 } SSFNANDPart_t;
 
-/* Session floors a commit page carries, one for each of the last mounts that wrote: the page */
-/* sequence the mount began from, and the highest it took for the device's data (A8-12, C3-03) */
-#define SSF_NAND_FLOORS (4u)
-
 /* Per virtual sector state; fields private */
 typedef struct
 {
-    uint32_t generation;               /* Of the active block */
-    uint32_t nextGeneration;           /* Above every generation seen for the sector */
-    uint32_t olderGeneration;          /* Of olderBlock */
-    uint16_t block;                    /* Active block, SSF_NAND_NONE if unmapped */
-    uint16_t olderBlock;               /* Mount's second newest, SSF_NAND_NONE if none */
-    uint16_t commitPage;               /* Page of the active block's commit */
-    uint16_t nextPage;                 /* Next free page of the active block */
-    uint32_t floor;                    /* Session floor of the active block's commit (A8-12) */
+    uint16_t block;                    /* SSF_NAND_NONE: erased */
+    uint16_t ext;                      /* Pages of block that hold acknowledged data */
     uint8_t flags;
-    uint8_t imageBad[(SSF_NAND_MAX_PAGES_PER_BLOCK + 7u) / 8u]; /* Marked image pages (ND17) */
 } SSFNANDSector_t;
 
 /* Caller allocated; fields are private to ssfnand */
@@ -120,13 +109,13 @@ typedef struct SSFNAND
 {
     void *portCtx;
     SSFNANDGeometry_t geo;
-    uint16_t payloadSize;              /* Payload bytes per page */
+    uint16_t payloadSize;              /* Sector bytes per page */
     uint16_t sectorCount;              /* Over all partitions */
     uint8_t partCount;
     SSFNANDPart_t part[SSF_NAND_MAX_PARTS];
     SSFNANDSector_t sector[SSF_NAND_MAX_SECTORS];
     uint32_t eraseCount[SSF_NAND_MAX_BLOCKS];
-    uint16_t blockSector[SSF_NAND_MAX_BLOCKS];
+    uint16_t blockStamp[SSF_NAND_MAX_BLOCKS]; /* Low half of its first epoch; Mount only */
     uint8_t blockState[SSF_NAND_MAX_BLOCKS];
     uint32_t logOffset[SSF_NAND_MAX_SECTORS][SSF_NAND_MAX_PAGES_PER_BLOCK];
     uint16_t logLen[SSF_NAND_MAX_SECTORS][SSF_NAND_MAX_PAGES_PER_BLOCK];
@@ -137,17 +126,22 @@ typedef struct SSFNAND
     uint8_t readKind;                  /* What readBuf holds, SSF_NAND_PAGE_ */
     bool isReadValid;
     bool isPortFailed;                 /* A port read failed since last cleared */
-    bool isRemountNeeded;              /* No writes until a new mount (F2-11) */
     bool isPortDown;                   /* The last port read failed, of readBlock/readPage */
-    bool isCommitted;                  /* A commit was verified since the mount (C3-01) */
-    bool isLastFailed;                 /* A sector read failed at a weak last log page (C3-04) */
-    uint32_t sequence;                 /* Highest page sequence written or read */
-    uint32_t floors[SSF_NAND_FLOORS];  /* Newest session floors, this mount's first (A8-12) */
-    uint32_t seen[SSF_NAND_FLOORS];    /* Highest page sequence each of them placed (C3-03) */
-    uint32_t placed;                   /* Highest page sequence Mount has placed so far */
-    SSFNANDEcc_t readEcc;              /* ECC result of the last port read */
-    uint16_t patrolSector;             /* Next page the task's patrol reads (plan 10.3) */
+    bool isRemountNeeded;              /* No writes until a new mount */
+    bool isSettled;                    /* This session's own map is on NAND */
+    bool isMapScrub;                   /* A read of the map corrected bits at the threshold */
+    bool isMapScrubbed;                /* The task moved the map in this round of the patrol */
+    uint16_t mapBlock;                 /* Holds the newest map, SSF_NAND_NONE before the first */
+    uint16_t mapCommit;                /* Its last commit */
+    uint32_t epoch;                    /* Of mapBlock, once isSettled */
+    uint32_t maxEpoch;                 /* Highest seen or written */
+    uint32_t floor;                    /* No map with a lower epoch counts any more */
+    uint32_t sequence;                 /* Highest page sequence seen or written */
+    uint16_t weakSector;               /* Its last page is the newest log page a mount found, */
+                                       /* SSF_NAND_NONE if none or rewritten                  */
+    uint16_t patrolSector;             /* Next page the task's patrol reads; sectorCount: map */
     uint16_t patrolPage;
+    SSFNANDEcc_t readEcc;              /* ECC result of the last port read */
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
     SSF_NAND_THREAD_SYNC_DECLARATION;  /* Instance lock (plan ND13) */
 #endif

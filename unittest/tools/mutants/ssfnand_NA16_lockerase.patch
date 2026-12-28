@@ -1,0 +1,17 @@
+Control: SSFNANDEraseStart does not take the instance lock.
+Entry: NA16
+Caught-by: fsrace
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -1650,10 +1650,8 @@ bool SSFNANDEraseStart(void *ctx, uint32
+     SSF_REQUIRE((offset / part->sectorSize) < part->sectorCount);
+     s = (uint16_t)(part->firstSector + (offset / part->sectorSize));
+ 
+-    SSF_NAND_THREAD_SYNC_ACQUIRE(nand);
+     isOK = _SSFNANDSettle(nand, s);
+     if (isOK && (nand->sector[s].block != SSF_NAND_NONE)) isOK = _SSFNANDCommitErased(nand, s);
+-    SSF_NAND_THREAD_SYNC_RELEASE(nand);
+     return isOK;
+ }
+ 

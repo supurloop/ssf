@@ -45,7 +45,7 @@
 
 #define RACE_PARTS (2u)                /* Partitions, each with a thread of its own */
 #define RACE_ROUNDS (100u)             /* Rounds of each of those threads */
-#define RACE_BLOCKS (16u)
+#define RACE_BLOCKS ((RACE_PARTS * RACE_SECTORS) + SSF_NAND_SPARE_BLOCKS + 4u)
 #define RACE_PPB (16u)
 #define RACE_PAGE (512u)
 #define RACE_SPARE (16u)
@@ -172,7 +172,7 @@ int main(void)
     SSFNANDSimDeInit(&_raceSim);
 
     /* Phase 2: a page that a cut left marginal reads at the mount and no longer does after it, */
-    /* so an erase of its sector refuses until the next mount (F2-11)                           */
+    /* so a write of its sector refuses until the next mount (F2-11)                            */
     _RaceMount(true);
     part = SSFNANDGetPart(&_raceNand, 0);
     memset(data, 0x5a, sizeof(data));
@@ -184,7 +184,7 @@ int main(void)
     _RaceMount(false);
     SSFNANDSimAge(&_raceSim);
     SSF_ASSERT(pthread_create(&handle[0], NULL, _RaceRemount, NULL) == 0);
-    SSF_ASSERT(SSFNANDEraseStart(part, 0) == false);
+    SSF_ASSERT(SSFNANDProgram(part, RACE_SECTOR_SIZE, data, sizeof(data)) == false);
     SSF_ASSERT(pthread_join(handle[0], NULL) == 0);
     SSFNANDUnmount(&_raceNand);
     SSFNANDSimDeInit(&_raceSim);

@@ -1,0 +1,14 @@
+Control: A block whose first page fails is not retired: a new map is put in it.
+Entry: NA14
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -785,7 +785,6 @@ static bool _SSFNANDNewMap(SSFNAND_t *na
+             nand->blockState[block] = SSF_NAND_BLOCK_HELD;
+             return false;
+         }
+-        nand->blockState[block] = SSF_NAND_BLOCK_FAILED;
+     }
+     for (b = 0; b < nand->geo.blockCount; b++)
+     {

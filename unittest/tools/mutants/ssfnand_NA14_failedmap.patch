@@ -1,0 +1,15 @@
+Control: A mount does not take the failed blocks from the map.
+Entry: NA14
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -1248,7 +1248,7 @@ static void _SSFNANDUseMap(SSFNAND_t *na
+     for (b = 0; b < nand->geo.blockCount; b++)
+     {
+         if ((b % 8u) == 0) _SSFNANDPayloadGet(nand, nand->writeBuf, b / 8u, &bits, 1u);
+-        if (((bits >> (b % 8u)) & 1u) == 0) continue;
++        continue;
+ 
+         /* Failed keeps a block as held does, and for good. One with a map is yet to be looked at */
+         if (nand->blockState[b] == SSF_NAND_BLOCK_OTHER) nand->blockState[b] = SSF_NAND_BLOCK_GONE;

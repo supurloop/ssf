@@ -1,0 +1,15 @@
+Control: A map is sure with its second copy.
+Entry: NA01
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -1379,7 +1379,7 @@ static bool _SSFNANDMountMaps(SSFNAND_t
+                                    &isFound) == false) return false;
+             if (isFound) last++;
+         }
+-        isSure = look.isSure || (last != 0);
++        isSure = look.isWhole;
+         if (isSure) nand->floor = look.hdr.epoch;
+         _SSFNANDHoldNamed(nand);
+         if (look.isWhole && (nand->mapBlock == SSF_NAND_NONE))

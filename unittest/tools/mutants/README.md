@@ -9,7 +9,7 @@ never change. A few promises are checked by a tool instead (`tools/deadstack`,
 and are caught by the tool.
 
 The `ssfnand_*` patches do the same for `_storage/ssfnand.c`. Their promises are those of the
-NAND plan (`wip/nand_layer_plan.txt`); see [ssfnand](#ssfnand) below.
+NAND standard (`wip/fs_nand_assurance_spec.txt`); see [ssfnand](#ssfnand) below.
 
 The hostile-image controls in `unittest/tools/fuzz/controls` do the same for the fuzzers (C03,
 C04).
@@ -17,7 +17,7 @@ C04).
 ## Running
 
 ```sh
-unittest/tools/mutants/run.sh                 # all 416, about 4 minutes on 24 CPUs
+unittest/tools/mutants/run.sh                 # all 425, about 4 minutes on 24 CPUs
 unittest/tools/mutants/run.sh 'ssffsr_LR14'   # those whose name matches a regex
 ```
 
@@ -57,7 +57,7 @@ Caught-by: unit
 ...
 ```
 
-`Entry` names every spec entry the mutant breaks (for ssfnand, entries of the NAND plan); the file
+`Entry` names every spec entry the mutant breaks (for ssfnand, entries of the NAND standard); the file
 name need hold only one of them, and the tables below count the mutant under each (ssfnand: the
 first).
 `Caught-by` is one of:
@@ -164,65 +164,58 @@ sections after the table say why.
 
 ## ssfnand
 
-53 mutants, each named after the first entry it breaks: `U` (what an upper volume needs), `DR`
-and `ND` entries of the NAND plan. The unit tests catch 47 and `tools/fsrace` the 5 without the
-lock. The table is of first entries.
+62 mutants, each named after the first entry of the NAND standard it breaks. The unit tests catch
+57, each in every build, and `tools/fsrace` the 5 without the lock. The table is of first entries.
+NA09, NA13 and NA17 have no mutant of their own: a failed mount, a read that writes, and the upper
+volumes on the layer are checked by every test that mounts and reads, and by
+`unittest/_storage/ssfnand_upper_main.c`.
 
 | Entry | Promise | Mutants | Caught | Survive |
 |---|---|---|---|---|
-| U5 | Read, program and erase tell a failure of the device | 7 | 7 |  |
-| U8 | Geometry and partition limits | 4 | 4 |  |
-| DR04 | Page headers, whatever they hold | 7 | 7 |  |
-| ND04 | A torn or marginal page is rewritten before it is relied on | 2 | 2 |  |
-| ND06 | A record counts only when it is whole | 3 | 3 |  |
-| ND07 | Two header copies; a page with neither is known lost | 2 | 2 |  |
-| ND08 | Programs are read back; a copy that reads serves | 2 | 2 |  |
-| ND10 | The reserve Format checks | 2 | 2 |  |
-| ND13 | One lock for each instance | 5 | 0 | `ssfnand_ND13_erase`, `ssfnand_ND13_program`, `ssfnand_ND13_read`, `ssfnand_ND13_remount`, `ssfnand_ND13_task` |
-| ND14 | Format leaves no mounted state | 1 | 1 |  |
-| ND15 | Even wear | 3 | 3 |  |
-| ND16 | Failed blocks are remembered | 1 | 1 |  |
-| ND17 | Bytes that do not read stay unreadable | 3 | 3 |  |
-| ND19 | A log page no mount saw | 1 | 1 |  |
-| ND20 | A commit no mount saw | 2 | 2 |  |
-| ND21 | The last page is settled once | 1 | 1 |  |
-| ND22 | What a mount saw | 1 | 1 |  |
-| ND23 | A rewrite still due | 1 | 1 |  |
-| ND24 | Which kept block goes first | 1 | 1 |  |
-| ND25 | One scrub in a patrol round | 1 | 1 |  |
-| ND26 | A bad mark that did not read | 1 | 1 |  |
-| ND27 | A page that failed in a port outage | 2 | 2 |  |
+| NA01 | Durability | 11 | 11 |  |
+| NA02 | A cut op is done or not done | 1 | 1 |  |
+| NA03 | A cut op is settled before anything is built on it | 5 | 5 |  |
+| NA04 | A failed call changes nothing | 2 | 2 |  |
+| NA05 | No wrong data as success | 3 | 3 |  |
+| NA06 | Programmed data does not turn into erased | 3 | 3 |  |
+| NA07 | Writes come back | 3 | 3 |  |
+| NA08 | A new mount is asked for only when it helps | 1 | 1 |  |
+| NA10 | An outage looks like an outage | 3 | 3 |  |
+| NA11 | Damage stays where it is | 1 | 1 |  |
+| NA12 | NAND rules | 2 | 2 |  |
+| NA14 | Verify, retire, scrub | 13 | 13 |  |
+| NA15 | Bounded work and even wear | 4 | 4 |  |
+| NA16 | Misuse, crafted flash and threads | 8 | 3 | `ssfnand_NA16_lockerase`, `ssfnand_NA16_lockprogram`, `ssfnand_NA16_lockread`, `ssfnand_NA16_lockremount`, `ssfnand_NA16_locktask` |
+| NP13 | Spare blocks: what Format checks | 2 | 2 |  |
 
-- `ssfnand_ND13_*`: a call without the lock. The unit test has one thread. `tools/fsrace` runs two
-  partitions on two threads with the task on a third, and reports each of the five.
+- `ssfnand_NA16_lock*`: a call without the lock. The unit test has one thread. `tools/fsrace` runs
+  two partitions on two threads with the task on a third, and reports each of the five.
+- `tools/fsnandcheck/run.sh faults` checks that the exhaustive and the random searches of
+  `tools/fsnandcheck` find eight of the mutants too.
 
-Changing every comparison, constant, flag and statement of `ssfnand.c`, one at a time, gave 1432
-mutants. 73 of them survive the unit test in six builds (three with sanitizers). None is kept
-here. They fall into these groups:
+Changing every comparison, constant, flag and statement of `ssfnand.c`, one at a time, gave 1251
+changes. The unit test at its default options catches 1119, 9 do not build and 2 give the same
+code. 121 survive. None is kept here. They fall into these groups:
 
-- Ties and first or last steps that change nothing: `<` for `<=` between equal counts or
-  sequences, a loop that also visits the commit page or the page after the last (their record
-  length is 0), a fourth rewrite pass (nothing is left for it).
+- Ties, and first or last steps that change nothing: `<` for `<=` between equal counts, epochs or
+  sequences; a loop that also visits one block or sector past the last, whose state is 0; the
+  patrol's count of tries.
 - Values set twice, or that nothing reads: buffers and headers cleared before every field used
-  is written, the unused rest of a commit page, a free block's state of 0, a first generation
-  of 0 in place of 1, the last generation not used.
-- Second guards. A program forgets the cached page, but an erase already did, and a page is
-  programmed once after it. A pending record is dropped at a page with no header; it could not
-  go on past that page anyway. The offset and length of an indexed page are checked again when
-  it is read; they differ only if the device changed while mounted.
-- `pages >= pagesPerBlock` in a program to a sector with no block: a sector's image fits in all
-  but two pages, and one program is at most a sector, so it is never true.
+  is written, the unused rest of a page, a change's page count and flags when it has no block.
+- Second guards. A page's kind, epoch and commit are checked where only its place in the block can
+  give another. A block's cached page is forgotten before a program, though the erase before it
+  did so. `SSF_ERROR()` after a search that always finds.
+- `pages < pagesPerBlock` in a program to a sector with no block: a sector's image fits in all but
+  one page, and one program is at most a sector, so it is always true.
 - Port results outside the interface: an ECC result past the enumeration, and a retry that does
   not set the ECC result. The simulator returns neither.
-- The partition size of 2^32 - 1 bytes exactly, and a spare size of 0, are refused by another
-  check or cannot be built on the host.
-- A sector with no block, or whose commit decayed, marked for a rewrite: it is rewritten as it
-  reads, erased or unreadable, at the cost of one block.
-- The mutex created and destroyed: on the host a zeroed mutex works, and destroying it frees
-  nothing.
-- Variables read before they are set (the header of a cached page whose payload is bad, the
-  patrol's old flags, a retired block's number): the stack still holds the right value. The
-  compiler warns of the last two.
+- A margin. The rules below have an argument, but no search of `tools/fsnandcheck` found a history
+  that needs them: the epoch and commit stamped on data (one more or less), the floor raised when a
+  session's map is written (the next mount does it too), the block of a map that an outage stopped
+  held, a failed block that a visible map names not marked held in place of failed, and the
+  session no longer settled after a log page failed. All five concern a page that no mount saw; a
+  map of which only one copy is there never counts.
+- Work done twice: a second map or a second move after a first that already did the scrub.
 
 ## Why the survivors survive
 

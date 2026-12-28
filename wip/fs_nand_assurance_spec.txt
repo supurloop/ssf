@@ -1,0 +1,361 @@
+=====================================================================================================
+ssfnand: RELIABILITY ASSURANCE SPECIFICATION
+=====================================================================================================
+Date       : 2026-12-27, interface at 51dfc127 (branch mqtt)
+Status     : settled 2026-12-27 by decisions D1 to D7 at the end, and frozen (CHANGE CONTROL);
+             NA10, NA14, NF06 and NP13 amended 2026-12-28 by D8 to D11.
+             Nothing is open. No verdict on the code is given here. Where the docs
+             or the code differ from an entry, this file is the standard and they are to change.
+Purpose    : what ssffs, ssffsr and the application may rely on when they run on ssfnand, stated so
+             that the implementation and the tests can each be judged against it.
+Sources    : docs/_storage/ssfnand.md, _storage/ssfnand.h, _opt/ssfnand_opt.h, and the requirements
+             U1 to U8 and decisions ND01 to ND27 of wip/nand_layer_plan.txt. Not ssfnand.c.
+Companion  : wip/fs_fsr_assurance_spec.txt ("upper spec"), which puts ssfnand out of its scope. Its
+             AR and LR entries hold on NOR; what changes over ssfnand is NA17.
+Ids        : stable. Never renumber; add at the end of a group, mark a dropped one WITHDRAWN.
+
+  NP  preconditions     what the port and the application must do
+  NF  fault classes     what the assurances are claimed against, with their bounds
+  NA  assurances        the claims
+  NL  declared limits   not a defect, but must stay declared
+  NT  test evidence     what the tests and tools must show
+  NQ  questions         bounds and limits the owner decided, with what was not chosen
+
+Basis      : [D] stated in ssfnand.md or ssfnand.h. [U] an upper volume needs it (U1 to U8).
+             [I] implied: nobody states it, but another claim is worth little without it.
+             [Dn] settled by that decision; it binds like [D].
+Entry      : Shall = the claim. Under = fault classes it holds for (NF01 always). Limits = declared
+             exceptions. Refuted by = one observation that disproves it.
+
+TERMS
+  Acknowledged   an SSFNANDProgram() or SSFNANDEraseStart() that returned true.
+  Session        from one successful SSFNANDMount() to the next cut or Unmount. A writing session is
+                 one in which a program or erase was acknowledged.
+  Cut op         the one page program or block erase a power cut interrupted.
+  Doubtful page  the page of a cut program, or of one that failed in an outage (NF06), until its block
+                 is erased.
+  Active fault   an event of NF04 to NF06 that is still going on, or a doubtful page that reads one way at
+                 a mount and another way before the session's first write is acknowledged. A doubtful
+                 page that reads the same all that time is not one: writes must then succeed.
+  Old, new       a sector's bytes before and after one upper program or erase.
+
+=====================================================================================================
+NP  PRECONDITIONS
+=====================================================================================================
+Any assurance below may be void if one of these is broken.
+
+NP01 [D] The part is SLC: a cut or failed program changes only the page being programmed.
+NP02 [D] ECC is in the device or controller. READ returns true with OK, CORRECTED or UNCORRECTABLE,
+     never OK or CORRECTED for wrong data. It returns false only if the page could not be read at
+     all, after the port's own retries.
+NP03 [D] An erased page reads all 0xFF, data and spare, with OK or CORRECTED.
+NP04 [D] PROGRAM is one whole-page program and the spare is left 0xFF. ERASE returns when it is done.
+     Each returns false if the device reports a failure.
+NP05 [D] Page 0 shows every factory bad mark at bbmOffset, also one the part puts in another page.
+NP06 [D] Nothing else writes the blocks given to the layer. The port locks a shared bus.
+NP07 [D] Geometry and partitions at Mount are those given to Format, and the device was formatted
+     by the same version of the layer. The layer does not detect a break of this.
+NP08 [D] A byte is programmed at most once between erases of its sector (U2). The layer checks this
+     only against the sector's log.
+NP09 [D] A Format that a cut interrupted is run again. Each upper volume is formatted after it.
+NP10 [D] When SSFNANDIsRemountNeeded() is true the application unmounts the upper volumes and the
+     layer and mounts them again. It checks it when an upper module returns DEVICE.
+NP11 [D] The task is pumped in idle time, if the application relies on scrubbing (NA14).
+NP12 [I] Mount, Unmount and Format of an instance overlap no other call on it.
+NP13 [D6] For NA07 only: the device has at least K good blocks beyond one for each virtual sector, at
+     the time of the fault too. [D11] K = 4 + 2 x n, with n the number of
+       - cuts and port outages since the last acknowledged write,
+       - earlier ones whose page read erased while that write was made and may read good again, until
+         a write is acknowledged in a session in which it reads good,
+       - decayed pages (NF07), each until its block is erased.
+     NT01 finds it to hold for small n, NT03 and random walks beyond. NA01 to NA06 need no spare
+     blocks.
+
+=====================================================================================================
+NF  FAULT CLASSES
+=====================================================================================================
+NF01 None: any sequence of valid calls.
+NF02 [D1] Power cut at any instant, between port operations or inside one, also inside the work that
+     follows an earlier cut. Any number of cuts in a row, with or without an acknowledged write
+     between them.
+NF03 [D2] [D3] Doubtful page. It reads as one of: erased; good (its whole content, OK or CORRECTED);
+     uncorrectable with a header that still reads; uncorrectable without one. It may read
+     differently at each read, for any number of sessions.
+     A block whose erase was cut: each of its pages reads as before, or as any of the above.
+NF04 Device failure: a program or erase that reports failure with no effect, part of it or all of it;
+     or reports success with no effect or part of it. Once, or lasting for a page or block.
+NF05 Bad read: a page reads UNCORRECTABLE once and reads good at the next read.
+NF06 Port outage: READ returns false for one or more reads in a row, then answers again. PROGRAM and
+     ERASE may fail during it. [D10] One that does may leave what a cut leaves (NF03): the page of the
+     program is then doubtful, and the block of the erase as one whose erase was cut.
+NF07 One decay event: one page, not doubtful, that no longer corrects from some time on.
+NF08 Corrected bits: any page may read CORRECTED, with any count up to the ECC's strength.
+NF09 Bad blocks: factory marked ones, and blocks that stop erasing or programming.
+NF10 Any bytes on flash: crafted images, and blocks that hold something else.
+NF11 Concurrency: calls from several threads within NP12.
+NF12 Misuse: a call outside its contract that the module can detect.
+
+Combined faults [D4]: an entry holds for each class it lists alone; and for each with NF02 and NF03
+together with ONE event of one other class it lists. The count starts again once every sector the
+event touched has been rewritten or erased with success. Anything beyond is NL01, not a finding.
+
+=====================================================================================================
+NA  ASSURANCES
+=====================================================================================================
+Integrity across power loss
+---------------------------
+NA01 [D][U1] Durability
+     Shall: the effect of an acknowledged program or erase is what every later read gives, in this
+       session and all later ones, until an acknowledged change of the same bytes or an erase of
+       their sector.
+     Under: NF02 to NF06, NF08, NF09.
+     Refuted by: acknowledged bytes that read otherwise, or read false once no fault is active and
+       any mount that was asked for (NP10) is done.
+
+NA02 [D][U4] A cut op is done or not done
+     Shall: after a cut in a program, all its bytes read new or all read old. After a cut in an
+       erase, the sector reads all old or all 0xFF. No other byte of the device changes.
+     Under: NF02, NF03.
+     Limits: until the first acknowledged write, a read of the cut change may return false.
+     Refuted by: a mix; a change in another program's bytes or another sector.
+
+NA03 [D] A cut op is settled before anything is built on it
+     Shall: once a write is acknowledged after a mount, on any partition, the choice between old and
+       new for every cut op before it is final. It is the one that session's reads showed.
+     Under: NF02, NF03.
+     Refuted by: a cut program or erase that shows, or stops showing, after a later acknowledged
+       write; a write acknowledged while the choice is still open.
+
+NA04 [D] A failed call changes nothing
+     Shall: after a program or erase that returned false the sector reads old for the rest of the
+       session.
+     Under: NF02 to NF06, NF09.
+     Limits: at a later mount it may read new, whole, if nothing was acknowledged for that sector
+       since. NA03 applies from the first write acknowledged after that mount.
+     Refuted by: new or mixed bytes in the same session; a mix at any time.
+
+NA05 [U5] No wrong data as success
+     Shall: SSFNANDRead() returns true only if every byte is the one NA01 to NA04 call for. Otherwise
+       it returns false.
+     Under: NF02 to NF09.
+     Limits: NL03 [D5].
+     Refuted by: true with older, mixed or foreign bytes.
+
+NA06 [U6] Programmed data does not turn into erased
+     Shall: bytes that were programmed and acknowledged never read 0xFF with true, other than by an
+       acknowledged erase.
+     Under: NF02 to NF09.
+     Limits: NL03 [D5].
+     Refuted by: such a read.
+
+Availability
+------------
+NA07 [I] Writes come back
+     Shall: when no fault is active, programs and erases succeed after at most one new mount. No
+       cut, bad read, outage or decay leaves the device or a sector read-only for good. An erase
+       of a sector clears any data in it that does not read.
+     Under: NF02 to NF09.
+     Limits: fewer good spare blocks than NP13 states (NL04).
+     Refuted by: a write that fails at two mounts in a row with no fault active between them; a
+       sector that no erase clears.
+
+NA08 [D] A new mount is asked for only when it helps
+     Shall: SSFNANDIsRemountNeeded() is true only if every program and erase fails until a new mount,
+       and the new mount ends that state.
+     Under: NF02, NF03, NF05, NF06.
+     Refuted by: the same request after a new mount, with no fault active since that mount.
+
+NA09 [D] Mount succeeds
+     Shall: Mount returns true for any device whose port answers every read, and false, with the
+       instance not mounted, if a port read returned false. A blank device mounts erased.
+     Under: NF02 to NF09.
+     Refuted by: any other result.
+
+NA10 [D] An outage looks like an outage
+     Shall: after a port read has returned false, every read returns false until the port answers. No
+       block is retired, and no data given up, because a READ returned false.
+     Under: NF06.
+     Limits: [D8] an ERASE that returns false retires its block only if the device then still answers a
+       READ. A block that wears out during an outage is retired when a later erase of it fails.
+     Refuted by: true from a read during the outage; data lost after it.
+
+NA11 [D] Damage stays where it is
+     Shall: one decay event makes at most the data of one sector unreadable. Bytes of that sector
+       that still read are not given up before the next compaction, and then only the image pages
+       that hold lost bytes are. Other sectors are not affected.
+     Under: NF07.
+     Limits: NL02.
+     Refuted by: a second sector affected; readable data of another image page given up.
+
+Flash rules
+-----------
+NA12 [D] NAND rules
+     Shall: a page is programmed once between erases of its block, whole, in ascending order, and only
+       if it read clean erased. The spare is never written. No page is programmed in a block whose
+       last erase was cut or failed. A factory bad block is never programmed or erased.
+     Under: NF02 to NF09.
+     Refuted by: any such port call.
+
+NA13 [D][U7] Reads write nothing
+     Shall: Mount, Read, IsBusy, IsRemountNeeded, GetPart and Unmount make no program and no erase.
+     Under: NF02 to NF10.
+     Refuted by: one program or erase in them.
+
+NA14 [D] Verify, retire, scrub
+     Shall: every page is read back before the call that wrote it is acknowledged. A block that fails
+       a program, a read-back or an erase is retired once its data is elsewhere, and stays so over
+       mounts. A page that corrects scrubBits bits or more gets its sector rewritten by the
+       task, at most once in each patrol round.
+     Under: NF04, NF08, NF09.
+     Limits: [D9] a failure is forgotten if the device restarts before the next map is written, also one
+       whose sector could not be moved by then. The block is used again until it next fails.
+     Refuted by: true for bytes that did not read back; a retired block used again.
+
+NA15 [D] Bounded work and even wear
+     Shall: no call loops without bound or allocates memory. SSFNANDIsBusy() is always false, as an
+       erase is done when its call returns (U3). Pumping the task alone ends in plain patrol
+       reads. Each compaction and erase takes the least worn free block that is not kept.
+     Under: NF01 to NF09.
+     Refuted by: a call or a pump loop that does not end; measured wear, stack or RAM above ssfnand.md.
+
+Interface
+---------
+NA16 [I] Misuse, crafted flash and threads
+     Shall: a listed misuse traps (SSF_REQUIRE) before any flash change. No flash contents make a
+       call read or write outside the instance, its stack, the caller's buffers or the blocks given
+       to the layer; contents of NF02 to NF09 never trap or hang a call either. With thread support
+       on, each call on a mounted instance holds its one lock from start to return.
+     Under: NF02 to NF12.
+     Limits: NP08. Crafted contents (NF10, with valid header CRCs) may trap or hang a call [D7]; other
+       foreign bytes may not. N04 to N07 of the upper spec apply: the layer has no key.
+     Refuted by: a sanitizer report; a trap from flash of NF02 to NF09; a data race.
+
+NA17 [U1 to U8] The upper volumes keep their promises
+     Shall: with ssffs and ssffsr unchanged on ssfnand, every C, AR, AS, LR and LS entry of the upper
+       spec holds for the faults of NF02 to NF06, NF08 and NF09.
+     Limits: under NF07 the reach of one event is a page or a sector, not one file or record (C10,
+       AR07, AR08, LR10). DEVICE may ask for a new mount of the layer (NP10).
+     Refuted by: an upper entry refuted over ssfnand and not on NOR, outside these limits.
+
+=====================================================================================================
+NL  DECLARED LIMITS
+=====================================================================================================
+Each must be in ssfnand.md. An evaluation must not count one as a defect.
+
+NL01 [D4] More faults at once than NF allows: only NA12, NA13, NA16 and "no trap" are claimed.
+NL02 [D5] A page decays (NF07) that holds a sector's commit, or its last log page: data is lost. The
+     bytes read false until an erase of the sector, never as before the lost page.
+NL03 [D5] The newest acknowledged page of the device decays before another write is acknowledged. It
+     cannot be told from the page of a cut op: its bytes, or its sector if it is a commit, may read,
+     with true, as before it.
+NL04 [D6] Too few good blocks (NP13): a program or erase that could only be made with a block kept
+     against a later fault returns false, for good if no block comes free. Data still reads.
+NL05 The page sequence (2^32 - 1 programs) or a sector's generation (2^32 - 2) has run out.
+NL06 A block that did not erase in Format keeps its data, and an unrepeated cut Format leaves blocks:
+     a sector may then show data from before the Format.
+NL07 Changed geometry, partitions or layer version with no new Format (NP07).
+NL08 Dynamic wear levelling only. The count of a block erased ahead and not used is lost at a mount.
+NL09 MLC, TLC, QLC and pseudo-SLC.
+
+=====================================================================================================
+NT  TEST EVIDENCE
+=====================================================================================================
+NT01 Exhaustive within bounds. A checker runs the unmodified ssfnand.c on the smallest devices that
+     have every rule in them, through every order of upper calls, cut points, NF03 readings
+     and events that NF allows, up to a stated depth. States already seen are skipped. It reports
+     the depth, the states and that the search ended by itself. A search stopped by time is no
+     evidence for the claim. This carries NA01 to NA08, which random histories cannot.
+NT02 Independent model. The checker's device and expected bytes come from this file, not from
+     ssfnand.c or ssfnandsim.
+NT03 Random histories (tools/fsfuzz nandfuzz) at full geometry, for the sizes NT01 cannot reach. Its
+     allowed limits are the NL entries and nothing else.
+NT04 Negative controls. For each NA entry at least one mutant that breaks it is caught by the evidence
+     that claims it. C3-01 to C3-05, C3-09, C3-20 and C9-19 put back in one by one: each is
+     found by NT01, or the bound that hides it is written down (C9-19: D4).
+NT05 The upper unit tests run on the layer with a fault at every NAND operation (nandupperall).
+NT06 Sanitizers, crafted images, threads, cross targets, stack and RAM: as the upper spec's T08, T10,
+     T11 and T12.
+
+=====================================================================================================
+CHANGE CONTROL
+=====================================================================================================
+  - A finding names the NA entry it refutes, with a history inside NF. Without one it is a note.
+  - Severity comes from the entry, not from the number of faults: data loss, wrong data (NA01 to NA06)
+    or lasting loss of writes (NA07) inside NF is High. Other refuted entries are Medium. Notes are not
+    rated and do not hold up a release.
+  - A fix covers the whole class: every kind of page (image, commit, log) and every reading in NF03.
+    It passes NT01 before it is committed, and its diff gets one review.
+  - If a fix needs a new on-flash rule or a new kept state, compare it with removing rules first.
+    Simple and cut safe come before flash, RAM and wear (plan 1.4).
+  - An entry is never weakened to fit the code in the same change that fixes the code. The owner
+    decides it, with a dated line under DECISIONS.
+  - Done: every NA entry has its evidence, NT01 ended by itself with no violation, and one review
+    against this file finds nothing High or Medium. After that only diffs are reviewed.
+
+=====================================================================================================
+NQ  QUESTIONS (all decided)
+=====================================================================================================
+NQ1  DECIDED 2026-12-27: (a)  How many power cuts in a row, with no acknowledged write between them?
+     (a) Any number. As F02 of the upper spec. A failing supply cuts many boots in a row.
+         Today's layer does not claim it, and its fuzzer excuses failures from the third cut.
+     (b) Two: one cut, and one more during the work after it. Closest to today's limits.
+     (c) Three.
+NQ2  DECIDED 2026-12-27: (a)  When may a doubtful page change how it reads?
+     (a) At any read (F07 of the upper spec). (b) Only at a power cycle.
+NQ3  DECIDED 2026-12-27: (a)  For how long may a doubtful page read erased and then read good?
+     (a) Any number of sessions. (b) Through 4 writing sessions, as today (ND19).
+     (c) Not at all: a page that read erased stays erased.
+NQ4  DECIDED 2026-12-27: (a)  How many other events together with cuts?
+     (a) One. (b) None: cuts, or one other event. (c) Two.
+NQ5  DECIDED 2026-12-27: (b)  One decayed page can make older data read as good (NL02 and NL03 as
+     first drafted).
+     (a) Keep both limits as they are.
+     (b) Such bytes read false, except where the decayed page is the newest acknowledged page of the
+         device. That one cannot be told from a cut op without another page.
+     (c) Must not lose data: a second copy of each page written.
+NQ6  DECIDED 2026-12-27: (b)  What holds when few good blocks are left (NP13, NL04)?
+     (a) As today: writes go on by using the blocks kept against a second fault, so data can be lost.
+     (b) Data first: NA01 to NA06 hold at any count. A write that could only be made with a
+         kept block returns false. NA07 needs a stated number of good spare blocks, confirmed by NT01.
+     (c) Every claim holds only from the default of 4 good spares; below it nothing is claimed.
+NQ7  DECIDED 2026-12-27: (a)  What may a call do on crafted flash (NF10)?
+     (a) Memory safety only: it may trap or hang, as decision 1 of the upper spec. Foreign
+         bytes that were not made to look like the layer's (no valid header CRC) never trap or hang.
+     (b) Also no trap or hang, whatever the bytes.
+
+DECISIONS (the owner's)
+-----------------------
+D1  2026-12-27  Power cuts in a row: any number, with or without an acknowledged write between them
+    (NQ1 a). Not chosen: two; three. Limits of ssfnand.md ("Not covered") and of ND21 to ND23 that
+    rest on a count of cuts are now defects against NA01 to NA06, and nandfuzz may no longer
+    excuse a failure from the third cut on.
+D2  2026-12-27  A doubtful page may change how it reads at any read, also within one call or one Mount
+    (NQ2 a). Not chosen: only at a power cycle. No rule may rest on two reads of such a page
+    agreeing. NT01 draws its reading anew at each read.
+D3  2026-12-27  A doubtful page may read erased for any number of sessions and then read good (NQ3 a).
+    Not chosen: through 4 writing sessions, as ND19; never. The limit of 4 mounts that wrote in
+    ssfnand.md, ND19 and ND22 is now a defect against NA03, and nandfuzz may no longer hold such
+    a page erased after 4.
+D4  2026-12-27  With any number of cuts: one event of one other class at a time (NQ4 a). Not chosen:
+    none; two. C9-19 (a failed program, then an outage) is outside this bound: its fix may stay, but
+    no entry requires it. C3-09 (cuts and one bad read) is inside.
+D5  2026-12-27  Bytes lost to one decayed page read false, never as older data, except where it is the
+    newest acknowledged page of the device (NQ5 b). Not chosen: both limits as they were; every page
+    written twice. The two wider limits in ssfnand.md (Known limits) are now defects against NA05
+    and NA06.
+D6  2026-12-27  With few good blocks the data comes first: a write that needs a kept block returns
+    false (NQ6 b). Not chosen: using kept blocks; no claim under 4 spares. The use of a kept block "if no
+    other block is left" in ssfnand.md and ND24 is now a defect against NA01. The 1000-erase rule
+    (a kept block taken because the others are more worn) goes too.
+D7  2026-12-27  Crafted flash: memory safety only; a call may trap or hang (NQ7 a), as decision 1 of the
+    upper spec. Not chosen: also no trap or hang. Bytes of NF02 to NF09, and foreign bytes with no
+    valid header CRC, never trap or hang a call.
+D8  2026-12-28  A failed erase retires its block only if the device then still answers a read (NA10; no NQ
+    entry). Not chosen: always, as NA10 said: one outage could then retire every free block (V5 of
+    wip/nand_recovery_design.txt).
+D9  2026-12-28  A block failure is forgotten if the device restarts before the next map is written (NA14;
+    no NQ entry). Not chosen: a map after every failure: more wear, and a cut before it still forgets.
+D10 2026-12-28  A program or erase that fails in an outage may leave what a power cut leaves (NF06; no NQ
+    entry). Not chosen: a result that always reads the same, which a short supply dip need not give.
+D11 2026-12-28  K of NP13 is 4 + 2 x n, and n counts a decayed page too (no NQ entry). Not chosen: a layer in
+    which decay costs no block, as it needs another rule for when a map is trusted.

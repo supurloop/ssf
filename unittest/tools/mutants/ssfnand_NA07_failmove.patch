@@ -1,0 +1,14 @@
+Control: A move that an outage ended leaves the session settled.
+Entry: NA07
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -919,7 +919,6 @@ static bool _SSFNANDCompact(SSFNAND_t *n
+         {
+             /* A mount holds the blocks written for the commit after the last: with a new map */
+             /* next, those that failed attempts leave are not among them                       */
+-            nand->isSettled = false;
+             return false;
+         }
+         nand->blockState[block] = SSF_NAND_BLOCK_FAILED;

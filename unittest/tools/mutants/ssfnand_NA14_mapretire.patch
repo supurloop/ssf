@@ -1,0 +1,15 @@
+Control: A map block with a page that failed is not retired.
+Entry: NA14
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -826,7 +826,7 @@ static bool _SSFNANDCommit(SSFNAND_t *na
+         if (isDone) nand->mapCommit++;
+         /* A page of it failed: it is retired, in the next map too, though it has the newest one */
+         else if (nand->isPortFailed == false)
+-        { nand->blockState[nand->mapBlock] = SSF_NAND_BLOCK_FAILED; }
++        { }
+     }
+     /* Else in a new block; with the port gone that waits for the next write */
+     if ((isDone == false) && (nand->isPortFailed == false)) isDone = _SSFNANDNewMap(nand, change);

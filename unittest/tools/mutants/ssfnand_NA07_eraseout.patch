@@ -1,0 +1,15 @@
+Control: An erase that fails in an outage retires its block.
+Entry: NA07
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -553,7 +553,7 @@ static bool _SSFNANDErase(SSFNAND_t *nan
+     nand->isPortFailed = false;
+     if (SSF_NAND_PORT_ERASE(nand->portCtx, block) == false)
+     {
+-        if (_SSFNANDReadPage(nand, block, 0, &kind, &hdr))
++        (void)_SSFNANDReadPage(nand, block, 0, &kind, &hdr);
+         { nand->blockState[block] = SSF_NAND_BLOCK_FAILED; }
+         return false;
+     }

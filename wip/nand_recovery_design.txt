@@ -1,0 +1,217 @@
+=====================================================================================================
+ssfnand: RECOVERY REDESIGN, PROPOSAL AND PROTOTYPE RESULTS
+=====================================================================================================
+Date       : 2026-12-27, against 51dfc127 (branch mqtt)
+Status     : IN THE REPO, committed 2026-12-28 with the user's approval. The user accepted about 24 spare blocks,
+             approved the full version in /var/tmp, then bringing it into the repo uncommitted (all
+             2026-12-27). What changed since the proposal below: see IN
+             THE REPO at the end; where the two differ, that part counts.
+Purpose    : replace the recovery rules of _storage/ssfnand.c with fewer, simpler ones that meet
+             wip/fs_nand_assurance_spec.txt (D1 to D11).
+Prototype  : /var/tmp/nandproto/ssfnand.c, same API. Checker: check.c, build.sh and one.sh there.
+             ssfnand_v2_unsafe.c is a rejected variant (see REJECTED).
+Full build : /var/tmp/nandrepo, a clone at 51dfc127: _storage/ssfnand.c and .h, _opt/ssfnand_opt.h,
+             tools/fsfuzz/nandfuzz.c. Its checker and scripts: /var/tmp/nandfull. See FULL VERSION.
+
+WHY
+  Today each sector's block vouches for itself, and a mount infers what a power cut did from pages
+  that may read differently next time. The checker found, in the current code:
+    - acknowledged data lost after 2 cuts
+    - an acknowledged erase undone after 2 cuts
+    - a hidden write back after 1 cut and 5 writing sessions (D3)
+    - older data returned after one page decays (D5)
+    - data lost by reusing a kept block when few are free (D6)
+
+-----------------------------------------------------------------------------------------------------
+RULES
+-----------------------------------------------------------------------------------------------------
+  R1  One map names the device's state: each sector's block, how many of its pages are acknowledged,
+      and the failed blocks. A block that no map names holds nothing.
+  R2  A map starts in a new block as 4 copies of one page, each verified before the next. A map with
+      its 2nd copy seen is whole. With its 4th seen it has 3 sound copies, and older maps are ignored.
+  R3  Later changes append 2 copies to the same map block; when it is full, a new one is started.
+  R4  A program that fits the sector's block writes only its log page. That page also carries every
+      sector's acknowledged page count, so the newest log page shows if an earlier one was lost.
+  R5  The first write of a session settles what the mount saw: the sector with the newest log page is
+      rewritten to a new block, and a new map is written. Until then no sector takes a log page.
+  R6  Until R5 is done, no block that any visible map may need is erased or programmed. If no other
+      block is free the write returns false (D6).
+  R7  A read of lost bytes returns false, never older bytes (D5). A sector that lost a page keeps
+      that mark when it is rewritten.
+  R8  If a failed program may be on NAND and cannot be replaced, writes stop until a remount.
+  Mounts and reads never write.
+
+  These replace generations, session floors, seen and placed marks, older blocks kept per sector,
+  and the rules that go with them.
+
+-----------------------------------------------------------------------------------------------------
+RESULTS
+-----------------------------------------------------------------------------------------------------
+  Tiny device: 2 sectors of 3 bytes, blocks of 4 or 6 pages. Depth = programs and erases, each of
+  which may be cut at every flash operation. "Clean" = no wrong, lost, changed or reused data, no
+  failed mount, no trap. Refused writes are listed apart, under SPARES.
+
+  Exhaustive, 6-page blocks, 8 blocks    Prototype                  Current code (4 pages, 5 blocks)
+    any number of cuts, depth 3          clean, 828,344 states      24 lost-data cases
+    1 cut, then writes elsewhere, 6      clean, 1,186,920 states    38 wrong-data cases
+    1 decayed page plus cuts, depth 2    clean, 264,800 states      7,628 wrong-data cases
+    1 failed program or erase, depth 2   clean, 528,164 states      clean
+    1 port outage, depth 2               clean, 52,169 states       clean
+    4 blocks only, depth 3               clean, writes refused      wrong and lost data
+  With 4-page blocks and 9 blocks the prototype was clean as far as it got, but the depth 3 cut
+  search did not finish in 50 s.
+
+  Random, one other fault allowed        Prototype                  Current code
+    16 blocks, 12 s                      1.0 million cuts, clean    1.5 million cuts, 1,796 bad runs
+    6, 9 and 16 blocks, 4 x 50 s         12.9 million cuts, clean   not run
+    Up to 35 cuts in a row occurred.
+
+  Checker sensitivity: 8 rules were broken on purpose, one at a time. All 8 were caught.
+
+  Size and wear (fault free, 32-page blocks)      Current      Prototype
+    source lines (prototype is terse)             2,293        756
+    code, Cortex-M4 -Os, bytes                    9,754        7,726
+    60 writes and 20 erases in one session
+      block erases / page programs                22 / 85      25 / 154
+    20 sessions of one write or erase each
+      block erases / page programs                22 / 45      37 / 132
+    20 mounts without a write, page reads         1,540        561
+
+-----------------------------------------------------------------------------------------------------
+COSTS AND LIMITS
+-----------------------------------------------------------------------------------------------------
+  SPARES. Data is safe with any number of cuts in a row; that writes keep working is not. A cut
+  that lands while the map is being written can hold 2 more blocks until a write completes. Measured
+  with 2 sectors and 6-page blocks:
+      no cut   5 blocks refused a write, 6 did not in 6 calls
+      1 cut    7 blocks refused a write, 8 did not in 5 calls
+      2 cuts   9 blocks refused a write, 10 did not in 4 calls
+  That suggests
+      blocks = sectors + 4 + 2 x n
+  with n the cuts and port outages since the last acknowledged write, and also each earlier cut
+  whose page read erased while that write was made and reads good again later. Such a page is newer
+  than the map the write left, so its block is held; it stops counting once a map is written in a
+  session in which it reads good. Checked complete for n of 0 to 2, beyond that by random walks. When
+  they run out, writes are refused, and if the doubtful pages go on reading the same, only Format ends
+  that. SSF_NAND_SPARE_BLOCKS is 24: n up to 10. This is the K that NP13 of the standard leaves open.
+
+  WEAR. The first write of a session costs 1 to 2 extra block erases, and each sector erase or
+  move costs 2 more page programs.
+
+  SECTORS. The map must fit one page: at most about 370 sectors with 2 KB pages and 1,024 blocks.
+  Each log page loses 2 bytes per sector (64 bytes at the default 32 sectors).
+
+  FORMAT. The NAND layout changes. There is no migration.
+
+REJECTED
+  Erasing an unfinished map at the start of the next session would have made the spares needed
+  independent of the number of cuts. The checker refuted it: a map may read unfinished at one mount
+  and whole at another, so the only good copy could be erased. No safe way to bound the spares was
+  found; that none exists has not been proved.
+
+FULL VERSION (2026-12-27)
+  Repo style, 1,788 lines (today 2,293). Adds the task, bad-block marks, sectors larger than a page,
+  several partitions and locks. Results marked (*) are from
+  the final source but for one added type cast; the others are from the final source.
+
+  Defects found in the new code by this testing, all fixed:
+    V1  Wrong data. Several maps in a row cut at their first copy and hidden at the next mount leave
+        a leftover with a higher epoch. Seen again later, it could name the block of the current map,
+        and the mount then passed that map over for an older one. Random runs met it once.
+    V2  A failed block was forgotten at a mount if it still held an old map (NA14).
+    V3  A map block whose later commit failed to program was used again (NA14).
+    V4  A failed write asked for a new mount where a retry is enough; Format and flipped bad marks.
+
+  Checker, exhaustive, 6-page blocks: clean for 3 writes with any cuts (718,931 states), 6 writes with
+    1 cut and hidden pages (1,150,027), decay (244,110), failures (490,622), read outages (50,490),
+    outages that fail a program or erase, 3 writes (888,535), 4 blocks (72,326, writes refused).
+  Checker, random: about 98 million cuts, unscripted (*), clean. These do NOT find V1 when it is put
+    back. Walks scripted for V1, with every reading of the doubtful pages at the mount that ends each,
+    find it over 1,400 times in 45 s (*); on the fixed code they are clean over about 50 million cuts.
+  nandfuzz, ported, its excuses for known limits removed: 200 histories in each of 30 runs, clean (*).
+  ssffs and ssffsr on the layer (SSFNANDUpper), program units 1 and 16: pass, also under ASan and UBSan.
+  Threads: two partitions and the task under ThreadSanitizer: clean; without the locks it reports.
+    Phase 2 of nandrace.c was changed: the erase it expects to be refused now succeeds.
+  Repo unit test: 43 of its 68 tests build on the new layout. Of their 48 runs 28 pass. The other 20
+    were read one by one: each checks an old internal, page position or policy, not a lost guarantee.
+    25 tests need old fields and were not run. 12 new direct checks (marks, retirement, lost bytes,
+    end of the count) pass.
+  Deliberate faults: 31 rules broken one at a time (V1 among them): 26 caught. Of the other 5, mapscrub
+    costs wear only; heldfailed, logunsettle, mapheld and remount showed no effect in any search, and
+    those lines stay as a margin.
+
+  Cost, 8 sectors of 32 KB, 2 KB pages       Current      Full version
+    steady writing, programs / erases        52,177/960   53,830/1,002
+    a reboot, an erase and a small write     19.1/1.1     8.0/2.0
+    page reads at a mount                    483          217
+    RAM, bytes                               25,024       24,104
+    code, Cortex-M4 -Os, no threads, bytes   9,771        7,839
+
+  Changes a user would see: new flash format, no migration; at least 4 pages a block; 24 spare blocks
+    by default; the largest sector is a little smaller; at most about 370 sectors with 2 KB pages and
+    1,024 blocks; the first erase after a mount writes a map, also of a sector with no data.
+
+NOT SHOWN YET
+  - The searches are exhaustive only to the depths above, on a tiny device, with states merged by hash
+    and a few histories dropped where a checker table was full. V1 shows that a rare order of events
+    can escape both them and the random runs.
+  - The spare block formula is measured for 0 to 2 cuts in a row only.
+  - Not run: hardware, the config matrix, the cross-target builds, the 53 repo mutants (old code).
+
+FOR THE STANDARD (frozen: a dated decision of the user is needed)
+  - NA03: withdrawn 2026-12-28, the entry holds as written. An erase of a sector that has no data
+    writes a map if it is the first write of a session; later ones write nothing, but then the session
+    is settled already. nandcheck.c had allowed an exception; without it all searches, walks and
+    planted faults pass, and a layer whose first empty erase writes no map is found.
+  - NA10: amended 2026-12-28 (D8): an erase that fails in an outage retires no block, as rule A1.
+  - NA14: amended 2026-12-28 (D9): a failure is forgotten if the device restarts before the next map
+    is written.
+  - NF06: amended 2026-12-28 (D10): what fails in an outage may leave what a cut leaves. nandcheck.c
+    now has the part erased block too; its count of the spares had an outage twice, now once.
+  - NP13: K set 2026-12-28 (D11): the formula under SPARES, with n also counting a decayed page until
+    its block is erased. If the fourth copy of the newest map decays, the map before it is held too,
+    2 more blocks: with 2 sectors, no cut and one decay, 7 blocks refused a write and 8 did not in 4
+    calls. nandcheck.c always counted it; ssfnand.md does now.
+
+IF APPROVED
+  S1  The full version into the repo, with the checker, its scripted walks included, as a repo tool.
+  S2  Unit tests and mutants rewritten for the new layout; nandfuzz and nandrace.c as ported.
+  S3  ssfnand.md, and K in NP13 of the standard; default of SSF_NAND_SPARE_BLOCKS raised.
+  S4  ssffs and ssffsr suites on it. After that ssfnand.c changes only for a refuted NA entry.
+
+-----------------------------------------------------------------------------------------------------
+IN THE REPO (2026-12-27)
+-----------------------------------------------------------------------------------------------------
+Rules added to R1 to R8, each for a defect or a gap the testing found
+  A1  An erase that fails while the device does not answer a read either (an outage) retires no block
+      and ends the search for one. SSFNANDTask() returns false then.
+  A2  At a mount only the blocks named by the last commit and by the one before it are held.
+  A3  A failed move or first program (its source unreadable at the port, or the port failed) makes the
+      session unsettled again.
+  A4  Epoch floor: a map's header names an epoch, and no map with a lower one counts.
+  A5  A map is whole only with two copies that read good. It is sure if it also has its fourth.
+  A6  Page kinds: clean, no header, header, good.
+
+Defects, all fixed
+  V5  High. An outage retired every free block. The committed layer (51dfc127) has it too.
+  V6  High. Too many blocks were held at a mount: writes refused with blocks enough.
+  V7  High. Leftovers of old maps were held again and again; hence A4.
+  V8  High, a decay and cuts. One doubtful copy of a map counted as a whole map; hence A5.
+
+Tools
+  tools/fsnandcheck is the checker, now with an end to every call (ENDLESS, NA15). It once counted the
+  spares only by cuts since the last acknowledged write, and then called two histories of the correct
+  layer stuck: the earlier cuts under SPARES are from there.
+  Of the unit mutants it finds about half: the tiny device has no wear, marks or Format. Rare ones it
+  finds only by luck (run.sh says which); the unit tests catch them all.
+  The crafted-device unit test still wrote the OLD layout for a while and so tested nothing; it now
+  checks that its crafted data was read.
+  nandfuzz.c counts the spares the same way. One of its torn pages wrote up to 5 bytes into the spare at
+  16 codewords a page, a false bad mark; fixed.
+
+Run on the final source, all pass: the real build (0 warnings) and full unit suite, all nand config rows,
+  62 mutants, ASan and UBSan, nandfuzz, fsnandcheck, fsbuildcheck, fsportcheck, fsresources, doccheck,
+  ssffs and ssffsr on the layer with a fault at every point, and fsrace. All 5 lock
+  mutants are caught (locktask on 2026-12-28; it had timed out on a host out of memory). The 12 cross
+  targets pass --nand and the ssfnandsim and ssfnand unit tests (2026-12-28).
+Not run: hardware.

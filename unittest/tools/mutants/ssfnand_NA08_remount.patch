@@ -1,0 +1,15 @@
+Control: Writes go on though a new mount is needed.
+Entry: NA08
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -954,7 +954,7 @@ static bool _SSFNANDCommitErased(SSFNAND
+ /* --------------------------------------------------------------------------------------------- */
+ static bool _SSFNANDSettle(SSFNAND_t *nand, uint16_t erased)
+ {
+-    if (nand->isRemountNeeded) return false;
++
+     if ((nand->sequence >= SSF_NAND_COUNT_MAX) || (nand->maxEpoch >= SSF_NAND_COUNT_MAX))
+     { return false; }
+     if (nand->isSettled) return true;

@@ -1,0 +1,15 @@
+Control: The mount stops at the first commit that does not read, though later ones do.
+Entry: NA01
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -1263,7 +1263,7 @@ static bool _SSFNANDFindLast(SSFNAND_t *
+ 
+         /* Nothing follows a commit whose last copy was not written */
+         if (_SSFNANDReadPage(nand, block, (uint16_t)(end - 1u), &kind, &hdr) == false) return false;
+-        if (kind == SSF_NAND_PAGE_CLEAN) break;
++        break;
+     }
+     return true;
+ }

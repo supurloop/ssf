@@ -4,8 +4,8 @@ Caught-by: unit
 
 --- a/_storage/ssfnand.c
 +++ b/_storage/ssfnand.c
-@@ -1394,7 +1394,6 @@ static bool _SSFNANDMountMaps(SSFNAND_t
-                                    &isFound) == false) return false;
+@@ -1453,7 +1453,6 @@ static bool _SSFNANDMountMaps(SSFNAND_t
+             { return false; }
              if (isFound) _SSFNANDHoldNamed(nand);
          }
 -        if (_SSFNANDHoldWritten(nand, look.hdr.epoch, last) == false) return false;

@@ -4,7 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssfnand.c
 +++ b/_storage/ssfnand.c
-@@ -1156,7 +1156,7 @@ static bool _SSFNANDLook(SSFNAND_t *nand
+@@ -1170,7 +1170,7 @@ static bool _SSFNANDLook(SSFNAND_t *nand
              if (kind == SSF_NAND_PAGE_CLEAN) return true;
              mark = nand->readBuf[(uint32_t)nand->geo.pageSize + nand->geo.bbmOffset];
              for (i = 0; i < 8u; i++) { if (((mark >> i) & 1u) == 0) clear++; }

@@ -1,0 +1,14 @@
+Control: The patrol leaves a map with a copy that does not read as it is.
+Entry: NA14
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -1787,7 +1787,6 @@ static bool _SSFNANDPatrol(SSFNAND_t *na
+         if (sec == NULL)
+         {
+             /* A copy of the map that is gone is made up for before the others go */
+-            if (kind != SSF_NAND_PAGE_GOOD) nand->isMapScrub = true;
+             return (isBefore == false) && nand->isMapScrub;
+         }
+ 

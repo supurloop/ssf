@@ -4,10 +4,10 @@ Caught-by: unit
 
 --- a/_storage/ssfnand.c
 +++ b/_storage/ssfnand.c
-@@ -1379,7 +1379,7 @@ static bool _SSFNANDMountMaps(SSFNAND_t
-                                    &isFound) == false) return false;
-             if (isFound) last++;
-         }
+@@ -1437,7 +1437,7 @@ static bool _SSFNANDMountMaps(SSFNAND_t
+ 
+         /* All first copies were verified before a later commit was begun */
+         if (last != 0) look.isWhole = true;
 -        isSure = look.isSure || (last != 0);
 +        isSure = look.isWhole;
          if (isSure) nand->floor = look.hdr.epoch;

@@ -4,11 +4,11 @@ Caught-by: unit
 
 --- a/_storage/ssfnand.c
 +++ b/_storage/ssfnand.c
-@@ -1173,7 +1173,6 @@ static bool _SSFNANDLook(SSFNAND_t *nand
+@@ -1200,6 +1200,7 @@ static bool _SSFNANDLook(SSFNAND_t *nand
          lookOut->isWhole = (copies >= 2u);
          lookOut->isSure = lookOut->isWhole && (p == (SSF_NAND_MAP_START - 1u));
      }
--    if (lookOut->isMap == false) lookOut->isMarked = (mark != 0xffu);
++    lookOut->isMarked = false;
      return true;
  }
  

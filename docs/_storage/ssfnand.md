@@ -63,8 +63,8 @@ no heap.
   layer never gives up data to go on: programs and erases return `false`, reads go on, and if the
   doubtful pages keep reading the same, only a new Format ends it.
 - **Bad blocks:** factory-marked blocks are never erased or programmed. A mark with at most 3
-  bits clear on a block holding the layer's data is taken as flipped bits, and the block is used;
-  on any other block it costs the block until the bits read set again. A block whose erase,
+  bits clear is taken as flipped bits, and the block is used. Every page is read back
+  after a program, and every page of a block after its erase. A block whose erase,
   program or read-back fails is retired: a sector on it moves, with the program included. The
   next map records it. If the sector cannot move then (no block left, or a port outage), its block
   is retired when the sector next moves; a reboot before that forgets the failure, until the block
@@ -92,9 +92,9 @@ no heap.
 - **One exception:** if the newest log page of the whole device decays past ECC before a reboot,
   and no map was written since, it cannot be told from a cut program. The mount drops it and its
   bytes read as before that program.
-- **The map and decay:** any one page of the map may be lost with no effect. If all copies of the
-  newest map are lost, sectors can read older data or erased. Scrubbing and the patrol are the
-  guard, so pump the task.
+- **The map and decay:** any one page of the map may be lost with no effect, and more of them while
+  a copy of the last change reads. The patrol writes a new map when it finds a page of it lost. If
+  both copies of the last change are lost, sectors can read older data or erased. So pump the task.
 - **Wear leveling:** dynamic. Every write that needs a block takes the least-erased free block of
   the whole device that is not kept. A block erased ahead and not used before a reboot loses its
   count: it takes the lowest one read, and is erased again before use. With
@@ -238,7 +238,8 @@ With page size `S`, `pagesPerBlock` `P` and upper sector size `V`:
 - **Cost of a write:** an append that fits the log programs its log pages and nothing else. A move
   is one block erase, `I` pages and 2 of the map; an upper erase, 2 of the map; every `(P - 4) / 2`
   changes of the map add a new map block (one erase, 4 pages). The first write after a mount
-  adds a new map block and a move of the sector with the newest log page.
+  adds a new map block and a move of the sector with the newest log page. Each block erase is
+  followed by a read of its `P` pages.
 - **Blocks:** one per upper sector, plus `SSF_NAND_SPARE_BLOCKS` (checked by Format; how many
   are needed is under [Notes](#notes)), plus the free pool that spreads wear. Usable space is
   about `V / (S x P)` of the blocks used.
@@ -293,13 +294,15 @@ example in `_opt/ssfnand_opt.h`):
 - **`PROGRAM`:** one whole-page program of `pageSize` data bytes; `spare` is `NULL`, meaning
   all `0xFF`. Never program a page in parts, and never write the spare separately.
 - **`ERASE`:** erases the block and returns when done; kick the watchdog while waiting.
-- **No verify needed:** the layer reads back every page it programs.
+- **No verify needed:** the layer reads back every page it programs and every block it erases.
 - **Spare:** `spareSize` counts the spare bytes the port returns (the user bytes on parts whose
   ECC hides the rest). `bbmOffset` is the spare byte of page 0 holding the factory bad-block
   mark, 0 to 255; check the part's datasheet for where it is. The layer looks at page 0 only.
   If the part may mark a bad block in another page (some use page 1 or the last page), the port
   must read that page too when page 0 is read, and return its mark at `bbmOffset` of page 0's
-  spare; otherwise the bad block is erased and used.
+  spare; otherwise the bad block is erased and used. A mark must read with at least 4 bits clear
+  (parts normally give `0x00`), and the spare of an `UNCORRECTABLE` page `0xFF` with at most 3 bits
+  flipped: a port that returns anything else there loses good blocks.
 - **Geometry** ([`SSFNANDGeometry_t`](#definitions)): `codewords` is the number of ECC
   codewords per page, so a header copy sits at the start of the first and of the last
   codeword. Set `scrubBits` below the ECC strength, so a page is rewritten before it fails.
@@ -384,7 +387,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 7.9 KB | — | 512 B | — |
+| 8.2 KB | — | 512 B | — |
 
 - Peak stack excludes the port's calls, made up to 456 B deep: a port that uses more than 56 B
   adds the rest. With `ssfnandsim` as the port it is 1.0 KB. An upper volume's peak stack adds
@@ -669,4 +672,3 @@ time; it is never required for correctness.
 
 **Returns:** `true` if it did work or its patrol marked something for a scrub (more work may
 follow); `false` after a plain patrol read, or if the device does not answer.
-work may follow); `false` after a plain patrol read.

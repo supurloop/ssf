@@ -1,0 +1,15 @@
+Control: A sector that a program moved is scrubbed again in the same patrol round.
+Entry: NA14
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -859,7 +859,7 @@ static bool _SSFNANDCommit(SSFNAND_t *na
+     if (nand->weakSector == change->sector) nand->weakSector = SSF_NAND_NONE;
+     sec->block = change->block;
+     sec->ext = change->ext;
+-    sec->flags = (uint8_t)(change->flags | (sec->flags & SSF_NAND_SECTOR_SCRUBBED));
++    sec->flags = (uint8_t)(change->flags);
+     return true;
+ }
+ 

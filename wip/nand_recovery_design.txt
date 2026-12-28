@@ -215,3 +215,24 @@ Run on the final source, all pass: the real build (0 warnings) and full unit sui
   mutants are caught (locktask on 2026-12-28; it had timed out on a host out of memory). The 12 cross
   targets pass --nand and the ssfnandsim and ssfnand unit tests (2026-12-28).
 Not run: hardware.
+
+-----------------------------------------------------------------------------------------------------
+INDEPENDENT REVIEW OF d986fe42 (2026-12-28)
+-----------------------------------------------------------------------------------------------------
+3 High, 1 Medium, each reproduced. All four are fixed.
+  F1  High, fixed. An erase that reports success but erased only part (NF04) brought old data back.
+      _SSFNANDErase() now reads every page back and retires the block if one is not erased. The mount
+      skips log pages older than page 0 of their block, and copies of an older map behind a newer one.
+  F2  High, fixed. A cut or decayed page 0 whose spare does not read 0xFF makes its block bad for good:
+      it looks like a factory mark. 23 such cuts on 28 blocks, and no write works; Format fails too.
+      The standard did not say what such a spare reads. D12 does: 0xFF but for up to 3 flipped bits;
+      a mark now has more than 3 bits clear on every block. The program that showed it now does all its
+      60 cuts with every write after them.
+  F3  High, fixed. Decays one after another in the first copies of a map block hid the map, and the
+      whole device read erased. The mount reads on past lost copies and commits, and the patrol
+      writes a new map when a copy does not read.
+  F4  Medium, fixed. The task could scrub one sector many times in a patrol round.
+fsnandcheck did not find F1 and F3 as it had no silent erase and no decays one after another. It has
+both now (-m 16, -a), and finds both faults in d986fe42. Nine new mutants, each caught by the unit test.
+Cost: each block erase is followed by a read of its pages; flash 7.9 to 8.2 KB; peak stack still 512 B.
+Results: unittest/tools/slow_runs.txt. Not run: hardware. NA09, NA13 and NA17 still have no mutant.

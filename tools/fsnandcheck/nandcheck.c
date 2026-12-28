@@ -77,6 +77,7 @@ static const char *actName[] = { "mount", "probe", "readall", "program s0", "pro
 #define F_DECAY  4                     /* A firm page decays, at a reboot (NF07) */
 #define F_OUTAGE 8                     /* From a program or an erase on nothing answers, till the */
                                        /* call returns (NF06)                                    */
+#define F_SILENT 16                    /* An erase says it worked, and erased part or nothing    */
 
 enum { V_WRONG, V_FLIP, V_FALSE, V_TWICE, V_ORDER, V_CUTBLOCK, V_WROTE, V_MOUNT, V_TRAP, V_STUCK,
        V_RETIRED, V_ENDLESS, V_BLANK, V_COUNT };
@@ -126,6 +127,9 @@ typedef struct
     uint8_t shown[SECTORS][BYTES];     /* What it read at this mount */
     uint8_t isCutErase[BLOCKS];
     uint8_t isOutHit[BLOCKS];          /* An outage left doubtful pages in it */
+    uint8_t isSilent[BLOCKS];          /* Its erase said it worked, and did not in full */
+    uint8_t isDecayHit[BLOCKS];        /* A page of it decayed */
+    uint8_t openSectors, isAgain;      /* Not erased since the last event; events started again */
     uint8_t bad[BLOCKS];               /* 1 failed; 2 and a map on NAND may say so */
     uint32_t ackSeq;                   /* The newest page when a write was last acknowledged */
     uint32_t firmEpoch;                /* Of the newest map whose first four copies were firm */
@@ -137,6 +141,7 @@ typedef struct
 
 /* Options */
 static int blocks = 8, maxEvents, faults, workers = 8, maxDepth = 2, isProbe = 1, isOneReading;
+static int isAgainOn;                  /* -a */
 static int isBitsRead, maxCuts = 999, opMask = 15, isWalk, burst, isLeft;
 static double maxTime = 60;
 static const char *dir = ".";
@@ -280,6 +285,13 @@ static void PageSet(Page_t *p, const uint8_t *data, int state)
 /* An outage in a write leaves blocks unsettled as a cut does (NP13) */
 static void RowAdd(void) { g.row++; if (g.row > g.maxRow) g.maxRow = g.row; }
 
+/* A fault other than a cut. It is over once every sector was erased since (D4, -a) */
+static void EventAdd(void)
+{
+    g.events++;
+    g.openSectors = (1u << SECTORS) - 1u;
+}
+
 /* What a doubtful page gives at this read */
 static int Reading(uint16_t b, uint16_t p, Page_t *pg)
 {
@@ -319,7 +331,7 @@ bool DevRead(uint16_t b, uint16_t p, uint8_t *dataOut, uint8_t *spareOut, SSFNAN
     { isNow = (Choose(2, ASK_FAULT) != 0); }
     if (isOut || isNow)
     {
-        if (isNow) g.events++;
+        if (isNow) EventAdd();
         isEventSeen = 1;
         if (isVerbose && isNow) printf("      read  %u/%u OUTAGE\n", b, p);
         return false;
@@ -341,8 +353,10 @@ bool DevRead(uint16_t b, uint16_t p, uint8_t *dataOut, uint8_t *spareOut, SSFNAN
     if (k == RD_ERASED_BITS) { *eccOut = SSF_NAND_ECC_CORRECTED; if (bitsOut) *bitsOut = 1; }
     if ((k == RD_BAD) || (k == RD_BAD_HDR))
     {
+        /* D12: the spare of such a page may show up to 3 clear bits; the worst is taken */
         *eccOut = SSF_NAND_ECC_UNCORRECTABLE;
         memset(dataOut, 0x5a, PAGE_SIZE);
+        memset(spareOut, 0xf8, SSF_NAND_MAX_SPARE_SIZE);
         if (k == RD_BAD_HDR) memcpy(dataOut, pg->d, HDR);
     }
     return true;
@@ -365,11 +379,14 @@ static int Fate(int fails, int outs)
 }
 
 /* Ways a program ends: done, cut, five failures (NF04) and five outages. An erase: done, cut,    */
-/* two failures (nothing or all erased) and three outages (nothing, all, or part as a cut: NF06)  */
+/* three failures and three outages: nothing, all, or part erased, that as a cut leaves it (NF06) */
 #define PROGRAM_FAILS 5
 #define PROGRAM_OUTS  5
-#define ERASE_FAILS   2
+#define ERASE_FAILS   3
 #define ERASE_OUTS    3
+
+static int MayReadErased(const Page_t *p)
+{ return (p->state == PG_DOUBT) || (p->state == PG_DOUBT_BLANK) || (p->state == PG_TRIED); }
 
 bool DevProgram(uint16_t b, uint16_t p, const uint8_t *data)
 {
@@ -386,8 +403,14 @@ bool DevProgram(uint16_t b, uint16_t p, const uint8_t *data)
     if (isWriteCall == 0) Violate(V_WROTE);
     if (g.isCutErase[b]) Violate(V_CUTBLOCK);
     if (g.bad[b]) Violate(V_RETIRED);
-    if (pg->state != PG_ERASED) Violate(V_TWICE);
-    for (i = p + 1; i < PAGES; i++) { if (g.pg[b][i].state != PG_ERASED) Violate(V_ORDER); }
+    /* What a silent erase left is programmed if it read erased, as a doubtful page can (NA12) */
+    if ((pg->state != PG_ERASED) && ((g.isSilent[b] == 0) || (MayReadErased(pg) == 0)))
+    { Violate(V_TWICE); }
+    for (i = p + 1; i < PAGES; i++)
+    {
+        if ((g.pg[b][i].state != PG_ERASED) &&
+            ((g.isSilent[b] == 0) || (MayReadErased(&g.pg[b][i]) == 0))) Violate(V_ORDER);
+    }
     if (isOut)
     {
         pg->state = PG_TRIED;
@@ -416,7 +439,7 @@ bool DevProgram(uint16_t b, uint16_t p, const uint8_t *data)
         return true;
     }
     if (k == 1) { PageSet(pg, data, PG_DOUBT); longjmp(stepJmp, JMP_CUT); }
-    g.events++;
+    EventAdd();
     isEventSeen = 1;
     if (k < 7)
     {
@@ -434,9 +457,33 @@ bool DevProgram(uint16_t b, uint16_t p, const uint8_t *data)
     return false;
 }
 
+/* An erase that says it worked: pages below or from page n on are erased, the others as before */
+static int IsSilentErase(uint16_t b)
+{
+    int n, p, isBelow;
+
+    if (((faults & F_SILENT) == 0) || isSteady || (g.events >= maxEvents) ||
+        (Choose(2, ASK_FAULT) == 0)) return 0;
+    n = Choose(PAGES, ASK_ANY);
+    isBelow = Choose(2, ASK_ANY);
+    for (p = 0; p < PAGES; p++)
+    {
+        if ((p < n) != isBelow) continue;
+        memset(&g.pg[b][p], 0, sizeof(Page_t));
+        firstReading[b][p] = -1;
+    }
+    if (isVerbose)
+    { printf("      ERASE %u says done: pages %s %d are\n", b, isBelow ? "below" : "from", n); }
+    g.isSilent[b] = 1;
+    g.isCutErase[b] = 0;
+    EventAdd();
+    isEventSeen = 1;
+    return 1;
+}
+
 bool DevErase(uint16_t b)
 {
-    int isDone;                        /* A failed one: the pages are erased all the same */
+    enum { DONE, CUT, FAIL_NONE, FAIL_ALL, FAIL_PART, OUT_NONE, OUT_ALL, OUT_PART };
     int k, p;
 
     if (b >= blocks) abort();
@@ -447,13 +494,14 @@ bool DevErase(uint16_t b)
     if (isOut) { if (isVerbose) printf("      ERASE %u fails in the outage\n", b); return false; }
     wrote++;
     k = Fate(ERASE_FAILS, ERASE_OUTS);
-    if ((k > 1) && ((faults & F_FAIL) == 0)) k += ERASE_FAILS;
+    if ((k > CUT) && ((faults & F_FAIL) == 0)) k += ERASE_FAILS;
+    if ((k == DONE) && IsSilentErase(b)) return true;
     if (isVerbose)
     {
-        printf("      ERASE %u%s\n", b, (k == 0) ? "" : (k == 1) ? "   <== POWER CUT" :
-               (k < 4) ? "   <== FAILS" : "   <== OUTAGE");
+        printf("      ERASE %u%s\n", b, (k == DONE) ? "" : (k == CUT) ? "   <== POWER CUT" :
+               (k < OUT_NONE) ? "   <== FAILS" : "   <== OUTAGE");
     }
-    if ((k == 1) || (k == 6))
+    if ((k == CUT) || (k == FAIL_PART) || (k == OUT_PART))
     {
         for (p = 0; p < PAGES; p++)
         {
@@ -464,18 +512,20 @@ bool DevErase(uint16_t b)
             firstReading[b][p] = -1;
         }
         g.isCutErase[b] = 1;
-        if (k == 1) longjmp(stepJmp, JMP_CUT);
+        if (k == CUT) longjmp(stepJmp, JMP_CUT);
     }
-    isDone = (k == 0) || (k == 3) || (k == 5);
-    if (isDone) g.isOutHit[b] = 0;
-    if (k == 6) g.isOutHit[b] = 1;
-    if (k >= 4) { isOut = 1; RowAdd(); }       /* An outage says nothing of the block (NA07) */
-    else if (k > 1) g.bad[b] = 1;
-    for (p = 0; isDone && (p < PAGES); p++)
-    { memset(&g.pg[b][p], 0, sizeof(Page_t)); firstReading[b][p] = -1; }
-    g.isCutErase[b] = (k != 0);
-    if (k != 0) { g.events++; isEventSeen = 1; }
-    return k == 0;
+    if ((k == DONE) || (k == FAIL_ALL) || (k == OUT_ALL))
+    {
+        for (p = 0; p < PAGES; p++)
+        { memset(&g.pg[b][p], 0, sizeof(Page_t)); firstReading[b][p] = -1; }
+        g.isOutHit[b] = g.isSilent[b] = g.isDecayHit[b] = 0;
+    }
+    if (k == OUT_PART) g.isOutHit[b] = 1;
+    if (k >= OUT_NONE) { isOut = 1; RowAdd(); } /* An outage says nothing of the block (NA07) */
+    else if (k > CUT) g.bad[b] = 1;
+    g.isCutErase[b] = (k != DONE);
+    if (k != DONE) { EventAdd(); isEventSeen = 1; }
+    return k == DONE;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -669,6 +719,8 @@ static void AfterAck(int s, int slot, uint8_t value)
     g.failCount[s] = 0;
     memset(g.failed[s], 0, sizeof(g.failed[s]));
     if (wrote == 0) return;
+    if (slot < 0) g.openSectors &= (uint8_t)~(1u << s);
+    if (isAgainOn && (g.openSectors == 0) && (g.events != 0)) { g.events = 0; g.isAgain = 1; }
     g.isAcked = 1;
     g.row = 0;
     for (b = 0; b < blocks; b++)
@@ -755,27 +807,33 @@ static void StepProbe(void)
 static int StepDecay(void)
 {
     uint32_t newest = 0;
-    int b, p, i, kind, n = 0, keep = -1;
+    int b, p, i, kind, isMapOnly, n = 0, keep = -1;
 
+    /* Several in one map take aim: a random page is seldom one of its few */
+    isMapOnly = isAgainOn ? Choose(2, ASK_ANY) : 0;
     for (i = 0; i < (blocks * PAGES); i++)
     {
         Page_t *pg = &g.pg[i / PAGES][i % PAGES];
         if (pg->state != PG_FIRM) continue;
-        n++;
+        n += ((isMapOnly == 0) || (pg->d[0] == 'M'));
         if ((Get32(pg->d + AT_SEQ) <= newest) || (Get32(pg->d + AT_SEQ) > g.ackSeq)) continue;
         newest = Get32(pg->d + AT_SEQ);
         keep = i;
     }
-    if ((n < 2) || (keep < 0)) return STEP_NONE;
-    n = Choose(n - 1, ASK_ANY);
+    if (keep < 0) return STEP_NONE;
+    n -= ((isMapOnly == 0) || (g.pg[keep / PAGES][keep % PAGES].d[0] == 'M'));
+    if (n < 1) return STEP_NONE;
+    n = Choose(n, ASK_ANY);
     kind = Choose(2, ASK_ANY);
     for (b = 0; b < blocks; b++) for (p = 0; p < PAGES; p++)
     {
         Page_t *pg = &g.pg[b][p];
-        if ((pg->state != PG_FIRM) || (((b * PAGES) + p) == keep) || (n-- != 0)) continue;
+        if ((pg->state != PG_FIRM) || (((b * PAGES) + p) == keep) ||
+            (isMapOnly && (pg->d[0] != 'M')) || (n-- != 0)) continue;
         pg->state = kind ? PG_BAD_HDR : PG_BAD;
         if (pg->d[0] != 'M') g.decayed |= (uint8_t)(1 << pg->d[AT_SECTOR]);
-        g.events++;
+        g.isDecayHit[b] = 1;
+        EventAdd();
         if (isVerbose) printf("    page %d/%d decays%s\n", b, p, kind ? ", its header reads" : "");
     }
     return STEP_NEXT;
@@ -871,7 +929,9 @@ static int IsRoom(void)
             if ((pg->state == PG_DOUBT_BLANK) ||
                 ((pg->state == PG_DOUBT) && (Get32(pg->d + AT_EPOCH) >= g.firmEpoch))) isUnsure = 1;
         }
-        left += (isUnsure && (g.isOutHit[b] == 0));    /* An outage is one of the events */
+        /* An outage is one of the events. So is a decay, till events start again */
+        left += (isUnsure && (g.isAgain || (g.isOutHit[b] == 0)));
+        left += (g.isAgain && g.isDecayHit[b]);
     }
     return good >= (SECTORS + 4 + (2 * left));
 }
@@ -942,7 +1002,8 @@ static void HashPages(void)
     for (b = 0; b < blocks; b++)
     {
         HashAdd((uint64_t)g.isCutErase[b] | ((uint64_t)g.bad[b] << 1) |
-                ((uint64_t)g.isOutHit[b] << 3));
+                ((uint64_t)g.isOutHit[b] << 3) | ((uint64_t)g.isSilent[b] << 4) |
+                ((uint64_t)g.isDecayHit[b] << 5));
         for (i = 0; i < PAGES; i++)
         {
             p = &g.pg[b][i];
@@ -1041,6 +1102,7 @@ static uint64_t Hash(void)
     memset(valueName, 0, sizeof(valueName));
     valueCount = 0;
     if ((faults & F_DECAY) != 0) HashAdd(Rank(&seqs, g.ackSeq));
+    HashAdd(isAgainOn ? ((uint64_t)g.openSectors | ((uint64_t)g.isAgain << 8)) : 0);
     HashAdd(Rank(&epochs, g.firmEpoch));
     HashAdd((uint64_t)g.phase | ((uint64_t)g.events << 8) | ((uint64_t)g.isAcked << 16) |
             ((uint64_t)g.decayed << 24) | ((uint64_t)g.isBlankOpen[0] << 32) |
@@ -1449,11 +1511,15 @@ static void WalkAny(int cutPctOfWalk, int hidePct)
             cutPct = (stretch != ANY) ? 0 : (hidePct && (Rnd() % 3u)) ? 60 : cutPctOfWalk;
             act = ACT_MOUNT;
             if (((faults & F_DECAY) != 0) && (g.events < maxEvents) && (g.sessions > 1u) &&
-                ((Rnd() % 40u) == 0)) act = ACT_DECAY;
+                ((Rnd() % (isAgainOn ? 12u : 40u)) == 0)) act = ACT_DECAY;
         }
         else if (g.phase == UNREAD) act = ACT_READ;
+        /* Within a session too: a map takes many decays only if the session is long */
+        else if (isAgainOn && ((faults & F_DECAY) != 0) && (g.events < maxEvents) && g.isAcked &&
+                 ((Rnd() % 2u) == 0)) act = ACT_DECAY;
         else if (stretch == QUIET) act = (left-- <= 0) ? ACT_BOOT : WalkWrite();
-        else act = ((stretch == ANY) && ((Rnd() % 8u) == 0)) ? ACT_BOOT : WalkWrite();
+        else if ((stretch == ANY) && ((Rnd() % (isAgainOn ? 40u : 8u)) == 0)) act = ACT_BOOT;
+        else act = WalkWrite();
         if (WalkStep(act) == 0) return;
     }
 }
@@ -1518,7 +1584,9 @@ static const char usage[] =
 "  -c N     at most N power cuts (default any number)\n"
 "  -o MASK  after the first cut only these writes: 1 2 program sector 0, 1; 4 8 erase it (15)\n"
 "  -e N     at most N other faults (0), of the classes -m MASK: 1 a program or an erase fails,\n"
-"           2 the port fails a read, 4 a page decays, 8 the port stops answering for a call\n"
+"           2 the port fails a read, 4 a page decays, 8 the port stops answering for a\n"
+"           call, 16 an erase says it worked, and erased part or nothing\n"
+"  -a       -e counts again from 0 once every sector was erased since the last fault (D4)\n"
 "  -k       a doubtful page may also read erased with bits corrected\n"
 "  -S       a doubtful page reads one way within a call (far fewer states)\n"
 "  -P       do not check that writes come back (NA07)\n"
@@ -1630,10 +1698,11 @@ int main(int argc, char **argv)
     const char *init = "", *repeat = NULL;
     int i, o;
 
-    while ((o = getopt(argc, argv, "b:i:d:c:o:e:m:kSPRX:Yz:w:t:q:r:")) != -1)
+    while ((o = getopt(argc, argv, "ab:i:d:c:o:e:m:kSPRX:Yz:w:t:q:r:")) != -1)
     {
         switch (o)
         {
+        case 'a': isAgainOn = 1; break;
         case 'b': blocks = atoi(optarg); break;
         case 'i': init = optarg; break;
         case 'd': maxDepth = atoi(optarg); break;

@@ -4,10 +4,10 @@ Caught-by: unit
 
 --- a/_storage/ssfnand.c
 +++ b/_storage/ssfnand.c
-@@ -1392,7 +1392,6 @@ static bool _SSFNANDMountMaps(SSFNAND_t
-         {
-             if (_SSFNANDFindCommit(nand, block, look.hdr.epoch, (uint16_t)(last - 1u),
-                                    &isFound) == false) return false;
+@@ -1451,7 +1451,6 @@ static bool _SSFNANDMountMaps(SSFNAND_t
+             prev--;
+             if (_SSFNANDFindCommit(nand, block, look.hdr.epoch, prev, &isFound) == false)
+             { return false; }
 -            if (isFound) _SSFNANDHoldNamed(nand);
          }
          if (_SSFNANDHoldWritten(nand, look.hdr.epoch, last) == false) return false;

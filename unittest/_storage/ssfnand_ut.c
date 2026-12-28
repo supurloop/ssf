@@ -1626,6 +1626,27 @@ static void _SSFNANDUTScrubRate(void)
     }
     _SSFNANDUTCheck();
 
+    /* Nor is it again when a program moves the sector in between: at most once in a round */
+    _SSFNANDUTFresh();
+    for (s = 0; s < SSF_NAND_UT_SECTORS; s++) SSF_ASSERT(_SSFNANDUTProgram(s, 0, 10, (uint8_t)s));
+    while (SSFNANDTask(&_ssfNANDUTNand)) { _SSFNANDUTCacheCheck(); }
+    _ssfNANDUTNand.patrolSector = 1;
+    _ssfNANDUTNand.patrolPage = 0;
+    for (round = 0, idle = 0; round < 5u; round++)
+    {
+        block = _ssfNANDUTNand.sector[0].block;
+        SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, 0, 30, 1));
+        SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, block, 0, 31, 2));
+        SSF_ASSERT(_SSFNANDUTReads(1, 0, 1));
+        SSF_ASSERT(_SSFNANDUTSectorIs(0, _ssfNANDUTModel));
+        SSF_ASSERT((_ssfNANDUTNand.sector[0].flags & SSF_NAND_UT_SECTOR_SCRUB) != 0);
+        while (SSFNANDTask(&_ssfNANDUTNand)) { }
+        if (_ssfNANDUTNand.sector[0].block != block) idle++;
+        SSF_ASSERT(_SSFNANDUTProgram(0, 10u + (10u * round), 10, round));
+    }
+    SSF_ASSERT(idle == 1u);
+    _SSFNANDUTCheck();
+
     /* A rewrite that fails drops the mark: the patrol is to find the sector again */
     _SSFNANDUTFresh();
     for (s = 0; s < SSF_NAND_UT_SECTORS; s++) SSF_ASSERT(_SSFNANDUTProgram(s, 0, 10, (uint8_t)s));
@@ -3390,13 +3411,17 @@ static void _SSFNANDUTNotTaken(uint16_t block)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Unit tests bits that clear in a block's bad mark. On a block the layer wrote up to 3 are      */
-/* flips; with more the block still reads, its data moves off at the first write and it is not   */
-/* used again. A blank block is bad with any bit clear.                                          */
+/* Unit tests bits that clear in a block's bad mark. Up to 3 are flips, on every block: one with */
+/* nothing on it or a page 0 without a header is used, and Format takes it. With more, a block   */
+/* the layer wrote still reads, its data moves off at the first write and it is not used again;  */
+/* any other is bad.                                                                             */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFNANDUTMarks(void)
 {
     uint16_t block;
+    uint8_t isPage;
+    uint8_t bits;
+    uint8_t i;
 
     _SSFNANDUTFresh();
     SSF_ASSERT(_SSFNANDUTProgram(0, 0, 100, 1));
@@ -3427,14 +3452,41 @@ static void _SSFNANDUTMarks(void)
     SSF_ASSERT(_ssfNANDUTNand.mapBlock == block);
     _SSFNANDUTCheck();
 
-    /* A blank block */
-    _SSFNANDUTFresh();
-    for (block = 0; _ssfNANDUTNand.blockState[block] != SSF_NAND_UT_STATE_FREE; block++) { }
-    _SSFNANDUTClearMark(block, 1);
-    SSF_ASSERT(_SSFNANDUTMount());
-    SSF_ASSERT(_ssfNANDUTNand.blockState[block] == SSF_NAND_UT_STATE_BAD);
-    _SSFNANDUTNotTaken(block);
-    _SSFNANDUTCheck();
+    /* A blank block, and one with a page 0 that shows no header */
+    for (isPage = 0; isPage < 2u; isPage++)
+    {
+        for (bits = 1; bits <= 4u; bits++)
+        {
+            _SSFNANDUTFresh();
+            for (block = 0; _ssfNANDUTNand.blockState[block] != SSF_NAND_UT_STATE_FREE; block++) { }
+            if (isPage != 0)
+            {
+                _SSFNANDUTCraftGet(block);
+                memset(_ssfNANDUTCraft[0], 0x5a, SSF_NAND_UT_PAGE);
+                _ssfNANDUTCraftUsed[0] = true;
+                _SSFNANDUTCraftPut(block);
+            }
+            _SSFNANDUTClearMark(block, bits);
+            SSF_ASSERT(_SSFNANDUTMount());
+            SSF_ASSERT((_ssfNANDUTNand.blockState[block] == SSF_NAND_UT_STATE_BAD) == (bits > 3u));
+            if (bits > 3u)
+            {
+                _SSFNANDUTNotTaken(block);
+                _SSFNANDUTCheck();
+                continue;
+            }
+            for (i = 0; (i < (2u * SSF_NAND_UT_BLOCKS)) &&
+                        (_ssfNANDUTNand.blockState[block] == SSF_NAND_UT_STATE_FREE); i++)
+            {
+                SSF_ASSERT(_SSFNANDUTErase(1));
+                SSF_ASSERT(_SSFNANDUTProgram(1, 0, 10, i));
+            }
+            SSF_ASSERT((_ssfNANDUTNand.blockState[block] != SSF_NAND_UT_STATE_FREE) &&
+                       (_ssfNANDUTNand.blockState[block] != SSF_NAND_UT_STATE_FAILED) &&
+                       (_ssfNANDUTNand.blockState[block] != SSF_NAND_UT_STATE_BAD));
+            _SSFNANDUTCheck();
+        }
+    }
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3698,7 +3750,8 @@ static void _SSFNANDUTHeldBlocks(void)
     _SSFNANDUTFresh();
     SSF_ASSERT(_SSFNANDUTProgram(0, 0, 10, 1));
     map = _ssfNANDUTNand.mapBlock;
-    SSFNANDSimReadFailAt(&_ssfNANDUTSim, 1u, UINT32_MAX);
+    /* The erase's reads and the log page's, then the commit's */
+    SSFNANDSimReadFailAt(&_ssfNANDUTSim, SSF_NAND_UT_PPB + 1u, UINT32_MAX);
     SSF_ASSERT(_SSFNANDUTProgram(1, 0, 10, 2) == false);
     SSFNANDSimReadFailAt(&_ssfNANDUTSim, 0, 0);
     for (block = 0; (block < SSF_NAND_UT_BLOCKS) &&
@@ -3716,6 +3769,100 @@ static void _SSFNANDUTHeldBlocks(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests an erase that says it worked but left pages (NA01, NA12): the block is retired; a  */
+/* log page that read erased then and reads now is not taken for one of the block's new use; and */
+/* copies of an older map behind the first copy of a newer one do not hide it.                   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTPartErase(void)
+{
+    uint8_t first[SSF_NAND_UT_PAGE + SSF_NAND_UT_SPARE];
+    uint16_t block;
+    uint16_t old;
+    uint16_t b;
+    uint8_t isHidden;
+
+    for (isHidden = 0; isHidden < 2u; isHidden++)
+    {
+        _SSFNANDUTFresh();
+        SSF_ASSERT(_SSFNANDUTProgram(0, 0, 10, 1));
+        SSF_ASSERT(_SSFNANDUTProgram(0, 10, 10, 2));
+        block = _ssfNANDUTNand.sector[0].block;
+        SSF_ASSERT(_ssfNANDUTNand.sector[0].ext == 2u);
+        SSF_ASSERT(_SSFNANDUTErase(0));
+        for (b = 0; b < SSF_NAND_UT_BLOCKS; b++)
+        { if (b != block) _ssfNANDUTNand.eraseCount[b] += 100u; }
+        SSFNANDSimFailAt(&_ssfNANDUTSim, 0, SSF_NAND_SIM_FAIL_PART);
+        if (isHidden != 0)
+        { SSFNANDSimReadFaultAt(&_ssfNANDUTSim, block, 1, SSF_NAND_SIM_READ_FAULT_ERASED, 1); }
+        SSF_ASSERT(_SSFNANDUTProgram(0, 0, 10, 3));
+        SSF_ASSERT((_ssfNANDUTNand.sector[0].block == block) == (isHidden != 0));
+        SSF_ASSERT(_SSFNANDUTFailedBlocks() == ((isHidden != 0) ? 0 : 1u));
+        _SSFNANDUTCheck();
+    }
+
+    /* Three sessions with a map each, the last cut after its first copy */
+    _SSFNANDUTFresh();
+    SSF_ASSERT(_SSFNANDUTProgram(0, 0, 10, 1));
+    old = _ssfNANDUTNand.mapBlock;
+    _SSFNANDUTCraftGet(old);
+    SSF_ASSERT(_SSFNANDUTMount());
+    SSF_ASSERT(_SSFNANDUTProgram(1, 0, 10, 2));
+    SSF_ASSERT(_ssfNANDUTNand.mapBlock != old);
+    SSF_ASSERT(_SSFNANDUTMount());
+    SSFNANDSimCutAt(&_ssfNANDUTSim, 2u, SSF_NAND_SIM_CUT_CLEAN);
+    SSF_ASSERT(_SSFNANDUTErase(3) == false);
+    SSFNANDSimPowerOn(&_ssfNANDUTSim);
+    SSF_ASSERT(_SSFNANDUTMount());
+    for (block = 0; block < SSF_NAND_UT_BLOCKS; block++)
+    {
+        if (_ssfNANDUTNand.blockState[block] != SSF_NAND_UT_STATE_HELD) continue;
+        if (_SSFNANDUTPageGet(block, 0, first) && (first[0] == (uint8_t)'M') &&
+            (block != _ssfNANDUTNand.mapBlock)) break;
+    }
+    SSF_ASSERT(block < SSF_NAND_UT_BLOCKS);
+    memcpy(_ssfNANDUTCraft[0], first, sizeof(first));
+    for (b = 4u; b < SSF_NAND_UT_PPB; b++) _ssfNANDUTCraftUsed[b] = false;
+    _SSFNANDUTCraftPut(block);
+    SSF_ASSERT(_SSFNANDUTMount());
+    SSF_ASSERT(_ssfNANDUTNand.blockState[block] == SSF_NAND_UT_STATE_HELD);
+    _SSFNANDUTCheck();
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a map that lost copies one by one (NA01, NF07): with all first copies gone, or all */
+/* of a commit in the middle, the mount still takes the last commit; the patrol finds a copy     */
+/* that is gone and writes a new map.                                                            */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTMapGone(void)
+{
+    uint16_t from;
+    uint16_t p;
+    uint16_t block;
+
+    for (from = 0; from <= 4u; from = (uint16_t)(from + 4u))
+    {
+        _SSFNANDUTFresh();
+        SSF_ASSERT(_SSFNANDUTProgram(0, 0, 10, 1));
+        SSF_ASSERT(_SSFNANDUTProgram(1, 0, 10, 2));
+        block = _ssfNANDUTNand.mapBlock;
+        SSF_ASSERT(_ssfNANDUTNand.mapCommit == 2u);
+        _SSFNANDUTCraftGet(block);
+        for (p = from; p < ((from == 0) ? 4u : 6u); p++)
+        { memset(_ssfNANDUTCraft[p], 0x5a, sizeof(_ssfNANDUTCraft[p])); }
+        _SSFNANDUTCraftPut(block);
+        SSF_ASSERT(_SSFNANDUTMount());
+        SSF_ASSERT((_ssfNANDUTNand.mapBlock == block) && (_ssfNANDUTNand.mapCommit == 2u));
+        _SSFNANDUTCheck();
+
+        /* One of the pages is gone in the session that wrote it as after a mount */
+        for (p = 0; (p < 64u) && (_ssfNANDUTNand.mapBlock == block); p++)
+        { (void)SSFNANDTask(&_ssfNANDUTNand); }
+        SSF_ASSERT(_ssfNANDUTNand.mapBlock != block);
+        _SSFNANDUTCheck();
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests that outages in one write after another, each during its data and each ended       */
 /* before the next, leave a mount blocks to write (NA07): of a sector that moves (isMove) and of */
 /* one that takes its first block.                                                               */
@@ -3730,9 +3877,10 @@ static void _SSFNANDUTFailedMoves(bool isMove)
     if (isMove) _SSFNANDUTFillLog(0, 10, 2);
     for (i = 0; i < (2u * SSF_NAND_UT_BLOCKS); i++)
     {
-        /* Past the reads that verify a new map, if this write needs one first, and past those of */
-        /* the log pages that move: so a page of the new block is on NAND                         */
-        at = _ssfNANDUTNand.isSettled ? 0 : 4u;
+        /* Past the reads that verify a new map and its erase, if this write needs one first, and */
+        /* past those of the erase and of the log pages that move: so a page of the new block is  */
+        /* on NAND                                                                                */
+        at = SSF_NAND_UT_PPB + (_ssfNANDUTNand.isSettled ? 0 : (SSF_NAND_UT_PPB + 4u));
         if (isMove) at += SSF_NAND_UT_PPB;
         SSFNANDSimReadFailAt(&_ssfNANDUTSim, at, UINT32_MAX);
         SSF_ASSERT(_SSFNANDUTProgram(isMove ? 0 : 1u, 500, 10, 3) == false);
@@ -4075,6 +4223,8 @@ void SSFNANDUnitTest(void)
     _SSFNANDUTHeldBlocks();
     _SSFNANDUTFailedMoves(true);
     _SSFNANDUTFailedMoves(false);
+    _SSFNANDUTPartErase();
+    _SSFNANDUTMapGone();
     _SSFNANDUTMapScrub();
     _SSFNANDUTRetiredNew();
     _SSFNANDUTUnseenLog();

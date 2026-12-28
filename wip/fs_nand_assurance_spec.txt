@@ -3,7 +3,7 @@ ssfnand: RELIABILITY ASSURANCE SPECIFICATION
 =====================================================================================================
 Date       : 2026-12-27, interface at 51dfc127 (branch mqtt)
 Status     : settled 2026-12-27 by decisions D1 to D7 at the end, and frozen (CHANGE CONTROL);
-             NA10, NA14, NF06 and NP13 amended 2026-12-28 by D8 to D11.
+             NA10, NA14, NF06, NP13 and NF03 amended 2026-12-28 by D8 to D12.
              Nothing is open. No verdict on the code is given here. Where the docs
              or the code differ from an entry, this file is the standard and they are to change.
 Purpose    : what ssffs, ssffsr and the application may rely on when they run on ssfnand, stated so
@@ -82,6 +82,8 @@ NF03 [D2] [D3] Doubtful page. It reads as one of: erased; good (its whole conten
      uncorrectable with a header that still reads; uncorrectable without one. It may read
      differently at each read, for any number of sessions.
      A block whose erase was cut: each of its pages reads as before, or as any of the above.
+     [D12] The spare of a page that reads uncorrectable, for this cause or for decay (NF07), reads 0xFF
+     but for up to 3 flipped bits. A factory bad mark (NP05) has at least 4 bits clear.
 NF04 Device failure: a program or erase that reports failure with no effect, part of it or all of it;
      or reports success with no effect or part of it. Once, or lasting for a page or block.
 NF05 Bad read: a page reads UNCORRECTABLE once and reads good at the next read.
@@ -359,3 +361,6 @@ D10 2026-12-28  A program or erase that fails in an outage may leave what a powe
     entry). Not chosen: a result that always reads the same, which a short supply dip need not give.
 D11 2026-12-28  K of NP13 is 4 + 2 x n, and n counts a decayed page too (no NQ entry). Not chosen: a layer in
     which decay costs no block, as it needs another rule for when a map is trusted.
+D12 2026-12-28  The spare of an unreadable page reads 0xFF but for up to 3 flipped bits, and a bad mark has
+    more than 3 bits clear, on every block (NF03; no NQ entry). Not chosen: nothing assumed of the
+    spare and factory marks recorded in the map; the case out of scope.

@@ -64,6 +64,7 @@ typedef enum
     SSF_NAND_SIM_OP_FAIL,
     SSF_NAND_SIM_OP_FAIL_LATE,
     SSF_NAND_SIM_OP_FAIL_SILENT,
+    SSF_NAND_SIM_OP_FAIL_PART,
     SSF_NAND_SIM_OP_OFF
 } SSFNANDSimOp_t;
 
@@ -156,6 +157,7 @@ static SSFNANDSimOp_t _SSFNANDSimNextOp(SSFNANDSim_t *sim)
             sim->isFailArmed = false;
             if (sim->failKind == SSF_NAND_SIM_FAIL_LATE) op = SSF_NAND_SIM_OP_FAIL_LATE;
             else if (sim->failKind == SSF_NAND_SIM_FAIL_SILENT) op = SSF_NAND_SIM_OP_FAIL_SILENT;
+            else if (sim->failKind == SSF_NAND_SIM_FAIL_PART) op = SSF_NAND_SIM_OP_FAIL_PART;
             else op = SSF_NAND_SIM_OP_FAIL;
         }
         else sim->failRemaining--;
@@ -263,6 +265,23 @@ static void _SSFNANDSimEraseApply(SSFNANDSim_t *sim, uint16_t block)
            (size_t)sim->geo.pagesPerBlock * ((size_t)sim->geo.pageSize + sim->geo.spareSize));
     memset(&sim->pageState[first], 0, sim->geo.pagesPerBlock);
     _SSFNANDSimForgetErrors(sim, first, sim->geo.pagesPerBlock);
+    _SSFNANDSimSetNext(sim, block, 0);
+    sim->blockState[block] &=
+        (uint8_t)((~(SSF_NAND_SIM_BLOCK_INCOMPLETE | SSF_NAND_SIM_BLOCK_WEAK)) & 0xFFu);
+    if (sim->eraseCounts != NULL) sim->eraseCounts[block]++;
+    sim->counters.erases++;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Erases page 0 of block and no other, and counts it as an erase.                               */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDSimErasePart(SSFNANDSim_t *sim, uint16_t block)
+{
+    uint32_t first = (uint32_t)block * sim->geo.pagesPerBlock;
+
+    memset(_SSFNANDSimRaw(sim, first), 0xff, (size_t)sim->geo.pageSize + sim->geo.spareSize);
+    sim->pageState[first] = 0;
+    _SSFNANDSimForgetErrors(sim, first, 1);
     _SSFNANDSimSetNext(sim, block, 0);
     sim->blockState[block] &=
         (uint8_t)((~(SSF_NAND_SIM_BLOCK_INCOMPLETE | SSF_NAND_SIM_BLOCK_WEAK)) & 0xFFu);
@@ -547,6 +566,8 @@ bool SSFNANDSimPageProgram(void *ctx, uint16_t block, uint16_t page, const uint8
     SSF_REQUIRE((sim->blockState[block] &
                  (SSF_NAND_SIM_BLOCK_FACTORY_BAD | SSF_NAND_SIM_BLOCK_INCOMPLETE)) == 0);
     SSF_REQUIRE(page >= _SSFNANDSimGetNext(sim, block));
+    /* Above, but not erased: an erase that failed PART left it */
+    SSF_REQUIRE((sim->pageState[index] & SSF_NAND_SIM_PAGE_USED) == 0);
     /* A page a read showed with bit errors read CORRECTED or UNCORRECTABLE, not clean erased  */
     /* (C1-03). The rules above already cover a page that reads nearly erased: it is a used    */
     /* page or in a block whose erase did not finish                                           */
@@ -595,6 +616,8 @@ bool SSFNANDSimPageProgram(void *ctx, uint16_t block, uint16_t page, const uint8
     case SSF_NAND_SIM_OP_FAIL_SILENT:
         _SSFNANDSimProgramApply(sim, index, data, spare, true);
         return true;
+    case SSF_NAND_SIM_OP_FAIL_PART:
+        return true;
     default:
         _SSFNANDSimProgramApply(sim, index, data, spare,
                                 (sim->blockState[block] & SSF_NAND_SIM_BLOCK_WEAK) != 0);
@@ -629,6 +652,11 @@ bool SSFNANDSimBlockErase(void *ctx, uint16_t block)
     {
         _SSFNANDSimEraseIncomplete(sim, block, false);
         return false;
+    }
+    if (op == SSF_NAND_SIM_OP_FAIL_PART)
+    {
+        _SSFNANDSimErasePart(sim, block);
+        return true;
     }
     _SSFNANDSimEraseApply(sim, block);
     if (op == SSF_NAND_SIM_OP_FAIL_LATE) return false;

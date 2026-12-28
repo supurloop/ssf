@@ -108,8 +108,8 @@ factory bad blocks and worn blocks.
   - Effects on neighbours. A program, cut or failure changes only its page and an erase only
     its block: no program disturb.
   - Factory marks other than `0x00` in page 0 of the block.
-  - A program that fails, or reports success, with no effect. A `STATUS` and a `SILENT` failure
-    land torn and use the page.
+  - A program that fails with no effect: a `STATUS` failure lands torn and uses the page. Only a
+    `PART` failure, which reports success, leaves the page as it was.
   - A failure that lasts, other than a worn block: its programs land torn and its erases are left
     incomplete, and both report it. A block whose every program or erase fails late or without a
     status needs a failure armed before each op.
@@ -171,7 +171,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 3.5 KB | — | 630–650 B | — |
+| 3.6 KB | — | 630–650 B | — |
 
 - `SSFNANDSim_t` is caller-owned: 312 bytes at the defaults, plus the device memory
   ([`SSFNANDSimMemSize()`](#ssfnandsimmemsize)) and the optional erase-count array (4 bytes per
@@ -219,7 +219,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | `SSFNANDSimGeometry_t` | Struct | `blockCount` (≥ 1), `pagesPerBlock` (≥ 1), `pageSize` (512 to 16384, a multiple of `codewords`), `spareSize` (a multiple of `codewords`, ≥ `codewords`), `codewords` (1 to `SSF_NAND_SIM_MAX_CODEWORDS`), `eccBits` (≥ 1), `bbmOffset` (spare byte of the bad-block mark, < `spareSize`), `isBitCountReported` (`false`: reads report `SSF_NAND_ECC_BITS_UNKNOWN`) |
 | `SSFNANDSim_t` | Struct | One simulated device; caller-owned, fields private |
 | `SSFNANDSimCut_t` | Enum | Power-cut kind; see the [table](#cuts) |
-| `SSFNANDSimFail_t` | Enum | `SSF_NAND_SIM_FAIL_STATUS` (returns `false`; as a `TORN` cut of the op), `SSF_NAND_SIM_FAIL_LATE` (the op completes, then returns `false`), `SSF_NAND_SIM_FAIL_SILENT` (returns `true`; a program lands torn, an erase completes but later programs into the block land torn until it is erased again) |
+| `SSFNANDSimFail_t` | Enum | `SSF_NAND_SIM_FAIL_STATUS` (returns `false`; as a `TORN` cut of the op), `SSF_NAND_SIM_FAIL_LATE` (the op completes, then returns `false`), `SSF_NAND_SIM_FAIL_SILENT` (returns `true`; a program lands torn, an erase completes but later programs into the block land torn until it is erased again), `SSF_NAND_SIM_FAIL_PART` (returns `true`; a program has no effect but uses the page, an erase erases page 0 only: the other pages keep what they hold, and a program of a used one asserts) |
 | `SSFNANDSimReadFault_t` | Enum | What a faulted read returns: `SSF_NAND_SIM_READ_FAULT_ECC` (`UNCORRECTABLE`, the data with the page's bit errors), `SSF_NAND_SIM_READ_FAULT_ERASED` (all `0xFF` with `OK`, as a clean erased page) |
 | `SSFNANDSimCounters_t` | Struct | `reads`, `programs`, `erases`, `corrected` (reads that reported `CORRECTED`), `uncorrectable` (reads that reported `UNCORRECTABLE`), `sparePrograms` (programs given spare bytes) |
 
@@ -330,7 +330,7 @@ back what it programs.
 | `data` | in | `const uint8_t *` | `pageSize` bytes. Non-`NULL`. |
 | `spare` | in | `const uint8_t *` | `spareSize` bytes with `0xFF` at `bbmOffset`, or `NULL` for all `0xFF` |
 
-**Returns:** `true` if the device reports success (also on a `SILENT` failure); `false` on a
+**Returns:** `true` if the device reports success (also on a `SILENT` or `PART` failure); `false` on a
 cut, a `STATUS` or `LATE` failure, a worn block with no failure armed for the op, or while off.
 
 <a id="ssfnandsimblockerase"></a>
@@ -349,7 +349,7 @@ count incremented.
 | `ctx` | in | `void *` | The `SSFNANDSim_t *` |
 | `block` | in | `uint16_t` | Less than `blockCount`; not factory bad |
 
-**Returns:** `true` if the device reports success (also on a `SILENT` failure); `false` on a
+**Returns:** `true` if the device reports success (also on a `SILENT` or `PART` failure); `false` on a
 cut, a `STATUS` or `LATE` failure, a worn block with no failure armed for the op, or while off.
 
 <a id="ssfnandsimsetseed"></a>

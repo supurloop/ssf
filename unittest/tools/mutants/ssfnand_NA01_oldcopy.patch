@@ -1,0 +1,14 @@
+Control: A copy of an older map behind the first copy of a newer one hides it.
+Entry: NA01
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -1192,7 +1192,6 @@ static bool _SSFNANDLook(SSFNAND_t *nand
+         if (hdr.sector != 0) return true;
+ 
+         /* An erase that did not take can leave copies of an older map */
+-        if (lookOut->isMap && (hdr.epoch < lookOut->hdr.epoch)) continue;
+         if (lookOut->isMap && (hdr.epoch > lookOut->hdr.epoch)) copies = 0;
+         lookOut->isMap = true;
+         lookOut->hdr = hdr;

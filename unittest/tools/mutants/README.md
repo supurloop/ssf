@@ -164,26 +164,26 @@ sections after the table say why.
 
 ## ssfnand
 
-62 mutants, each named after the first entry of the NAND standard it breaks. The unit tests catch
-57, each in every build, and `tools/fsrace` the 5 without the lock. The table is of first entries.
+71 mutants, each named after the first entry of the NAND standard it breaks. The unit tests catch
+66, each in every build, and `tools/fsrace` the 5 without the lock. The table is of first entries.
 NA09, NA13 and NA17 have no mutant of their own: a failed mount, a read that writes, and the upper
 volumes on the layer are checked by every test that mounts and reads, and by
 `unittest/_storage/ssfnand_upper_main.c`.
 
 | Entry | Promise | Mutants | Caught | Survive |
 |---|---|---|---|---|
-| NA01 | Durability | 11 | 11 |  |
+| NA01 | Durability | 15 | 15 |  |
 | NA02 | A cut op is done or not done | 1 | 1 |  |
 | NA03 | A cut op is settled before anything is built on it | 5 | 5 |  |
 | NA04 | A failed call changes nothing | 2 | 2 |  |
 | NA05 | No wrong data as success | 3 | 3 |  |
 | NA06 | Programmed data does not turn into erased | 3 | 3 |  |
-| NA07 | Writes come back | 3 | 3 |  |
+| NA07 | Writes come back | 4 | 4 |  |
 | NA08 | A new mount is asked for only when it helps | 1 | 1 |  |
 | NA10 | An outage looks like an outage | 3 | 3 |  |
 | NA11 | Damage stays where it is | 1 | 1 |  |
-| NA12 | NAND rules | 2 | 2 |  |
-| NA14 | Verify, retire, scrub | 13 | 13 |  |
+| NA12 | NAND rules | 3 | 3 |  |
+| NA14 | Verify, retire, scrub | 16 | 16 |  |
 | NA15 | Bounded work and even wear | 4 | 4 |  |
 | NA16 | Misuse, crafted flash and threads | 8 | 3 | `ssfnand_NA16_lockerase`, `ssfnand_NA16_lockprogram`, `ssfnand_NA16_lockread`, `ssfnand_NA16_lockremount`, `ssfnand_NA16_locktask` |
 | NP13 | Spare blocks: what Format checks | 2 | 2 |  |
@@ -191,10 +191,10 @@ volumes on the layer are checked by every test that mounts and reads, and by
 - `ssfnand_NA16_lock*`: a call without the lock. The unit test has one thread. `tools/fsrace` runs
   two partitions on two threads with the task on a third, and reports each of the five.
 - `tools/fsnandcheck/run.sh faults` checks that the exhaustive and the random searches of
-  `tools/fsnandcheck` find eight of the mutants too.
+  `tools/fsnandcheck` find twelve of the mutants too.
 
 Changing every comparison, constant, flag and statement of `ssfnand.c`, one at a time, gave 1251
-changes. The unit test at its default options catches 1119, 9 do not build and 2 give the same
+changes, before the fixes of 2026-12-28. The unit test at its default options catches 1119, 9 do not build and 2 give the same
 code. 121 survive. None is kept here. They fall into these groups:
 
 - Ties, and first or last steps that change nothing: `<` for `<=` between equal counts, epochs or

@@ -1,0 +1,14 @@
+Control: A log page that an erase left counts, though it is older than the first page of its block.
+Entry: NA01
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -1493,7 +1493,6 @@ static bool _SSFNANDMountLog(SSFNAND_t *
+         if ((kind == SSF_NAND_PAGE_CLEAN) && (p >= sec->ext)) break;
+         if (kind < SSF_NAND_PAGE_HDR) continue;
+         if ((hdr.kind != SSF_NAND_KIND_LOG) || (hdr.sector != s)) continue;
+-        if ((hdr.epoch < epoch) || ((hdr.epoch == epoch) && (hdr.commit < commit))) continue;
+         nand->logOffset[s][p] = hdr.offset;
+         nand->logLen[s][p] = hdr.len;
+         if ((kind != SSF_NAND_PAGE_GOOD) || (p < sec->ext) ||

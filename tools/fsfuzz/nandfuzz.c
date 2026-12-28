@@ -254,6 +254,12 @@ bool DevRead(void *ctx, uint16_t b, uint16_t page, uint8_t *dataOut, uint8_t *sp
     else if (p->unc) { DecayData(p, dataOut); bits = -1; }
     else { memcpy(dataOut, p->d, PAGE); bits = p->nerr; }
 
+    /* D12: the spare of a page that does not correct shows up to 3 clear bits in a byte */
+    if ((bits < 0) && !fbad[b])
+    {
+        for (i = 0; i < SPARE; i++)
+        { spareOut[i] = (uint8_t)~((1u << rn(8)) | (1u << rn(8)) | (1u << rn(8))); }
+    }
     *eccOut = (bits < 0) ? SSF_NAND_ECC_UNCORRECTABLE :
               (bits > 0) ? SSF_NAND_ECC_CORRECTED : SSF_NAND_ECC_OK;
     if (bitsOut != NULL)
@@ -365,6 +371,18 @@ bool DevErase(void *ctx, uint16_t b)
     if (worn[b] || Fires(&failAt, opCount))
     {
         if (!worn[b]) lostBlocks++;
+        if (!worn[b] && (failKind == 3))
+        {
+            /* No error, and part or nothing erased: pages that read good are kept, or not */
+            T("    E %u SILENT", b);
+            for (i = 0; i < P; i++)
+            {
+                if ((pg[b][i].st == ST_GOOD) && !pg[b][i].unc && rn(2)) continue;
+                pg[b][i].st = ST_ERASED; pg[b][i].nerr = 0; pg[b][i].unc = 0;
+            }
+            hi[b] = -1; weak[b] = 0; isHit[b] = 0;
+            return true;
+        }
         T("    E %u FAIL", b);
         if (rn(2)) PartErase(b);
         return false;

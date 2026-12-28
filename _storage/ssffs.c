@@ -5568,8 +5568,8 @@ static SSFFSOutcome_t _SSFFSVoidName(SSFFSVol_t *vol, int16_t f)
     for (i = 0; i < vol->sectorCount; i++)
     { if (vol->sector[i].state == SSF_FS_SECTOR_EXCLUDED) return SSF_FS_OUTCOME_DEVICE; }
 
-    /* Pass 0 checks every target: a status unit is programmed at most once between erases, and */
-    /* flash that stops answering must not hide a record (FS-34); then passes 1 to 3 void        */
+    /* Pass 0 checks every target: a status unit is programmed at most once between erases. Then */
+    /* passes 1 to 3 void. Flash that stops answering must not hide a record in any (FS-34)      */
     vol->readGuard = SSF_FS_GUARD_ON;
     for (pass = 0; (pass < 4u) && (result == SSF_FS_OUTCOME_OK); pass++)
     {
@@ -5605,8 +5605,9 @@ static SSFFSOutcome_t _SSFFSVoidName(SSFFSVol_t *vol, int16_t f)
                 else if (pass == 3u) isGone = true;
             }
         }
-        /* Did the flash stop answering in the check, so a record may have been missed? */
-        if ((pass == 0u) && (vol->readGuard == SSF_FS_GUARD_SILENT)) result = SSF_FS_OUTCOME_DEVICE;
+        /* Did the flash stop answering, so a record may have been missed, with the file whole? */
+        if ((isGone == false) && (vol->readGuard == SSF_FS_GUARD_SILENT))
+        { result = SSF_FS_OUTCOME_DEVICE; }
     }
     vol->readGuard = SSF_FS_GUARD_OFF;
     return result;

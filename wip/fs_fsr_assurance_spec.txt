@@ -233,7 +233,9 @@ AR01 [D] Durability
      Under: F02, F03 (failures of other operations, before or after).
      Limits: the triple fault in AR05. A bit a cut left weak in space that reads erased (F07) stays
        weak under a later record that needs a 1 there: an acknowledged change can be lost when it
-       reads 0 (decision 24).
+       reads 0 (decision 24). A sector header cut at the end of its program can read good in both
+       copies at Mount and in neither later (F07): files stored in that sector since are then lost
+       (audit 4 D1-05, added 2026-12-28).
      Refuted by: an acknowledged write or remove missing after a cut and Mount.
 
 AR02 [D] Atomic replace
@@ -312,7 +314,8 @@ AR08 [D] One decay event damages at most one file
        has run until moreWork is false with room for the pair; decay of that copy before then may
        bring the file back. Without encryption, a slot that does not read or has two or more bad
        bits, of a file that fills its sector and holds a valid slot image in the right place: the
-       image may replace another file, read as OK.
+       image may replace another file, read as OK. A file removed by voiding in place (AR11) is back
+       if its void mark decays until it does not read (audit 4 D1-06, added 2026-12-28).
      Refuted by: a second file affected; a removed file back; a Mount failure (but see AR09).
 
 AR09 [D] The volume stays mountable
@@ -338,7 +341,8 @@ AR11 [D] Deletion lasts
        waiting for an erase in flight, voids the file's records in place and writes none (seen
        only after cuts or device failures). A later erase of their sector, cut so that the void
        mark and both retirement units read erased again and the record stays whole, brings the
-       file back (C4-01, added 2026-12-26).
+       file back (C4-01, added 2026-12-26). So does decay of the void mark until it does not read
+       (audit 4 D1-06, added 2026-12-28).
      Refuted by: a removed name that reads or lists again outside that limit; records voided in
        place while an erase is in flight.
 

@@ -148,16 +148,25 @@ D3-01  FIXED Medium, P5  ssfnand.md:102: the wear bound of 1.3 does not hold  [r
 LOW, AND NOTES
 ====================================================================================================
 ssffs
-D1-04  OPEN  Low, P1   Remove answers OK and voids nothing if the flash goes silent in _SSFFSVoidName passes 1 to 3; the file
+D1-04  FIXED Low, P1   Remove answers OK and voids nothing if the flash goes silent in _SSFFSVoidName passes 1 to 3; the file
               is back after Mount (AR01, AR11, C09). Fix: DEVICE if readGuard is SILENT after them.
-D1-05  OPEN  Low, P1   weak bits in both copies of a cut sector header lose the sector's later files. Limit not stated (ssffsr has
+              FIXED 2026-12-28 so, but only while no extent of the current version is void: after that the file is gone and
+              OK is right. s1/t4.c: a false OK in 7 of 7 in-place voids before, in none now. Test in _SSFFSUTRemoveVoid,
+              mutants ssffs_AR11_voidsilent, ssffs_C09_voidgonesilent.
+D1-05  FIXED Low, P1   weak bits in both copies of a cut sector header lose the sector's later files. Limit not stated (ssffsr has
               it, decision 22). One trace, no targeted program. Standard: one limit if only documented.
-D1-06  OPEN  Low, P1   a file removed by voiding in place is back if the void mark becomes unreadable; missing in the limits of
+              FIXED 2026-12-28 in ssffs.md ("Cut sector header"). Clause added to AR01, approved by the user.
+D1-06  FIXED Low, P1   a file removed by voiding in place is back if the void mark becomes unreadable; missing in the limits of
               AR08, AR11. Reproduced once. Standard: one clause.
-D1-07  OPEN  Low, P2   new names get TOO_MANY_FILES with fewer files than the limit, also after Reclaim and a remount: a cut leaves
+              FIXED 2026-12-28 in ssffs.md (SSFFSRemove, Limit). Clauses added to AR08 and AR11, approved by the user.
+D1-07  FIXED Low, P2   new names get TOO_MANY_FILES with fewer files than the limit, also after Reclaim and a remount: a cut leaves
               a removed name's index entry held. Undocumented cause. No file lost. Seen at 3 sectors nearly
               full, and by the lead at 5 sectors with 208 bytes free (s1/fz16 -m 513 -s 5 -e 0 -S 32147 -n 1). 512-byte sectors, 4
               files. Fix: one sentence in the outcome table.
+              FIXED 2026-12-28 in the outcome table, for two causes. The deletion record: s1 seed 16965 on the audited version.
+              The lead's seed 32147 is another: a name hidden at Mount whose status unit does not read; the table said it
+              lasts until reclaim erases the sector, but reclaim has no reason to. Removing any file freed the entry in
+              each of the three states found.
 D5-01  FIXED Low       encrypted: a slot forged without the key over a DEAD slot ends the slot walk and hides live files (F09; AS10,
               "displaces no genuine record"). Nothing is forged, and N05 lets this attacker hide files anyway. ssffs.c:1578
               _SSFFSPlaceLost. Fix: lower proven only if the slot's tag verifies.

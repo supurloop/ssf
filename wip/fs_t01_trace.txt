@@ -79,6 +79,7 @@ C08   Flash rules
 C09   Verified writes
       ssffs_C09_erase                 _SSFFSUTFormat
       ssffs_C09_prog                  _SSFFSUTRemoveVoid
+      ssffs_C09_voidgonesilent        _SSFFSUTRemoveVoid
       ssffsr_C09_LR16_blank           _SSFFSRUTFormat
       ssffsr_C09_LR16_erase           _SSFFSRUTSilentErase
       ssffsr_C09_prog                 _SSFFSRUTAppendFail
@@ -226,6 +227,7 @@ AR11  Deletion lasts
       ssffs_AR11_tombcopy             _SSFFSUTMountCopies
       ssffs_AR11_tombroom             _SSFFSUTRemoveTombRoom
       ssffs_AR11_voidgone             _SSFFSUTRemoveVoid
+      ssffs_AR11_voidsilent           _SSFFSUTRemoveVoid
 AR12  Format is all or nothing
       ssffs_AR12_again                _SSFFSUTFormatOrder
       ssffs_AR12_erased_newest        _SSFFSUTFormatOrder

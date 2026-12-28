@@ -17,7 +17,7 @@ C04).
 ## Running
 
 ```sh
-unittest/tools/mutants/run.sh                 # all 459, about 4 minutes on 24 CPUs
+unittest/tools/mutants/run.sh                 # all 461, about 4 minutes on 24 CPUs
 unittest/tools/mutants/run.sh 'ssffsr_LR14'   # those whose name matches a regex
 ```
 
@@ -79,7 +79,7 @@ survives is a missing test: write the test, show it failing on the mutant, then 
 
 ## By entry
 
-379 mutants of ssffs and ssffsr cover 74 of the 76 entries. The unit tests catch 354; the
+381 mutants of ssffs and ssffsr cover 74 of the 76 entries. The unit tests catch 356; the
 tools catch 19 more. The last column names the mutants that survive the unit tests; the
 sections after the table say why.
 
@@ -93,7 +93,7 @@ sections after the table say why.
 | C06 | Failed Mount is clean | 2 | 2 |  |
 | C07 | Unmount writes nothing and is optional | 2 | 2 |  |
 | C08 | Flash rules | 9 | 9 |  |
-| C09 | Verified writes | 5 | 5 |  |
+| C09 | Verified writes | 6 | 6 |  |
 | C10 | Damage does not stop the volume | 12 | 11 | `ssffs_C10_held` |
 | C11 | Build and volume compatibility | 6 | 6 |  |
 | C12 | Thread safety | 5 | 3 | `ssffs_C12_size`, `ssffsr_C12_stat` |
@@ -110,7 +110,7 @@ sections after the table say why.
 | AR08 | One decay event damages at most one file | 11 | 11 |  |
 | AR09 | The volume stays mountable | 2 | 2 |  |
 | AR10 | Reclaim loses nothing | 7 | 7 |  |
-| AR11 | Deletion lasts | 22 | 21 | `ssffs_AR05_AR11_noretired` |
+| AR11 | Deletion lasts | 23 | 22 | `ssffs_AR05_AR11_noretired` |
 | AR12 | Format is all or nothing | 12 | 12 |  |
 | AR13 | Too large, too many, too full are refused whole | 2 | 2 |  |
 | AR14 | Space promises hold | 12 | 12 |  |

@@ -5879,7 +5879,8 @@ static void _SSFFSUTCheckVoidA(SSFFSVol_t *vol, bool isGone, bool isRemount)
 /* room anywhere for a tombstone pair and no step to free any. Remove voids the four slots and   */
 /* writes nothing else. A cut of each kind at each op of it leaves "a" whole or absent, never    */
 /* its older version. A device failure of each kind at each op leaves "a" absent if Remove     */
-/* returned OK, whole if DEVICE, now and after a Mount. With no cut, a decayed bit in a void     */
+/* returned OK, whole if DEVICE, now and after a Mount. Flash that stops answering at any read   */
+/* never gives OK with "a" still there (D1-04). With no cut, a decayed bit in a void             */
 /* keeps it void. One status bit of version 3 cleared (a cut void) makes Remove return FULL   */
 /* until another file's removal frees room. A sector whose erase failed, holding version 3,      */
 /* makes Remove return DEVICE.                                                                   */
@@ -5903,6 +5904,7 @@ static void _SSFFSUTRemoveVoid(void)
     uint8_t fk;
     bool isCut;
     bool isFailArmed;
+    bool isOut;
     bool ok;
 
     _SSFFSUTFormattedN(SSF_FS_UT_RR_SECTORS);
@@ -5984,6 +5986,27 @@ static void _SSFFSUTRemoveVoid(void)
             if (isFailArmed) break;
         }
     }
+
+    /* Flash that stops answering at each read, for good: OK means gone, after a Mount too */
+    for (k = 0; ; k++)
+    {
+        SSF_ASSERT(k < SSF_FS_UT_MAX_OPS);
+        _SSFFSUTRestoreN(&vol, SSF_FS_UT_RR_SECTORS);
+        SSFFSSimReadOutageAt(&_ssfFSUTSim, k, 0xfffffffful);
+        ok = SSFFSRemove(&vol, "a", &outcome);
+        isOut = (_ssfFSUTSim.readOutageCount != 0xfffffffful);
+        SSFFSSimDisarm(&_ssfFSUTSim);
+        SSF_ASSERT(outcome == (ok ? SSF_FS_OUTCOME_OK : SSF_FS_OUTCOME_DEVICE));
+        /* With one extent of version 5 void the file is gone: silence from then on is no failure */
+        SSF_ASSERT(ok || (_SSFFSUTIsVoided(2, 0) == false));
+        SSFFSUnmount(&vol);
+        _SSFFSUTRemountRaw(&vol, SSF_FS_UT_RR_SECTORS);
+        SSF_ASSERT((ok == false) || (SSFFSSize(&vol, "a", &readLen, NULL) == false));
+        SSFFSUnmount(&vol);
+        /* Was the outage not reached? */
+        if (isOut == false) break;
+    }
+    SSF_ASSERT(ok && (k > 0));
 
     /* With no cut, one bit of a void read as 1 (decay) leaves it void */
     for (v = 0; v < SSF_FS_UT_RV_VOIDS; v++)

@@ -4,7 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -5554,7 +5554,7 @@ static SSFFSOutcome_t _SSFFSVoidName(SSF
+@@ -5602,7 +5602,7 @@ static SSFFSOutcome_t _SSFFSVoidName(SSF
                      /* Yes, is the file still whole? It stays; else go on with the rest */
                      if (isGone == false) result = SSF_FS_OUTCOME_DEVICE;
                  }
@@ -12,4 +12,4 @@ Caught-by: unit
 +                else isGone = true;
              }
          }
-         /* Did the flash stop answering in the check, so a record may have been missed? */
+         /* Did the flash stop answering, so a record may have been missed, with the file whole? */

@@ -4,9 +4,10 @@
 # every flash operation and every reading of the pages a cut leaves; then random long histories.
 #
 #   all     every history: ends by itself, COMPLETE; NOT COMPLETE if the time limit came first
-#   walks   random histories, at 4, 6, 12 and 24 pages per block: WALKED. Four kinds: plain, -X
-#           (burst: runs of cut maps), -Y (left: what cuts leave over many sessions) and -a
-#           (again: one fault after another in long sessions, at 48 pages too)
+#   walks   random histories, at 4, 6, 12 and 24 pages per block: WALKED. Five kinds: plain, -X
+#           (burst: runs of cut maps), -Y (left: what cuts leave over many sessions), -a
+#           (again: one fault after another in long sessions, at 48 pages too) and -T (task:
+#           SSFNANDTask() runs before some writes, with SSF_NAND_PRE_ERASED 2)
 #   faults  that the checker finds what it is for: each mutant below, a patch of
 #           unittest/tools/mutants, must be found
 #
@@ -42,7 +43,8 @@ case $what in all | walks | faults | every) ;; *) sed -n '2,20p' "$0" >&2; exit 
 work=$(mktemp -d)
 bad=0
 
-# build <program> <source> <pages>: a walk's history needs the room
+# build <program> <source> <pages> [<flag>]: a walk's history needs the room. PRE: blocks the task
+# keeps erased ahead (default 0)
 build() {
     gcc -std=gnu99 -O2 -Wall -Wextra -Wno-clobbered \
         -I"$root/_storage" -I"$root" -I"$root/_opt" -I"$root/_edc" \
@@ -50,7 +52,7 @@ build() {
         -DSSF_CONFIG_ENABLE_THREAD_SUPPORT=0 -DSSF_NAND_MAX_BLOCKS=24 \
         -DSSF_NAND_MAX_PAGES_PER_BLOCK="$3" -DSSF_NAND_MAX_PAGE_SIZE=512 \
         -DSSF_NAND_MAX_SPARE_SIZE=1 -DSSF_NAND_MAX_SECTORS=2 -DSSF_NAND_MAX_PARTS=1 \
-        -DSSF_NAND_SPARE_BLOCKS=0 -DSSF_NAND_PRE_ERASED=0 ${4:+"$4"} \
+        -DSSF_NAND_SPARE_BLOCKS=0 -DSSF_NAND_PRE_ERASED="${PRE:-0}" ${4:+"$4"} \
         "$here/nandcheck.c" "$2" -o "$work/$1" -lpthread
 }
 
@@ -94,8 +96,12 @@ if [ $# -eq 2 ]; then patched "$2" given; src=$work/given/_storage/ssfnand.c; fi
 if [ "$what" = all ] || [ "$what" = every ]; then
     build p4 "$src" 4
     build p6 "$src" 6
+    PRE=2
+    build t6 "$src" 6
+    PRE=0
     # cuts: any number of cuts. hidden: one cut, then writes elsewhere (D3). decay, fail, out, outp,
     # outfail, silent: one other fault too (D4, D5). any: a page may change within a call (D2).
+    # task*: the task runs too, so scrubs, the patrol and blocks erased ahead, with cuts in them.
     # few4: no block to spare (D6). sp*: writes come back with the blocks of NP13 (NA07)
     cat > "$work/all.jobs" << END
 cuts p6 8 $LIMIT -b 10 -S -P -d 3 -i pP
@@ -116,6 +122,9 @@ sp1outp p6 4 $LIMIT -b 10 -S -d 2 -i pP -e 1 -m 8 -c 1
 spdecay p6 4 $LIMIT -b 8 -S -d 4 -i pP -e 1 -m 4 -c 0
 silent p6 4 $LIMIT -b 8 -S -P -d 3 -i pP -e 1 -m 16 -c 1
 spsilent p6 4 $LIMIT -b 8 -S -d 3 -i pppe -e 1 -m 16 -c 0
+task t6 8 $LIMIT -b 8 -k -S -P -d 2 -i pP -T 2 -e 1 -m 4
+task3 t6 4 $LIMIT -b 8 -k -S -P -d 3 -i pP -T 1 -c 1
+tasksp t6 4 $LIMIT -b 10 -k -S -d 2 -i pP -T 2 -c 1
 END
     jobs_run < "$work/all.jobs"
     # shellcheck disable=SC2046
@@ -133,6 +142,10 @@ if [ "$what" = walks ] || [ "$what" = every ]; then
         echo "bdecay$pages w$pages 4 $SECS -b 7 -P -R -X 256 -d 400 -i pP -e 1 -m 4"
         echo "left$pages w$pages 4 $SECS -b 12 -R -Y -d 400 -i pP"
         echo "silent$pages w$pages 2 $SECS -b 9 -R -d 400 -i pP -e 1 -m 16"
+        PRE=2
+        build "t$pages" "$src" $pages -DTRAIL=30000
+        PRE=0
+        echo "task$pages t$pages 4 $SECS -b 24 -k -R -d 1000 -i pP -T 3 -e 1 -m 31"
     done >> "$work/walks.jobs"
     build w48 "$src" 48 -DTRAIL=30000
     for pages in 12 24 48; do
@@ -165,9 +178,12 @@ NA07_takeout 6 -b 10 -S -d 2 -i pP -e 1 -m 8 -c 1
 NA07_weakhdr 6 -b 8 -S -d 2 -i pP -c 1
 NA12_eraseread 6 -b 8 -S -P -d 3 -i pP -e 1 -m 16 -c 1
 NA14_retire 6 -b 9 -S -d 2 -i pP -e 1 -m 1 -c 1
+NA01_scruberase 6 -b 8 -k -S -P -d 2 -i pP -T 2
+NA12_aheadused 6 -b 8 -k -S -P -d 2 -i pP -T 2
 END
     while read -r name pages opts; do
         patched "$root/unittest/tools/mutants/ssfnand_$name.patch" "$name"
+        case $opts in *-T*) PRE=2 ;; *) PRE=0 ;; esac
         build "f$name" "$work/$name/_storage/ssfnand.c" "$pages" \
             -DTRAIL=30000 2> /dev/null
         echo "$name f$name 2 $((SECS * 2)) $opts"

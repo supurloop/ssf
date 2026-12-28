@@ -89,6 +89,15 @@ static uint8_t gPre[SS];
 static bool gTornValid; static uint32_t gTornOff, gTornLen;
 static bool gRevertScheduled, gRevertDone; static uint32_t gRevertAt, gRevertEC, gRevertN;
 static uint32_t gRevertOff[64]; static uint8_t gRevertBit[64];
+/* The slots programmed since each sector's last erase, from the bytes meant and the documented   */
+/* layout; of each name the highest sequence, that when its content last was settled, and the     */
+/* highest of a record in or over the program whose bits are weak (or in its sector, if that was  */
+/* a header)                                                                                     */
+typedef struct { uint64_t seq; uint32_t at, data, len; int n; } SlotProg;
+static SlotProg gSlots[MAXSEC][SS / SSF_FS_SLOT_REGION + 1u]; static uint32_t gSlotCount[MAXSEC];
+static bool gWeakOn; static uint32_t gWeakOff, gWeakLen;
+static uint64_t gNewSeq[NPOOL_MAX], gSetSeq[NPOOL_MAX], gWeakSeq[NPOOL_MAX];
+static bool gWeakHit[NPOOL_MAX];
 /* tail mode: one cut leaves the last bytes of a slot reading erased; they read whole later, and */
 /* erased again after that, any number of times                                                  */
 static bool gTailSet, gTailDone, gTailErased; static uint32_t gTailAt, gTailChanges;
@@ -191,6 +200,55 @@ static void onExit(void)
     }
 }
 
+/* ---- weak mode: which files' records are on the weak bits ---- */
+static bool isOver(uint32_t aOff, uint32_t aLen, uint32_t bOff, uint32_t bLen)
+{
+    return aOff < bOff + bLen && bOff < aOff + aLen;
+}
+static void weakCheck(uint32_t sec, const SlotProg *p)
+{
+    uint32_t base = sec * SS;
+    if (!gWeakOn || gWeakOff / SS != sec) return;
+    /* A header, not the retirement marks after its two copies */
+    if (gWeakOff - base >= SSF_FS_HEADER_REGION - 2u * SSF_FS_PROGRAM_UNIT &&
+        !isOver(gWeakOff, gWeakLen, p->at, SSF_FS_SLOT_REGION) &&
+        !isOver(gWeakOff, gWeakLen, p->data, p->len)) return;
+    if (!gWeakHit[p->n] || p->seq > gWeakSeq[p->n]) gWeakSeq[p->n] = p->seq;
+    gWeakHit[p->n] = true;
+}
+static void slotNote(uint32_t offset, const uint8_t *data, size_t len)
+{
+    uint32_t sec = offset / SS, at = offset % SS, d, i;
+    char name[SSF_FS_NAME_MAX_LEN + 1];
+    SlotProg *p;
+    if (len != SSF_FS_SLOT_PROG_SIZE || at < SSF_FS_HEADER_REGION || data[0] != 0x5a ||
+        (at - SSF_FS_HEADER_REGION) % SSF_FS_SLOT_REGION != 0) return;
+    if (gSlotCount[sec] >= sizeof(gSlots[0]) / sizeof(gSlots[0][0])) return;
+    memcpy(name, &data[24], SSF_FS_NAME_MAX_LEN);
+    name[SSF_FS_NAME_MAX_LEN] = 0;
+    p = &gSlots[sec][gSlotCount[sec]];
+    for (p->n = 0; p->n < gNPool && strcmp(gN[p->n].name, name) != 0; p->n++) { }
+    if (p->n == gNPool) return;
+    for (i = 0, p->seq = 0; i < 8; i++) p->seq |= (uint64_t)data[4 + i] << (8 * i);
+    d = data[12] | ((uint32_t)data[13] << 8);
+    p->at = offset;
+    p->data = sec * SS + ((d == 0) ? 65536u : d);
+    p->len = (data[14] | ((uint32_t)data[15] << 8)) + SSF_FS_PROGRAM_UNIT - 1u;
+    p->len -= p->len % SSF_FS_PROGRAM_UNIT;
+    gSlotCount[sec]++;
+    if (p->seq > gNewSeq[p->n]) gNewSeq[p->n] = p->seq;
+    weakCheck(sec, p);
+}
+/* The torn program has weak bits from now on: until its sector is erased */
+static void weakStart(void)
+{
+    uint32_t sec = gTornOff / SS, i;
+    gWeakOn = true;
+    gWeakOff = gTornOff;
+    gWeakLen = gTornLen;
+    for (i = 0; i < gSlotCount[sec]; i++) weakCheck(sec, &gSlots[sec][i]);
+}
+
 /* ---- program wrapper: remembers the program a cut tore ---- */
 bool __real_SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len);
 bool __wrap_SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len)
@@ -200,6 +258,7 @@ bool __wrap_SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, siz
     bool saved = false;
     if (!wasOff && len <= sizeof(gPre) && (size_t)offset + len <= sizeof(gMem))
     { memcpy(gPre, &gMem[offset], len); saved = true; }
+    if (!wasOff) slotNote(offset, data, len);
     r = __real_SSFFSSimProgram(ctx, offset, data, len);
     if (gVerbose > 1) tr("      prog sec %u +%u len %zu -> %d%s", offset / SS, offset % SS, len, r, gSim.isPoweredOff ? " (off)" : "");
     if (!wasOff && gSim.isPoweredOff && saved)
@@ -228,7 +287,12 @@ bool __real_SSFFSSimEraseStart(void *ctx, uint32_t offset);
 bool __wrap_SSFFSSimEraseStart(void *ctx, uint32_t offset)
 {
     bool r = __real_SSFFSSimEraseStart(ctx, offset);
-    if (r) gHdrHits[offset / SS] = 0;
+    if (r)
+    {
+        gHdrHits[offset / SS] = 0;
+        gSlotCount[offset / SS] = 0;
+        if (gWeakOff / SS == offset / SS) gWeakOn = false;
+    }
     if (gVerbose > 1) tr("      erase sec %u -> %d%s", offset / SS, r, gSim.isPoweredOff ? " (off)" : "");
     return r;
 }
@@ -286,12 +350,15 @@ static bool isStrict(void)
         gMode == M_TAIL) return true;
     return !gInjected;
 }
-static bool isSingleDeviant(void) { return gMode == M_WEAK || gMode == M_DECAY1; }
+static bool isSingleDeviant(void) { return gMode == M_DECAY1; }
 
 static void deviate(int n, const char *what)
 {
     gSt.devs++;
     tr("  DEVIATION %s: %s", gN[n].name, what);
+    /* Weak bits excuse only a file whose newest record is on them (limits of AR01, AR05) */
+    if (gMode == M_WEAK && !(gWeakHit[n] && gWeakSeq[n] >= gSetSeq[n]))
+    { fail("WEAKOTHER", "%s (%s): its newest record is not on weak bits", gN[n].name, what); }
     if (isSingleDeviant())
     {
         if (gDeviant < 0) gDeviant = n;
@@ -328,7 +395,7 @@ static void verifyName(int n)
         else if (nm->hasAlt && matches(&nm->alt, gBuf, len))
         {
             tr("  resolve %s -> new (len %u)", nm->name, nm->alt.len);
-            nm->cur = nm->alt; nm->hasAlt = false;
+            nm->cur = nm->alt; nm->hasAlt = false; gSetSeq[n] = gNewSeq[n];
             if (oc == SSF_FS_OUTCOME_OLDER_VERSION) fail("OLDER", "%s: interrupted new content read as OLDER_VERSION", nm->name);
             nm->olderOk = false;
         }
@@ -361,7 +428,12 @@ static void verifyName(int n)
         if (oc == SSF_FS_OUTCOME_NOT_FOUND)
         {
             if (!nm->cur.exists) { /* ok */ }
-            else if (nm->hasAlt && !nm->alt.exists) { tr("  resolve %s -> removed", nm->name); nm->cur = nm->alt; nm->hasAlt = false; }
+            else if (nm->hasAlt && !nm->alt.exists)
+            {
+                tr("  resolve %s -> removed", nm->name);
+                nm->cur = nm->alt; nm->hasAlt = false;
+                gSetSeq[n] = gNewSeq[n];
+            }
             else if (isStrict()) { if (!gFormatResolving) dumpVol("LOST"); fail(gFormatResolving ? "FMTMIX" : "LOST", "%s NOT_FOUND, model has len %u seed %u", nm->name, nm->cur.len, nm->cur.seed); nm->cur.exists = false; }
             else deviate(n, "NOT_FOUND");
         }
@@ -545,6 +617,7 @@ static void weakAfterCut(void)
         for (b = 0; b < 8; b++) { if (cleared & (1u << b)) { cand[nc] = gTornOff + i; cbit[nc] = (uint8_t)b; nc++; } }
     }
     if (nc == 0) return;
+    weakStart();
     variant = rnd(10);
     gRevertN = 0;
     if (variant < 6)
@@ -759,6 +832,7 @@ static void opWrite(int n, uint32_t len, uint32_t seed)
         else
         {
             nm->lenient = false;
+            gSetSeq[nm - gN] = gNewSeq[nm - gN];
             nm->olderOk = false;
             if (clean && isStrict() && !gRemoved && len > st.maxWriteBytes)
             { fail("MAXW", "write %s len %u OK but maxWriteBytes was %zu (no removes)", nm->name, len, st.maxWriteBytes); }
@@ -801,6 +875,9 @@ static void opWrite(int n, uint32_t len, uint32_t seed)
                     {
                         dumpVol("TOO_MANY_FILES after pump");
                         fail((s2.excludedSectors > 0) ? "TMFPUMPX" : tmfClass("TMFPUMP"), "write %s still TOO_MANY_FILES with %u files after pumping Reclaim dry (cuts so far %llu, fails fired %llu)", nm->name, s2.fileCount, (unsigned long long)gSt.cuts, (unsigned long long)gSt.fails);
+                        /* A failure still armed could exclude a sector again: disarm it, so */
+                        /* what fails now is not cured by Mount                              */
+                        gSim.isFailArmed = false;
                         SSFFSUnmount(&gVol); gMounted = false; mountChecked();
                         dumpVol("right after remount");
                         r = SSFFSWriteFile(&gVol, nm->name, gData, len, &oc);
@@ -883,6 +960,7 @@ static void opRemove(int n)
         { if (isStrict() && !nm->cur.exists && !nm->hasAlt) fail("RMOK", "remove %s OK but model has no such file", nm->name); gRemoved = true; }
         else fail("API", "remove true with %s", ocName(oc));
         nm->cur.exists = false; nm->hasAlt = false; nm->olderOk = false; nm->lenient = false;
+        gSetSeq[nm - gN] = gNewSeq[nm - gN];
     }
     else
     {
@@ -998,6 +1076,9 @@ static void opFormat(bool initial)
     if (r)
     {
         for (i = 0; i < gNPool; i++) { gN[i].cur.exists = false; gN[i].hasAlt = false; gN[i].olderOk = false; gN[i].lenient = false; }
+        memset(gNewSeq, 0, sizeof(gNewSeq));
+        memset(gSetSeq, 0, sizeof(gSetSeq));
+        memset(gWeakHit, 0, sizeof(gWeakHit));
         gRemoved = false;
         gFormatPending = false;
         if (cut) { gSt.cuts++; SSFFSSimPowerOn(&gSim); }

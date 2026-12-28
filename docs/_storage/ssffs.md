@@ -681,6 +681,15 @@ zeros to a multiple of it. Each sector holds, from its start:
 
 A deletion record has one extent of length 0 and both CRCs 0. It is written twice, in two slots.
 
+On an encrypted volume HKDF-SHA256 ([RFC 5869](https://www.rfc-editor.org/rfc/rfc5869)), with the
+volume key as input key and the salt as salt, gives with each info string (ASCII, no terminator):
+
+| Info | Size | Use |
+|------|------|-----|
+| `ssffs v1 siv` | 64 | AES-256-SIV key of the files; the name, without zeros, is the associated data |
+| `ssffs v1 rec` | 32 | AES-256-CMAC key of headers and slots |
+| `ssffs v1 kcv` | 8 | Key check value |
+
 <a id="api-summary"></a>
 
 ## [↑](#ssffs--power-fail-safe-flash-file-system) API Summary

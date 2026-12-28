@@ -198,19 +198,37 @@ D4-02  FIXED Low       ssffssim holds at most 8 marginal bits, so it cannot make
               This is why no test or fuzzer found D1-01. Fix: a call that turns a range of a cut program.
               FIXED 2026-12-28: SSFFSSimSetWeak() and SSFFSSimSetWeakErased() (up to 64 bytes as one group), used by
               the new fsfuzz mode tail (strict): 7 failures in 6,600 histories on the old module, none on the new.
-D4-03  OPEN  Low       fsfuzz weak mode accepts loss in one file; T07 and run.sh do not say so. Stock runs: 0 such in 8,000. Fix:
+D4-03  FIXED Low       fsfuzz weak mode accepts loss in one file; T07 and run.sh do not say so. Stock runs: 0 such in 8,000. Fix:
               make it strict.
-D4-04  OPEN  Low       ssfnandsim.md "Not modelled" omits erases with no effect (NF04).
-D6-01  OPEN  Low       fsfuzz/run.sh accepts TIMING, which is a break of AR14; two mutants pass by it. The module never gives it
+              FIXED 2026-12-28, not wholly strict: 46 of 46,200 histories then fail, all on limits AR01 and AR05 declare. weak
+              mode now excuses a file only if its newest settled record lies on the weak bits (or their header's sector),
+              from the bytes programmed; any other deviation fails (WEAKOTHER). 46,200 histories clean. Mutant ssffs_AR02_mask:
+              59 failures, 25 before.
+              Not checked in weak mode: AR14, whose faults are F01 and F02. One history (p16s4k, seed 10316) starts an erase
+              in a write that fits freeBytes, with a bit that reads either way; the write succeeds.
+              Also: fail mode reported TMFMOUNT at p4s1k, 3 sectors, encrypted, seed 3019, before this change too. A second
+              armed failure hit the erase after the remount. The tester now disarms it first; the module needs no change.
+D4-04  FIXED Low       ssfnandsim.md "Not modelled" omits erases with no effect (NF04).
+              FIXED 2026-12-28 so.
+D6-01  FIXED Low       fsfuzz/run.sh accepts TIMING, which is a break of AR14; two mutants pass by it. The module never gives it
               (10,920 histories). Fix: take it off the list.
-D6-02  OPEN  Low       mutant ssffsr_LR14_failflag is "argued" but testable now (T05).
-D6-03  OPEN  Low       nandcheck never calls SSFNANDTask() and builds PRE_ERASED 0: scrub, patrol and erase-ahead have no NT01
+              FIXED 2026-12-28 so.
+D6-02  FIXED Low       mutant ssffsr_LR14_failflag is "argued" but testable now (T05).
+              FIXED 2026-12-28: test in _SSFFSRUTFormat; the unit tests catch the mutant.
+D6-03  FIXED Low       nandcheck never calls SSFNANDTask() and builds PRE_ERASED 0: scrub, patrol and erase-ahead have no NT01
               evidence. A copy with the task finds two planted faults; the unmodified layer passes it.
+              FIXED 2026-12-28: option -T, PRE_ERASED 2 builds, three complete searches, a walk for each page count. The two
+              faults are mutants ssfnand_NA01_scruberase and ssfnand_NA12_aheadused, found by a complete search. The state
+              hash now holds the patrol's place, which the reviewer's copy left out.
 D6-07  OPEN  Low       clang: 27 and 3 array-bounds warnings in rows fsmaxsec2 and fsfsize1 (ssffs_ut.c).
 documents and rules
-D5-02  OPEN  Low       ssffsr.md has no flash layout, and neither document gives the HKDF info strings (AS09, LS10, T06).
-D6-05  OPEN  Low       fsfuzz/run.sh:59: the default of -k is 7, not 6.
-D6-06  OPEN  Low       ssffsr.md:493: wrong anchor, the text is under ssffs.md#porting.
+D5-02  FIXED Low       ssffsr.md has no flash layout, and neither document gives the HKDF info strings (AS09, LS10, T06).
+              FIXED 2026-12-28. A decoder written from the new section alone (Python, its own crypto library) reads the images
+              of four configurations, all tags included, as the API does.
+D6-05  FIXED Low       fsfuzz/run.sh:59: the default of -k is 7, not 6.
+              FIXED 2026-12-28 so.
+D6-06  FIXED Low       ssffsr.md:493: wrong anchor, the text is under ssffs.md#porting.
+              FIXED 2026-12-28 so.
 D6-09  OPEN  Low       about 193 comment lines carry audit, decision or plan references (claude.ssf).
 D6-10  OPEN  Low       55 functions of ssfnand.c have no assertion and are not listed in ssfnand.md; a few elsewhere.
 

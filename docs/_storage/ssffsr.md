@@ -7,7 +7,7 @@ Power-fail-safe record log for SPI NOR or MCU flash: atomic, durable appends of 
 newest record or a consumer's persistent service cursor, and an optional AES-CTR/AES-CMAC
 encryption. No heap.
 
-[Dependencies](#dependencies) | [Notes](#notes) | [Usage](#usage) | [Encryption](#encryption) | [Porting](#porting) | [Configuration](#configuration) | [Resources](#resources) | [API Summary](#api-summary) | [Function Reference](#function-reference)
+[Dependencies](#dependencies) | [Notes](#notes) | [Usage](#usage) | [Encryption](#encryption) | [Porting](#porting) | [Configuration](#configuration) | [Resources](#resources) | [Flash Layout](#layout) | [API Summary](#api-summary) | [Function Reference](#function-reference)
 
 <a id="dependencies"></a>
 
@@ -504,7 +504,7 @@ example in `_opt/ssffsr_opt.h`):
   unit or a multiple up to 16.
 - **Check the port on the part** before first use: `tools/fsportcheck` (see `fsportcheck.h`;
   build it with `SSF_FSPC_FOR_FSR` 1) runs on three scratch sectors, which it erases. What it
-  catches and what it cannot see is as [for ssffs](ssffs.md#notes).
+  catches and what it cannot see is as [for ssffs](ssffs.md#porting).
 - **On SLC NAND:** use [`ssfnand`](ssfnand.md) as the port. Each sector is a virtual sector of
   the layer, so `SSF_FSR_SECTOR_SIZE` need not match the NAND block; options for NAND are in its
   [NAND profile](ssfnand.md#ex-profile). Two things differ from NOR:
@@ -630,6 +630,65 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
   a key then needs at least about 2.4 KB, more with a larger work buffer.
 - `SSFFSRVol_t` is 152 bytes (304 encrypted, plus a mutex with thread support), `SSFFSRReader_t`
   64. A reader that takes any record needs an `SSF_FSR_MAX_RECORD`-byte buffer.
+
+<a id="layout"></a>
+
+## [↑](#ssffsr--power-fail-safe-flash-record-log) Flash Layout
+
+Format version 1. Numbers are little endian, but for the counter block. *PU* is
+`SSF_FSR_PROGRAM_UNIT`; "padded" means with zeros to a multiple of it. Each sector holds its header,
+120 bytes, padded, then the records one after another, each padded; the rest is erased. A record
+header that reads all `FF` ends them.
+
+| Header byte | Size | Field |
+|-------------|------|-------|
+| 0 | 4 | Magic: `53 46 53 52` |
+| 4 | 1 | Format version, 1 |
+| 5 | 1 | Flags: bit 0 set on an encrypted volume; bit 1 one more sequence number was skipped before this sector |
+| 6 | 1 | `SSF_FSR_PROGRAM_UNIT` |
+| 7 | 1 | Bad sectors passed over right before this one |
+| 8 | 4 | `SSF_FSR_SECTOR_SIZE` |
+| 12 | 2 | Sectors in the volume |
+| 14 | 2 | Index of this sector |
+| 16 | 4 | Sequence number: the highest one is the newest sector. It rises by 1, and by 1 more for each sector passed over and for flag bit 1 |
+| 20 | 8 | Log offset of the sector's first record |
+| 28 | 8 | Log offset the log starts at (Format or [`SSFFSRReset()`](#ssffsrreset)): older records do not count |
+| 36 | 4 x 8 | Service cursor of each consumer, 0 to 3 |
+| 68 | 8 | Key check value; 0 without a key |
+| 76 | 16 | Salt; 0 without a key |
+| 92 | 8 | Sector nonce; 0 without a key, and in the header Format writes |
+| 100 | 4 | CRC-32 of bytes 0 to 99, then 104 to 119 |
+| 104 | 16 | AES-256-CMAC of bytes 0 to 99 under the header key; 0 without a key |
+
+| Record byte | Size | Field |
+|-------------|------|-------|
+| 0 | 2 | Payload length *n* |
+| 2 | 1 | Type: `A5` data, `5C` service |
+| 3 | 1 | Consumer of a service record; 0 for data |
+| 4 | 4 | CRC-32 of bytes 0 to 3 |
+| 8 | *n* | Payload, encrypted on an encrypted volume. A service record's is the 8-byte cursor |
+| 8 + *n* | 4 | Without a key: CRC-32 of bytes 0 to 7 + *n* |
+| 8 + *n* | 16 | With a key: the record's tag |
+| 24 + *n* | 8 | With a key: the record's nonce |
+
+A record's log offset is its sector's (byte 20) plus its distance from the sector's first record.
+
+On an encrypted volume HKDF-SHA256 ([RFC 5869](https://www.rfc-editor.org/rfc/rfc5869)), with the
+volume key as input key and the salt as salt, gives with each info string (ASCII, no terminator):
+
+| Info | Size | Use |
+|------|------|-----|
+| `ssffsr v1 enc` | 32 | AES-256-CTR key of the payloads |
+| `ssffsr v1 mac` | 32 | AES-256-CMAC key of the records |
+| `ssffsr v1 hdr` | 32 | AES-256-CMAC key of the sector headers |
+| `ssffsr v1 kcv` | 8 | Key check value |
+
+- **First counter block** of a record, big endian: the sector's sequence number (4), the record's
+  place in the sector in bytes from the sector's start (4), the record's nonce (8). It counts up as
+  one 128-bit number.
+- **Tag** of a record: AES-256-CMAC of the sector's sequence number (4), the record's log offset
+  (8), the sector's nonce (8), the record's nonce (8), record bytes 0 to 7, then the encrypted
+  payload.
 
 <a id="api-summary"></a>
 

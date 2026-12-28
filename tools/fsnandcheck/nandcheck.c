@@ -143,6 +143,8 @@ typedef struct
 static int blocks = 8, maxEvents, faults, workers = 8, maxDepth = 2, isProbe = 1, isOneReading;
 static int isAgainOn;                  /* -a */
 static int isBitsRead, maxCuts = 999, opMask = 15, isWalk, burst, isLeft;
+static int maxTasks;                   /* -T */
+static uint64_t taskCalls, taskWork;   /* SSFNANDTask() calls not added up yet; that did work */
 static double maxTime = 60;
 static const char *dir = ".";
 static uint64_t seed = 1;
@@ -891,6 +893,12 @@ static int Step(int act)
         g.depth++;
         isWriteCall = 1;
         v = value;
+        /* Before the write, the task: not at all, or 3, 6, ... calls of it. It may write too */
+        for (i = Choose(maxTasks + 1, ASK_ANY) * 3; i > 0; i--)
+        {
+            taskCalls++;
+            if (SSFNANDTask(&nand)) taskWork++;
+        }
         if (isVerbose && (slot >= 0)) printf("    s%d[%d] := %02x\n", s, slot, v);
         if (slot >= 0)
         { isOK = SSFNANDProgram(SSFNANDGetPart(&nand, 0), (uint32_t)((s * BYTES) + slot), &v, 1); }
@@ -1057,6 +1065,13 @@ static void HashRam(void)
     HashAdd((uint64_t)n->mapBlock | ((uint64_t)n->mapCommit << 16) |
             ((uint64_t)n->weakSector << 32) | ((uint64_t)n->isSettled << 48) |
             ((uint64_t)n->isMapScrub << 49));
+    /* Where the task goes on */
+    if (maxTasks > 0)
+    {
+        HashAdd((uint64_t)n->patrolSector | ((uint64_t)n->patrolPage << 16) |
+                ((uint64_t)n->isMapScrubbed << 32) |
+                ((uint64_t)(n->isReadValid ? n->readEcc : 0) << 40));
+    }
     HashAdd((uint64_t)n->isReadValid | ((uint64_t)n->isPortFailed << 1) |
             ((uint64_t)n->isRemountNeeded << 2) | ((uint64_t)n->isPortDown << 3));
     if (n->isReadValid || n->isPortDown)
@@ -1130,7 +1145,7 @@ typedef struct
     pthread_barrier_t bar;
     volatile int isStop;
     volatile uint64_t part[MAX_WORKERS];
-    volatile uint64_t states, runs, capped, steps, cuts, acked, refused, probes;
+    volatile uint64_t states, runs, capped, steps, cuts, acked, refused, probes, tasks, taskWork;
     volatile uint64_t found[V_COUNT];
     volatile int minDepth[V_COUNT], minRow[V_COUNT];
 } Shared_t;
@@ -1348,6 +1363,9 @@ static void ExpandAct(const State_t *from, int act)
         memcpy(&g, from, offsetof(State_t, trail) + from->trailLen);
         r = Step(act);
         ADD(sh->runs, 1);
+        ADD(sh->tasks, taskCalls);
+        ADD(sh->taskWork, taskWork);
+        taskCalls = taskWork = 0;
         if (isCapped) ADD(sh->capped, 1);
         if (((++runs & 1023u) == 0) && ((Now() - startTime) > maxTime)) sh->isStop = 1;
         if (sh->isStop) return;
@@ -1432,6 +1450,9 @@ static int WalkStep(int act)
     scriptLen = 0;
     r = Step(act);
     ADD(sh->steps, 1);
+    ADD(sh->tasks, taskCalls);
+    ADD(sh->taskWork, taskWork);
+    taskCalls = taskWork = 0;
     ADD(sh->cuts, g.cuts - cuts);
     if (isWrite && (r == STEP_NEXT) && (g.cuts == cuts))
     { if (g.isAcked) ADD(sh->acked, 1); else ADD(sh->refused, 1); }
@@ -1588,6 +1609,8 @@ static const char usage[] =
 "           call, 16 an erase says it worked, and erased part or nothing\n"
 "  -a       -e counts again from 0 once every sector was erased since the last fault (D4)\n"
 "  -k       a doubtful page may also read erased with bits corrected\n"
+"  -T N     before each write up to N times 3 calls of SSFNANDTask(); a page with a corrected\n"
+"           bit is then due for scrubbing (0: the task never runs)\n"
 "  -S       a doubtful page reads one way within a call (far fewer states)\n"
 "  -P       do not check that writes come back (NA07)\n"
 "  -R       random histories, -d steps each, until the time is up\n"
@@ -1595,8 +1618,8 @@ static const char usage[] =
 "  -Y       with -R: rounds of what cuts leave behind\n"
 "  -z SEED  of the random histories (1)\n"
 "  -w N     processes (8)   -t SECS  time limit (60)   -q DIR  for its files (.)\n"
-"  -r HEX   repeat a history, as DIR/found_* has it, with the same -b -e -m -c -k -S, and\n"
-"           print it\n";
+"  -r HEX   repeat a history, as DIR/found_* has it, with the same -b -e -m -c -k -S -T,\n"
+"           and print it\n";
 
 static int Repeat(const char *hex)
 {
@@ -1668,6 +1691,11 @@ static int Run(void)
         kill(0, SIGTERM);
     }
     if (isDead) return 3;
+    if (maxTasks > 0)
+    {
+        printf("%llu calls of the task, %llu did something\n", (unsigned long long)sh->tasks,
+               (unsigned long long)sh->taskWork);
+    }
     if (isRandom)
     {
         printf("WALKED %llu histories, %llu steps, %llu cuts, %llu writes acknowledged and %llu "
@@ -1698,7 +1726,7 @@ int main(int argc, char **argv)
     const char *init = "", *repeat = NULL;
     int i, o;
 
-    while ((o = getopt(argc, argv, "ab:i:d:c:o:e:m:kSPRX:Yz:w:t:q:r:")) != -1)
+    while ((o = getopt(argc, argv, "ab:i:d:c:o:e:m:kSPRT:X:Yz:w:t:q:r:")) != -1)
     {
         switch (o)
         {
@@ -1714,6 +1742,7 @@ int main(int argc, char **argv)
         case 'S': isOneReading = 1; break;
         case 'P': isProbe = 0; break;
         case 'R': isWalk = 1; break;
+        case 'T': maxTasks = atoi(optarg); break;
         case 'X': burst = atoi(optarg); break;
         case 'Y': isLeft = 1; break;
         case 'z': seed = strtoull(optarg, NULL, 0); break;
@@ -1725,6 +1754,7 @@ int main(int argc, char **argv)
         }
     }
     if ((optind < argc) || (blocks < 2) || (blocks > BLOCKS) || (workers < 1) ||
+        (maxTasks < 0) || (maxTasks > 200) ||
         (workers > MAX_WORKERS)) { fputs(usage, stderr); return 2; }
     startTime = Now();
     geo.blockCount = (uint16_t)blocks;
@@ -1732,6 +1762,7 @@ int main(int argc, char **argv)
     geo.pageSize = PAGE_SIZE;
     geo.spareSize = SSF_NAND_MAX_SPARE_SIZE;
     geo.codewords = 1;
+    geo.scrubBits = (maxTasks > 0) ? 1u : 0;
     g.phase = OFF;
     memset(g.shown, UNKNOWN, sizeof(g.shown));
     for (i = 0; i < SECTORS; i++) { g.setCount[i] = 1; memset(g.set[i][0], 0xff, BYTES); }

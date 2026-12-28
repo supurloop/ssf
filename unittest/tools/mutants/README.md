@@ -17,7 +17,7 @@ C04).
 ## Running
 
 ```sh
-unittest/tools/mutants/run.sh                 # all 461, about 4 minutes on 24 CPUs
+unittest/tools/mutants/run.sh                 # all 463, about 4 minutes on 24 CPUs
 unittest/tools/mutants/run.sh 'ssffsr_LR14'   # those whose name matches a regex
 ```
 
@@ -43,7 +43,8 @@ unit test runs the cases whose sizes follow the sector size at 512 bytes, about 
 others need 4 KB sectors. Today, the first two
 builds catch every mutant that is caught but `ssffsr_LR07_short`, which needs 1-byte records.
 ssfnand is built with its default options, with no spare and no pre-erased block, and with the
-largest blocks and pages; each build catches every ssfnand mutant that is caught.
+largest blocks and pages; each build catches every ssfnand mutant that is caught, but for
+`ssfnand_NA12_aheadused` in the one with no pre-erased block.
 
 ## A patch
 
@@ -79,7 +80,7 @@ survives is a missing test: write the test, show it failing on the mutant, then 
 
 ## By entry
 
-381 mutants of ssffs and ssffsr cover 74 of the 76 entries. The unit tests catch 356; the
+381 mutants of ssffs and ssffsr cover 74 of the 76 entries. The unit tests catch 357; the
 tools catch 19 more. The last column names the mutants that survive the unit tests; the
 sections after the table say why.
 
@@ -143,7 +144,7 @@ sections after the table say why.
 | LR11 | Format is all or nothing | 3 | 3 |  |
 | LR12 | Reset is all or nothing | 3 | 3 |  |
 | LR13 | Flash that does not answer is not a blank volume | 9 | 8 | `ssffsr_LR13_noreread` |
-| LR14 | One bad read is not a loss | 19 | 18 | `ssffsr_LR14_failflag` |
+| LR14 | One bad read is not a loss | 19 | 19 |  |
 | LR15 | A lasting bad unit or sector never stops the log | 13 | 13 |  |
 | LR16 | The spare is known blank before use | 3 | 3 |  |
 | LR17 | Even wear | 2 | 2 |  |
@@ -164,14 +165,15 @@ sections after the table say why.
 
 ## ssfnand
 
-80 mutants, each named after the first entry of the NAND standard it breaks. The unit tests catch
-75, each in every build, and `tools/fsrace` the 5 without the lock. The table is of first entries.
+82 mutants, each named after the first entry of the NAND standard it breaks. The unit tests catch
+77, each in every build but `ssfnand_NA12_aheadused`, which needs a pre-erased block, and
+`tools/fsrace` the 5 without the lock. The table is of first entries.
 Every NA entry has one. For NA17 `unittest/_storage/ssfnand_upper_main.c`, ssffs and ssffsr on the
-layer, fails too with `ssfnand_NA17_append`, and with 24 of the other 74 without `lock` in the name.
+layer, fails too with `ssfnand_NA17_append`, and with 26 of the other 76 without `lock` in the name.
 
 | Entry | Promise | Mutants | Caught | Survive |
 |---|---|---|---|---|
-| NA01 | Durability | 15 | 15 |  |
+| NA01 | Durability | 16 | 16 |  |
 | NA02 | A cut op is done or not done | 1 | 1 |  |
 | NA03 | A cut op is settled before anything is built on it | 7 | 7 |  |
 | NA04 | A failed call changes nothing | 2 | 2 |  |
@@ -182,7 +184,7 @@ layer, fails too with `ssfnand_NA17_append`, and with 24 of the other 74 without
 | NA09 | Mount succeeds | 2 | 2 |  |
 | NA10 | An outage looks like an outage | 3 | 3 |  |
 | NA11 | Damage stays where it is | 1 | 1 |  |
-| NA12 | NAND rules | 3 | 3 |  |
+| NA12 | NAND rules | 4 | 4 |  |
 | NA13 | Reads write nothing | 2 | 2 |  |
 | NA14 | Verify, retire, scrub | 16 | 16 |  |
 | NA15 | Bounded work and even wear | 4 | 4 |  |
@@ -193,7 +195,7 @@ layer, fails too with `ssfnand_NA17_append`, and with 24 of the other 74 without
 - `ssfnand_NA16_lock*`: a call without the lock. The unit test has one thread. `tools/fsrace` runs
   two partitions on two threads with the task on a third, and reports each of the five.
 - `tools/fsnandcheck/run.sh faults` checks that the exhaustive and the random searches of
-  `tools/fsnandcheck` find 18 of the mutants too, among them
+  `tools/fsnandcheck` find 20 of the mutants too, among them
   the faults C3-01 to C3-05, C3-09 and C3-20 of `wip/fs_audit_3.txt` put back.
 
 Changing every comparison, constant, flag and statement of `ssfnand.c`, one at a time, gave 1251
@@ -241,10 +243,6 @@ that a fault in the spec cannot reach.
 - `ssffsr_LR13_noreread`: Mount does not repeat a failed read once the flash answers.
   `_SSFFSRReadAgain`, the older retry, repeats it, and its mutant `ssffsr_LR14_again` is
   caught (FS-34).
-- `ssffsr_LR14_failflag`: one failed sector-header read counts as both reads failing. Only
-  Format uses that flag, and only to give DEVICE when every sector fails. So the mutant can
-  turn OK into DEVICE, a refusal that writes nothing, and only if every sector's header read
-  fails once. The simulator arms one read fault at a time.
 
 Caught by a tool:
 

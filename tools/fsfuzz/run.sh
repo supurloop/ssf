@@ -11,19 +11,21 @@
 #
 # Fault modes:
 #   ssffs:   none; cut (power cuts); fail (cuts, program and erase failures); weak (a cut leaves
-#            bits that later read back as they were, or either way on each read); decay1 (one
-#            decayed bit or unreadable unit); decayN (many, with cuts); rdfault (one-time read
-#            faults); forge (cuts, and records forged or copied elsewhere without the key while
-#            unmounted; encrypted only); tail (one cut leaves the last bytes of a slot, its CRC
-#            at least, reading erased; once the slot is void they read whole, then erased again,
-#            and so on: nothing acknowledged may change). decayN and rdfault accept any content ever written to
-#            the name, so a clean run is no evidence for AR11 or AR19 (deletion lasts; a
-#            transient bad read does not become a loss): the unit tests carry those, and the mutants for them are
-#            not caught here at small counts (A8-10). One fail history in four has a sector that from some step on never erases
-#            and one in four a program unit that never programs (content checks only from then
-#            on). Every history checks that no program unit is
-#            programmed twice between erases (C08); in every other one a marginal bit holds its
-#            value for a power cycle
+#            bits that later read back as they were, or either way on each read; only a file
+#            whose newest record is on those bits may lose it, the limits of AR01 and AR05);
+#            decay1 (one decayed bit or unreadable unit); decayN (many, with cuts); rdfault
+#            (one-time read faults); forge (cuts, and records forged or copied elsewhere
+#            without the key while unmounted; encrypted only); tail (one cut leaves the last
+#            bytes of a slot, its CRC at least, reading erased; once the slot is void they read
+#            whole, then erased again, and so on: nothing acknowledged may change). decayN and
+#            rdfault accept any content ever written to the name, so a clean run is no evidence
+#            for AR11 or AR19 (deletion lasts; a transient bad read does not become a loss):
+#            the unit tests carry those, and the mutants for them are not caught here at small
+#            counts (A8-10). One fail history in four has a sector that from some step on never
+#            erases and one in four a program unit that never programs (content checks only
+#            from then on). Every history checks that no program unit is programmed twice
+#            between erases (C08); in every other one a marginal bit holds its value for a
+#            power cycle
 #   ssffsr:  1 cuts; 2 cuts and failures; 3 cuts and single decay events; 4 everything at once,
 #            and bits of a cut op that read either way on each read (safety checks only)
 #            In every mode one history in four has a sector that from some step on never erases
@@ -58,7 +60,7 @@
 #
 # To repeat one failure, run the listed command with its seed, one history and -v (every step). A
 # seed repeats a history only with the same tester, simulator and configuration.
-#   fsfuzz:   -S SEED -n 1 -o OPS -m MODE -s SECTORS -e KEYED -k KIND (an SSFFSSimCut_t; 6, the
+#   fsfuzz:   -S SEED -n 1 -o OPS -m MODE -s SECTORS -e KEYED -k KIND (an SSFFSSimCut_t; 7, the
 #             default, draws one for each cut) -v
 #   fsrfuzz:  --seed SEED --count 1 --ops OPS --mode MODE -v
 #   nandfuzz: -m MODE -S SEED -n 1 -v (-o STEPS, default 3000)
@@ -79,7 +81,7 @@
 #   RMHALFVOID     still FULL after reclaim or Mount because a cut half programmed a status unit
 #                  of the file's record or left it unreadable (FS-44), until reclaim can move
 #                  it (FS-36 limit)
-#   MAXW, TIMING   maxWriteBytes and freeBytes are estimates
+#   MAXW           maxWriteBytes is an estimate
 #   FMTMIX         a cut Format that had to erase a sector with files (SSFFSFormat())
 #   RESIDUE        zeros left past the length after an OLDER_VERSION read
 # A decayN history on 2 sectors also ends, as a pass, at a Mount NOT_FORMATTED or DEVICE when decay
@@ -204,7 +206,7 @@ if [ -e "$out/log/build_failed" ]; then
 fi
 
 # One line per job: a log name, then the command
-accept=TMFBUSY,TMFEXCL,TMFPUMPX,TMFHELD,TMFNOROOM,TMFBADSEC,RMFULL,RMHALFVOID,MAXW,TIMING,FMTMIX,RESIDUE
+accept=TMFBUSY,TMFEXCL,TMFPUMPX,TMFHELD,TMFNOROOM,TMFBADSEC,RMFULL,RMHALFVOID,MAXW,FMTMIX,RESIDUE
 list() {
     if [ "$what" = all ] || [ "$what" = nand ]; then
         for b in $nand_names; do for m in 7 17 31 33 79 129 257 545 1055 2063; do

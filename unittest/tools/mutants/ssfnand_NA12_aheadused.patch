@@ -1,0 +1,14 @@
+Control: The task erases ahead the block that holds sector 0.
+Entry: NA12
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -1870,6 +1870,7 @@ bool SSFNANDTask(SSFNAND_t *nand)
+     if ((erased + 1u) <= SSF_NAND_PRE_ERASED)
+     {
+         b = _SSFNANDLeastWorn(nand, SSF_NAND_BLOCK_FREE);
++        if (nand->sector[0].block != SSF_NAND_NONE) b = nand->sector[0].block;
+         if (b != SSF_NAND_NONE)
+         {
+             /* An outage is no work done: a caller that loops while there is some must end */

@@ -110,6 +110,9 @@ factory bad blocks and worn blocks.
   - Factory marks other than `0x00` in page 0 of the block.
   - A program that fails with no effect: a `STATUS` failure lands torn and uses the page. Only a
     `PART` failure, which reports success, leaves the page as it was.
+  - An erase with no effect. One that reports success always erases at least page 0 of the block. One
+    that reports failure keeps each used page by a seeded draw, so a block of which nothing was
+    erased cannot be asked for, and is unlikely.
   - A failure that lasts, other than a worn block: its programs land torn and its erases are left
     incomplete, and both report it. A block whose every program or erase fails late or without a
     status needs a failure armed before each op.

@@ -419,7 +419,7 @@ LR14  One bad read is not a loss
       ssffsr_LR14_cutvote             _SSFFSRUTMountCutMisread
       ssffsr_LR14_devwipe             _SSFFSRUTFailWipes
       ssffsr_LR14_erased2             _SSFFSRUTMountTearMisread
-      ssffsr_LR14_failflag            argued in the README
+      ssffsr_LR14_failflag            _SSFFSRUTFormat
       ssffsr_LR14_hdr                 _SSFFSRUTFormat
       ssffsr_LR14_hdr9                _SSFFSRUTMountHeadMisread
       ssffsr_LR14_headonce            _SSFFSRUTMountHeaderMisread

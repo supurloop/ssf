@@ -552,6 +552,15 @@ static void _SSFFSRUTFormat(void)
     _SSFFSRUTCheckFormatted(3, 8, 6000u + ss);
     SSF_ASSERT(memcmp(&_ssfFSRUTMem[ss], &_ssfFSRUTSnap[ss], 2u * ss) == 0);
 
+    /* One failed read of each sector's header is no flash that does not answer (LR14) */
+    for (i = 0; i < SSF_FSR_UT_SECTORS; i++)
+    {
+        SSF_ASSERT(SSFFSSimReadFaultAdd(&_ssfFSRUTSim, i * SSF_FSR_SECTOR_SIZE, 0,
+                                        SSF_FS_SIM_READ_FAULT_FAIL, 0));
+    }
+    SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, &outcome));
+    _SSFFSRUTCheckFormatted(0, 9, 6000u + (2u * ss));
+
     /* The old head in the last sector wraps the new head to sector 0 */
     _SSFFSRUTSimInit();
     _SSFFSRUTPutHeader(1, 9, 100u);

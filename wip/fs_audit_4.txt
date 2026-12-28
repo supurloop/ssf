@@ -181,10 +181,13 @@ D2-04  FIXED Low, P3   the first record in a new sector fails: no erase-ahead, s
               Fix: start it whenever a sector was opened.
               FIXED 2026-12-28 so. Test _SSFFSRUTOpenedFails, mutant ssffsr_LR18_failed. _SSFFSRUTAppendFail expected the spare
               not erased and now expects it erased. With D2-03: s2/h.c stopped in 36 of 84 jobs before, in none now.
-D2-05  OPEN  Low, P4   encrypted, a record torn by a cut reads AUTH_FAIL; documents, LR02 and LR04 say CORRUPT. An application may take a
+D2-05  FIXED Low, P4   encrypted, a record torn by a cut reads AUTH_FAIL; documents, LR02 and LR04 say CORRUPT. An application may take a
               power cut for tampering. Wording only, in both.
-D2-06  OPEN  Low, P1   a new header that reads wholly erased at one Mount and whole later loses the records between. No code can tell;
+              FIXED 2026-12-28 in ssffsr.md. Words added to LR02 and LR04, approved by the user.
+D2-06  FIXED Low, P1   a new header that reads wholly erased at one Mount and whole later loses the records between. No code can tell;
               ssffs states it (AR05), ssffsr does not. Standard: one clause in LR01.
+              FIXED 2026-12-28 in ssffsr.md ("Weak bits after a cut"). s2/grp.c on the current code: lost only if the whole
+              program reads erased. Clause added to LR01, approved by the user.
 ssfnand (Notes: no entry refuted)
 D3-02  OPEN  Note      nandcheck and nandfuzz do not check NA08 and NA11, nandcheck has no NF05 event and only one-page images;
               mutants of these pass both (NT01, NT03, NT04). The layer is right on them in the reviewer's model.

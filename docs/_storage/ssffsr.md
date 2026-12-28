@@ -63,7 +63,9 @@ encryption. No heap.
   drops old sectors serviced or not; a consumer that falls behind reads `LOST`.
 - **Durability:** Append, Service and Reset are complete on flash when they return; power may be
   removed at any time and Unmount writes nothing. A cut during an Append loses that record only,
-  which reads once as `CORRUPT` if torn, and Append goes on after it in the same sector. The
+  which reads once as `CORRUPT` (`AUTH_FAIL` encrypted) if torn, and Append goes on after it in
+  the same sector. So on an encrypted volume one `AUTH_FAIL` after a power cut or a failed Append is
+  expected, and is no sign of tampering by itself. The
   exception is a cut in the record's first program, which holds its header: up to
   `SSF_FSR_WORK_BUF_SIZE` bytes (with a buffer under 8 bytes, the programs up to the header's
   eighth byte), or the 8-byte header alone (unencrypted, program unit 8 or less).
@@ -72,7 +74,8 @@ encryption. No heap.
   logged between, can empty the log: about `sectorCount` such cuts in a row. Log less at boot, or
   wait for the supply to be stable first.
   A program that reports failure (`DEVICE`) costs what a cut there costs: that record only, which
-  reads once as `CORRUPT`, and the retry goes on after it in the same sector. The rest of the
+  reads once as `CORRUPT` (`AUTH_FAIL` encrypted), and the retry goes on after it in the same
+  sector. The rest of the
   sector is given up, as after a cut in the first program, in four cases: the failed program was
   the record's first; the record may read whole all the same (the failed program landed, or
   the flash does not answer to tell, and it was the record's last or left under 4 bytes of it to
@@ -96,6 +99,9 @@ encryption. No heap.
   A newer header that reads bad at Mount, or good and bad by turns, could end the sector before it
   when it reads good later. Mount then takes no more records in that sector, and the next Append
   opens another: the rest of one sector is given up.
+  Known limit: a newer header that reads wholly erased at one Mount and whole at a later one, every
+  bit weak at once, cannot be told from free space. Records appended between those Mounts are lost,
+  though `Append` returned `true`.
   A cut can also leave a weak bit in free space that still reads erased. A record appended there reads
   back good and `Append` returns `true`, but where it needs a 1 the program does not touch the cell: if
   the bit reads 0 later, that record is lost, and if it is in a header, those after it as above.
@@ -184,7 +190,7 @@ encryption. No heap.
   | `BUF_TOO_SMALL` | `ReadRecord` (false) | Nothing copied and the record not passed; `*recordLen` is the length in the record's header; the record is not checked yet. |
   | `LOST` | `ReadRecord` (false) | The reader's record was dropped (ring or `Reset`); the reader moved to the oldest record. |
   | `CORRUPT` | `ReadRecord` (false) | A record or the rest of a sector failed its checks, or a record is longer than `SSF_FSR_MAX_RECORD` and `bufOut`, and was skipped; `*recordLen` is 0. The buffer is zeroed for a bad or too long data record, and left as it was for a bad record header, sector header or service record. |
-  | `AUTH_FAIL` | `ReadRecord` (false) | An encrypted record failed authentication and was skipped; `*recordLen` is 0. The buffer is zeroed, or for a service record left as it was. |
+  | `AUTH_FAIL` | `ReadRecord` (false) | An encrypted record failed authentication (changed, decayed, or torn by a cut or a failed program) and was skipped; `*recordLen` is 0. The buffer is zeroed, or for a service record left as it was. |
   | `DEVICE` | `Format`, `Mount`, `Append`, `Reset`, `Service`, `Task`, `ReadRecord` (false) | A program or erase failed (read-back verify included): try again; a bad sector is passed over. Over [`ssfnand`](ssfnand.md), first see whether the [layer needs a remount](ssfnand.md#ssfnandisremountneeded): until then every write returns `DEVICE`. `Mount`, `Format`: the flash is not answering; nothing written: try again, never format on it. `Append`: the record is not confirmed; it may still appear after a remount. The retry goes on in the same sector unless the record's first program failed (Durability, above). `Task`: the spare did not read back erased; the next sector open erases it again. `ReadRecord`: a read failed; the record was not passed, and nothing of it is in the buffer: zeroed if the record or its check did not read, else left as it was. |
   | `NOT_FORMATTED` | `Mount` (false) | No valid sector header. |
   | `MISMATCH` | `Mount`, `Format`, `Append`, `Reset`, `Service` (false) | `Mount`: another geometry or format version, or a crafted header. `Append`, `Reset`, `Service`: counters exhausted, which honest flash never reaches; format again. `Format`: counters exhausted and the salt is already on flash; format with a new salt. |
@@ -767,7 +773,7 @@ spare's erase and returns without waiting for it; the first open after a Mount a
 spare it opens, in the call. After `false` readers do not see the record in this mount; after
 `DEVICE` it may still appear after a remount (a program that landed but failed its read-back),
 so a retry can duplicate it. A retry after `DEVICE` lands in the same sector, after the failed
-record, which reads once as `CORRUPT`. If the failed program was the record's first, or the
+record, which reads once as `CORRUPT` (`AUTH_FAIL` encrypted). If the failed program was the record's first, or the
 record may have landed whole, the retry opens the next sector instead, which in a full ring
 drops the oldest one sector early.
 

@@ -24,8 +24,8 @@ VERDICT
   Converged: ssfnand (no counterexample to NA01 to NA14, NA16), ssfcfg (no functional finding), security (nothing
   forged accepted, no memory error, no keystream repeat, no secret left outside known.txt).
   Not converged at the audit: ssffs has one real loss path in the Mount slot walk (D1-01, fixed since); ssffs and ssffsr have narrow gaps where
-  a marginal header, a marginal erase or an outage in a sector open is not covered (in ssffs D1-02 and D1-03,
-  fixed since).
+  a marginal header, a marginal erase or an outage in a sector open is not covered (D1-02, D1-03, D2-01 and
+  D2-02, fixed since).
 
 ====================================================================================================
 HIGH
@@ -96,7 +96,7 @@ D1-03  FIXED Medium, P2 to P3  ssffs: reclaim moves an untouched file into a sec
           both header copies of the only sectors with one, beyond AR09. The fuzzer now accepts that on more than
           2 sectors if decay hit both copies of a sector since its last erase.
 
-D2-01  OPEN  Medium, P2  ssffsr: records lost after a newer header flickers through both Mount scans
+D2-01  FIXED Medium, P2  ssffsr: records lost after a newer header flickers through both Mount scans
         [reproduced, rechecked]
   Where:  ssffsr.c SSFFSRMount, "a second misread mounts as found"; _SSFFSRMountIsMisread (1212).
   Rule:   undocumented gap in LR01; decision 22 states the reverse case only.
@@ -105,8 +105,18 @@ D2-01  OPEN  Medium, P2  ssffsr: records lost after a newer header flickers thro
   Evidence: s2/t.c T4: 21,278 of 200,000 such histories, all of them with a loss.
   Fix:    after the second scan, if still misread, close the head.
   Standard change: no.
+  FIXED   2026-12-28, as proposed and for one case more. A header misread in both scans closes the head. The newer
+          header can also be two sectors on, past a bad sector that reads blank; Mount did not look there. Now it
+          does, for one that reads good or that a cut may have left (its sequence and start field not below the
+          head's), and the next open skips a sequence. Starting that open past the spare was tried and
+          dropped: on 3 sectors with one bad for good every Append then gave DEVICE (found by fsfuzz).
+          Price: the rest of one sector at such a Mount; 1 or 2 more header reads at a Mount.
+          Not covered: the sector passed over works again, the log has just wrapped (it is the last sector, the
+          cut header in sector 0): both headers then have one sequence and Mount takes sector 0 (by code
+          reading, not reproduced).
+          s2/t.c T4: 21,278 losses before, none now. Test _SSFFSRUTMountFlicker, mutants ssffsr_LR01_flicker, _pastbad.
 
-D2-02  OPEN  Medium, P2  ssffsr: a read outage in a sector open drops the history of this mount
+D2-02  FIXED Medium, P2  ssffsr: a read outage in a sector open drops the history of this mount
         [reproduced, rechecked]
   Where:  ssffsr.c _SSFFSROpenAt (1713), _SSFFSROpenWindow, _SSFFSRWalkWindow (1021).
   Rule:   LR14 ("a record lost, skipped or overwritten ... in an outage").
@@ -116,6 +126,11 @@ D2-02  OPEN  Medium, P2  ssffsr: a read outage in a sector open drops the histor
   Evidence: s2/t.c T3, s2/t3b.c.
   Fix:    the read guard Mount uses around _SSFFSROpenWindow; DEVICE if the flash went silent. Nothing is written yet.
   Standard change: no.
+  FIXED   2026-12-28 so, and two places more: such an outage does not count against the sector (a good one could be
+          passed over), and it no longer shrinks the window after an open that failed past the spare. Tests
+          _SSFFSRUTOutageOpen, _SSFFSRUTOutageAgain, mutants ssffsr_LR14_window, _blame, _rewalk.
+          s2/h.c, modes 17, 19 and 131: 10 lost or passed records before, none now; the stops left are D2-03, D2-04.
+          Flash 0.2 KB more for both.
 
 D3-01  OPEN  Medium, P5  ssfnand.md:102: the wear bound of 1.3 does not hold  [reproduced]
   Rule:   NA15 ("measured wear ... above ssfnand.md").

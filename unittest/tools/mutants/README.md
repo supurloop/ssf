@@ -17,7 +17,7 @@ C04).
 ## Running
 
 ```sh
-unittest/tools/mutants/run.sh                 # all 451, about 4 minutes on 24 CPUs
+unittest/tools/mutants/run.sh                 # all 456, about 4 minutes on 24 CPUs
 unittest/tools/mutants/run.sh 'ssffsr_LR14'   # those whose name matches a regex
 ```
 
@@ -79,7 +79,7 @@ survives is a missing test: write the test, show it failing on the mutant, then 
 
 ## By entry
 
-371 mutants of ssffs and ssffsr cover 74 of the 76 entries. The unit tests catch 346; the
+376 mutants of ssffs and ssffsr cover 74 of the 76 entries. The unit tests catch 351; the
 tools catch 19 more. The last column names the mutants that survive the unit tests; the
 sections after the table say why.
 
@@ -130,7 +130,7 @@ sections after the table say why.
 | AS08 | No timing leak of secrets through branches | 2 | 0 | `ssffs_AS08_ct`, `ssffs_AS08_tag` |
 | AS09 | Standard constructions | 0 | 0 | No mutant: see below |
 | AS10 | Records and headers are authentic | 20 | 19 | `ssffs_AS10_k_live_unchecked` |
-| LR01 | Durability | 5 | 5 |  |
+| LR01 | Durability | 7 | 7 |  |
 | LR02 | Atomic append | 6 | 6 |  |
 | LR03 | Records read back exactly, in order | 10 | 10 |  |
 | LR04 | Failed append | 1 | 1 |  |
@@ -143,7 +143,7 @@ sections after the table say why.
 | LR11 | Format is all or nothing | 3 | 3 |  |
 | LR12 | Reset is all or nothing | 3 | 3 |  |
 | LR13 | Flash that does not answer is not a blank volume | 9 | 8 | `ssffsr_LR13_noreread` |
-| LR14 | One bad read is not a loss | 16 | 15 | `ssffsr_LR14_failflag` |
+| LR14 | One bad read is not a loss | 19 | 18 | `ssffsr_LR14_failflag` |
 | LR15 | A lasting bad unit or sector never stops the log | 13 | 13 |  |
 | LR16 | The spare is known blank before use | 3 | 3 |  |
 | LR17 | Even wear | 2 | 2 |  |

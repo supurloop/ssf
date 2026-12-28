@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -1730,7 +1730,7 @@
+@@ -1862,7 +1862,7 @@ static SSFFSROutcome_t _SSFFSROpenSector
      if (isAnswering && (vol->spareFails < SSF_FSR_MAX_PASSED)) vol->spareFails++;
  
      /* Was a sector after the spare tried? It may have been erased: the window as Mount sees it */
 -    if (isAnswering && (passed > 0))
 +    if (false)
      {
+         vol->readGuard = SSF_FSR_GUARD_ON;
          _SSFFSRWalkWindow(vol, vol->head, vol->headSequence,
-                           _SSFFSRPrevSequence(vol->headSequence, vol->isHeadSkip, vol->headPassed),

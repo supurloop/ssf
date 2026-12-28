@@ -4,12 +4,13 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -1231,7 +1231,7 @@ static bool _SSFFSRMountIsMisread(SSFFSR
-         j = (uint16_t)((j + 1u) % vol->sectorCount);
-         if (_SSFFSRReadHeader(vol, vol->ctx, j, h, NULL, NULL) &&
-             _SSFFSRIsHeaderOurs(h, j, vol->sectorCount) && (h->sequence > vol->headSequence))
--        { return true; }
-+        { return false; }
-         /* No, a newer head decayed: the next open skips its sequence and the head is closed */
-         /* so that open comes first                                                          */
-         vol->isSkipNext = true;
+@@ -1253,8 +1253,7 @@ static bool _SSFFSRMountIsMisread(SSFFSR
+         /* Is it newer? If not it is the oldest one */
+         if (_SSFFSRIsHeaderOurs(h, k, vol->sectorCount) && (h->sequence > vol->headSequence))
+         {
+-            vol->isSkipNext = true;
+-            return true;
++            return false;
+         }
+     }
+     else if (_SSFFSRMayBeNewer(vol, k))

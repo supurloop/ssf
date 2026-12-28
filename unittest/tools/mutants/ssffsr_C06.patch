@@ -4,8 +4,8 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -2044,7 +2044,6 @@
-     }
+@@ -2515,7 +2515,6 @@ bool SSFFSRMount(SSFFSRVol_t *vol, void
+     if (isMisread) vol->isHeadClosed = true;
      if (outcome != SSF_FSR_OUTCOME_OK)
      {
 -        _SSFFSRZeroVol(vol);

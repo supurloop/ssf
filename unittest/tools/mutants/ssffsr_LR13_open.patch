@@ -4,10 +4,10 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -1806,7 +1806,6 @@ static SSFFSROutcome_t _SSFFSROpenSector
-         if (outcome != SSF_FSR_OUTCOME_DEVICE) return outcome;
-         /* A flash that does not answer says nothing about the sector */
-         isAnswering = _SSFFSRIsAnswering(vol->ctx, vol->sectorCount);
+@@ -1847,7 +1847,6 @@ static SSFFSROutcome_t _SSFFSROpenSector
+         isAnswering = (vol->readGuard != SSF_FSR_GUARD_SILENT) &&
+                       _SSFFSRIsAnswering(vol->ctx, vol->sectorCount);
+         vol->readGuard = SSF_FSR_GUARD_OFF;
 -        if (isAnswering == false) break;
          /* Is it the first failure of this open? A failed erase-ahead does not count */
          if (vol->spareFails == 0)

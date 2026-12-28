@@ -340,6 +340,8 @@ LR01  Durability
       ssffsr_LR01_LR02_torn           _SSFFSRUTMountTorn
       ssffsr_LR01_cur                 _SSFFSRUTBadSector
       ssffsr_LR01_first               _SSFFSRUTFailGoesOn, _SSFFSRUTMountTorn
+      ssffsr_LR01_flicker             _SSFFSRUTFlickerOutage
+      ssffsr_LR01_pastbad             _SSFFSRUTFlickerOutage
       ssffsr_LR01_weakhdr             _SSFFSRUTMountTorn
       ssffsr_LR14_headonce            _SSFFSRUTMountHeaderMisread
 LR02  Atomic append
@@ -408,6 +410,7 @@ LR13  Flash that does not answer is not a blank volume
       ssffsr_LR13_silentok            _SSFFSRUTNoAnswer
 LR14  One bad read is not a loss
       ssffsr_LR14_again               _SSFFSRUTBackground
+      ssffsr_LR14_blame               _SSFFSRUTFlickerOutage
       ssffsr_LR14_cleanskip           _SSFFSRUTReadBadPlaces
       ssffsr_LR14_cutvote             _SSFFSRUTMountCutMisread
       ssffsr_LR14_devwipe             _SSFFSRUTFailWipes
@@ -421,8 +424,10 @@ LR14  One bad read is not a loss
       ssffsr_LR14_outage              _SSFFSRUTReadBadPlaces
       ssffsr_LR14_rec                 _SSFFSRUTMountMisread
       ssffsr_LR14_rechdr              _SSFFSRUTMountMisread
+      ssffsr_LR14_rewalk              _SSFFSRUTFlickerOutage
       ssffsr_LR14_verify              _SSFFSRUTAppendReadAgain
       ssffsr_LR14_walk                _SSFFSRUTReadPassed
+      ssffsr_LR14_window              _SSFFSRUTFlickerOutage
 LR15  A lasting bad unit or sector never stops the log
       ssffsr_LR15                     _SSFFSRUTMountTorn, _SSFFSRUTBadSector
       ssffsr_LR15_all                 _SSFFSRUTOpenBounds

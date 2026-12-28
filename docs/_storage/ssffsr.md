@@ -92,6 +92,9 @@ encryption. No heap.
   after it, and they are lost when the bit changes: the rest of that sector for a record header, all
   of its records for a sector header, though `Append` returned `true`. Mount cannot tell such a header
   from a good one. Older sectors are lost too only if the sector header is no longer the newest.
+  A newer header that reads bad at Mount, or good and bad by turns, could end the sector before it
+  when it reads good later. Mount then takes no more records in that sector, and the next Append
+  opens another: the rest of one sector is given up.
   A cut can also leave a weak bit in free space that still reads erased. A record appended there reads
   back good and `Append` returns `true`, but where it needs a 1 the program does not touch the cell: if
   the bit reads 0 later, that record is lost, and if it is in a header, those after it as above.
@@ -117,7 +120,9 @@ encryption. No heap.
   twice in a row counts as damage. At Mount and in a sector open a record then counts as torn and a
   sector header as decayed, so a unit that never reads back (ECC after a cut) never stops the
   volume. When a read fails in Mount, it reads sector headers until one reads; if none does, the
-  flash is not answering: Mount returns `DEVICE` and writes nothing. `Format` does the same if no
+  flash is not answering: Mount returns `DEVICE` and writes nothing. A call that opens a sector does
+  the same before its erase: it returns `DEVICE` with nothing changed, so an outage does not drop
+  older records. `Format` does the same if no
   sector header reads back. `ReadRecord` returns `DEVICE` with the record not passed; the same read
   failing again on that reader (a length query in between does not count) is `CORRUPT`, moved on.
   While no sector header reads, the flash is not answering: `ReadRecord` returns `DEVICE` each time
@@ -605,7 +610,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 10.3–12.8 KB | — | 1.1–2.9 KB | — |
+| 10.5–13.1 KB | — | 1.1–2.9 KB | — |
 
 - **Levers:** low end without encryption and one consumer; high end with encryption and 4.
 - **Peak Stack** is ssffsr's own; add the port's program call. Without encryption the peak is

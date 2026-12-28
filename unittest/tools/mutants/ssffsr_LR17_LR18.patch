@@ -4,8 +4,8 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -1622,8 +1622,7 @@
-     _SSFFSROpenWindow(vol, s, passed, vol->headSequence + step, start, streamStart, &win);
+@@ -1751,8 +1751,7 @@ static SSFFSROutcome_t _SSFFSROpenAt(SSF
+     vol->readGuard = SSF_FSR_GUARD_OFF;
  
      /* Only the sector right after the head is erased ahead; any not blank is erased now */
 -    if (((passed != 0) || (vol->spareState != SSF_FSR_SPARE_BLANK)) &&

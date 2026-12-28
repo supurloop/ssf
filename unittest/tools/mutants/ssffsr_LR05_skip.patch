@@ -4,10 +4,10 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -1087,7 +1087,6 @@ static bool _SSFFSRMountIsMisread(SS
-         { return true; }
-         /* No, a newer head decayed: the next open skips its sequence and the head is closed */
-         /* so that open comes first                                                          */
+@@ -1268,7 +1268,6 @@ static bool _SSFFSRMountIsMisread(SSFFSR
+     {
+         /* Yes, a newer head decayed: the next open skips its sequence and the head is closed */
+         /* so that open comes first                                                           */
 -        vol->isSkipNext = true;
          vol->isHeadClosed = true;
      }

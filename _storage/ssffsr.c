@@ -1206,12 +1206,32 @@ static bool _SSFFSRIsOtherKey(const uint8_t *key, const SSFFSRHeader_t *h)
 static uint64_t _SSFFSRBoundaryAtOrBefore(SSFFSRVol_t *vol, uint64_t offset);
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if sector i, whose header does not read good, may hold one newer than the head,  */
+/* cut in its program: bits not programmed read 1, so its sequence and start read no lower than  */
+/* written. An older header would need decay in both.                                            */
+/* --------------------------------------------------------------------------------------------- */
+static SSF_NOINLINE bool _SSFFSRMayBeNewer(SSFFSRVol_t *vol, uint16_t i)
+{
+    uint8_t raw[SSF_FSR_HEADER_SIZE];
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(i < vol->sectorCount);
+
+    return _SSFFSRReadAgain(vol, vol->ctx, SSF_FSR_SECTOR_OFFSET(i), raw, sizeof(raw)) &&
+           (_SSFFSRIsErased(raw, sizeof(raw)) == false) &&
+           ((SSF_GETU32LE(&raw[0]) & SSF_FSR_HEADER_MAGIC) == SSF_FSR_HEADER_MAGIC) &&
+           (SSF_GETU32LE(&raw[16]) > vol->headSequence) &&
+           (_SSFFSRGetU64(&raw[20]) >= vol->headStart);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if a header after the head is newer than it, so the scan misread it. If a newer  */
-/* head decayed instead, closes the head. h is work space.                                       */
+/* head was cut or decayed instead, closes the head. h is work space.                            */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSRMountIsMisread(SSFFSRVol_t *vol, SSFFSRHeader_t *h)
 {
     uint16_t j;
+    uint16_t k;
 
     SSF_REQUIRE((vol != NULL) && (h != NULL));
 
@@ -1224,16 +1244,30 @@ static bool _SSFFSRMountIsMisread(SSFFSRVol_t *vol, SSFFSRHeader_t *h)
         return _SSFFSRIsHeaderOurs(h, j, vol->sectorCount) &&
                (h->sequence > vol->headSequence);
     }
-    /* Is it written with no header? Two of three reads decide (A6-05) */
+    /* No, is the header after it newer than the head, or may a cut one be there? Its open     */
+    /* passed a bad sector over, which may read blank. The next open skips a sequence, so its  */
+    /* header is not the older one, and comes first if the head is closed                      */
+    k = (uint16_t)((j + 1u) % vol->sectorCount);
+    if (_SSFFSRReadHeader(vol, vol->ctx, k, h, NULL, NULL))
+    {
+        /* Is it newer? If not it is the oldest one */
+        if (_SSFFSRIsHeaderOurs(h, k, vol->sectorCount) && (h->sequence > vol->headSequence))
+        {
+            vol->isSkipNext = true;
+            return true;
+        }
+    }
+    else if (_SSFFSRMayBeNewer(vol, k))
+    {
+        vol->isSkipNext = true;
+        vol->isHeadClosed = true;
+        return false;
+    }
+    /* No, is sector j written with no header? Two of three reads decide (A6-05) */
     if (_SSFFSRIsBlankVoted(vol, SSF_FSR_SECTOR_OFFSET(j), SSF_FSR_HEADER_SIZE) == false)
     {
-        /* Yes, is the header after it newer than the head? */
-        j = (uint16_t)((j + 1u) % vol->sectorCount);
-        if (_SSFFSRReadHeader(vol, vol->ctx, j, h, NULL, NULL) &&
-            _SSFFSRIsHeaderOurs(h, j, vol->sectorCount) && (h->sequence > vol->headSequence))
-        { return true; }
-        /* No, a newer head decayed: the next open skips its sequence and the head is closed */
-        /* so that open comes first                                                          */
+        /* Yes, a newer head decayed: the next open skips its sequence and the head is closed */
+        /* so that open comes first                                                           */
         vol->isSkipNext = true;
         vol->isHeadClosed = true;
     }
@@ -1685,7 +1719,7 @@ static void _SSFFSROpenWindow(SSFFSRVol_t *vol, uint16_t s, uint8_t passed, uint
 
 /* --------------------------------------------------------------------------------------------- */
 /* Opens the sector passed + 1 after the head: sets the window, erases unless blank, programs    */
-/* its header.                                                                                   */
+/* its header. If the flash stops answering before the erase, DEVICE with readGuard SILENT.      */
 /* --------------------------------------------------------------------------------------------- */
 static SSFFSROutcome_t _SSFFSROpenAt(SSFFSRVol_t *vol, uint8_t passed, uint64_t streamStart,
                                      const uint64_t *cursors)
@@ -1710,7 +1744,11 @@ static SSFFSROutcome_t _SSFFSROpenAt(SSFFSRVol_t *vol, uint8_t passed, uint64_t 
 
     /* The window after the open, before any flash activity */
     s = (uint16_t)(((uint32_t)vol->head + 1u + passed) % vol->sectorCount);
+    vol->readGuard = SSF_FSR_GUARD_ON;
     _SSFFSROpenWindow(vol, s, passed, vol->headSequence + step, start, streamStart, &win);
+    /* Did the flash stop answering? Headers that did not read would leave the window (LR14) */
+    if (vol->readGuard == SSF_FSR_GUARD_SILENT) return SSF_FSR_OUTCOME_DEVICE;
+    vol->readGuard = SSF_FSR_GUARD_OFF;
 
     /* Only the sector right after the head is erased ahead; any not blank is erased now */
     if (((passed != 0) || (vol->spareState != SSF_FSR_SPARE_BLANK)) &&
@@ -1804,8 +1842,11 @@ static SSFFSROutcome_t _SSFFSROpenSector(SSFFSRVol_t *vol, uint64_t streamStart,
     {
         outcome = _SSFFSROpenAt(vol, passed, streamStart, cursors);
         if (outcome != SSF_FSR_OUTCOME_DEVICE) return outcome;
-        /* A flash that does not answer says nothing about the sector */
-        isAnswering = _SSFFSRIsAnswering(vol->ctx, vol->sectorCount);
+        /* A flash that does not answer, or did not before the erase, says nothing about the */
+        /* sector                                                                            */
+        isAnswering = (vol->readGuard != SSF_FSR_GUARD_SILENT) &&
+                      _SSFFSRIsAnswering(vol->ctx, vol->sectorCount);
+        vol->readGuard = SSF_FSR_GUARD_OFF;
         if (isAnswering == false) break;
         /* Is it the first failure of this open? A failed erase-ahead does not count */
         if (vol->spareFails == 0)
@@ -1823,11 +1864,14 @@ static SSFFSROutcome_t _SSFFSROpenSector(SSFFSRVol_t *vol, uint64_t streamStart,
     /* Was a sector after the spare tried? It may have been erased: the window as Mount sees it */
     if (isAnswering && (passed > 0))
     {
+        vol->readGuard = SSF_FSR_GUARD_ON;
         _SSFFSRWalkWindow(vol, vol->head, vol->headSequence,
                           _SSFFSRPrevSequence(vol->headSequence, vol->isHeadSkip, vol->headPassed),
                           vol->headPassed, vol->headStart, vol->streamStart,
                           (uint16_t)(vol->sectorCount - 2u), &win);
-        _SSFFSRSetWindow(vol, &win);
+        /* If the flash stops answering the window stays: the next open sets it */
+        if (vol->readGuard != SSF_FSR_GUARD_SILENT) _SSFFSRSetWindow(vol, &win);
+        vol->readGuard = SSF_FSR_GUARD_OFF;
     }
     return SSF_FSR_OUTCOME_DEVICE;
 }
@@ -2452,7 +2496,7 @@ bool SSFFSRMount(SSFFSRVol_t *vol, void *ctxOpt, uint16_t sectorCount, const uin
     SSF_REQUIRE((keyOpt == NULL) == (seedOpt == NULL));
     _SSFFSRRequirePortGeometry(ctxOpt, sectorCount);
 
-    /* Was a header misread? Scan once more; a second misread mounts as found (FSR-6) */
+    /* Was a header misread? Scan once more; a second misread mounts as found (FSR-6), closed */
     for (pass = 0; (pass == 0) || ((pass == 1u) && (outcome == SSF_FSR_OUTCOME_OK) && isMisread);
          pass++)
     {
@@ -2466,6 +2510,9 @@ bool SSFFSRMount(SSFFSRVol_t *vol, void *ctxOpt, uint16_t sectorCount, const uin
         if (vol->readGuard == SSF_FSR_GUARD_SILENT) outcome = SSF_FSR_OUTCOME_DEVICE;
         vol->readGuard = SSF_FSR_GUARD_OFF;
     }
+    /* Misread twice: a cut left a bit of that header weak. If it reads good later it ends the */
+    /* head found here, or the head's own no longer counts: nothing more is appended there     */
+    if (isMisread) vol->isHeadClosed = true;
     if (outcome != SSF_FSR_OUTCOME_OK)
     {
         _SSFFSRZeroVol(vol);

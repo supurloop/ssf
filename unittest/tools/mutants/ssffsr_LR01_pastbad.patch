@@ -1,0 +1,15 @@
+Control: Mount passes over a cut header behind a bad sector that reads blank.
+Entry: LR01
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1257,7 +1257,7 @@ static bool _SSFFSRMountIsMisread(SSFFSR
+             return true;
+         }
+     }
+-    else if (_SSFFSRMayBeNewer(vol, k))
++    else if (false && _SSFFSRMayBeNewer(vol, k))
+     {
+         vol->isSkipNext = true;
+         vol->isHeadClosed = true;

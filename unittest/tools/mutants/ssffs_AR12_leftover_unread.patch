@@ -1,0 +1,15 @@
+Control: Mount passes over a header of a cut Format that does not read.
+Entry: AR12
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1564,7 +1564,7 @@ static SSF_NOINLINE SSFFSOutcome_t _SSFF
+             /* used: a bit of a cut erase may be weak. A header a cut Format may have left goes   */
+             /* before a change is acknowledged                                                    */
+             sec->marks = SSF_FS_MARK_NO_HEADER;
+-            if (_SSFFSMayHeaderReturn(vol->ctx, i, gen, true)) sec->marks |= SSF_FS_MARK_LEFTOVER;
++            if (_SSFFSMayHeaderReturn(vol->ctx, i, gen, false)) sec->marks |= SSF_FS_MARK_LEFTOVER;
+             continue;
+         }
+         sec->eraseCount = hdr.eraseCount;

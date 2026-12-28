@@ -162,15 +162,16 @@ typedef struct
 
 /* SSFFSSector_t states */
 #define SSF_FS_SECTOR_DATA (1u)              /* Valid header of the volume's generation */
-#define SSF_FS_SECTOR_ERASED (2u)            /* Blank, header not yet written */
-#define SSF_FS_SECTOR_NEEDS_ERASE (3u)
-#define SSF_FS_SECTOR_EXCLUDED (4u)         /* Erase or source failed; no use until Mount */
-#define SSF_FS_SECTOR_ERASING (5u)          /* Erase started, not yet checked; RAM only */
+#define SSF_FS_SECTOR_NEEDS_ERASE (2u)
+#define SSF_FS_SECTOR_EXCLUDED (3u)         /* Erase or source failed; no use until Mount */
+#define SSF_FS_SECTOR_ERASING (4u)          /* Erase started, not yet checked; RAM only */
 
 /* SSFFSSector_t marks */
 #define SSF_FS_MARK_PROVEN (0x01u)           /* Every slot verified at Mount, or written since */
 #define SSF_FS_MARK_RETIRING (0x02u)         /* One obsolete unit programmed at Mount */
 #define SSF_FS_MARK_SOURCE (0x04u)           /* Excluded as an unreadable source: records count */
+#define SSF_FS_MARK_NO_HEADER (0x08u)        /* Mount read no header: an erase or Format was cut */
+#define SSF_FS_MARK_LEFTOVER (0x10u)         /* Its header may be of a cut Format, whole later */
 
 /* Location of one extent: sector index and slot index within it */
 typedef struct

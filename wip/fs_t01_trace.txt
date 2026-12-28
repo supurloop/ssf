@@ -71,7 +71,7 @@ C08   Flash rules
       ssffs_C08                       _SSFFSUTRemoveKeepsReserve
       ssffs_C08_badread               _SSFFSUTSlotNotBlank
       ssffs_C08_format                _SSFFSUTBlankMisread
-      ssffs_C08_sector                _SSFFSUTBlankMisread
+      ssffs_C08_sector                _SSFFSUTMountSectors, _SSFFSUTSpace
       ssffs_C08_slot                  _SSFFSUTBlankMisread
       ssffsr_C08_LR04                 _SSFFSRUTAppendFail
       ssffsr_C08_tail                 _SSFFSRUTMountTearMisread
@@ -229,6 +229,10 @@ AR11  Deletion lasts
 AR12  Format is all or nothing
       ssffs_AR12_again                _SSFFSUTFormatOrder
       ssffs_AR12_erased_newest        _SSFFSUTFormatOrder
+      ssffs_AR12_format_left          _SSFFSUTCutLeftovers
+      ssffs_AR12_format_unread        _SSFFSUTCutLeftovers
+      ssffs_AR12_leftover_kept        _SSFFSUTCutLeftovers
+      ssffs_AR12_leftover_unread      _SSFFSUTCutLeftovers
       ssffs_AR12_newest               _SSFFSUTFormatCutTwice
       ssffs_AR12_nohdr_late           _SSFFSUTFormatOrder
       ssffs_AR12_oldgen               _SSFFSUTFormatStays
@@ -253,12 +257,14 @@ AR14  Space promises hold
       ssffs_AR14_voidlive             _SSFFSUTRemoveVoid
 AR15  Unchanged write costs nothing
       ssffs_AR15_failedread           _SSFFSUTWriteSame
+      ssffs_AR15_leftover_any         _SSFFSUTCutLeftovers
       ssffs_AR15_older                _SSFFSUTWriteSame
       ssffs_AR15_wr                   _SSFFSUTSequence64
 AR16  Listing is stable
       ssffs_AR16                      _SSFFSUTMountBasic
 AR17  Worn sectors are fenced off and reported
       ssffs_AR17                      _SSFFSUTExcludeTwoReads
+      ssffs_AR17_shortboots           _SSFFSUTCutLeftovers
       ssffs_AR17_used                 _SSFFSUTExcludedCopy
 AR18  Counter exhaustion is safe
       ssffs_AR18_erases               _SSFFSUTEraseCountEnd

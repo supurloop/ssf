@@ -1,0 +1,15 @@
+Control: An erase Mount found unfinished may be left unfinished at every boot.
+Entry: AR17
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -3952,7 +3952,7 @@ static SSFFSOutcome_t _SSFFSEraseStart(S
+     /* Did it have a header at Mount, and is the device still busy (never with a blocking-erase */
+     /* port)? Without one an erase was not finished before: if each boot ended during the next  */
+     /* one too, the sector would be erased at every boot and never used                         */
+-    if (((sec->marks & SSF_FS_MARK_NO_HEADER) == 0) && SSF_FS_PORT_IS_BUSY(vol->ctx))
++    if (SSF_FS_PORT_IS_BUSY(vol->ctx))
+     { return SSF_FS_OUTCOME_OK; }
+     /* No, finish the erase now */
+     if (_SSFFSFinishErase(vol, v) == false) return SSF_FS_OUTCOME_DEVICE;

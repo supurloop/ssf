@@ -17,7 +17,7 @@ C04).
 ## Running
 
 ```sh
-unittest/tools/mutants/run.sh                 # all 445, about 4 minutes on 24 CPUs
+unittest/tools/mutants/run.sh                 # all 451, about 4 minutes on 24 CPUs
 unittest/tools/mutants/run.sh 'ssffsr_LR14'   # those whose name matches a regex
 ```
 
@@ -79,7 +79,7 @@ survives is a missing test: write the test, show it failing on the mutant, then 
 
 ## By entry
 
-365 mutants of ssffs and ssffsr cover 74 of the 76 entries. The unit tests catch 340; the
+371 mutants of ssffs and ssffsr cover 74 of the 76 entries. The unit tests catch 346; the
 tools catch 19 more. The last column names the mutants that survive the unit tests; the
 sections after the table say why.
 
@@ -111,12 +111,12 @@ sections after the table say why.
 | AR09 | The volume stays mountable | 2 | 2 |  |
 | AR10 | Reclaim loses nothing | 7 | 7 |  |
 | AR11 | Deletion lasts | 22 | 21 | `ssffs_AR05_AR11_noretired` |
-| AR12 | Format is all or nothing | 8 | 8 |  |
+| AR12 | Format is all or nothing | 12 | 12 |  |
 | AR13 | Too large, too many, too full are refused whole | 2 | 2 |  |
 | AR14 | Space promises hold | 12 | 12 |  |
-| AR15 | Unchanged write costs nothing | 3 | 3 |  |
+| AR15 | Unchanged write costs nothing | 4 | 4 |  |
 | AR16 | Listing is stable | 1 | 1 |  |
-| AR17 | Worn sectors are fenced off and reported | 2 | 2 |  |
+| AR17 | Worn sectors are fenced off and reported | 3 | 3 |  |
 | AR18 | Counter exhaustion is safe | 3 | 3 |  |
 | AR19 | A transient bad read does not become a loss | 11 | 11 |  |
 | AR20 | Flash that does not answer is not a blank volume | 11 | 11 |  |

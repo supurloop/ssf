@@ -65,8 +65,8 @@ encryption; no heap.
   wait for an erase. An erase left running is finished (blank check, header) by the next
   `SSFFSReclaim()`, `SSFFSWriteFile()` or `SSFFSRemove()` that finds the device idle, or by a
   write that needs that sector. Before an erase that would leave no sector with a header of this
-  volume, another sector gets one first (its running erase is finished, or it is given a header,
-  or erased first), so cuts never leave the volume `NOT_FORMATTED` or bring back the one before
+  volume, another sector gets one first (its running erase is finished, or it is
+  erased), so cuts never leave the volume `NOT_FORMATTED` or bring back the one before
   the last Format; if none can get one, the erase waits and reclaim returns `DEVICE`. Wear leveling is dynamic only: sectors holding
   only unchanging files are not erased.
 - **Wear of removes:** a removed file's index entry stays in use, for its deletion record, until
@@ -93,6 +93,11 @@ encryption; no heap.
     an entry held by a deletion record, a sector marked for erase first.
   - A write larger than `freeBytes` reclaims in the call as often as it needs and may wait
     for each erase; so may the first write after a cut, which restores the reserve first.
+  - A sector with no header at Mount (an erase, a header program or a Format was cut) is erased
+    before it is used, blank or not, and the call that erases it waits. That is one erase for
+    each cut, and for each Unmount or reset while an erase runs, so a device that ends every
+    boot that way erases up to twice as often: before `SSFFSUnmount()` or power-off call
+    `SSFFSReclaim()` until `moreWork` is `false`. Other boots cost none. A header a cut Format may have left is erased in the first `WriteFile` or `Remove` after the Mount.
   - Without the pump, any call may wait for the erase before it.
   - When no other sector holds a header (in practice on 2 sectors, after a fault), a reclaim, or
     a call of `SSFFSReclaim()`, may start and wait for the other sector's erase before it starts
@@ -136,11 +141,18 @@ encryption; no heap.
   version (`OLDER_VERSION`) or is gone, even if a call answered `UNCHANGED` in between or reclaim
   has erased an older copy. And a good record that reads wrong through a whole Mount, at least
   four times in a row, but would read right again is voided by the first change after that Mount:
-  its version is gone for good. Do not mount before the flash supply is stable. Last, a cut can
-  leave a weak bit in free space that still reads erased. A later record may be written there, and
+  its version is gone for good. Do not mount before the flash supply is stable. Last, a cut
+  program can leave a weak bit in free space that still reads erased, and so can a cut erase in a
+  sector that reads blank when `SSFFSFormat()` gives it a header without an erase. A later record may be written there, and
   where it needs a 1 the program does not touch the cell: it reads back good and the call returns
   `true`, but if the bit reads 0 later that change is lost, and the file reads its older version,
   or a removed one is back (`OK` or `OLDER_VERSION`).
+- **Cut erase or Format:** a sector that has no header at Mount may hold weak bits even if it
+  reads blank, and a header a Format was cut in may read good later and end the volume that went
+  on. So the first is erased before it is used, and the second before a change is acknowledged,
+  `UNCHANGED` and `NOT_FOUND` included. If that erase fails, the call returns `DEVICE` and the
+  sector is out of use until the next Mount; the next call goes on without it, and until an erase
+  succeeds the header may still come back. `SSFFSFormat()` erases such headers too.
 - **Cut retirement:** reclaim retires a sector with two marks before it erases it. If just one
   reads programmed, Mount takes no new records into the sector and uses the copies made elsewhere,
   so nothing depends on how the other reads at a later Mount. The sector's free space counts again
@@ -434,8 +446,8 @@ example in `_opt/ssffs_opt.h`):
 
 - **`ctx`** is the pointer given to `SSFFSFormat()` and `SSFFSMount()`.
 - **`READ` retries:** retry transient errors (bus, ECC) inside the port. ssffs reads a slot again
-  once if it fails, does not decode or reads erased, a sector with no header again once before it
-  is used without an erase, a sector's two header copies again once if neither decodes,
+  once if it fails, does not decode or reads erased, a blank sector again once before
+  `SSFFSFormat()` uses it without an erase, a sector's two header copies again once if neither decodes,
   and a file's data again once if it fails or does not match its CRC, at Mount and in
   `SSFFSReadFile()`; otherwise, while the flash answers, it takes `false`
   as a permanent loss of that data: Mount may skip a file or a deletion record, and a later reclaim
@@ -594,7 +606,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 19.7–22.1 KB | — | 1.1–2.9 KB | — |
+| 19.9–22.4 KB | — | 1.1–2.9 KB | — |
 
 - Low end: no encryption, 4 sectors, 8 files. High end: encryption, 32 sectors, 32 files.
   Encryption adds about 2.3 KB here plus its dependencies.
@@ -721,7 +733,8 @@ return, and a file with an older version elsewhere reads that version). To avoid
 a file-free sector takes the first new header. For a guarantee, also keep a non-volatile flag
 outside the volume, set during Format, and format again at boot while it is set
 ([example](#ex-reformat)). Blank sectors get a header without an erase; other sectors are
-erased only until two are empty (file-free sectors first), so Format erases at most two. The
+erased only until two are empty (file-free sectors first), so Format erases at most two, and
+each sector with a header an earlier Format was cut in or one that does not read. The
 rest keep their old headers and erase counts: Mount reports them in `needsEraseSectors` and
 `SSFFSReclaim()` erases them. A blank device reports erase counts `0`.
 
@@ -809,7 +822,7 @@ Fills `*statOut`:
 | `maxWriteBytes` | Largest file a write can store now, after the reclaim it would run: a write of at most this succeeds, except a new name when every index entry is in use, whose reclaim to free an entry comes first and can leave less. Exact while no deletion record awaits release, else a lower bound (a write may release one first), and then, rarely, a write of just this size gives `FULL`: do not plan on the last byte. `0` can also mean not even an empty file fits. |
 | `fileCount`, `maxFiles` | Files on the volume, and `SSF_FS_MAX_FILES` |
 | `minEraseCount`, `maxEraseCount` | Lowest and highest sector erase counts |
-| `needsEraseSectors` | Sectors waiting for erase |
+| `needsEraseSectors` | Sectors waiting for erase, blank ones with no header included |
 | `excludedSectors` | Sectors whose erase failed, whose blank check after an erase read bad twice, or that hold a live record reclaim could not read on two reads; unused until the next Mount, and on a small volume writes can fail until then (see `DEVICE`). One bad read excludes none; growth means the device is wearing out. While a sector's erase keeps failing, names removed from it keep their index entries (see `TOO_MANY_FILES`) |
 | `encrypted` | `true` on an encrypted volume |
 

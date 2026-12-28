@@ -24,7 +24,8 @@ VERDICT
   Converged: ssfnand (no counterexample to NA01 to NA14, NA16), ssfcfg (no functional finding), security (nothing
   forged accepted, no memory error, no keystream repeat, no secret left outside known.txt).
   Not converged at the audit: ssffs has one real loss path in the Mount slot walk (D1-01, fixed since); ssffs and ssffsr have narrow gaps where
-  a marginal header, a marginal erase or an outage in a sector open is not covered.
+  a marginal header, a marginal erase or an outage in a sector open is not covered (in ssffs D1-02 and D1-03,
+  fixed since).
 
 ====================================================================================================
 HIGH
@@ -57,7 +58,7 @@ D1-01  FIXED High, P3  ssffs: a void slot that reads whole again hides later slo
 ====================================================================================================
 MEDIUM
 ====================================================================================================
-D1-02  OPEN  Medium, P2  ssffs: a cut Format's header one weak bit short counts later  [reproduced, rechecked]
+D1-02  FIXED Medium, P2  ssffs: a cut Format's header one weak bit short counts later  [reproduced, rechecked]
   Where:  ssffs.c Format (834 on) and Mount: a sector not blank and without a good header is left as it is.
   Rule:   undocumented gap (AR12 claims F02 and F03 only).
   What:   Format is cut in its header; the old volume mounts and takes acknowledged writes. Later the bit reads right,
@@ -66,8 +67,14 @@ D1-02  OPEN  Medium, P2  ssffs: a cut Format's header one weak bit short counts 
   Evidence: s1/t1.c.
   Fix:    erase such a sector before the first change after a Mount is acknowledged, and before Format returns OK.
   Standard change: no with the fix.
+  FIXED   2026-12-28 so. Mount marks a sector without a good header if a header copy may read good later with a
+          newer generation or does not read; the first WriteFile or Remove erases it before it is answered,
+          UNCHANGED and NOT_FOUND included. Format erases such sectors too. If that erase fails the call returns
+          DEVICE and the sector is out of use until the next Mount; the header may then still come back
+          (ssffs.md). Tests _SSFFSUTCutLeftovers; mutants ssffs_AR12_leftover_*, ssffs_AR12_format_*,
+          ssffs_AR15_leftover_any. s1/t1.c: 13 failed reads before, none now.
 
-D1-03  OPEN  Medium, P2 to P3  ssffs: reclaim moves an untouched file into a sector with a weak erase
+D1-03  FIXED Medium, P2 to P3  ssffs: reclaim moves an untouched file into a sector with a weak erase
         [reproduced, rechecked]
   Where:  reclaim's destination: a sector that read blank at Mount gets a header without an erase.
   Rule:   decision 24, AR01, AR05 and ssffs.md speak only of a later CHANGE stored over a weak bit; AR04.
@@ -77,6 +84,17 @@ D1-03  OPEN  Medium, P2 to P3  ssffs: reclaim moves an untouched file into a sec
   Fix:    after a Mount erase a blank sector without a header once more before its first use (ssffsr does so for
           its spare, LR16); or state the loss.
   Standard change: no with the erase; one clause if only documented.
+  FIXED   2026-12-28 with the erase: every sector without a header at Mount is erased before it is used. The call
+          waits for that erase: left running, a device whose every boot ends during it would erase at every boot
+          and never use the sector. Price: one erase for each cut and each Unmount or reset while an erase runs.
+          2,000 boots with one write each: 132 erases if Reclaim runs until moreWork is false, as before; 264
+          instead of 132 if every boot ends during an erase. fsfuzz with no faults, with cuts: 2.1 %, 3.4 %
+          more erases. Flash 0.3 KB more. s1/t3.c with the weak bit kept over the erase: 4,577 of 32,768
+          positions lost before, none now. s1/fz.c, modes 16451 and 49219: 7 LOST in 24,000 histories before,
+          none now. Tests _SSFFSUTWeakErase, _SSFFSUTShortBoots; mutants ssffs_C08_sector, ssffs_AR17_shortboots.
+          fsfuzz decayN met one NOT_FORMATTED (p1s512, 3 sectors, key, seed 120): separate decay events had hit
+          both header copies of the only sectors with one, beyond AR09. The fuzzer now accepts that on more than
+          2 sectors if decay hit both copies of a sector since its last erase.
 
 D2-01  OPEN  Medium, P2  ssffsr: records lost after a newer header flickers through both Mount scans
         [reproduced, rechecked]

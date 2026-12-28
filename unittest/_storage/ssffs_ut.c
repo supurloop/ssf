@@ -1682,18 +1682,20 @@ static void _SSFFSUTMountSectors(void)
     SSF_ASSERT(stat.needsEraseSectors == 1);
     SSFFSUnmount(&vol);
 
-    /* Blank sector without a header is free space; its erase count is the highest (D21) */
+    /* A blank sector without a header needs an erase: a cut one may have left a weak bit. Its */
+    /* erase count is the highest (D21)                                                        */
     _SSFFSUTFormatted();
     SSF_ASSERT(_SSFFSUTGetHeader(0, &hdr));
     hdr.eraseCount = 9;
     _SSFFSUTSetHeader(0, &hdr);
     memset(sector3, 0xff, SSF_FS_SECTOR_SIZE);
     SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
-    SSF_ASSERT((vol.sector[3].state == SSF_FS_SECTOR_ERASED) && (vol.sector[3].eraseCount == 9));
+    SSF_ASSERT((vol.sector[3].state == SSF_FS_SECTOR_NEEDS_ERASE) &&
+               (vol.sector[3].eraseCount == 9));
     SSFFSStat(&vol, &stat);
-    SSF_ASSERT((stat.needsEraseSectors == 0) && (stat.minEraseCount == 0) &&
+    SSF_ASSERT((stat.needsEraseSectors == 1) && (stat.minEraseCount == 0) &&
                (stat.maxEraseCount == 9));
-    SSF_ASSERT(stat.freeBytes == (((SSF_FS_UT_SECTORS - 1u) * SSF_FS_EXTENT_MAX_LEN) -
+    SSF_ASSERT(stat.freeBytes == (((SSF_FS_UT_SECTORS - 2u) * SSF_FS_EXTENT_MAX_LEN) -
                                   (2u * SSF_FS_SLOT_REGION)));
     SSFFSUnmount(&vol);
 
@@ -4602,7 +4604,7 @@ static void _SSFFSUTHeaderCut(void)
     }
 
     /* Limit (AR09): an empty 2-sector volume whose only header is cut with copy c whole mounts, */
-    /* the sector waiting for an erase; if copy c then fails before the next write or reclaim,  */
+    /* the sectors waiting for an erase; if copy c then fails before the next write or reclaim,  */
     /* Mount gives NOT_FORMATTED (no file was held)                                             */
     for (c = 0; c < 2u; c++)
     {
@@ -4612,7 +4614,7 @@ static void _SSFFSUTHeaderCut(void)
         _SSFFSUTHeaderBit(0, (uint8_t)(1u - c));
         _SSFFSUTRemountRaw(&vol, 2);
         SSFFSStat(&vol, &stat);
-        SSF_ASSERT((stat.fileCount == 0) && (stat.needsEraseSectors == 1u));
+        SSF_ASSERT((stat.fileCount == 0) && (stat.needsEraseSectors == 2u));
         SSFFSUnmount(&vol);
         _SSFFSUTHeaderBit(0, c);
         SSF_ASSERT(_SSFFSUTMount(&vol, 2, &outcome) == false);
@@ -5130,7 +5132,7 @@ static void _SSFFSUTHeaderKept(void)
         }
     }
 
-    /* Sector 0 holds only a tombstone no record needs; sector 1 is erased with no header. A   */
+    /* Sector 0 holds only a tombstone no record needs; sector 1 is blank with no header. A    */
     /* failure at op j: the header write of sector 1 fails, then reclaim must not erase 0      */
     _SSFFSUTFormattedN(SSF_FS_MIN_SECTORS);
     _SSFFSUTAddTomb(0, "z", 1);
@@ -5140,7 +5142,7 @@ static void _SSFFSUTHeaderKept(void)
     {
         SSF_ASSERT(j < 100u);
         _SSFFSUTRestoreN(&vol, SSF_FS_MIN_SECTORS);
-        SSF_ASSERT(vol.sector[1].state == SSF_FS_SECTOR_ERASED);
+        SSF_ASSERT(vol.sector[1].state == SSF_FS_SECTOR_NEEDS_ERASE);
         SSFFSSimSetEraseBusy(&_ssfFSUTSim, 3u);
         SSFFSSimFailAt(&_ssfFSUTSim, j);
         for (i = 0; i < 4u; i++)
@@ -5749,7 +5751,7 @@ static void _SSFFSUTRemove(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns the number of empty sectors of vol (erased or erasing, or a header and no slots).    */
+/* Returns the number of empty sectors of vol (erasing, or a header and no slots).               */
 /* --------------------------------------------------------------------------------------------- */
 static uint16_t _SSFFSUTEmpties(const SSFFSVol_t *vol)
 {
@@ -5758,8 +5760,7 @@ static uint16_t _SSFFSUTEmpties(const SSFFSVol_t *vol)
 
     for (i = 0; i < vol->sectorCount; i++)
     {
-        if ((vol->sector[i].state == SSF_FS_SECTOR_ERASED) ||
-            (vol->sector[i].state == SSF_FS_SECTOR_ERASING) ||
+        if ((vol->sector[i].state == SSF_FS_SECTOR_ERASING) ||
             ((vol->sector[i].state == SSF_FS_SECTOR_DATA) && (vol->sector[i].slotCount == 0)))
         { n++; }
     }
@@ -6113,18 +6114,19 @@ static void _SSFFSUTSpace(void)
         SSFFSUnmount(&vol);
     }
 
-    /* A blank sector gets its header when first used (D21 count, volume generation) */
+    /* A blank sector is erased and gets its header when needed (D21 count, volume generation) */
     _SSFFSUTSimInit();
     SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, 3, NULL, 0, NULL, NULL));
     SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, 3, NULL, 0, NULL, NULL));
     memset(&_ssfFSUTMem[SSF_FS_SECTOR_SIZE], 0xff, 2u * SSF_FS_SECTOR_SIZE);
     _SSFFSUTRemountRaw(&vol, 3);
-    SSF_ASSERT(vol.sector[1].state == SSF_FS_SECTOR_ERASED);
+    SSF_ASSERT(vol.sector[1].state == SSF_FS_SECTOR_NEEDS_ERASE);
     SSF_ASSERT(_SSFFSUTWrite(&vol, "big", SSF_FS_EXTENT_MAX_LEN + 10u, 4, SSF_FS_OUTCOME_OK));
     SSF_ASSERT(_SSFFSUTGetHeader(1, &hdr));
-    SSF_ASSERT((hdr.generation == 2) && (hdr.eraseCount == 1) && (hdr.sectorIndex == 1));
+    SSF_ASSERT((hdr.generation == 2) && (hdr.eraseCount == 2) && (hdr.sectorIndex == 1));
     SSF_ASSERT(hdr.sectorCount == 3);
-    SSF_ASSERT(_SSFFSUTGetHeader(2, &hdr) == false);
+    /* The file takes two sectors, so the third is needed as the reserve */
+    SSF_ASSERT(_SSFFSUTGetHeader(2, &hdr) && (hdr.eraseCount == 2));
     _SSFFSUTRemount(&vol);
     _SSFFSUTCheckRead(&vol, "big", SSF_FS_EXTENT_MAX_LEN + 10u, 4, SSF_FS_OUTCOME_OK);
     SSFFSUnmount(&vol);
@@ -6402,7 +6404,7 @@ static void _SSFFSUTReclaimPlan(void)
     SSF_ASSERT((dest == 1u) && (active == 3u));
 
     /* Nothing fits: the empty sector with the lowest erase count, made active if roomier */
-    _SSFFSUTSec(&sec[4], SSF_FS_SECTOR_ERASED, 0, cap, 0, 3);
+    _SSFFSUTSec(&sec[4], SSF_FS_SECTOR_DATA, 0, cap, 0, 3);
     _SSFFSUTSec(&sec[5], SSF_FS_SECTOR_DATA, 0, cap, 0, 2);
     sec[2].liveBytes = SSF_FS_UT_SH(1500);
     SSF_ASSERT(_SSFFSStepPlanForTest(sec, 6, 3, 2, &dest, &active));
@@ -6434,7 +6436,7 @@ static void _SSFFSUTReclaimPlan(void)
     _SSFFSUTSec(&sec[0], SSF_FS_SECTOR_DATA, 4, 0, 0, 5);
     _SSFFSUTSec(&sec[1], SSF_FS_SECTOR_DATA, 4, 0, 0, 3);
     _SSFFSUTSec(&sec[2], SSF_FS_SECTOR_DATA, 2, SSF_FS_UT_SH(600), SSF_FS_UT_SH(900), 1);
-    _SSFFSUTSec(&sec[3], SSF_FS_SECTOR_ERASED, 0, cap, 0, 1);
+    _SSFFSUTSec(&sec[3], SSF_FS_SECTOR_DATA, 0, cap, 0, 1);
     SSF_ASSERT(_SSFFSChooseStepForTest(sec, 4, 2, &victim) && (victim == 1u));
 
     /* Needs erase first, lowest erase count */
@@ -6451,7 +6453,7 @@ static void _SSFFSUTReclaimPlan(void)
     /* Nothing useful: full of live data, one empty sector (moving would gain nothing) */
     _SSFFSUTSec(&sec[0], SSF_FS_SECTOR_DATA, 4, SSF_FS_UT_SH(100), cap - SSF_FS_UT_SH(100), 1);
     sec[1].liveBytes = cap - SSF_FS_UT_SH(100);
-    _SSFFSUTSec(&sec[2], SSF_FS_SECTOR_ERASED, 0, cap, 0, 1);
+    _SSFFSUTSec(&sec[2], SSF_FS_SECTOR_DATA, 0, cap, 0, 1);
     SSF_ASSERT(_SSFFSChooseStepForTest(sec, 3, 1, &victim) == false);
 }
 
@@ -7367,9 +7369,10 @@ static void _SSFFSUTBlankMisread(void)
                 if (counters.readFaults == 0u) break;
                 faults++;
             }
-            SSF_ASSERT(skip > 0u);
+            /* Mount reads no more of a sector without a header than the header */
+            SSF_ASSERT((skip > 0u) || ((what == 1u) && (off >= SSF_FS_HEADER_SIZE)));
         }
-        SSF_ASSERT(faults > 10u);
+        SSF_ASSERT((faults > 10u) || (what == 1u));
     }
     _ssfFSUTKeyOpt = keyOpt;
 }
@@ -7712,6 +7715,311 @@ static void _SSFFSUTCutSlotClaim(size_t mid, bool isEmpty)
             if (n != 0u) SSFFSUnmount(&vol);
         }
     }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a cut erase that left a sector blank with weak bits at byte at: it is erased again */
+/* before its first use, so a file moved there by reclaim, or written there, stays (AR01, AR04). */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTWeakErase(uint32_t at)
+{
+    SSFFSVol_t vol;
+    uint32_t base;
+    uint16_t i;
+    uint8_t n;
+    uint8_t seed = 0;
+    bool moreWork;
+
+    _SSFFSUTFresh(&vol, 3);
+    _SSFFSUTWrite(&vol, "keep", 200, 1, SSF_FS_OUTCOME_OK);
+    for (i = 0; (i < 3u) && (vol.sector[i].slotCount != 0u); i++) { }
+    SSF_ASSERT(i < 3u);
+    SSFFSUnmount(&vol);
+    base = (uint32_t)i * SSF_FS_SECTOR_SIZE;
+    SSF_ASSERT(SSFFSSimEraseStart(&_ssfFSUTSim, base));
+    _ssfFSUTMem[base + at] = 0;
+    SSFFSSimSetWeak(&_ssfFSUTSim, base + at, 1u);
+
+    /* Used until the sector holds a record */
+    _SSFFSUTRemountRaw(&vol, 3);
+    for (n = 0; vol.sector[i].slotCount == 0u; n++)
+    {
+        SSF_ASSERT(n < 200u);
+        seed++;
+        _SSFFSUTWrite(&vol, "set", 300, seed, SSF_FS_OUTCOME_OK);
+        do { SSF_ASSERT(SSFFSReclaim(&vol, &moreWork, NULL)); } while (moreWork);
+    }
+    SSF_ASSERT(SSFFSSimSetWeakErased(&_ssfFSUTSim, false) == false);
+    _SSFFSUTRemount(&vol);
+    _SSFFSUTCheckRead(&vol, "keep", 200, 1, SSF_FS_OUTCOME_OK);
+    _SSFFSUTCheckRead(&vol, "set", 300, seed, SSF_FS_OUTCOME_OK);
+    SSFFSUnmount(&vol);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a volume whose every boot ends while the erase its one Reclaim started runs: the   */
+/* sector is ready by the second boot at the latest, and no boot after it erases (AR17).         */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTShortBoots(void)
+{
+    SSFFSVol_t vol;
+    SSFFSSimCounters_t counters;
+    uint64_t erases = 0;
+    uint8_t n;
+
+    /* A second Format leaves a sector to erase */
+    _SSFFSUTFresh(&vol, 3);
+    SSFFSUnmount(&vol);
+    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, 3, _ssfFSUTKeyOpt, SSF_FS_UT_KEY_LEN(_ssfFSUTKeyOpt),
+                           SSF_FS_UT_SALT(_ssfFSUTKeyOpt), NULL));
+    _SSFFSUTRemountRaw(&vol, 3);
+    SSFFSSimSetEraseBusy(&_ssfFSUTSim, 100u);
+    _SSFFSUTWrite(&vol, "k", 200, 5, SSF_FS_OUTCOME_OK);
+    for (n = 0; n < 6u; n++)
+    {
+        SSF_ASSERT(SSFFSReclaim(&vol, NULL, NULL));
+        /* Counted since the Mount */
+        SSFFSSimGetCounters(&_ssfFSUTSim, &counters);
+        erases += counters.erases;
+        SSFFSUnmount(&vol);
+        while (SSFFSSimIsBusy(&_ssfFSUTSim)) {}
+        _SSFFSUTRemountRaw(&vol, 3);
+    }
+    SSF_ASSERT(erases == 2u);
+    _SSFFSUTCheckRead(&vol, "k", 200, 5, SSF_FS_OUTCOME_OK);
+    SSFFSUnmount(&vol);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Formats over the volume of _ssfFSUTMem and copies a header it writes to hdrOut; the volume is */
+/* then as before. Returns the sector of that header, one with no files.                         */
+/* --------------------------------------------------------------------------------------------- */
+static uint16_t _SSFFSUTNextHeader(uint8_t *hdrOut)
+{
+    SSFFSHeader_t hdr;
+    uint32_t gen = 0;
+    uint16_t i;
+
+    for (i = 0; i < SSF_FS_UT_SECTORS; i++)
+    { if (_SSFFSUTGetHeader(i, &hdr) && (hdr.generation > gen)) gen = hdr.generation; }
+    memcpy(_ssfFSUTSnap, _ssfFSUTMem, sizeof(_ssfFSUTSnap));
+    _ssfFSUTSalt[0] ^= 0xffu;
+    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, _ssfFSUTKeyOpt,
+                           SSF_FS_UT_KEY_LEN(_ssfFSUTKeyOpt), SSF_FS_UT_SALT(_ssfFSUTKeyOpt),
+                           NULL));
+    _ssfFSUTSalt[0] ^= 0xffu;
+    for (i = 0; i < SSF_FS_UT_SECTORS; i++)
+    { if (_SSFFSUTGetHeader(i, &hdr) && (hdr.generation > gen)) break; }
+    SSF_ASSERT(i < SSF_FS_UT_SECTORS);
+    memcpy(hdrOut, &_ssfFSUTMem[(size_t)i * SSF_FS_SECTOR_SIZE], SSF_FS_HEADER_PROG_SIZE);
+    _SSFFSUTSimInit();
+    memcpy(_ssfFSUTMem, _ssfFSUTSnap, sizeof(_ssfFSUTMem));
+    return i;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Leaves sector i as a cut in the program of header hdr does: bytes from on read erased, weak.  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTCutHeader(uint16_t i, const uint8_t *hdr, uint32_t from)
+{
+    uint32_t base = (uint32_t)i * SSF_FS_SECTOR_SIZE;
+
+    SSF_ASSERT(SSFFSSimEraseStart(&_ssfFSUTSim, base));
+    memcpy(&_ssfFSUTMem[base], hdr, SSF_FS_HEADER_PROG_SIZE);
+    SSFFSSimSetWeak(&_ssfFSUTSim, base + from, SSF_MIN((size_t)(SSF_FS_HEADER_SIZE - from),
+                                                      (size_t)SSF_FS_SIM_MAX_WEAK));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a Format cut in its first header, which reads bad at one Mount and good at a later */
+/* one: the old volume went on and what it acknowledged stays (AR01, AR12). op: what is          */
+/* acknowledged, 0 a write, 1 an unchanged write, 2 a remove; from as in _SSFFSUTCutHeader();    */
+/* isUnreadable: it did not read at all at the first Mount.                                      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTCutFormatOld(uint8_t op, uint32_t from, uint32_t busy, bool isUnreadable)
+{
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    uint8_t hdr[SSF_FS_HEADER_PROG_SIZE];
+    uint16_t i;
+
+    _SSFFSUTFresh(&vol, SSF_FS_UT_SECTORS);
+    _SSFFSUTWrite(&vol, "cfg", 50, 1, SSF_FS_OUTCOME_OK);
+    _SSFFSUTWrite(&vol, "old", 50, 2, SSF_FS_OUTCOME_OK);
+    SSFFSUnmount(&vol);
+    i = _SSFFSUTNextHeader(hdr);
+    _SSFFSUTCutHeader(i, hdr, from);
+    if (isUnreadable)
+    {
+        SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSUTSim, (uint32_t)i * SSF_FS_SECTOR_SIZE));
+    }
+    SSFFSSimSetEraseBusy(&_ssfFSUTSim, busy);
+
+    _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
+    _SSFFSUTCheckRead(&vol, "cfg", 50, 1, SSF_FS_OUTCOME_OK);
+    if (op == 0u) _SSFFSUTWrite(&vol, "new", 50, 3, SSF_FS_OUTCOME_OK);
+    else if (op == 1u) _SSFFSUTWrite(&vol, "cfg", 50, 1, SSF_FS_OUTCOME_UNCHANGED);
+    else SSF_ASSERT(SSFFSRemove(&vol, "old", &outcome) && (outcome == SSF_FS_OUTCOME_OK));
+    SSFFSUnmount(&vol);
+    SSF_ASSERT(SSFFSSimSetWeakErased(&_ssfFSUTSim, false) == false);
+
+    _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
+    _SSFFSUTCheckRead(&vol, "cfg", 50, 1, SSF_FS_OUTCOME_OK);
+    if (op == 0u) _SSFFSUTCheckRead(&vol, "new", 50, 3, SSF_FS_OUTCOME_OK);
+    if (op == 2u) _SSFFSUTCheckAbsent(&vol, "old");
+    else _SSFFSUTCheckRead(&vol, "old", 50, 2, SSF_FS_OUTCOME_OK);
+    SSFFSUnmount(&vol);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a first Format cut in its header and run again, with another salt if encrypted: the */
+/* first header reads good later and does not count, whether it read bad or, if isUnreadable,    */
+/* not at all at the second Format (AR12).                                                       */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTCutFormatAgain(bool isUnreadable)
+{
+    SSFFSVol_t vol;
+    uint8_t hdr[SSF_FS_HEADER_PROG_SIZE];
+    uint16_t i;
+
+    _SSFFSUTSimInit();
+    i = _SSFFSUTNextHeader(hdr);
+    _SSFFSUTCutHeader(i, hdr, SSF_FS_HEADER_SIZE - 4u);
+    if (isUnreadable)
+    {
+        SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSUTSim, (uint32_t)i * SSF_FS_SECTOR_SIZE));
+    }
+    SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, _ssfFSUTKeyOpt,
+                           SSF_FS_UT_KEY_LEN(_ssfFSUTKeyOpt), SSF_FS_UT_SALT(_ssfFSUTKeyOpt),
+                           NULL));
+    SSF_ASSERT(SSFFSSimSetWeakErased(&_ssfFSUTSim, false) == false);
+    _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
+    _SSFFSUTWrite(&vol, "new", 50, 3, SSF_FS_OUTCOME_OK);
+    _SSFFSUTRemount(&vol);
+    _SSFFSUTCheckRead(&vol, "new", 50, 3, SSF_FS_OUTCOME_OK);
+    SSFFSUnmount(&vol);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a first Format cut in its header, and the Format after it cut at each step: a      */
+/* volume that mounts then keeps what it acknowledges, as the first header, of the same          */
+/* generation, is gone (AR12).                                                                   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTCutFormatTwice(void)
+{
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    uint8_t hdr[SSF_FS_HEADER_PROG_SIZE];
+    uint32_t at;
+    uint16_t i;
+    uint8_t mounts = 0;
+
+    /* One erase and one header for each sector */
+    for (at = 0; at <= SSF_FS_UT_SECTORS; at++)
+    {
+        _SSFFSUTSimInit();
+        i = _SSFFSUTNextHeader(hdr);
+        _SSFFSUTCutHeader(i, hdr, SSF_FS_HEADER_SIZE - 4u);
+        SSFFSSimCutAt(&_ssfFSUTSim, at, SSF_FS_SIM_CUT_CLEAN);
+        (void)SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, _ssfFSUTKeyOpt,
+                          SSF_FS_UT_KEY_LEN(_ssfFSUTKeyOpt), SSF_FS_UT_SALT(_ssfFSUTKeyOpt), NULL);
+        SSFFSSimPowerOn(&_ssfFSUTSim);
+
+        /* Did the cut come before the first new header? */
+        if (_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome) == false)
+        {
+            SSF_ASSERT(outcome == SSF_FS_OUTCOME_NOT_FORMATTED);
+            continue;
+        }
+        mounts++;
+        _SSFFSUTWrite(&vol, "new", 50, 3, SSF_FS_OUTCOME_OK);
+        SSFFSUnmount(&vol);
+        SSF_ASSERT(SSFFSSimSetWeakErased(&_ssfFSUTSim, false) == false);
+        _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
+        _SSFFSUTCheckRead(&vol, "new", 50, 3, SSF_FS_OUTCOME_OK);
+        SSFFSUnmount(&vol);
+    }
+    SSF_ASSERT(mounts > 0u);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a leftover header whose erase fails: the first change is not acknowledged, and the */
+/* sector is not used again. A cut header of the volume itself is no danger: a write of what is  */
+/* stored costs nothing (AR15).                                                                  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTLeftoverCost(void)
+{
+    SSFFSVol_t vol;
+    SSFFSSimCounters_t counters;
+    uint8_t hdr[SSF_FS_HEADER_PROG_SIZE];
+    uint16_t i;
+    uint8_t c;
+
+    for (c = 0; c < 2u; c++)
+    {
+        _SSFFSUTFresh(&vol, SSF_FS_UT_SECTORS);
+        _SSFFSUTWrite(&vol, "cfg", 50, 1, SSF_FS_OUTCOME_OK);
+        SSFFSUnmount(&vol);
+        i = _SSFFSUTNextHeader(hdr);
+        /* Is it the volume's own header? */
+        if (c == 1u)
+        {
+            memcpy(hdr, &_ssfFSUTMem[(size_t)i * SSF_FS_SECTOR_SIZE], sizeof(hdr));
+        }
+        _SSFFSUTCutHeader(i, hdr, SSF_FS_HEADER_SIZE - 4u);
+        _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
+        if (c == 0u)
+        {
+            SSFFSSimFailAt(&_ssfFSUTSim, 0);
+            _SSFFSUTWrite(&vol, "cfg", 50, 1, SSF_FS_OUTCOME_DEVICE);
+            SSF_ASSERT(vol.sector[i].state == SSF_FS_SECTOR_EXCLUDED);
+            _SSFFSUTWrite(&vol, "cfg", 50, 1, SSF_FS_OUTCOME_UNCHANGED);
+            _SSFFSUTWrite(&vol, "new", 50, 2, SSF_FS_OUTCOME_OK);
+            _SSFFSUTCheckRead(&vol, "new", 50, 2, SSF_FS_OUTCOME_OK);
+        }
+        else
+        {
+            _SSFFSUTWrite(&vol, "cfg", 50, 1, SSF_FS_OUTCOME_UNCHANGED);
+            SSFFSSimGetCounters(&_ssfFSUTSim, &counters);
+            SSF_ASSERT((counters.erases == 0u) && (counters.programs == 0u));
+        }
+        _SSFFSUTCheckRead(&vol, "cfg", 50, 1, SSF_FS_OUTCOME_OK);
+        SSFFSUnmount(&vol);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests the sectors cut erases and cut Formats leave, with and without a key.              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTCutLeftovers(void)
+{
+    uint32_t at;
+    uint8_t op;
+    uint8_t key;
+
+    for (key = 0; key < (1u + SSF_FS_ENABLE_ENCRYPTION); key++)
+    {
+        _ssfFSUTKeyOpt = (key != 0u) ? _ssfFSUTKey : NULL;
+        /* A header, the slot table, free space and the data of the first records */
+        _SSFFSUTWeakErase(16u);
+        _SSFFSUTWeakErase(SSF_FS_HEADER_COPY_OFFSET(1) + 16u);
+        for (at = SSF_FS_HEADER_REGION + 12u; at < SSF_FS_SECTOR_SIZE; at += 397u)
+        { _SSFFSUTWeakErase(at); }
+        for (op = 0; op < 3u; op++)
+        {
+            _SSFFSUTCutFormatOld(op, SSF_FS_HEADER_SIZE - 4u, 0, false);
+            _SSFFSUTCutFormatOld(op, SSF_FS_HEADER_SIZE - 4u, 0, true);
+            _SSFFSUTCutFormatOld(op, SSF_FS_HEADER_SIZE - 4u, 3, false);
+            /* The generation reads erased too */
+            _SSFFSUTCutFormatOld(op, 16u, 0, false);
+        }
+        _SSFFSUTCutFormatAgain(false);
+        _SSFFSUTCutFormatAgain(true);
+        _SSFFSUTCutFormatTwice();
+        _SSFFSUTShortBoots();
+        _SSFFSUTLeftoverCost();
+    }
+    _ssfFSUTKeyOpt = NULL;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -9883,13 +10191,14 @@ static void _SSFFSUTBackground(void)
     _SSFFSUTCheckRead(&vol, "k", 200, 5, SSF_FS_OUTCOME_OK);
     SSFFSUnmount(&vol);
 
-    /* Unmount with an erase running: Mount waits for it in the port and finds the sector blank */
+    /* Unmount with an erase running: Mount waits for it in the port, and the sector, with no   */
+    /* header, is erased once more                                                              */
     _SSFFSUTReformatted(&vol, 3, 100);
     SSF_ASSERT(_SSFFSUTWrite(&vol, "k", 200, 6, SSF_FS_OUTCOME_OK));
     _SSFFSUTReclaim(&vol, true, SSF_FS_OUTCOME_OK, true);
     SSFFSUnmount(&vol);
     SSF_ASSERT(_SSFFSUTMount(&vol, 3, &outcome));
-    SSF_ASSERT(vol.sector[2].state == SSF_FS_SECTOR_ERASED);
+    SSF_ASSERT(vol.sector[2].state == SSF_FS_SECTOR_NEEDS_ERASE);
     SSF_ASSERT(_SSFFSCheckForTest(&vol));
     _SSFFSUTCheckRead(&vol, "k", 200, 6, SSF_FS_OUTCOME_OK);
     SSFFSUnmount(&vol);
@@ -15204,6 +15513,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTCutSlotClaim(3000u, false);
     _SSFFSUTCutSlotClaim(0, false);
     _SSFFSUTCutSlotClaim(0, true);
+    _SSFFSUTCutLeftovers();
     _SSFFSUTCutSlotWhole(3500u, SSF_FS_SLOT_SIZE - 4u);
     _SSFFSUTCutSlotWhole(0, SSF_FS_SLOT_SIZE - 4u);
     _SSFFSUTCutSlotWhole(0, 12u);

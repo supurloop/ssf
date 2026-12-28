@@ -69,6 +69,7 @@ static Stats gSt;
 static bool gRunning;
 static char *gTrace; static size_t gTraceLen, gTraceCap;
 static bool gCredit;       /* A device failure fired and no DEVICE outcome consumed it yet */
+static uint8_t gHdrHits[256];   /* Bit c: decay hit header copy c of the sector since its last erase */
 static bool gInjected;     /* Decay/weak/read-fault injected: lenient rules from here */
 static int gDeviant = -1;
 static bool gRemoved;      /* A remove was done since format: maxWriteBytes is only a lower bound */
@@ -227,6 +228,7 @@ bool __real_SSFFSSimEraseStart(void *ctx, uint32_t offset);
 bool __wrap_SSFFSSimEraseStart(void *ctx, uint32_t offset)
 {
     bool r = __real_SSFFSSimEraseStart(ctx, offset);
+    if (r) gHdrHits[offset / SS] = 0;
     if (gVerbose > 1) tr("      erase sec %u -> %d%s", offset / SS, r, gSim.isPoweredOff ? " (off)" : "");
     return r;
 }
@@ -459,7 +461,8 @@ static size_t keyLen(void) { return gEnc ? SSF_FS_KEY_SIZE : 0; }
 
 /* True if many-decay damage past what ssffs promises to survive explains NOT_FORMATTED (DEVICE  */
 /* if no copy reads either): no header copy on flash decodes, and one sector's two copies are    */
-/* both written. Seen on 2 sectors, when the other one is blank after an erase.                  */
+/* both written. Seen on 2 sectors, when the other one is blank after an erase. On more sectors  */
+/* decay must have hit both copies of that sector since its last erase.                          */
 static bool isHeaderDecayed(void)
 {
     SSFFSHeader_t hdr;
@@ -467,7 +470,7 @@ static bool isHeaderDecayed(void)
     bool isBothBad = false;
     uint32_t i, c, k, written;
 
-    if (gMode != M_DECAYN || gSt.flips < 2u || gNSec != 2) return false;
+    if (gMode != M_DECAYN || gSt.flips < 2u) return false;
     for (i = 0; i < (uint32_t)gNSec; i++)
     {
         written = 0;
@@ -487,7 +490,7 @@ static bool isHeaderDecayed(void)
             for (k = 0; k < SSF_FS_HEADER_PROG_SIZE && p[k] == 0xffu; k++) { }
             if (k < SSF_FS_HEADER_PROG_SIZE) written++;
         }
-        if (written == 2u) isBothBad = true;
+        if (written == 2u && (gNSec == 2 || gHdrHits[i] == 3u)) isBothBad = true;
     }
     return isBothBad;
 }
@@ -1208,6 +1211,13 @@ static uint32_t pickOffset(int cls, int *clsOut)
     return base + rnd(SS);
 }
 
+/* Notes decay that lands in a header copy, for isHeaderDecayed() */
+static void noteHeaderHit(uint32_t off)
+{
+    uint32_t c = (off % SS) / SSF_FS_HEADER_PROG_SIZE;
+    if (c < 2u) gHdrHits[off / SS] |= (uint8_t)(1u << c);
+}
+
 static void injectFlip(int cls)
 {
     int c;
@@ -1216,6 +1226,7 @@ static void injectFlip(int cls)
     bool to0 = (gMem[off] & (1u << bit)) != 0;
     if (to0 && gSim.decayedCount >= SSF_FS_SIM_MAX_DECAYED) return;
     SSFFSSimFlipBit(&gSim, off, bit);
+    noteHeaderHit(off);
     gInjected = true; gSt.flips++;
     tr("FLIP sector %u +%u bit %u (%s, class %d; slots %u bottom %u state %u)", off / SS, off % SS, bit, to0 ? "1->0" : "0->1", c,
        gVol.sector[off / SS].slotCount, gVol.sector[off / SS].dataBottom, gVol.sector[off / SS].state);
@@ -1226,7 +1237,7 @@ static void injectUnreadable(int cls)
     int c;
     uint32_t off = pickOffset(cls, &c);
     if (SSFFSSimSetUnreadable(&gSim, off))
-    { gInjected = true; gSt.flips++; tr("UNREADABLE sector %u +%u (class %d)", off / SS, off % SS, c); }
+    { noteHeaderHit(off); gInjected = true; gSt.flips++; tr("UNREADABLE sector %u +%u (class %d)", off / SS, off % SS, c); }
 }
 
 static void inject(void)

@@ -801,6 +801,35 @@ static bool _SSFFSSectorHasFiles(void *ctx, uint16_t i, uint32_t oldGen)
     return (_SSFFSIsErased(slot, sizeof(slot)) == false);
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if a header copy of sector i, neither of which decodes, may read good later with */
+/* a generation above gen: the program of a cut one lacks only bits that read erased now. A copy */
+/* that does not read counts as isUnread says.                                                   */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSMayHeaderReturn(void *ctx, uint16_t i, uint32_t gen, bool isUnread)
+{
+    uint8_t buf[SSF_FS_HEADER_SIZE];
+    uint8_t c;
+
+    SSF_REQUIRE(i < SSF_FS_MAX_SECTORS);
+
+    for (c = 0; c < 2u; c++)
+    {
+        /* Does the copy not read? */
+        if (SSF_FS_PORT_READ(ctx, SSF_FS_SECTOR_OFFSET(i) + SSF_FS_HEADER_COPY_OFFSET(c), buf,
+                             sizeof(buf)) == false)
+        {
+            if (isUnread) return true;
+            continue;
+        }
+        /* Is it written, with each 1 of the magic there, and a generation not too low? */
+        if ((_SSFFSIsErased(buf, sizeof(buf)) == false) &&
+            ((SSF_GETU32LE(&buf[0]) & SSF_FS_HEADER_MAGIC) == SSF_FS_HEADER_MAGIC) &&
+            (SSF_GETU32LE(&buf[16]) > gen)) return true;
+    }
+    return false;
+}
+
 #if SSF_FS_ENABLE_ENCRYPTION == 1
 /* --------------------------------------------------------------------------------------------- */
 /* Derives the AES-256-SIV key, the key of record tags and the key check value from the key and  */
@@ -974,6 +1003,14 @@ static SSFFSOutcome_t _SSFFSFormatSectors(void *ctxOpt, uint16_t sectorCount,
     }
     newGen = maxGen + 1u;
 
+    /* A header an earlier Format was cut in may read good later and count beside the new ones: */
+    /* its sector, which holds no files, is erased. If that fails, Format goes on without it    */
+    for (i = 0; i < sectorCount; i++)
+    {
+        if ((_SSFFSReadAnyHeader(ctxOpt, NULL, i, &hdr, NULL) == false) &&
+            _SSFFSMayHeaderReturn(ctxOpt, i, maxGen, false)) (void)_SSFFSEraseVerify(ctxOpt, i);
+    }
+
     /* Pass 2: blank sectors get a header, no erase; the first new header ends the old volume. */
     /* A sector must read blank twice: one wrong read could hide a cut erase's last bit (FS-47) */
     for (i = 0; i < sectorCount; i++)
@@ -1014,6 +1051,13 @@ static SSFFSOutcome_t _SSFFSFormatSectors(void *ctxOpt, uint16_t sectorCount,
             if (hasHeader == false) headers++;
             empties++;
         }
+    }
+
+    /* The same for one that does not read: it may be the old volume's, so it goes last */
+    for (i = 0; i < sectorCount; i++)
+    {
+        if ((_SSFFSReadAnyHeader(ctxOpt, NULL, i, &hdr, NULL) == false) &&
+            _SSFFSMayHeaderReturn(ctxOpt, i, maxGen, true)) (void)_SSFFSEraseVerify(ctxOpt, i);
     }
     return SSF_FS_OUTCOME_OK;
 }
@@ -1465,19 +1509,6 @@ static SSF_NOINLINE SSFFSOutcome_t _SSFFSMountFindHead(SSFFSVol_t *vol, const ui
 #endif /* SSF_FS_ENABLE_ENCRYPTION */
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if sector i reads blank twice: one wrong read could hide the last bit of a cut   */
-/* erase or header program (FS-47).                                                              */
-/* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSMountIsBlank(SSFFSVol_t *vol, uint16_t i)
-{
-    SSF_REQUIRE(vol != NULL);
-    SSF_REQUIRE(i < vol->sectorCount);
-
-    return _SSFFSCheckErased(vol, SSF_FS_SECTOR_OFFSET(i), SSF_FS_SECTOR_SIZE) &&
-           _SSFFSCheckErased(vol, SSF_FS_SECTOR_OFFSET(i), SSF_FS_SECTOR_SIZE);
-}
-
-/* --------------------------------------------------------------------------------------------- */
 /* Classifies every sector; returns OK or why the volume cannot mount (not inlined: stack).      */
 /* --------------------------------------------------------------------------------------------- */
 static SSF_NOINLINE SSFFSOutcome_t _SSFFSMountSectors(SSFFSVol_t *vol, const uint8_t *keyOpt)
@@ -1529,8 +1560,11 @@ static SSF_NOINLINE SSFFSOutcome_t _SSFFSMountSectors(SSFFSVol_t *vol, const uin
         /* Does no header copy decode? */
         if (_SSFFSMountReadHeader(vol, i, &hdr) == false)
         {
-            /* Yes, the sector is erased if it reads blank twice (FS-47), else it needs an erase */
-            if (_SSFFSMountIsBlank(vol, i)) sec->state = SSF_FS_SECTOR_ERASED;
+            /* Yes, a cut left it, or its header decayed. Blank or not, it is erased before it is */
+            /* used: a bit of a cut erase may be weak. A header a cut Format may have left goes   */
+            /* before a change is acknowledged                                                    */
+            sec->marks = SSF_FS_MARK_NO_HEADER;
+            if (_SSFFSMayHeaderReturn(vol->ctx, i, gen, true)) sec->marks |= SSF_FS_MARK_LEFTOVER;
             continue;
         }
         sec->eraseCount = hdr.eraseCount;
@@ -2486,7 +2520,7 @@ static bool _SSFFSIsEmpty(const SSFFSSector_t *sec)
 {
     SSF_REQUIRE(sec != NULL);
 
-    return (sec->state == SSF_FS_SECTOR_ERASED) || (sec->state == SSF_FS_SECTOR_ERASING) ||
+    return (sec->state == SSF_FS_SECTOR_ERASING) ||
            ((sec->state == SSF_FS_SECTOR_DATA) && (sec->slotCount == 0));
 }
 
@@ -2880,7 +2914,7 @@ static uint8_t _SSFFSPlan(const SSFFSVol_t *vol, uint32_t len, bool isTomb, uint
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if blank sector i got a verified header and became an empty data sector.         */
+/* Returns true if sector i, just erased, got a verified header and became an empty data sector. */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSWriteHeader(SSFFSVol_t *vol, uint16_t i)
 {
@@ -2891,7 +2925,7 @@ static bool _SSFFSWriteHeader(SSFFSVol_t *vol, uint16_t i)
     SSF_REQUIRE(vol != NULL);
 
     sec = &vol->sector[i];
-    SSF_REQUIRE(sec->state == SSF_FS_SECTOR_ERASED);
+    SSF_REQUIRE(sec->state == SSF_FS_SECTOR_ERASING);
     memset(&hdr, 0, sizeof(hdr));
     hdr.version = SSF_FS_FORMAT_VERSION;
     hdr.flags = vol->encrypted ? SSF_FS_HEADER_FLAG_ENCRYPTED : 0u;
@@ -2949,7 +2983,6 @@ static bool _SSFFSFinishErase(SSFFSVol_t *vol, uint16_t i)
     for (n = 0; n < vol->lostCount; n++)
     { if (vol->lost[n].sector == i) vol->lost[n].sector = SSF_FS_NO_SECTOR; }
     if (sec->eraseCount < 0xfffffffful) sec->eraseCount++;
-    sec->state = SSF_FS_SECTOR_ERASED;
     sec->marks = 0;
     sec->slotCount = 0;
     sec->dataBottom = SSF_FS_SECTOR_SIZE;
@@ -2958,7 +2991,7 @@ static bool _SSFFSFinishErase(SSFFSVol_t *vol, uint16_t i)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if sector i can take slots: finishes its erase or writes its header first.       */
+/* Returns true if sector i can take slots: finishes its erase first.                            */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSOpenSector(SSFFSVol_t *vol, uint16_t i)
 {
@@ -2968,13 +3001,9 @@ static bool _SSFFSOpenSector(SSFFSVol_t *vol, uint16_t i)
     /* Is it a data sector already? */
     if (vol->sector[i].state == SSF_FS_SECTOR_DATA) return true;
 
-    /* Is it erasing? Tombstones wait for the next call's finish, not mid-write or relocation */
-    if (vol->sector[i].state == SSF_FS_SECTOR_ERASING)
-    {
-        vol->isReleaseOwed = true;
-        return _SSFFSFinishErase(vol, i);
-    }
-    return _SSFFSWriteHeader(vol, i);
+    /* No, it is erasing. Tombstones wait for the next call's finish, not mid-write or move */
+    vol->isReleaseOwed = true;
+    return _SSFFSFinishErase(vol, i);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3897,20 +3926,8 @@ static bool _SSFFSVoidLost(SSFFSVol_t *vol, uint16_t v)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Voids the slots the last Mount found lost, before the first WriteFile or Remove after it is   */
-/* answered: one that read whole later could win over the acknowledged result, also over one     */
-/* that writes nothing (F4-02). Returns false if the flash does not answer.                      */
-/* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSSettleLost(SSFFSVol_t *vol)
-{
-    SSF_REQUIRE(vol != NULL);
-
-    if (vol->isLostOwed && _SSFFSVoidLost(vol, SSF_FS_NO_SECTOR)) vol->isLostOwed = false;
-    return (vol->isLostOwed == false);
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Starts the erase of needs-erase sector v, finished at once if idle: OK or DEVICE.             */
+/* Starts the erase of needs-erase sector v, finished at once if idle, or if Mount found v with  */
+/* no header, the port then waiting: OK or DEVICE.                                               */
 /* --------------------------------------------------------------------------------------------- */
 static SSFFSOutcome_t _SSFFSEraseStart(SSFFSVol_t *vol, uint16_t v)
 {
@@ -3932,12 +3949,51 @@ static SSFFSOutcome_t _SSFFSEraseStart(SSFFSVol_t *vol, uint16_t v)
     sec->dataBottom = SSF_FS_SECTOR_SIZE;
     sec->liveBytes = 0;
 
-    /* Is the device still busy (never with a blocking-erase port)? */
-    if (SSF_FS_PORT_IS_BUSY(vol->ctx)) return SSF_FS_OUTCOME_OK;
+    /* Did it have a header at Mount, and is the device still busy (never with a blocking-erase */
+    /* port)? Without one an erase was not finished before: if each boot ended during the next  */
+    /* one too, the sector would be erased at every boot and never used                         */
+    if (((sec->marks & SSF_FS_MARK_NO_HEADER) == 0) && SSF_FS_PORT_IS_BUSY(vol->ctx))
+    { return SSF_FS_OUTCOME_OK; }
     /* No, finish the erase now */
     if (_SSFFSFinishErase(vol, v) == false) return SSF_FS_OUTCOME_DEVICE;
-    _SSFFSReleaseTombs(vol);
+    vol->isReleaseOwed = true;
+    _SSFFSReleaseIfOwed(vol);
     return SSF_FS_OUTCOME_OK;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Erases the sectors with a header a cut Format may have left, which Mount marked: one that     */
+/* reads good later would end this volume, with what it acknowledged. Returns false on a         */
+/* failure, which excludes the sector until the next Mount.                                      */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSEraseLeftovers(SSFFSVol_t *vol)
+{
+    bool isOK = true;
+    uint16_t i;
+
+    SSF_REQUIRE(vol != NULL);
+
+    for (i = 0; i < vol->sectorCount; i++)
+    {
+        if (((vol->sector[i].marks & SSF_FS_MARK_LEFTOVER) != 0) &&
+            (vol->sector[i].state == SSF_FS_SECTOR_NEEDS_ERASE) &&
+            (_SSFFSEraseStart(vol, i) != SSF_FS_OUTCOME_OK)) isOK = false;
+    }
+    return isOK;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Voids the slots the last Mount found lost, before the first WriteFile or Remove after it is   */
+/* answered: one that read whole later could win over the acknowledged result, also over one     */
+/* that writes nothing (F4-02); then erases what a cut Format may have left. Returns false if    */
+/* the flash does not answer or an erase fails.                                                  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSSettleLost(SSFFSVol_t *vol)
+{
+    SSF_REQUIRE(vol != NULL);
+
+    if (vol->isLostOwed && _SSFFSVoidLost(vol, SSF_FS_NO_SECTOR)) vol->isLostOwed = false;
+    return (vol->isLostOwed == false) && _SSFFSEraseLeftovers(vol);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -4227,8 +4283,8 @@ static bool _SSFFSHasOtherHeader(const SSFFSVol_t *vol, uint16_t v)
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true unless erasing v would leave no header on flash and no other sector can be given */
 /* one: a cut during that erase would leave the volume NOT_FORMATTED (FS-7, FS-10). A sector     */
-/* gets one by finishing its erase, else being written one if erased, else being erased first   */
-/* if it needs an erase; the port waits for an erase in flight. Each is tried once.              */
+/* gets one by finishing its erase, else by being erased if it needs that; the port waits for an */
+/* erase in flight. Each is tried once.                                                          */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSKeepHeader(SSFFSVol_t *vol, uint16_t v)
 {
@@ -4240,8 +4296,8 @@ static bool _SSFFSKeepHeader(SSFFSVol_t *vol, uint16_t v)
 
     /* Does another sector hold a header? */
     if (_SSFFSHasOtherHeader(vol, v)) return true;
-    /* No, give one: an erase in flight first, then an erased sector, then one to erase */
-    for (pass = 0; pass < 3u; pass++)
+    /* No, give one: an erase in flight first, then one to erase */
+    for (pass = 0; pass < 2u; pass++)
     {
         for (i = 0; i < vol->sectorCount; i++)
         {
@@ -4253,13 +4309,8 @@ static bool _SSFFSKeepHeader(SSFFSVol_t *vol, uint16_t v)
                 vol->isReleaseOwed = true;
                 if (_SSFFSFinishErase(vol, i)) return true;
             }
-            /* Is it erased with no header? */
-            else if ((pass == 1u) && (state == SSF_FS_SECTOR_ERASED))
-            {
-                if (_SSFFSWriteHeader(vol, i)) return true;
-            }
-            /* Does it need an erase, with no header (a header write failed)? */
-            else if ((pass == 2u) && (state == SSF_FS_SECTOR_NEEDS_ERASE))
+            /* Does it need an erase, with no header (a cut, or a header write failed)? */
+            else if ((pass == 1u) && (state == SSF_FS_SECTOR_NEEDS_ERASE))
             {
                 if (_SSFFSEraseStart(vol, i) != SSF_FS_OUTCOME_OK) continue;
                 /* Is the erase still running? */
@@ -5964,11 +6015,10 @@ bool _SSFFSCheckForTest(SSFFSVol_t *vol)
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(vol->magic == SSF_FS_INIT_MAGIC);
 
-    /* Is the active sector out of range, or neither a data nor an erased sector? */
+    /* Is the active sector out of range or no data sector? */
     if ((vol->activeSector != SSF_FS_NO_SECTOR) &&
         ((vol->activeSector >= vol->sectorCount) ||
-         ((vol->sector[vol->activeSector].state != SSF_FS_SECTOR_DATA) &&
-          (vol->sector[vol->activeSector].state != SSF_FS_SECTOR_ERASED)))) return false;
+         (vol->sector[vol->activeSector].state != SSF_FS_SECTOR_DATA))) return false;
     for (i = 0; i < vol->sectorCount; i++)
     {
         sec = &vol->sector[i];
@@ -5979,13 +6029,6 @@ bool _SSFFSCheckForTest(SSFFSVol_t *vol)
         {
             /* Yes, old bytes remain until done; slotCount stays until the blank check */
             if (sec->liveBytes != 0) return false;
-            continue;
-        }
-        /* Is it erased? */
-        if (sec->state == SSF_FS_SECTOR_ERASED)
-        {
-            /* Yes, it must read blank */
-            if (_SSFFSCheckErased(vol, base, SSF_FS_SECTOR_SIZE) == false) return false;
             continue;
         }
         if (sec->state != SSF_FS_SECTOR_DATA) continue;

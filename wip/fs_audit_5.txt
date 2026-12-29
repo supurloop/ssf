@@ -24,8 +24,8 @@ VERDICT
   Not converged at the audit: ssfnand has one lock path (E3-01: one cut and one decayed map copy leave the
   device read-only for good). ssffs and ssffsr have one narrow path each (E1-01, E2-01, E2-02), all Low.
 
-STATUS    Each entry is marked in place when fixed. 2026-12-29: all fixed but four wordings of the frozen
-          standards that wait for the user's approval (E6-04, E6-05 T03, E2-03 LR15, E2-01 LR03/LR07 limit).
+STATUS    Each entry is marked in place when fixed. 2026-12-29: all fixed; the four wordings of the frozen
+          standards (E6-04, E6-05 T03, E2-03 LR15, E2-01 LR03/LR07 limit) were approved and added.
 
 ====================================================================================================
 HIGH
@@ -78,8 +78,8 @@ E2-01  Low, P2  ssffsr: readers pass acknowledged records in a partly erased old
   FIXED 2026-12-29: an erased record header in an older sector passes with no outcome only as the rest of a
           tear (bytes after it, or a bad record right before it); else CORRUPT (_SSFFSRIsRestOfTear). Unit
           test _SSFFSRUTErasedRest, mutant ssffsr_LR03_erasedrest. Left: an erase that took whole records and
-          left bytes after them is still passed silently; ssffsr.md says so. A limit in LR03 and LR07 for
-          it waits for the user's approval.
+          left bytes after them is still passed silently; ssffsr.md says so. LR03 and LR07 have the
+          limit, added 2026-12-29 with the user's approval.
 
 E2-02  Low, P2  ssffsr: Format returns OK while the old log survives, after a read outage that ends in the call
        [reproduced, rechecked]
@@ -139,7 +139,7 @@ E6-01  FIXED 2026-12-29 (MAX_FAILS 12, MAX_SETS 24, TRAIL 6000; a history left o
        28 searches, none left out).
        fsnandcheck prints COMPLETE while it drops histories when its table of failed contents (MAX_FAILS 3) is
        full, in 10 of 28 searches. With 12 nothing is dropped and nothing is found.
-E6-04  OPEN: the sentence of NT01 waits for the user's approval.
+E6-04  FIXED 2026-12-29: NT01 amended with the user's approval.
        NT01 says the checker carries NA01 to NA08; it cannot find an NA05 mutant (NT03 and the unit tests do).
        Needs one sentence of NT01.
 
@@ -151,7 +151,7 @@ E1-02  FIXED 2026-12-29.
        cut Format (lines 35, 150, 183).
 E1-03  FIXED 2026-12-29 (figures as seen: 3, 5 and 6).
        ssffs.md's IS_BUSY polls per call (3 and 5) are low: 6 in a WriteFile and 5 in a Remove without faults.
-E2-03  ssffsr.md FIXED 2026-12-29; the LR15 limit's wording waits for the user's approval.
+E2-03  ssffsr.md FIXED 2026-12-29; the LR15 limit amended 2026-12-29 with the user's approval.
        ssffsr.md and the LR15 limit name only a cut; a DEVICE return while an open passes bad sectors leaves the
        oldest sector partly erased too.
 E4-02  FIXED 2026-12-29 with E6-03 d.
@@ -159,7 +159,7 @@ E4-02  FIXED 2026-12-29 with E6-03 d.
 E5-02  FIXED 2026-12-29 (Mount draws once and drops it; unit check in every keyed Mount, mutant
        ssffsr_LS08_seedkept; the dead-stack control hit moved from Append to Mount).
        After a keyed SSFFSRMount the caller's seed is in vol->prng.entropy until the first nonce (LS08).
-E6-05  The patch's Entry line FIXED 2026-12-29; T03's mutant name waits for the user's approval.
+E6-05  The patch's Entry line FIXED 2026-12-29; T03's mutant name corrected with the user's approval.
        T03 names a mutant ssfnand_U5_badread (it is ssfnand_NA10_badread); ssfnand_NA14_tries lists its entries
        in an order the README table contradicts.
 

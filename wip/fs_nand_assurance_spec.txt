@@ -267,7 +267,8 @@ NT01 Exhaustive within bounds. A checker runs the unmodified ssfnand.c on the sm
      have every rule in them, through every order of upper calls, cut points, NF03 readings
      and events that NF allows, up to a stated depth. States already seen are skipped. It reports
      the depth, the states and that the search ended by itself. A search stopped by time is no
-     evidence for the claim. This carries NA01 to NA08, which random histories cannot.
+     evidence for the claim. This carries NA01 to NA08, which random histories cannot. It finds
+     no mutant of NA05: NT03 and the unit tests carry that entry (amended 2026-12-29, E6-04).
 NT02 Independent model. The checker's device and expected bytes come from this file, not from
      ssfnand.c or ssfnandsim.
 NT03 Random histories (tools/fsfuzz nandfuzz) at full geometry, for the sizes NT01 cannot reach. Its

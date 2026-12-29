@@ -553,6 +553,9 @@ LR03 [D] Records read back exactly, in order
      Under: F02, F03.
      Limits: a record longer than SSF_FSR_MAX_RECORD, from a build with a larger one, reads as
        CORRUPT though good if the buffer holds SSF_FSR_MAX_RECORD bytes but not the record.
+       In the oldest sector an erase that was cut, or that an open left behind with DEVICE (LR15),
+       can take a run of whole records and leave bytes after them: a reader passes those records
+       with no outcome (amended 2026-12-29, E2-01).
      Refuted by: altered bytes, a changed order, or a missing record with no outcome for the gap.
 
 LR04 [D] Failed append
@@ -594,7 +597,8 @@ LR07 [D] At-least-once service
      Under: F02, F03, F04, F06.
      Limits: decay of a service record or a sector header can move a cursor back, so records are
        delivered again. It never moves one forward. A Service that gave DEVICE can still take effect
-       at the next Mount; so can a Reset (LR12).
+       at the next Mount; so can a Reset (LR12). Records an erase took whole from the oldest sector
+       are passed with no outcome (LR03's limit; amended 2026-12-29, E2-01).
      Refuted by: an unserviced record skipped with no LOST, CORRUPT or AUTH_FAIL; one consumer's
        call that moves another's cursor.
 
@@ -675,7 +679,8 @@ LR15 [D] A lasting bad unit or sector never stops the log
      Under: F02 (bad ECC after a cut), F04, a lasting F03 in a sector.
      Limits: bad sectors take their room from the history, and with two good ones only the newest
        sector's records are kept. With k in a row, up to k - 1 calls give DEVICE first, after each boot
-       too. A cut while an open passes one can damage the oldest sector, which that open drops.
+       too. A cut, or a DEVICE return, while an open passes one can damage the oldest sector, which
+       that open drops (amended 2026-12-29, E2-03).
      Refuted by: an endless DEVICE while a header reads back and two sectors work, or a Mount that
        fails while one does.
 
@@ -867,7 +872,7 @@ T03  Faults. The simulator can produce every class F02 to F07 and every shape F0
      turn on; a unit that reads erased is forgotten at a simulated fault (C08's limit). A failed
      read writes to the buffer, in both simulators and every time: in turn a pattern, 0xFF and
      zeros (ssfnandsim: with an ECC result of OK), so every test and fuzzer with a read fault
-     covers it (C9-10; mutants ssffs_C08_badread and ssfnand_U5_badread).
+     covers it (C9-10; mutants ssffs_C08_badread and ssfnand_NA10_badread).
 T04  Cuts. Each call that writes is cut at every operation index it has, in each shape, from each
      state that changes its path (fresh, full, reserve in use, erase in flight, after a failure,
      during recovery), followed by Mount, a full check, and further use.

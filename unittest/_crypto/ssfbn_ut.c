@@ -2399,6 +2399,7 @@ void SSFBNUnitTest(void)
         SSF_ASSERT_TEST(SSFBNSetUint32((SSFBN_t *)&SSFBNNistP256, 1u, 8u));
         SSF_ASSERT_TEST(SSFBNSetOne((SSFBN_t *)&SSFBNNistP256, 8u));
         SSF_ASSERT_TEST(SSFBNFromBytes((SSFBN_t *)&SSFBNNistP256, v, sizeof(v), 8u));
+        SSF_ASSERT_TEST(SSFBNFromBytesLE((SSFBN_t *)&SSFBNNistP256, v, sizeof(v), 8u));
         SSF_ASSERT_TEST(SSFBNZeroize((SSFBN_t *)&SSFBNNistP256));
 #endif
 #if SSF_BN_CONFIG_MAX_BITS >= 768

@@ -304,8 +304,10 @@ uint32_t SSFBNModSmallCT(const SSFBN_t *a, uint32_t d);
 void SSFBNRandom(SSFBN_t *aOut, uint16_t numLimbs, SSFPRNGContext_t *prngInOut);
 bool SSFBNRandomBelow(SSFBN_t *aOut, const SSFBN_t *bound, SSFPRNGContext_t *prngInOut);
 bool SSFBNIsProbablePrime(const SSFBN_t *n, uint16_t rounds, SSFPRNGContext_t *prngInOut);
+#if SSF_CONFIG_BN_UNIT_TEST == 1
 /* Test entry: SSFBNGenPrime's test, a base-2 pretest then the random-base rounds. */
 bool _SSFBNIsProbablePrimeB2(const SSFBN_t *n, uint16_t rounds, SSFPRNGContext_t *prngInOut);
+#endif /* SSF_CONFIG_BN_UNIT_TEST */
 bool SSFBNGenPrime(SSFBN_t *primeOut, uint16_t bitLen, uint16_t rounds,
                    SSFPRNGContext_t *prngInOut);
 bool SSFBNGenPrimeHalf(SSFBN_t *primeOut, uint16_t bitLen, uint16_t rounds,

@@ -473,6 +473,7 @@ bool SSFBNFromBytesLE(SSFBN_t *aOut, const uint8_t *data, size_t dataLen, uint16
 
     SSF_REQUIRE(aOut != NULL);
     SSF_REQUIRE(aOut->limbs != NULL);
+    _SSF_BN_REQUIRE_WRITABLE(aOut);
     SSF_REQUIRE((data != NULL) || (dataLen == 0));
     SSF_REQUIRE(numLimbs >= 1u);
     SSF_REQUIRE(numLimbs <= SSF_BN_MAX_LIMBS);
@@ -2298,7 +2299,7 @@ bool SSFBNModInvExt(SSFBN_t *rOut, const SSFBN_t *a, const SSFBN_t *m)
         /* Yes, the constant-time safegcd (faster than Euclid; any a, reduced or not) */
         return SSFBNModInvCT(rOut, a, m);
     }
-    /* No, extended Euclid handles even m (RSA keygen's lambda) */
+    /* No, extended Euclid handles even m; variable-time, for public data only */
     return _SSFBNModInvExtEuclid(rOut, a, m);
 }
 
@@ -4883,6 +4884,7 @@ bool SSFBNIsProbablePrime(const SSFBN_t *n, uint16_t rounds, SSFPRNGContext_t *p
     return _SSFBNMillerRabinCore(n, rounds, prngInOut, false, work, SSF_BN_MAX_MOD_LIMBS);
 }
 
+#if SSF_CONFIG_BN_UNIT_TEST == 1
 /* --------------------------------------------------------------------------------------------- */
 /* Test entry: SSFBNGenPrime's primality test (base-2 pretest, then the random-base rounds).     */
 /* --------------------------------------------------------------------------------------------- */
@@ -4895,6 +4897,7 @@ bool _SSFBNIsProbablePrimeB2(const SSFBN_t *n, uint16_t rounds, SSFPRNGContext_t
 
     return _SSFBNMillerRabinCore(n, rounds, prngInOut, true, work, SSF_BN_MAX_MOD_LIMBS);
 }
+#endif /* SSF_CONFIG_BN_UNIT_TEST */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Prime search over the caller's zeroed Miller-Rabin work storage for candidates of cap limbs.  */

@@ -44,10 +44,10 @@ a protocol SSF does not cover, such as a custom Diffie-Hellman group.
 - **Stack residue.** For speed, some functions leave secret-dependent temporaries in freed stack
   frames: [`Mul`](#ssfbnmul) / [`Square`](#ssfbnsquare) (Karatsuba sums and middle product),
   [`ModMul`](#ssfbnmodmul), [`ModSquare`](#ssfbnmodsquare), [`ModMulNIST`](#modmulnist) (the
-  double-width product), [`Mod`](#ssfbnmod), [`DivMod`](#ssfbndivmod), [`Gcd`](#ssfbngcd) and
-  [`ModMulCT`](#ssfbnmodmulct) with even `m`. Where they run on secrets, scrub the stack before
-  returning to untrusted code, as ssfrsa, ssfecdsa, ssfed25519 and ssfx25519 do at their entry
-  points.
+  double-width product) and [`ModMulCT`](#ssfbnmodmulct) with even `m`. [`Mod`](#ssfbnmod),
+  [`DivMod`](#ssfbndivmod) and [`Gcd`](#ssfbngcd) wipe their temporary arrays, but not what the
+  compiler spills. Where any of these run on secrets, scrub the stack before returning to
+  untrusted code, as ssfrsa, ssfecdsa, ssfed25519 and ssfx25519 do at their entry points.
 - Byte conversion is big-endian ([`FromBytes`](#ssfbnfrombytes) / [`ToBytes`](#ssfbntobytes):
   ASN.1, PKCS#1, SEC1) or little-endian (the `LE` forms: RFC 7748 / 8032).
 - **No DBC in limb-loop helpers:** `_SSFBNMulAddRow`, `_SSFBNMulCore`,
@@ -229,7 +229,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | <a id="ssfbnmont-t"></a>`SSFBNMont_t` | Struct | Montgomery context (`mod`, `rr` = `R² mod m`, `mp`, `len`); opaque. Declare with [`SSFBNMONT_DEFINE`](#ssfbnmont-define), set up with [`SSFBNMontInit()`](#montinit). |
 | <a id="ssfbn-define"></a>`SSFBN_DEFINE(name, nlimbs)` | Macro | Declares `SSFBN_t name` with uninitialized storage of `nlimbs` limbs (`len` 0). Two declarations, so only where declarations may go. Size it for the widest value, e.g. `SSF_BN_MAX_LIMBS` for RSA. |
 | <a id="ssfbnmont-define"></a>`SSFBNMONT_DEFINE(name, nlimbs)` | Macro | The same for an `SSFBNMont_t` |
-| <a id="nist-constants"></a>`SSFBNNistP256`, `SSFBNNistP384` | `extern const SSFBN_t` | The P-256 and P-384 primes, for [`SSFBNModMulNIST()`](#modmulnist); defined when `SSF_BN_CONFIG_MAX_BITS` is at least 512 / 768. Read-only (flash): `Copy`, `FromBytes`, `SetZero`, `SetUint32`, `SetOne` and `Zeroize` trap on one as the output. |
+| <a id="nist-constants"></a>`SSFBNNistP256`, `SSFBNNistP384` | `extern const SSFBN_t` | The P-256 and P-384 primes, for [`SSFBNModMulNIST()`](#modmulnist); defined when `SSF_BN_CONFIG_MAX_BITS` is at least 512 / 768. Read-only (flash): `Copy`, `FromBytes`, `FromBytesLE`, `SetZero`, `SetUint32`, `SetOne` and `Zeroize` trap on one as the output. |
 | `SSFBNNistP256Limbs`, `SSFBNNistP384Limbs` | `extern const SSFBNLimb_t[8]` / `[12]` | Their limbs. A modulus pointing here is recognized without a full compare. |
 
 <a id="function-reference"></a>

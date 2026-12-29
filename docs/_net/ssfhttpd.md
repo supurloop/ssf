@@ -44,7 +44,8 @@ table. An [example](#example) puts them together.
   child transport per connection slot, of the listeners' own kind. The server never creates a
   socket, so it runs on any stack with an ssfnet port.
 - **Fixed memory:** every connection slot has an `SSF_HTTPD_CONFIG_RX_BUF_SIZE` receive buffer
-  and an `SSF_HTTPD_CONFIG_TX_BUF_SIZE` send buffer in static memory.
+  and an `SSF_HTTPD_CONFIG_TX_BUF_SIZE` send buffer in static memory. Both are zeroed when the
+  connection closes, so a request's credentials do not outlive it.
 - **Or one heap block:** with `SSF_HTTPD_CONFIG_ENABLE_HEAP` 1, all the slots are in one
   `SSF_MALLOC` block, for a device that runs the server only some of the time. The first
   [`Start`](#ssfhttpdstart) allocates it; it stays across [`Stop`](#ssfhttpdstop), so old

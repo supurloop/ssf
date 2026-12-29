@@ -671,6 +671,9 @@ static void _SSFHTTPDConnClose(SSFHTTPDConn_t *conn)
     SSF_REQUIRE(conn->isReqLive == false);
 
     conn->transport->close(conn->transport);
+    /* The request and response may hold credentials: none of them outlives the connection */
+    SSFCryptSecureZero(conn->rx, sizeof(conn->rx));
+    SSFCryptSecureZero(conn->tx, sizeof(conn->tx));
     conn->state = SSF_HTTPD_CONN_FREE;
     conn->bodyOutFn = NULL;
     conn->isSse = false;

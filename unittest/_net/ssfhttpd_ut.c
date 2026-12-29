@@ -4113,6 +4113,7 @@ typedef struct
     bool isBearer;
     bool isViewOk;                   /* The request accessors worked in authFnOpt */
     SSFHTTPDReq_t *authReq;          /* authFnOpt's req, kept to check it is refused later */
+    const char *rxView;              /* authFnOpt's path, in the slot's rx; read after a close */
     char user[16];
     char pass[16];
     char token[48];
@@ -4137,6 +4138,7 @@ static bool _SSFHTTPDUTAuthFn(void *ctx, SSFHTTPDReq_t *req)
     _utAuth.authCalls++;
     _utAuth.authReq = req;
     SSFHTTPDGetPath(req, &path, &pathLen);
+    _utAuth.rxView = path;
     _utAuth.isViewOk = (SSFHTTPDGetMethod(req) != NULL) && (pathLen == 2u) &&
                        (memcmp(path, "/a", 2u) == 0);
     memset(_utAuth.user, 'x', sizeof(_utAuth.user));
@@ -4413,6 +4415,17 @@ static void _SSFHTTPDUTAuth(void)
         SSF_ASSERT((_utDone.doneCount == 1u) && (_utDone.results[0] == SSF_HTTPD_DONE_SENT));
         SSFHTTPDDeInit();
     }
+
+    /* A closed connection leaves nothing of its request or response in its slot: every byte */
+    /* of rx from the path on, the Authorization field among them, is zero (K9-01)           */
+    _SSFHTTPDUTSetupAuth();
+    _utAuth.isCheckBasic = true;
+    uc = _SSFHTTPDUTAuthRun("GET /a HTTP/1.1\r\nHost: h\r\nConnection: close\r\n"
+                            SSF_HTTPD_UT_GOOD "\r\n");
+    _SSFHTTPDUTAuthResp(uc, _SSFHTTPDUTZero(&off), 200u);
+    SSF_ASSERT((uc->isOpen == false) && (_utAuth.handlerCalls == 1u) && (_utAuth.rxView != NULL));
+    for (m = 0; m < 80u; m++) { SSF_ASSERT(_utAuth.rxView[m] == 0); }
+    SSFHTTPDDeInit();
 
     /* authFnOpt's req is refused once a refusal is answered */
     _SSFHTTPDUTSetupAuth();

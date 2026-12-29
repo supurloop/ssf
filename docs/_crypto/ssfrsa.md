@@ -179,11 +179,15 @@ bool SSFRSAKeyGen(uint16_t bits,
                   uint8_t *pubKeyDerOut,  size_t pubKeyDerSize,  size_t *pubKeyDerLenOut);
 ```
 
-Generates a key pair with `e = 65537` by FIPS 186-5 A.1.3 (probable primes), then runs a
-pairwise consistency test: one private-key operation on the encoded key, checked with `e`. Slow:
-see [Notes](#notes). Differences from FIPS 186-5: each prime gets a fixed budget of 50,000
-candidates rather than `5·nlen` / `10·nlen`; a failed post-condition regenerates both primes;
-random bits come from [`ssfprng`](ssfprng.md), which is not an SP 800-90A generator.
+Generates a key pair with `e = 65537` by FIPS 186-5 A.1.3 (probable primes), then runs a pairwise
+consistency test: one private-key operation on the encoded key, checked with `e`. The test does not
+cover the private key's `d` field (the operation uses the CRT fields) or the public key encoding.
+Where a fault there matters, check the private key with
+[`SSFRSAPrivKeyIsValid()`](#ssfrsaprivkeyisvalid), and the public key by verifying with it a
+signature made with the private key. Slow: see [Notes](#notes). Differences from FIPS 186-5: each
+prime gets a fixed budget of 50,000 candidates rather than `5·nlen` / `10·nlen`; a failed
+post-condition regenerates both primes; random bits come from [`ssfprng`](ssfprng.md), which is not
+an SP 800-90A generator.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

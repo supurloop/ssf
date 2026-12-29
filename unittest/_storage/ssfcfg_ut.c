@@ -394,7 +394,7 @@ static void _SSFCfgUTStrictFaultsAre(uint32_t bounds, uint32_t bits, uint32_t or
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFCfgUTStrictFaults(void)
 {
-    static const uint8_t zeros[SSF_CFG_UT_HEADER_SIZE + 1u];
+    static const uint8_t zeros[SSF_CFG_UT_HEADER_SIZE + 1u] = { 0 };
     static const uint8_t one = 0x01u;
     const dataId_t none = (dataId_t)((SSF_CFG_UT_LAST_ID == 1u) ? 2u : 1u);   /* In no sector */
     uint8_t b[SSF_CFG_UT_HEADER_SIZE + 1u];

@@ -622,12 +622,12 @@ static void _SSFNetWSUTScenarioOpenRefused(void)
 
     /* A path that is no origin-form target (RFC 6455 4.1) */
     {
-        static const char *const badPaths[] = { "", "mqtt", "*", "?a=1", "http://h/", "/a[1]" };
+        static const char *const badTargets[] = { "", "mqtt", "*", "?a=1", "http://h/", "/a[1]" };
 
-        for (i = 0; i < (sizeof(badPaths) / sizeof(badPaths[0])); i++)
+        for (i = 0; i < (sizeof(badTargets) / sizeof(badTargets[0])); i++)
         {
             SSFNetWSDeInit(&_utWS);
-            SSFNetWSInit(&_utWS, &_utMock.transport, badPaths[i], NULL, 0);
+            SSFNetWSInit(&_utWS, &_utMock.transport, badTargets[i], NULL, 0);
             SSF_ASSERT(_utWS.transport.open(&_utWS.transport, "h", 2, 80) == false);
             SSF_ASSERT(_utMock.openCount == 0);
         }

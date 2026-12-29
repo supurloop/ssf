@@ -200,7 +200,7 @@ static SSFNetIOResult_t _SSFNetWSFail(SSFNetWSSession_t *ws, SSFNetIOResult_t r)
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNetWSBuildRequest(SSFNetWSSession_t *ws, SSFCStrIn_t keyStr)
 {
-    size_t len;
+    size_t len = 0;
     uint32_t i;
     uint16_t hostPort;
     bool ok;

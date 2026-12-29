@@ -1312,7 +1312,7 @@ static void _SSFFSSimUTTrackUnits(size_t pu)
     SSFFSSimTrackUnits(&sim, map, need);
     SSF_ASSERT(SSFFSSimProgram(&sim, 0, ones, 16));
     SSF_ASSERT_TEST(SSFFSSimProgram(&sim, 0, ones, 16));
-    SSF_ASSERT_TEST(SSFFSSimProgram(&sim, 16u - pu, ones, pu));
+    SSF_ASSERT_TEST(SSFFSSimProgram(&sim, (uint32_t)(16u - pu), ones, pu));
     SSF_ASSERT(SSFFSSimProgram(&sim, 16, ones, 16));
     SSF_ASSERT(SSFFSSimProgram(&sim, SSF_FS_SIM_UT_SECTOR_SIZE, ones, 16));
     SSF_ASSERT(SSFFSSimEraseStart(&sim, 0));
@@ -1380,7 +1380,7 @@ static void _SSFFSSimUTTrackFaults(size_t pu)
     uint8_t buf[16];
     uint8_t how;
     uint8_t n;
-    const uint32_t far = 2u * SSF_FS_SIM_UT_SECTOR_SIZE;
+    const uint32_t farAddr = 2u * SSF_FS_SIM_UT_SECTOR_SIZE;
 
     memset(ones, 0xff, sizeof(ones));
     _SSFFSSimUTInit(&sim, pu);
@@ -1398,35 +1398,35 @@ static void _SSFFSSimUTTrackFaults(size_t pu)
         case 0:
             /* A read in an outage */
             SSFFSSimReadOutageAt(&sim, 0, 1);
-            SSF_ASSERT(SSFFSSimRead(&sim, far, buf, 16) == false);
+            SSF_ASSERT(SSFFSSimRead(&sim, farAddr, buf, 16) == false);
             break;
         case 1:
             /* A read that fails */
-            SSFFSSimReadFaultAt(&sim, far, 0, SSF_FS_SIM_READ_FAULT_FAIL);
-            SSF_ASSERT(SSFFSSimRead(&sim, far, buf, 16) == false);
+            SSFFSSimReadFaultAt(&sim, farAddr, 0, SSF_FS_SIM_READ_FAULT_FAIL);
+            SSF_ASSERT(SSFFSSimRead(&sim, farAddr, buf, 16) == false);
             break;
         case 2:
             /* A read with a wrong bit */
-            SSF_ASSERT(SSFFSSimReadFaultAdd(&sim, far, 0, SSF_FS_SIM_READ_FAULT_FLIP, 2));
-            SSF_ASSERT(SSFFSSimRead(&sim, far, buf, 16));
+            SSF_ASSERT(SSFFSSimReadFaultAdd(&sim, farAddr, 0, SSF_FS_SIM_READ_FAULT_FLIP, 2));
+            SSF_ASSERT(SSFFSSimRead(&sim, farAddr, buf, 16));
             SSF_ASSERT(buf[0] == 0xfbu);
             break;
         case 3:
             /* A program that fails with no effect */
             SSFFSSimFailKindAt(&sim, 0, SSF_FS_SIM_FAIL_CLEAN);
-            SSF_ASSERT(SSFFSSimProgram(&sim, far, ones, 16) == false);
+            SSF_ASSERT(SSFFSSimProgram(&sim, farAddr, ones, 16) == false);
             break;
         case 4:
             /* An erase that fails */
             SSFFSSimFailKindAt(&sim, 0, SSF_FS_SIM_FAIL_CLEAN);
-            SSF_ASSERT(SSFFSSimEraseStart(&sim, far) == false);
+            SSF_ASSERT(SSFFSSimEraseStart(&sim, farAddr) == false);
             break;
         case 5:
             /* A flipped bit; the program over it does not read back as written, a fault too */
-            SSFFSSimFlipBit(&sim, far + 32u, 1);
+            SSFFSSimFlipBit(&sim, farAddr + 32u, 1);
             SSF_ASSERT(SSFFSSimProgram(&sim, 0, ones, 16));
             SSF_ASSERT_TEST(SSFFSSimProgram(&sim, 0, ones, 16));
-            SSF_ASSERT(SSFFSSimProgram(&sim, far + 32u, ones, 16));
+            SSF_ASSERT(SSFFSSimProgram(&sim, farAddr + 32u, ones, 16));
             break;
         case 6:
             /* Power off between ops, and on again */
@@ -1435,15 +1435,15 @@ static void _SSFFSSimUTTrackFaults(size_t pu)
             break;
         case 7:
             /* A read of a marginal bit that came back wrong */
-            SSF_ASSERT(SSFFSSimSetMarginal(&sim, far + 64u, 0));
+            SSF_ASSERT(SSFFSSimSetMarginal(&sim, farAddr + 64u, 0));
             SSF_ASSERT_TEST(SSFFSSimProgram(&sim, 0, ones, 16));
-            do { SSF_ASSERT(SSFFSSimRead(&sim, far + 64u, buf, 1)); } while (buf[0] == 0xffu);
+            do { SSF_ASSERT(SSFFSSimRead(&sim, farAddr + 64u, buf, 1)); } while (buf[0] == 0xffu);
             break;
         default:
             /* A read of an unreadable unit */
-            SSF_ASSERT(SSFFSSimSetUnreadable(&sim, far + 128u));
+            SSF_ASSERT(SSFFSSimSetUnreadable(&sim, farAddr + 128u));
             SSF_ASSERT_TEST(SSFFSSimProgram(&sim, 0, ones, 16));
-            SSF_ASSERT(SSFFSSimRead(&sim, far + 128u, buf, 16) == false);
+            SSF_ASSERT(SSFFSSimRead(&sim, farAddr + 128u, buf, 16) == false);
             break;
         }
         /* Forgotten: the unit takes a program again, once */
@@ -1455,14 +1455,14 @@ static void _SSFFSSimUTTrackFaults(size_t pu)
     memset(buf, 0xff, sizeof(buf));
     buf[0] = 0xfeu;
     for (how = 0; how < 16u; how++)
-    { SSF_ASSERT(SSFFSSimProgram(&sim, far + 256u + (16u * how), buf, 16)); }
+    { SSF_ASSERT(SSFFSSimProgram(&sim, farAddr + 256u + (16u * how), buf, 16)); }
     SSFFSSimFailKindAt(&sim, 0, SSF_FS_SIM_FAIL_TORN);
-    SSF_ASSERT(SSFFSSimEraseStart(&sim, far) == false);
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, farAddr) == false);
     n = 0;
     for (how = 0; how < 16u; how++)
     {
-        if (_ssfFSSimUTMem[far + 256u + (16u * how)] != 0xffu) continue;
-        SSF_ASSERT(SSFFSSimProgram(&sim, far + 256u + (16u * how), ones, 16));
+        if (_ssfFSSimUTMem[farAddr + 256u + (16u * how)] != 0xffu) continue;
+        SSF_ASSERT(SSFFSSimProgram(&sim, farAddr + 256u + (16u * how), ones, 16));
         n++;
     }
     SSF_ASSERT((n > 0u) && (n < 16u));
@@ -1521,7 +1521,7 @@ static void _SSFFSSimUTMoreFaults(size_t pu)
 
     /* A unit that fails every program: any program that touches it, also after an erase; */
     /* its neighbours program                                                               */
-    SSF_ASSERT(SSFFSSimSetBadProgram(&sim, 64u + (pu - 1u)));
+    SSF_ASSERT(SSFFSSimSetBadProgram(&sim, (uint32_t)(64u + (pu - 1u))));
     SSF_ASSERT(SSFFSSimSetBadProgram(&sim, 64u));
     for (i = 0; i < 3u; i++)
     {
@@ -1694,8 +1694,8 @@ static void _SSFFSSimUTPinned(size_t pu)
     isTwo = SSFFSSimSetUnreadable(&sim, SSF_FS_SIM_UT_SECTOR_SIZE + 32u);
     SSF_ASSERT(isTwo == (SSF_FS_SIM_MAX_UNREADABLE > 1u));
     memset(buf, 0x33, sizeof(buf));
-    SSF_ASSERT(SSFFSSimRead(&sim, 32u + (pu - 1u), buf, 1) == false);
-    SSF_ASSERT(SSFFSSimRead(&sim, 32u + pu, buf, 1));
+    SSF_ASSERT(SSFFSSimRead(&sim, (uint32_t)(32u + (pu - 1u)), buf, 1) == false);
+    SSF_ASSERT(SSFFSSimRead(&sim, (uint32_t)(32u + pu), buf, 1));
     SSF_ASSERT(SSFFSSimEraseStart(&sim, 0));
     SSF_ASSERT(SSFFSSimRead(&sim, 32, buf, 16));
     SSF_ASSERT(SSFFSSimRead(&sim, SSF_FS_SIM_UT_SECTOR_SIZE + 32u, buf, 1) == (isTwo == false));

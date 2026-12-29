@@ -3071,7 +3071,7 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
     bool isService;
     uint64_t bound;
     uint32_t base;
-    uint32_t size;
+    uint32_t size = 0;
     SSFFSROutcome_t outcome;
     uint32_t failAt;
     uint32_t damageAt;
@@ -3091,6 +3091,7 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
     damageAt = isRetry ? reader->readFailAt : 0xfffffffful;
     reader->isReadFailed = false;
     *recordLenOut = 0;
+    memset(&rec, 0, sizeof(rec));
 
     /* Is a failed read made again while the flash does not answer? */
     if (isRetry && (reader->offset >= vol->startOffset) && (reader->offset < vol->endOffset) &&

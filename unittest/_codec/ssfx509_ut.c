@@ -7405,15 +7405,12 @@ void SSFX509UnitTest(void)
 
         /* Case 8: negative serial on the wire (patched, AUDIT ASN1-6) -> reject */
         {
-            static uint8_t certDer[SSF_X509_CONFIG_MAX_CERT_SIZE];
             static uint8_t fakeSig[64];
             static const uint8_t ser1[] = { 0x02u, 0x01u, 0x01u };
             static const uint8_t ser3[] = { 0x02u, 0x03u, 0x01u, 0x01u, 0x02u };
             uint8_t s1[] = { 0x01u };
             uint8_t s3[] = { 0x01u, 0x01u, 0x02u };
             static SSFX509GenParams_t p;
-            static SSFX509Cert_t parsed;
-            uint32_t certDerLen;
             uint32_t at;
 
             memset(fakeSig, 0x55u, sizeof(fakeSig));

@@ -1448,15 +1448,15 @@ void SSFDecUnitTest(void)
             { { 1u, 2u, 255u }, 8u, "1.2.255" }
         };
         char ostr[12];
-        size_t i;
+        size_t k;
 
-        for (i = 0; i < (sizeof(cases) / sizeof(cases[0])); i++)
+        for (k = 0; k < (sizeof(cases) / sizeof(cases[0])); k++)
         {
             memset(ostr, '#', sizeof(ostr));
-            SSF_ASSERT(SSFDecOctetsToStr(cases[i].octets, 3, '.', ostr, cases[i].size) ==
-                       strlen(cases[i].out));
-            SSF_ASSERT(memcmp(ostr, cases[i].out, strlen(cases[i].out) + 1u) == 0);
-            SSF_ASSERT(ostr[cases[i].size] == '#');
+            SSF_ASSERT(SSFDecOctetsToStr(cases[k].octets, 3, '.', ostr, cases[k].size) ==
+                       strlen(cases[k].out));
+            SSF_ASSERT(memcmp(ostr, cases[k].out, strlen(cases[k].out) + 1u) == 0);
+            SSF_ASSERT(ostr[cases[k].size] == '#');
         }
     }
 

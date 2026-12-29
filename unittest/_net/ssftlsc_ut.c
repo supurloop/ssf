@@ -7002,7 +7002,6 @@ static void _SSFTLSCUTCookieOnlyHrr(void)
             uint8_t th[48];
             uint8_t traffic[48];
             size_t secretLen;
-            int gi;
 
             at = _UTCookieOnly(s, ch1Rec, sizeof(ch1Rec), &ch1, suites[m], 16u, hrrRec,
                                sizeof(hrrRec), &hrrLen);

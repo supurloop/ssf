@@ -1518,7 +1518,7 @@ static void _SSFX509RequireGenParams(const SSFX509GenParams_t *p)
     SSF_REQUIRE((p->skid == NULL) == (p->skidLen == 0u));
     SSF_REQUIRE((p->akid == NULL) == (p->akidLen == 0u));
     SSF_REQUIRE((!p->addKeyUsage) || ((p->keyUsageBits != 0u) &&
-                                      ((p->keyUsageBits & (uint16_t)~_KU_DEFINED_BITS) == 0u)));
+                                      ((p->keyUsageBits & ~_KU_DEFINED_BITS) == 0u)));
     SSF_REQUIRE((!p->addRawExt) || (!_SSFX509RawExtRepeats(p)));
     SSF_REQUIRE((!p->addExtKeyUsage) || (p->ekuServerAuth) || (p->ekuClientAuth) ||
                 (p->ekuCodeSigning));

@@ -1466,7 +1466,6 @@ void SSFINIUnitTest(void)
         SSFGObj_t *g;
         SSFGObj_t *parent;
         SSFGObj_t *c;
-        uint32_t i;
 
         for (i = 0; i < 7u; i++)
         {

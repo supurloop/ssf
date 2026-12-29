@@ -5434,7 +5434,6 @@ void SSFCMSUnitTest(void)
         /* R8-06: the highest version wins, over another content type or a skipped signer's 3 */
         {
             static const uint8_t entry[] = { 0xA0u, 0x02u, 0x05u, 0x00u };
-            uint32_t at;
             uint32_t verAt;
             uint8_t k;
             uint8_t v;

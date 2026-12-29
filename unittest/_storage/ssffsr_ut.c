@@ -1730,7 +1730,7 @@ static uint16_t _SSFFSRUTNextSector(uint16_t i, SSFFSRHeader_t *hdr)
 {
     SSFFSRHeader_t h;
     uint16_t k;
-    uint16_t j;
+    uint16_t j = i;
 
     SSF_ASSERT(_SSFFSRUTGetHeader(i, &h));
     for (k = 1; k < SSF_FSR_UT_SECTORS; k++)
@@ -3887,9 +3887,9 @@ static void _SSFFSRUTFromLastWalk(void)
         SSFFSSimFlipBit(&_ssfFSRUTSim, pos, bit);
         /* Only its first program landed, so the head closes there (F9-03) */
         pos = (uint32_t)(vol.head * SSF_FSR_SECTOR_SIZE) + vol.headPos;
-        bit = SSF_FSR_RECORD_SIZE(SSF_FSR_UT_LEN(10u), _SSFFSRUTCheckSize());
-        memset(&_ssfFSRUTMem[pos - bit + SSF_FSR_ROUND_UP_PU(SSF_FSR_REC_HDR_SIZE)], 0xff,
-               bit - SSF_FSR_ROUND_UP_PU(SSF_FSR_REC_HDR_SIZE));
+        k = SSF_FSR_RECORD_SIZE(SSF_FSR_UT_LEN(10u), _SSFFSRUTCheckSize());
+        memset(&_ssfFSRUTMem[pos - k + SSF_FSR_ROUND_UP_PU(SSF_FSR_REC_HDR_SIZE)], 0xff,
+               k - SSF_FSR_ROUND_UP_PU(SSF_FSR_REC_HDR_SIZE));
         SSFFSRUnmount(&vol);
         SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
         SSF_ASSERT(vol.isHeadTorn);
@@ -4603,7 +4603,7 @@ static void _SSFFSRUTTornGoesOn(void)
 #else
         if (pass > 0) break;
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
-        size = SSF_FSR_RECORD_SIZE(cut, _SSFFSRUTCheckSize());
+        size = (uint32_t)SSF_FSR_RECORD_SIZE(cut, _SSFFSRUTCheckSize());
         if (_SSFFSRUTIsTornOpen(cut) == false) continue;
 
         /* A full window, then more boots than it has sectors, all in the head */

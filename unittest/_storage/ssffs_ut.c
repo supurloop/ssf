@@ -4842,7 +4842,7 @@ static void _SSFFSUTRemoveDropped(void)
     SSFFSOutcome_t outcome;
     uint32_t left;
     uint32_t len;
-    uint32_t erases;
+    uint64_t erases;
     uint16_t drops = 0;
     uint16_t e;
     uint16_t i;
@@ -8224,8 +8224,8 @@ static void _SSFFSUTForgedPlacement(void)
     sector = &_ssfFSUTMem[(size_t)loc.sector * SSF_FS_SECTOR_SIZE];
     SSF_ASSERT(_SSFFSSlotDecodeForTest(_SSFFSUTSlotPtr(loc.sector, 0), SSF_FS_SLOT_SIZE, &slot));
     /* Up to the end of the sector from where the third slot is, or the next unit */
-    slot.offset = SSF_FS_HEADER_REGION + (2u * SSF_FS_SLOT_REGION);
-    slot.length = SSF_FS_SECTOR_SIZE - slot.offset;
+    slot.offset = (uint16_t)(SSF_FS_HEADER_REGION + (2u * SSF_FS_SLOT_REGION));
+    slot.length = (uint16_t)(SSF_FS_SECTOR_SIZE - slot.offset);
     slot.extCRC = SSFCRC32(&sector[slot.offset], slot.length, SSF_CRC32_INITIAL);
     _SSFFSSlotEncodeForTest(&slot, _SSFFSUTSlotPtr(loc.sector, 0), SSF_FS_SLOT_PROG_SIZE);
 

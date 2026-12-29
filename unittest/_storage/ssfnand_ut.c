@@ -4156,7 +4156,7 @@ static void _SSFNANDUTMapPatrol(void)
     uint16_t block;
     uint16_t i;
     uint16_t page;
-    bool isFound;
+    bool isFound = false;
     bool isWork;
 
     for (page = 0; page < (2u * SSF_NAND_UT_PPB); page++)

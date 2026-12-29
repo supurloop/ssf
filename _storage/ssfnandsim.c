@@ -576,7 +576,7 @@ bool SSFNANDSimPageRead(void *ctx, uint16_t block, uint16_t page, uint8_t *dataO
         if (sim->geo.isBitCountReported == false) worst = SSF_NAND_ECC_BITS_UNKNOWN;
     }
     else *eccOut = SSF_NAND_ECC_OK;
-    if (bitsOut != NULL) *bitsOut = worst;
+    if (bitsOut != NULL) *bitsOut = (uint8_t)worst;
 
     /* Did this read show bit errors in a free page? Then a program of it traps (DR01) */
     if ((isErased == false) && ((state & SSF_NAND_SIM_PAGE_USED) == 0) &&

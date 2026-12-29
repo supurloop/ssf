@@ -206,8 +206,8 @@ static bool _SSFUBJsonLenField(const uint8_t *js, size_t jsLen, size_t *indexInO
         /* Yes, invalid */
         return false;
     }
-    /* No, are its bytes missing? */
     SSF_ASSERT(_SSFUBJsonFixedType(t, &type, &size));
+    /* No, are its bytes missing? */
     if (size > (jsLen - *indexInOut)) return false;
     /* No, is it negative? */
     if ((t != UBJ_TYPE_UINT8) && (js[*indexInOut] > 0x7Fu)) return false;

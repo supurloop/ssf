@@ -358,7 +358,7 @@ static bool _SSFCMSParamsAbsentOrNull(const uint8_t *paramsOpt, uint32_t paramsL
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if digest params suit the OID: SHAKE absent (8702), SHA-2 absent/NULL (5754).  */
+/* Returns true if digest params suit the OID: SHAKE absent (8702), SHA-2 absent/NULL (5754).    */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFCMSDigestParamsOk(const uint8_t *oid, uint32_t oidLen, const uint8_t *paramsOpt,
                                   uint32_t paramsLen)
@@ -374,9 +374,9 @@ static bool _SSFCMSDigestParamsOk(const uint8_t *oid, uint32_t oidLen, const uin
         return (paramsLen == 0u);
     }
     /* No, is it SHA-256, SHA-384 or SHA-512? */
-    if (_SSFCMSSpanEquals(oid, oidLen, _SSFCMSOidSHA256, sizeof(_SSFCMSOidSHA256)) ||
-        _SSFCMSSpanEquals(oid, oidLen, _SSFCMSOidSHA384, sizeof(_SSFCMSOidSHA384)) ||
-        _SSFCMSSpanEquals(oid, oidLen, _SSFCMSOidSHA512, sizeof(_SSFCMSOidSHA512)))
+    if ((_SSFCMSSpanEquals(oid, oidLen, _SSFCMSOidSHA256, sizeof(_SSFCMSOidSHA256))) ||
+        (_SSFCMSSpanEquals(oid, oidLen, _SSFCMSOidSHA384, sizeof(_SSFCMSOidSHA384))) ||
+        (_SSFCMSSpanEquals(oid, oidLen, _SSFCMSOidSHA512, sizeof(_SSFCMSOidSHA512))))
     {
         /* Yes, absent or DER NULL (RFC 5754 Sec. 2) */
         return _SSFCMSParamsAbsentOrNull(paramsOpt, paramsLen);
@@ -611,7 +611,6 @@ static bool _SSFCMSParseSid(SSFASN1Cursor_t *innerInOut, SSFCMSSignerInfo_t *siO
     SSF_REQUIRE(siOut != NULL);
 
     if (!SSFASN1DecGetIntU64(innerInOut, &version, innerInOut)) return false;
-    /* 1 (issuerAndSerialNumber) or 3 (subjectKeyIdentifier, Sec. 5.3), checked by the caller */
     SSF_REQUIRE((version == 1u) || (version == 3u));
     siOut->version = (uint8_t)version;
 
@@ -732,11 +731,12 @@ static bool _SSFCMSParseSignerInfo(SSFASN1Cursor_t *posInOut, SSFCMSSignerInfo_t
     /* signatureAlgorithm and signature */
     if (!_SSFCMSParseAlgId(&inner, &siOut->sigAlgOidRaw, &siOut->sigAlgOidRawLen,
                            &siOut->sigAlgParams, &siOut->sigAlgParamsLen)) return false;
-    /* Unless the digest is ignored: parameters absent or NULL (RFC 5754 2; absent for SHAKE) */
     _SSFCMSSigDigestOid(siOut, &digestOid, &digestOidLen);
+    /* Is the digest used, and are its parameters wrong for it? */
     if ((digestOid != NULL) &&
         (!_SSFCMSDigestParamsOk(digestOid, digestOidLen, digestParams, digestParamsLen)))
     {
+        /* Yes */
         return false;
     }
     if (!SSFASN1DecGetOctetString(&inner, &siOut->signature, &siOut->signatureLen, &inner))
@@ -778,11 +778,10 @@ static bool _SSFCMSParseCertificates(const SSFASN1Cursor_t *certs, SSFCMSSignedD
         /* Is this CertificateChoices entry other than an X.509 certificate SEQUENCE? */
         if (tag != SSF_ASN1_TAG_SEQUENCE)
         {
-            /* Yes, skip it; a v1AttrCert [1] needs SignedData version 3, a v2AttrCert [2] 4 and */
-            /* any other [3] 5 (RFC 5652 5.1)                                                    */
+            /* Yes, skip it, noting the SignedData version it needs: [1] 3, [2] 4, [3] 5 (5.1) */
             if ((tag >= _TAG_CTX1_CONSTRUCTED) && (tag <= _TAG_CTX3_CONSTRUCTED) &&
-                (((uint64_t)tag - _TAG_CTX1_CONSTRUCTED + 3u) > *needVerInOut))
-            { *needVerInOut = (uint64_t)tag - _TAG_CTX1_CONSTRUCTED + 3u; }
+                ((((uint64_t)tag - _TAG_CTX1_CONSTRUCTED) + 3u) > *needVerInOut))
+            { *needVerInOut = ((uint64_t)tag - _TAG_CTX1_CONSTRUCTED) + 3u; }
             if (!SSFASN1DecSkip(&pos, &pos)) return false;
             continue;
         }
@@ -986,7 +985,7 @@ bool SSFCMSParse(const uint8_t *der, uint32_t derLen, SSFCMSSignedData_t *sdOut)
         if (!SSFASN1DecOpenConstructed(&sd, _TAG_CTX1_CONSTRUCTED, &set, &sd)) return false;
         while (!SSFASN1DecIsEmpty(&set))
         {
-            /* An other [1] entry needs version 5 */
+            /* Is it an other [1] entry, which needs version 5? */
             if ((SSFASN1DecPeekTag(&set, &tag)) && (tag == _TAG_CTX1_CONSTRUCTED)) needVer = 5u;
             if (!SSFASN1DecSkip(&set, &set)) return false;
         }
@@ -995,12 +994,11 @@ bool SSFCMSParse(const uint8_t *der, uint32_t derLen, SSFCMSSignedData_t *sdOut)
     if (!_SSFCMSParseSigners(&sd, sdOut, &needVer)) return false;
     if (!SSFASN1DecIsEmpty(&sd)) return false;
 
-    /* An eContentType other than id-data needs version 3 */
+    /* Is eContentType other than id-data, which needs at least version 3? */
     if ((needVer < 3u) &&
         (!_SSFCMSSpanEquals(sdOut->eContentTypeOidRaw, sdOut->eContentTypeOidRawLen,
                             _SSFCMSOidData, sizeof(_SSFCMSOidData)))) needVer = 3u;
-    /* Is the version other than the one RFC 5652 5.1 gives this content (3 if a skipped signer */
-    /* may ask for it)?                                                                         */
+    /* Is it not the version this content needs (or 3, which a skipped signer may ask for)? */
     if ((version != needVer) &&
         ((sdOut->signersSkipped == 0u) || (version != 3u) || (needVer > 3u)))
     {

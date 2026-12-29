@@ -589,8 +589,7 @@ static void _SSFSNTPCBeginQuery(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns the next enabled server not failed this pass that may be queried at tick at, from     */
-/* index from; MAX_SERVERS if none.                                                              */
+/* Returns the next server from index from to query at tick at in this pass, else MAX_SERVERS.   */
 /* --------------------------------------------------------------------------------------------- */
 static uint8_t _SSFSNTPCNextServer(uint8_t from, SSFPortTick_t at)
 {
@@ -630,8 +629,10 @@ static SSFPortTick_t _SSFSNTPCPlanPass(void)
         for (i = 0; i < _ssfsntpc.serverCount; i++)
         {
             if (_ssfsntpc.servers[i].isDisabled) continue;
+            /* Is it the first enabled one, or free earlier than the one picked? */
             if ((first == SSF_SNTPC_CONFIG_MAX_SERVERS) || (_ssfsntpc.servers[i].notBefore < at))
             {
+                /* Yes, pick it */
                 first = i;
                 at = _ssfsntpc.servers[i].notBefore;
             }

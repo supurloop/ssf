@@ -55,8 +55,6 @@
 
 /* record_size_limit extension (RFC 8449 4): a TLSInnerPlaintext limit of 64..2^14+1 */
 #define SSF_TLSC_RSL_MIN (64u)
-/* signature_algorithms_cert (RFC 8446 4.2.3): schemes for signatures in certificates */
-/* cookie (RFC 8446 4.2.2): only in HelloRetryRequest and ClientHello2 */
 /* A warning: reported, the handshake goes on */
 #define _SSF_TLSC_CERT_WARN(T, ...) \
     _SSF_TLS_TRACE(T, SSF_TLS_TRACE_WARN, SSF_TLS_TRACE_CERT, __VA_ARGS__)

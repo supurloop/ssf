@@ -652,8 +652,7 @@ static SSFTLSIOResult_t _SSFTLSRecDeprotect(SSFTLSRec_t *r, uint8_t *ptOut, size
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Internal: takes an alert record, one two-byte alert (RFC 8446 6); one that ends the           */
-/* connection, all but user_canceled, sets peerClosed or peerAlerted.                            */
+/* Internal: takes a one-alert record (RFC 8446 6); a fatal one sets peerClosed or peerAlerted.  */
 /* --------------------------------------------------------------------------------------------- */
 static SSFTLSIOResult_t _SSFTLSRecOnAlertRecord(SSFTLSRec_t *r, const uint8_t *pt, size_t ptLen)
 {
@@ -828,6 +827,7 @@ static SSFTLSIOResult_t _SSFTLSRecRecvOnce(SSFTLSRec_t *r, uint8_t *ptOut, size_
         if (((*contentTypeOut == SSF_TLS_CT_HANDSHAKE) || (*contentTypeOut == SSF_TLS_CT_ALERT)) &&
             (*ptLenOut == 0u))
         {
+            /* Yes, invalid */
             SSF_TLS_TRACE_REC_ERROR(&r->trace, "RecvRecord: empty record of type %u",
                                     *contentTypeOut);
             SSFTLSRecSetAlert(r, r->recvEncrypted ? SSF_TLS_ALERT_UNEXPECTED_MSG :
@@ -908,8 +908,7 @@ SSFTLSIOResult_t SSFTLSRecRecvHandshakeOnce(SSFTLSRec_t *r, const uint8_t **msgO
                                    &ptLen, &ct);
         if (ior != SSF_TLS_IO_SUCCESS) return ior;
 
-        /* Is it a compatibility CCS or an alert that does not end the connection, never allowed */
-        /* inside a fragmented message (RFC 8446 5.1)?                                           */
+        /* Is it a compatibility CCS or a non-fatal alert, barred inside a message (8446 5.1)? */
         if ((ct == SSF_TLS_CT_CHANGE_CIPHER) ||
             ((ct == SSF_TLS_CT_ALERT) && (!r->peerClosed) && (!r->peerAlerted)))
         {
@@ -1973,9 +1972,10 @@ bool SSFTLSRecParseCertificate(const uint8_t *body, size_t bodyLen,
         extLen = _SSFTLSRecGet16(&body[pos]);
         pos += 2;
         if (extLen > (listEnd - pos)) return false;
+        /* Are there any? */
         if (extLen != 0u)
         {
-            /* Is the first one cut short? */
+            /* Yes, is the first one cut short? */
             if ((extLen < 4u) || (_SSFTLSRecGet16(&body[pos + 2u]) > (extLen - 4u))) return false;
             /* No, is it recognized, but not specified for this message (RFC 9846 4.3)? */
             *alertOut = SSFTLSRecIsKnownExt(_SSFTLSRecGet16(&body[pos])) ?

@@ -474,7 +474,7 @@ static bool _SSFHTTPCAddAppFields(uint8_t *bufOut, size_t bufSize, size_t *lenIn
         /* Is the field one ssfhttpc owns, or refused or too large? */
         if (_SSFHTTPCIsOneOf(req->fieldsOpt[i].name, _ssfhttpcReserved,
                              sizeof(_ssfhttpcReserved) / sizeof(_ssfhttpcReserved[0]), true) ||
-            (isUserAgentSent && SSFMatchStrI(req->fieldsOpt[i].name, "User-Agent")) ||
+            (isUserAgentSent && (SSFMatchStrI(req->fieldsOpt[i].name, "User-Agent"))) ||
             (SSFHTTPHdrReqAddField(bufOut, bufSize, lenInOut, req->fieldsOpt[i].name,
                                    req->fieldsOpt[i].value) == false))
         {
@@ -1877,12 +1877,11 @@ bool SSFHTTPCRequest(SSFHTTPCConn_t *conn, const SSFHTTPCReq_t *req)
     SSF_REQUIRE((req->bodyOpt == NULL) || (req->bodyOutFnOpt == NULL));
     SSF_REQUIRE((req->bodyOutFnOpt != NULL) == (req->bodyStreamLen > 0u));
 
-    /* Busy, method refused, target not origin-form (RFC 9112 3.2.1), or no room for the head and */
-    /* the body or a piece?                                                                       */
+    /* Busy, method refused, target not origin-form (9112 3.2.1), or no room for head and body? */
     if (conn->isBusy || (req->target[0] != '/') ||
-        _SSFHTTPCIsOneOf(req->method, _ssfhttpcRefusedMethods,
-                         sizeof(_ssfhttpcRefusedMethods) / sizeof(_ssfhttpcRefusedMethods[0]),
-                         false) ||
+        (_SSFHTTPCIsOneOf(req->method, _ssfhttpcRefusedMethods,
+                          sizeof(_ssfhttpcRefusedMethods) / sizeof(_ssfhttpcRefusedMethods[0]),
+                          false)) ||
         (_SSFHTTPCBuildHead(conn, req, &headLen) == false) ||
         (req->bodyLen > (conn->opts.txBufSize - headLen)) ||
         ((req->bodyOutFnOpt != NULL) &&

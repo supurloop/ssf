@@ -1454,10 +1454,11 @@ static bool _SSFX509ParseAlgId(SSFASN1Cursor_t *pos, const uint8_t **oidOut, uin
     return true;
 }
 
+#define _SSF_X509_EMPTY_NAME_LEN (2u) /* An empty Name is 30 00 */
+
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if a Name is at *pos, recorded with its raw bytes into name, else false.         */
 /* --------------------------------------------------------------------------------------------- */
-#define _SSF_X509_EMPTY_NAME_LEN (2u) /* An empty Name is 30 00 */
 static bool _SSFX509ParseName(SSFASN1Cursor_t *pos, SSFX509Name_t *nameOut)
 {
     SSFASN1Cursor_t nameSeq;

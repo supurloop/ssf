@@ -167,9 +167,7 @@ typedef struct
 SSFTLSDUTInject_t _ssftlsdUTInject;
 #endif
 
-/* The schemes offered in CertificateRequest. rsa_pkcs1_* is for certificate signatures only     */
-/* (RFC 9846 4.3.3): it fits no key in SSFTLSRecSchemeMatchesKey(), so a client CertificateVerify */
-/* that uses it is refused.                                                                      */
+/* Schemes offered in CertificateRequest; rsa_pkcs1_* for certificates only (RFC 9846 4.3.3) */
 static const uint16_t _SSFTLSDVerifySchemes[] = {
 #if _SSF_TLSD_P256
     SSF_TLS_SIG_ECDSA_SECP256R1_SHA256,

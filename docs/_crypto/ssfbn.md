@@ -1598,6 +1598,8 @@ bool SSFBNIsProbablePrime(const SSFBN_t *n, uint16_t rounds, SSFPRNGContext_t *p
 ```
 
 Miller-Rabin test with `rounds` random witnesses; `n ≤ 3` and even `n` are answered directly.
+Witnesses come from `[2, 2^(bitLen(n)-1) + 1]`, not FIPS 186-5 B.3.1's `[2, n-2]`: `a` and `n-a`
+give the same verdict, so none is lost.
 Values derived from `n` are wiped.
 
 | Parameter | Direction | Type | Description |

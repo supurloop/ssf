@@ -834,8 +834,7 @@ bool SSFJsonGetUInt(SSFCStrIn_t jsStr, const SSFGPath_t *path, uint64_t *valueOu
 #endif /* SSF_JSON_CONFIG_ENABLE_FLOAT_PARSE */
 
 /* --------------------------------------------------------------------------------------------- */
-/* Reads up to num characters of the string at *strInOut, unescaped, to chOut; returns how many. */
-/* A bad escape, or one that decodes to more than one byte, ends it short.                       */
+/* Reads up to num single-byte characters at *strInOut, unescaped, to chOut; returns how many.   */
 /* --------------------------------------------------------------------------------------------- */
 static size_t _SSFJsonTakeChars(SSFCStrIn_t *strInOut, size_t *lenInOut, char *chOut, size_t num)
 {
@@ -858,9 +857,11 @@ static size_t _SSFJsonTakeChars(SSFCStrIn_t *strInOut, size_t *lenInOut, char *c
             uint8_t utf8[4];
             size_t utf8Len;
 
+            /* Is it a bad escape, or one that decodes to more than one byte? */
             if ((!_SSFJsonUnescape(*strInOut + 1, *lenInOut - 1u, utf8, &utf8Len, &used)) ||
                 (utf8Len != 1u))
             {
+                /* Yes, end short */
                 break;
             }
             chOut[n] = (char)utf8[0];
@@ -923,11 +924,12 @@ bool SSFJsonGetBase64(SSFCStrIn_t jsStr, const SSFGPath_t *path, uint8_t *binOut
     /* Decode each block; one shorter than 3 bytes was padded, so it must be the last */
     for (index = 0; len != 0u; index += got)
     {
+        /* Does it follow a padded block, or is it cut short or not Base64? */
         if ((got != 3u) ||
             (_SSFJsonTakeChars(&jsStr, &len, quad, sizeof(quad)) != sizeof(quad)) ||
             (!SSFBase64Decode(quad, sizeof(quad), &binOut[index], binSize - index, &got)))
         {
-            /* Wipe what was decoded, which may be key material, as SSFBase64Decode() does */
+            /* Yes, wipe what was decoded, which may be key material */
             SSFCryptSecureZero(binOut, index);
             SSFCryptSecureZero(quad, sizeof(quad));
             return false;

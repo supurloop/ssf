@@ -1092,7 +1092,7 @@ static bool _SSFMQTTCRxFrameProcess(void)
     {
         /* Yes, but nothing further is processed while a PUBACK is owed */
         if (_mqttc.pubAckOwed != 0) return true;
-        /* Nor before the machine has taken the CONNACK: a PUBLISH could not be acknowledged */
+        /* Is the CONNACK not yet taken by the machine? A PUBLISH could not be acknowledged */
         if (_mqttc.isRxCtlPosted && (_mqttc.state == SSF_MQTTC_STATE_CONNECTING)) return true;
 
         /* Is an oversized PUBLISH being skipped? */
@@ -1952,7 +1952,7 @@ void SSFMQTTCInit(SSFNetTransport_t *transport, uint32_t txBlocks, uint32_t txBl
     SSF_REQUIRE(transport->shutdown != NULL);
     SSF_REQUIRE(transport->close != NULL);
     SSF_REQUIRE(txBlocks >= 1);
-    SSF_REQUIRE(txBlocks < UINT16_MAX);                         /* Fewer than packet ids */
+    SSF_REQUIRE(txBlocks < UINT16_MAX);
     SSF_REQUIRE(txBlockSize >= SSF_MQTTC_MIN_BLOCK_SIZE);
     SSF_REQUIRE(txBlockSize <= SSF_MQTTC_MAX_BLOCK_SIZE);
     SSF_REQUIRE(rxBlockSize >= SSF_MQTTC_MIN_BLOCK_SIZE);

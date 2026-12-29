@@ -732,8 +732,8 @@ static bool _SSFX509PSSKeyAllows(const SSFX509PubKey_t *key, SSFRSAHash_t hash, 
         return true;
     }
     /* No, do its parameters parse, with the same hash (so MGF too) and a salt no longer? */
-    return _SSFX509ParsePSSParams(key->algParams, key->algParamsLen, &keyHash, &minSaltLen) &&
-           (keyHash == hash) && (saltLen >= minSaltLen);
+    return ((_SSFX509ParsePSSParams(key->algParams, key->algParamsLen, &keyHash, &minSaltLen)) &&
+            (keyHash == hash) && (saltLen >= minSaltLen));
 }
 
 /* --------------------------------------------------------------------------------------------- */

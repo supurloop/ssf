@@ -958,15 +958,15 @@ static bool _SSFX509EncBCSeqContent(uint8_t *derOutOpt, uint32_t derSize, const 
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the len characters of nameStr are printable ASCII without spaces.             */
+/* Returns true if nameStr is printable ASCII without spaces, else false.                        */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFX509DNSNameTextOk(const char *nameStr, size_t len)
+static bool _SSFX509DNSNameTextOk(const char *nameStr, size_t nameStrLen)
 {
     size_t i;
 
     SSF_REQUIRE(nameStr != NULL);
 
-    for (i = 0; i < len; i++)
+    for (i = 0; i < nameStrLen; i++)
     {
         /* Is it a space, a control character or not ASCII? */
         if ((nameStr[i] < 0x21) || (nameStr[i] > 0x7E)) return false;

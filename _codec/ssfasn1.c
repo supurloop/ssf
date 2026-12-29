@@ -65,11 +65,11 @@ static bool _SSFASN1IsStringTag(uint16_t tag)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if str is a possible body for tag: a whole number of BMP or Universal            */
-/* characters, or no NUL in the 8-bit types.                                                     */
+/* Returns true if str is a possible body for tag: whole BMP/Universal characters, else no NUL.  */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFASN1StringBodyValid(uint16_t tag, const uint8_t *str, uint32_t strLen)
 {
+    SSF_REQUIRE(_SSFASN1IsStringTag(tag));
     SSF_REQUIRE((str != NULL) || (strLen == 0u));
 
     if (tag == SSF_ASN1_TAG_BMP_STRING) return ((strLen % 2u) == 0u);

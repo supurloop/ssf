@@ -1227,8 +1227,8 @@ static bool _SSFHTTPDIsSchemeOk(const SSFHTTPDConn_t *conn, const char *target)
     SSF_REQUIRE(conn != NULL);
     SSF_REQUIRE(target != NULL);
 
-    return (SSFMatchStrNI(target, "https://", 8u) == false) ||
-           _ssfhttpd.opts.listeners[conn->listenerIndex]->isSecure;
+    return ((SSFMatchStrNI(target, "https://", 8u) == false) ||
+            (_ssfhttpd.opts.listeners[conn->listenerIndex]->isSecure));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3689,7 +3689,6 @@ static SSFHTTPDConn_t *_SSFHTTPDRespCheck(SSFHTTPDReq_t *req, uint16_t status,
     conn = _SSFHTTPDReqConnAny(req);
     SSF_REQUIRE(conn->isInAuth == false);
     SSF_REQUIRE((status >= 200u) && (status <= 599u));
-    /* 426 must name a protocol to upgrade to (RFC 9110 15.5.22), and there is none */
     SSF_REQUIRE(status != 426u);
     SSF_REQUIRE((fieldsOpt != NULL) || (fieldCount == 0));
     SSF_REQUIRE((contentTypeOpt == NULL) ||

@@ -186,18 +186,18 @@ size_t SSFDecIntToStr(int64_t i, SSFCStrOut_t strOut, size_t strSize)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Pads str of len characters on the left with padChar to width; returns the new length.         */
+/* Pads strInOut on the left with padChar to width; returns the new length.                      */
 /* --------------------------------------------------------------------------------------------- */
-static size_t _SSFDecPad(char *str, size_t len, size_t width, char padChar)
+static size_t _SSFDecPad(char *strInOut, size_t strLen, size_t width, char padChar)
 {
     size_t padLen;
 
-    SSF_REQUIRE(str != NULL);
+    SSF_REQUIRE(strInOut != NULL);
 
-    if (len >= width) return len;
-    padLen = width - len;
-    memmove(&str[padLen], str, len + 1u);
-    memset(str, padChar, padLen);
+    if (strLen >= width) return strLen;
+    padLen = width - strLen;
+    memmove(&strInOut[padLen], strInOut, strLen + 1u);
+    memset(strInOut, padChar, padLen);
     return width;
 }
 

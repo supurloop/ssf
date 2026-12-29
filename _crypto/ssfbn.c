@@ -4788,8 +4788,7 @@ static bool _SSFBNMillerRabinCore(const SSFBN_t *n, uint16_t rounds, SSFPRNGCont
 
     for (round = 0; round < rounds; round++)
     {
-        /* Pick a random witness in [2, 2^(bitLen(n)-1) + 1], at most n-2, drawn into x. FIPS */
-        /* 186-5 B.3.1 draws from [2, n-2]; a and n-a give the same verdict, so none is lost.  */
+        /* Draw a random witness in [2, 2^(bitLen(n)-1) + 1], at most n-2, into x (ssfbn.md) */
         {
             uint16_t attempts;
 

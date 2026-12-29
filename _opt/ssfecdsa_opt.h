@@ -33,11 +33,7 @@ extern "C" {
 #define SSF_ECDSA_CONFIG_VERIFY_AFTER_SIGN   (0u)
 #endif
 
-/* 1 zeroes the freed stack below SSFECDSASign / KeyGen / PubKeyFromPrivKey and                 */
-/* SSFECDHComputeSecret before they return: the ssfbn and ssfec calls under them leave          */
-/* secret-dependent products there. The sizes cover the deepest call chain measured on 32-bit   */
-/* ARM and, with the default ssfec tables, on x86-64; ssfecdsa.md has the figures and the sizes */
-/* for 64-bit hosts without the tables. Lowering a size only shortens the wipe.                 */
+/* 1 zeroes the freed stack below the calls that use a private key; sizes in ssfecdsa.md */
 #ifndef SSF_ECDSA_CONFIG_ENABLE_STACK_SCRUB
 #define SSF_ECDSA_CONFIG_ENABLE_STACK_SCRUB  (1u)
 #endif

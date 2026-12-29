@@ -8,10 +8,7 @@
 extern "C" {
 #endif
 
-/* ssfrsa key sizes; with all three 0u ssfrsa compiles to nothing. Each size requires            */
-/* SSF_BN_CONFIG_MAX_BITS to be at least twice the modulus width, for products. Disabling unused */
-/* sizes shrinks the public-key validator's accepted set and lets the linker drop unused KeyGen  */
-/* retry-budget code.                                                                            */
+/* Key sizes; all 0u compiles ssfrsa to nothing. SSF_BN_CONFIG_MAX_BITS must be twice a size */
 #ifndef SSF_RSA_CONFIG_ENABLE_2048
 #define SSF_RSA_CONFIG_ENABLE_2048           (1u)
 #endif

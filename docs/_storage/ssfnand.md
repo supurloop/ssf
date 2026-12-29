@@ -105,13 +105,17 @@ no heap.
   count: it takes the lowest one read, and is erased again before use. Measured on 40 to 128
   blocks and 8 to 32 sectors, with a boot every 1 to 300 programs:
   - `SSF_NAND_PRE_ERASED` `0`, every sector rewritten: the most worn block stays within 60
-    erases of the mean at any reboot rate, so the ratio nears 1 as the device ages (at most 1.4
-    at a mean of 100 or more). A sector that is never rewritten keeps its block, which takes no
-    more erases: the other blocks then take blocks / (blocks - such sectors) times the mean.
+    erases of the mean with a boot every 2 programs or more, so the ratio nears 1 as the device
+    ages (at most 1.4 at a mean of 100 or more). With a boot after every program, on 128 blocks
+    with 8 sectors, about 120 erases and 1.7 were seen: a block never used since Format takes the
+    lowest count read at each mount, and some stay unused for tens of thousands of boots. The gap
+    stops growing once every block has been used. A sector that is never rewritten keeps its block,
+    which takes no more erases: the other blocks then take blocks / (blocks - such sectors) times
+    the mean.
   - `1` and up: each boot can cost the same block one more erase, so the most worn block has up to
-    one erase per boot more than the mean, plus 60. The ratio has no useful bound: 1.1 to 6 times
-    the mean at `2` with a boot every 20 to 100 programs, highest on many blocks with few sectors;
-    16 times, and twice the erases, with one program per boot.
+    one erase per boot more than the mean, plus the figure above. The ratio has no useful bound:
+    1.1 to 6 times the mean at `2` with a boot every 20 to 100 programs, highest on many blocks
+    with few sectors; 16 times, and twice the erases, with one program per boot.
   - So check the boots expected in the product's life against the block's rated erases, and set `0`
     if they are not far fewer, or if most boots make only one or two writes.
 - **Erases:** [`SSFNANDEraseStart()`](#ssfnanderasestart) is done when it returns, and
@@ -191,7 +195,7 @@ bool AppStorageFormat(bool isFS)
 /* In the idle loop: erase ahead, scrub, patrol; one step per call */
 void AppStorageIdle(void)
 {
-    (void)SSFNANDTask(&_appNand);
+    if (_appIsUp) (void)SSFNANDTask(&_appNand);
 }
 
 /* After an ssffs or ssffsr call returned DEVICE: if the layer asks for it, mounts all three */
@@ -633,9 +637,9 @@ Upper port busy check.
 bool SSFNANDIsRemountNeeded(SSFNAND_t *nand);
 ```
 
-Tells why programs and erases fail: a page a power cut left marginal read at Mount and has failed
-since ([Notes](#notes)). Check it when an upper module returns `DEVICE`. Rare: it takes a cut and a
-page that fails between the mount and the first write. A program, an erase or the task's scrub
+Tells why programs and erases fail: the newest log page read at Mount and has failed since, as a
+page a power cut left marginal can, or one that decays ([Notes](#notes)). Check it when an upper
+module returns `DEVICE`. Rare: the page must fail between the mount and the first write. A program, an erase or the task's scrub
 sets it, a read does not: after `DEVICE` from an upper read with this still `false`, try a write or mount again.
 
 | Parameter | Direction | Type | Description |

@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -992,7 +992,7 @@ static SSFFSOutcome_t _SSFFSFormatSector
+@@ -1085,7 +1085,7 @@ static SSFFSOutcome_t _SSFFSFormatSector
              { continue; }
              hasHeader = _SSFFSReadAnyHeader(ctxOpt, NULL, i, &hdr, NULL);
              /* Are other sectors taken first? */
 -            if ((hasHeader && (headers == 1u)) || (_SSFFSFormatRank(ctxOpt, i, maxGen) > pass))
 +            if ( (_SSFFSFormatRank(ctxOpt, i, maxGen) > pass))
              { continue; }
-             if (_SSFFSFormatSector(ctxOpt, i, sectorCount, newGen, maxEraseCount, recKeyOpt,
-                                    kcvOpt, saltOpt, true) == false)
+             /* Is it the old volume's, with no file, and the old volume not ended yet? */
+             if ((empties == 0u) && (pass == 2u))

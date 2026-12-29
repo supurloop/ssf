@@ -3,6 +3,26 @@ SLOW RUNS OF THE STORAGE TESTS (T12 of wip/fs_fsr_assurance_spec.txt)
 The parts of the evidence for ssffs, ssffsr and ssfnand that no quick run covers. Run them again
 after a change to one of the modules or to a simulator, and replace the entry below.
 
+2026-12-29, last: the fixes of audit 6 (wip/fs_audit_6.txt), run before they were committed (git
+            hash-object: ssffs.c fb596f2f, ssffsr.c 28ae71c1, ssfnand.c f9059d4f, ssffssim.c
+            9922b476, ssfnandsim.c 406613c4, ssfcfg.c 33ef8756). ssfnand.c differs from
+            the next entry in comments only. Same host. All pass. This entry replaces every row
+            below.
+
+  features.sh with one row each, the six at once, each in its own copy of the tree: 22 min.
+  fsexhaust 10 min, fsendure 22 min, fsrexhaust and fsrexhaustp1 2 min, nandupperall 4 min.
+  fsrendure 4 min, on its second run: the first stopped in ssffsr-p1 as the simulator's table of
+  unreadable units was full (unreadableDropped), by the seed: the ssffsr.c of before the fixes does
+  the same at the same seeds. The test now takes another cut then, as _SSFFSRUTEncryptNonce does.
+  Hostile images, 60 s each, no abort and no time-out: ssffs 27,072 inputs at program unit 1 and
+  33,788 at 16; ssffsr 43,716 and 44,119. Controls: 9 of 9 caught.
+  tools/fsnandcheck/run.sh all, faults and walks, SECS=20: 28 complete searches with no history
+  left out, 25 faults found, 42 walks. tools/fsfuzz/run.sh: 482 jobs, none failed.
+  unittest/tools/mutants/run.sh: 477 mutants, 0 not as expected; 8 min.
+  Cross targets, image localhost/ssf-cross (dadcc034), no network, all 12 at once, each mode in its
+  own copy: --nand all, --ssffs all, --ssffsr all and --tests "SSFFSSimUnitTest SSFNANDSimUnitTest
+  SSFNANDUnitTest SSFCfgUnitTest" all: 12 pass each; 146, 477, 669 and 251 s.
+
 2026-12-29, later: G3-01 of wip/fs_audit_6.txt, a change to ssfnand.c only (git hash-object:
             ssfnand.c 21636623), run before it was committed. Same host. All pass. The rows of the
             next entry that do not use ssfnand stand.

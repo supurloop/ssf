@@ -1,4 +1,4 @@
-Control: The last page before the mount is lost data if it reads no more, not a reason to mount again.
+Control: The last page before the mount is lost data if it reads no more, not a reason to mount again (C3-04).
 Entry: NA03, NA08
 Caught-by: unit
 

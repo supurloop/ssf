@@ -92,8 +92,9 @@ injects power cuts, device failures, bit decay and read errors.
 - **Weak end of a program** ([`SSFFSSimSetWeak()`](#ssffssimsetweak)): the programmed bits of up to
   64 bytes (`SSF_FS_SIM_MAX_WEAK`) read erased, then programmed, all together, each time
   [`SSFFSSimSetWeakErased()`](#ssffssimsetweakerased) says so: what a cut at the end of a program
-  can leave, and more bits than can be marginal. The memory holds what they read now, so a program
-  may land on them while they read erased. A program of a 0 or an erase of their sector settles them.
+  can leave, and more bits than can be marginal. The memory holds what they read now. A program
+  may land on a byte whose only 0 bits are weak, whichever way they read now: the module may have
+  read them erased before. A program of a 0 or an erase of their sector settles them.
 - **Not modelled:** pages (a program that wraps or is split at a page boundary); a program or
   erase that disturbs another unit or sector; decay that depends on wear or time (flip the bits
   with [`SSFFSSimFlipBit()`](#ssffssimflipbit)); a read that returns stale data as success; a busy

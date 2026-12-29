@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -1902,7 +1902,7 @@
+@@ -1936,7 +1936,7 @@ static bool _SSFFSRFindNext(SSFFSRVol_t
      }
      *nextOut = (uint16_t)((i + 1u) % n);
-     /* Does no header follow i, or only the one of the sector next to i? */
--    if ((count == 0) || ((count == 1u) && isNext)) return isNext;
-+    if ((count == 0) || isNext) return isNext;
+     /* Did each header further on read, and does none follow i, or only the one next to i? */
+-    if ((isAnyFail == false) && ((count == 0) || ((count == 1u) && isNext))) return isNext;
++    if ((isAnyFail == false) && ((count == 0) || isNext)) return isNext;
  
-     /* No, one further on or several: the one the walk from the head back reaches */
-     j = vol->head;
+     /* No, one further on, several, or one not read: the one the walk from the head back reaches */
+     *isFailOut = false;

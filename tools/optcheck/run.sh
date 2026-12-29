@@ -21,8 +21,8 @@
 #         ./tools/optcheck/run.sh --user app_ssf_opt.h [more.h ...]
 #
 # Exit:   0 if every option is read (user mode: every name is known); 1 if any is dead (user
-#         mode: unknown), each listed; 2 on a usage error. Paths in user mode are as given; the
-#         rest is relative to the repo root.
+#         mode: unknown), each listed; 2 on a usage error, or if no option is found (not a git
+#         work tree). Paths in user mode are as given; the rest is relative to the repo root.
 
 set -u
 
@@ -107,6 +107,11 @@ for mac in $(grep -ho '^#define [A-Za-z_0-9]*' $opts | awk '{print $2}' | sort -
     dead=$((dead + 1))
 done
 
+# No option found: not a git work tree, or no option header. Nothing was checked
+if [ "$n" -eq 0 ]; then
+    echo "[optcheck] no option found (run it in a git work tree of the repository): fail" >&2
+    exit 2
+fi
 if [ "$dead" -eq 0 ]; then
     echo "[optcheck] $n options, 0 dead: pass"
     exit 0

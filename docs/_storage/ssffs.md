@@ -41,15 +41,16 @@ encryption; no heap.
 - **Bit decay** damages at most one file. Headers and deletion records are stored twice, so one
   flipped bit never loses a sector or brings back a removed file. If reclaim finds a live
   file's slot or data decayed (it fails its check on two reads), it uses an intact copy of it
-  in another sector if one is there (a power cut during an earlier reclaim can leave one);
+  in another sector if one is there (a power cut during an earlier reclaim can leave one, and it
+  is voided once the record has been copied again and read back);
   otherwise it drops that version and goes on: the file reads its previous version
   (`OLDER_VERSION`), as a read or a remount finds, or is gone (`NOT_FOUND`) if it has none. A
   write cut one bit short of a whole slot reads the same way at the next Mount. Reclaim also drops the previous version when it lies
   in the sector being reclaimed and does not fit the step's destination. A deletion record
   with no readable copy left is written again from the index. One with a single copy left, as
   a cut or a failed program in `Remove` leaves it, is written again by `SSFFSReclaim()`
-  once no other step is left; until then, or while there is no room, one flipped bit in that copy
-  can bring the file back.
+  once no other step is left; until then, or while there is not room for two pairs (one stays
+  free for a `Remove`), one flipped bit in that copy can bring the file back.
   Several decay events can damage several files and, where both copies of a header or deletion
   record are hit, lose a sector, bring a removed file back or make Mount return
   `NOT_FORMATTED`.
@@ -155,7 +156,9 @@ encryption; no heap.
   acknowledged, `UNCHANGED` and `NOT_FOUND` included: the first `WriteFile` or `Remove` after such
   a cut costs an erase. If that erase fails, the call returns `DEVICE` and the
   sector is out of use until the next Mount; the next call goes on without it, and until an erase
-  succeeds the header may still come back. `SSFFSFormat()` erases such headers too.
+  succeeds the header may still come back. `SSFFSFormat()` erases such headers too, and marks
+  the first sector of the old volume that it erases as retired first (two program units), so a
+  header that its own cut erase leaves cannot bring that sector back into use.
 - **Cut retirement:** reclaim retires a sector with two marks before it erases it. If just one
   reads programmed, Mount takes no new records into the sector and uses the copies made elsewhere,
   so nothing depends on how the other reads at a later Mount. The sector's free space counts again
@@ -474,8 +477,8 @@ example in `_opt/ssffs_opt.h`):
   returning; `READ` and `PROGRAM` must wait while the device is still erasing. A port with
   only a blocking erase erases in `ERASE_START` and returns `false` from `IS_BUSY`.
 - **What waits where:** ssffs never polls `IS_BUSY` in a loop. One call can poll it a few times, as
-  it finishes one erase and starts the next: without faults up to 3 times in a Reclaim, 5 in a
-  Remove and 6 in a WriteFile were seen, and a few more with failing erases. A Reclaim that finds an erase still running polls once and returns
+  it finishes one erase and starts the next: without faults up to 3 times in a Reclaim, 6 in a
+  Remove and 7 in a WriteFile were seen, and a few more with failing erases. A Reclaim that finds an erase still running polls once and returns
   ([Timing](#notes)). With a
   non-blocking `ERASE_START`, a call that reads or programs while an erase runs waits in the port's
   `READ` or `PROGRAM`; pump `SSFFSReclaim()` until `moreWork` is `false` to keep that rare. Kick the
@@ -615,7 +618,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 20.0–22.5 KB | — | 1.1–2.9 KB | — |
+| 20.3–22.7 KB | — | 1.1–2.9 KB | — |
 
 - Low end: no encryption, 4 sectors, 8 files. High end: encryption, 32 sectors, 32 files.
   Encryption adds about 2.3 KB here plus its dependencies.

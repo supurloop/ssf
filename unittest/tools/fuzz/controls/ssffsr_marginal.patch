@@ -4,7 +4,7 @@ Expect: SSF assertion .*\(accidental damage\)
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -340,7 +340,20 @@
+@@ -340,8 +340,21 @@
  
      /* Was the flash seen not to answer? Nothing more is asked of it */
      if ((volOpt != NULL) && (volOpt->readGuard == SSF_FSR_GUARD_SILENT)) return false;
@@ -23,6 +23,7 @@ Expect: SSF assertion .*\(accidental damage\)
 +        }
 +        return true;
 +    }
+     /* Is there no volume to tell an outage from a bad place for? */
      if ((volOpt == NULL) || (volOpt->readGuard != SSF_FSR_GUARD_ON)) return false;
      /* Does the flash answer? */
      if (_SSFFSRIsAnswering(ctx, volOpt->sectorCount))

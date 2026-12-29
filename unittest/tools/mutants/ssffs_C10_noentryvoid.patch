@@ -4,14 +4,14 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -3886,9 +3886,7 @@ static bool _SSFFSVoidLost(SSFFSVol_t *v
-             /* Is the slot valid, at Mount too, and not, in the first change, without an entry? */
+@@ -3951,9 +3951,7 @@ static bool _SSFFSVoidLost(SSFFSVol_t *v
              if (_SSFFSReadSlot(vol, i, k, &slot) &&
                  (_SSFFSWasLost(vol, i, k, &slot) == false) &&
--                ((v != SSF_FS_NO_SECTOR) || (slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) ||
--                 (_SSFFSFind(vol, slot.name) >= 0) ||
--                 (_SSFFSFindSuspect(vol, slot.name) >= 0))) continue;
-+                true) continue;
+                 ((v != SSF_FS_NO_SECTOR) ? (_SSFFSIsUnusedCopy(vol, i, k, &slot) == false) :
+-                 ((slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) ||
+-                  (_SSFFSFind(vol, slot.name) >= 0) ||
+-                  (_SSFFSFindSuspect(vol, slot.name) >= 0)))) continue;
++                 true)) continue;
              /* No, void it */
              _SSFFSVoidSlot(vol, i, k);
          }

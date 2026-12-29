@@ -4,8 +4,8 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -585,8 +585,7 @@ static SSF_NOINLINE bool _SSFFSIsHeaderA
- #if SSF_FS_ENABLE_ENCRYPTION == 1
+@@ -582,8 +582,7 @@ static SSF_NOINLINE bool _SSFFSIsHeaderA
+     /* Is the header not an encrypted one, or of another sector? */
      if (((hdr->flags & SSF_FS_HEADER_FLAG_ENCRYPTED) == 0) || (hdr->sectorIndex != i))
      { return false; }
 -    _SSFFSHeaderTag(volOpt->recKey, buf, tag);

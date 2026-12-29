@@ -4,9 +4,9 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -3993,7 +3993,7 @@ static bool _SSFFSSettleLost(SSFFSVol_t
-     SSF_REQUIRE(vol != NULL);
+@@ -4060,7 +4060,7 @@ static bool _SSFFSSettleLost(SSFFSVol_t
  
+     /* Are lost slots owed their void marks, and all marked now? */
      if (vol->isLostOwed && _SSFFSVoidLost(vol, SSF_FS_NO_SECTOR)) vol->isLostOwed = false;
 -    return (vol->isLostOwed == false) && _SSFFSEraseLeftovers(vol);
 +    return (vol->isLostOwed == false);

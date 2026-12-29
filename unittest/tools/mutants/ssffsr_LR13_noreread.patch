@@ -4,8 +4,8 @@ Caught-by: argued
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -326,8 +326,7 @@
-     if (SSF_FSR_PORT_READ(ctx, offset, buf, len)) return true;
+@@ -358,8 +358,7 @@ static bool _SSFFSRRead(SSFFSRVol_t *vol
+     /* Is there no volume to tell an outage from a bad place for? */
      if ((volOpt == NULL) || (volOpt->readGuard != SSF_FSR_GUARD_ON)) return false;
      /* Does the flash answer? */
 -    if (_SSFFSRIsAnswering(ctx, volOpt->sectorCount))

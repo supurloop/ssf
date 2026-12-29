@@ -4,12 +4,12 @@ Caught-by: argued
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -3880,7 +3880,7 @@ static bool _SSFFSVoidLost(SSFFSVol_t *v
-     {
+@@ -3976,7 +3976,7 @@ static bool _SSFFSVoidLost(SSFFSVol_t *v
          state = vol->sector[i].state;
+         /* Is it the sector being reclaimed, or one with no slots to void? */
          if ((i == v) ||
 -            ((state != SSF_FS_SECTOR_DATA) && (state != SSF_FS_SECTOR_NEEDS_ERASE))) continue;
 +            (state != SSF_FS_SECTOR_DATA)) continue;
          for (k = 0; k < vol->sector[i].slotCount; k++)
          {
-             /* Is the slot valid, at Mount too, and not, in the first change, without an entry? */
+             /* Is it valid, at Mount too, and with an entry (first change) or its only copy? */

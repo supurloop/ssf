@@ -51,8 +51,7 @@ extern "C" {
 /* Typedefs                                                                                      */
 /* --------------------------------------------------------------------------------------------- */
 
-/* The ECC result of a page read, as the port reports it: each port maps its device or */
-/* controller status onto these                                                        */
+/* The ECC result of a page read: each port maps its device or controller status onto these */
 typedef enum
 {
     SSF_NAND_ECC_MIN = -1,
@@ -70,10 +69,8 @@ typedef struct
     uint16_t pageSize;                 /* Data bytes, 512..SSF_NAND_MAX_PAGE_SIZE */
     uint16_t spareSize;                /* Spare bytes, 1..SSF_NAND_MAX_SPARE_SIZE */
     uint8_t codewords;                 /* ECC codewords per page; pageSize is a multiple */
-    uint8_t bbmOffset;                 /* Spare byte of page 0 holding the factory bad mark, */
-                                       /* < spareSize, so one of the first 256 */
-    uint8_t scrubBits;                 /* Corrected bits that get a page's sector rewritten */
-                                       /* (any count if the port reports none); 0: never  */
+    uint8_t bbmOffset;                 /* Spare byte of page 0 with the bad mark, < spareSize */
+    uint8_t scrubBits;                 /* Corrected bits that get a sector rewritten; 0: never */
 } SSFNANDGeometry_t;
 
 /* One partition: an upper volume's virtual sectors */
@@ -129,7 +126,7 @@ typedef struct SSFNAND
     bool isPortDown;                   /* The last port read failed, of readBlock/readPage */
     bool isRemountNeeded;              /* No writes until a new mount */
     bool isSettled;                    /* This session's own map is on NAND */
-    bool isMapScrub;                   /* A read of the map corrected bits at the threshold */
+    bool isMapScrub;                   /* A map page corrected bits at the threshold, or is lost */
     bool isMapScrubbed;                /* The task moved the map in this round of the patrol */
     uint16_t mapBlock;                 /* Holds the newest map, SSF_NAND_NONE before the first */
     uint16_t mapCommit;                /* Its last commit */
@@ -137,8 +134,7 @@ typedef struct SSFNAND
     uint32_t maxEpoch;                 /* Highest seen or written */
     uint32_t floor;                    /* No map with a lower epoch counts any more */
     uint32_t sequence;                 /* Highest page sequence seen or written */
-    uint16_t weakSector;               /* Its last page is the newest log page a mount found, */
-                                       /* SSF_NAND_NONE if none or rewritten                  */
+    uint16_t weakSector;               /* Has the newest log page of the mount; NONE if moved */
     uint16_t patrolSector;             /* Next page the task's patrol reads; sectorCount: map */
     uint16_t patrolPage;
     SSFNANDEcc_t readEcc;              /* ECC result of the last port read */

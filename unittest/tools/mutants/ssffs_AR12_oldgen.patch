@@ -4,9 +4,9 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -3816,8 +3816,7 @@
-         state = vol->sector[i].state;
+@@ -4331,8 +4331,7 @@ static bool _SSFFSHasOtherHeader(const S
          if (state == SSF_FS_SECTOR_DATA) return true;
+         /* Does a sector set aside still read this volume's header? */
          if (((state == SSF_FS_SECTOR_NEEDS_ERASE) || (state == SSF_FS_SECTOR_EXCLUDED)) &&
 -            _SSFFSReadAnyHeader(vol->ctx, vol, i, &hdr, NULL) &&
 -            (hdr.generation == vol->generation)) return true;

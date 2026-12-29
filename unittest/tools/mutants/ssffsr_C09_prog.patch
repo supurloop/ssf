@@ -4,10 +4,10 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -277,8 +277,7 @@ static bool _SSFFSRProgramVerify(void *c
-         chunk = SSF_MIN(len - done, sizeof(work));
+@@ -276,8 +276,7 @@ static bool _SSFFSRIsProgrammed(void *ct
          for (tries = 0; tries < 2u; tries++)
          {
+             /* Does the chunk read as the bytes meant for it? */
 -            if (SSF_FSR_PORT_READ(ctx, offset + (uint32_t)done, work, chunk) &&
 -                (memcmp(work, &data[done], chunk) == 0)) break;
 +            if (SSF_FSR_PORT_READ(ctx, offset + (uint32_t)done, work, chunk)) break;

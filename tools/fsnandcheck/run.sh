@@ -28,7 +28,11 @@
 #         <directory>/../<program> <options> -r "$(cat <directory>/found_<name>)"
 #
 # What a clean run does not show: more writes than the depth, other sizes than these (2 sectors of
-# 3 bytes, or of 2 slots of 500), and histories the hash of two states confuses (64 bits). A search
+# 3 bytes, or of 2 slots of 500), and histories the hash of two states confuses (64 bits). Nor
+# what no history here does: a program below bytes the sector already holds (each goes to the
+# first blank slot, so offsets only rise), Format, Unmount, a second partition, a factory bad
+# block, a programmed page that reads CORRECTED, and a program without a read of both sectors
+# before it. The unit tests and nandfuzz make those calls. A search
 # finds only what its options let it, and some mutants only by luck: in minutes of CPU time a burst
 # walk found NA01_commitheld and a bdecay walk NA01_lonecopy (a cut and a decay together) once each,
 # and no complete search here is deep enough for them. NA07_eraseout shows only until the next

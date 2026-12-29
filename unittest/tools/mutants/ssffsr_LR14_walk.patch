@@ -4,13 +4,13 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -1910,8 +1910,7 @@
-     {
+@@ -1946,8 +1946,7 @@ static bool _SSFFSRFindNext(SSFFSRVol_t
          j = _SSFFSRPrevSector(j, passed, n);
+         isAnyFail = false;
          /* Is header j, read again if bad, not ours or out of sequence? Then none is found */
--        if (((_SSFFSRReadHeaderOrFail(vol, vol->ctx, j, hdrOut, NULL, NULL) == false) &&
--             (_SSFFSRReadHeaderOrFail(vol, vol->ctx, j, hdrOut, NULL, NULL) == false)) ||
-+        if ((_SSFFSRReadHeaderOrFail(vol, vol->ctx, j, hdrOut, NULL, NULL) == false) ||
+-        if (((_SSFFSRReadHeaderOrFail(vol, vol->ctx, j, hdrOut, NULL, &isAnyFail) == false) &&
+-             (_SSFFSRReadHeaderOrFail(vol, vol->ctx, j, hdrOut, NULL, &isAnyFail) == false)) ||
++        if ((_SSFFSRReadHeaderOrFail(vol, vol->ctx, j, hdrOut, NULL, &isAnyFail) == false) ||
              (_SSFFSRIsHeaderOurs(hdrOut, j, n) == false) || (hdrOut->sequence != expect))
-         { break; }
-         passed = hdrOut->passed;
+         {
+             /* A read that failed twice is an outage to the caller, not a missing header */

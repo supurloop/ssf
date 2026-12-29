@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -427,7 +427,7 @@ static bool _SSFFSRReadHeaderOrFail(SSFF
+@@ -493,7 +493,7 @@ static bool _SSFFSRReadHeaderOrFail(SSFF
  
      SSF_REQUIRE(hdrOut != NULL);
  
 -    isRead = _SSFFSRRead(volOpt, ctx, SSF_FSR_SECTOR_OFFSET(i), buf, SSF_FSR_HEADER_SIZE);
 +    isRead = _SSFFSRRead(NULL, ctx, SSF_FSR_SECTOR_OFFSET(i), buf, SSF_FSR_HEADER_SIZE);
      if (isFailOutOpt != NULL) *isFailOutOpt = (isRead == false);
+     /* Did it not read, or is it no header? */
      if ((isRead == false) || (_SSFFSRHeaderDecode(buf, SSF_FSR_HEADER_SIZE, hdrOut) == false))
-     {

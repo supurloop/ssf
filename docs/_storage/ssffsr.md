@@ -148,7 +148,8 @@ encryption. No heap.
   passes a bad sector can leave the oldest sector partly erased: its records read `CORRUPT`
   (`AUTH_FAIL` encrypted), and those the erase took whole are passed with one `CORRUPT`, until
   the next open drops it. Only if the erase took a run of whole records and left bytes after
-  them are those records passed with no outcome, as the unwritten rest of a torn record is.
+  them, or began inside the record that ends at a reader's service cursor, are those records
+  passed with no outcome, as the unwritten rest of a torn record is.
   Two good sectors keep the log going but hold only the newest sector's records, so give a volume at
   least one sector more than it needs. `Format` passes bad sectors over too. Only a volume whose
   counters cannot rise (crafted flash) needs every sector to erase for `Format`.
@@ -506,6 +507,8 @@ example in `_opt/ssffsr_opt.h`):
   reads once more and takes a second failure as damage ([Failed reads](#notes)).
 - The macros match [`ssffs`](ssffs.md#porting)'s, so one port can serve both, each volume on its
   own range and `ctx`. **Lock the bus in the port** if volumes or drivers share it.
+- **The port changes only what it is asked to:** a program or erase alters no flash outside the
+  requested range, and nothing but ssffsr writes the volume's sectors.
 - `SSF_FSR_SECTOR_SIZE` must be the erase size, and `SSF_FSR_PROGRAM_UNIT` the smallest program
   unit or a multiple up to 16.
 - **Check the port on the part** before first use: `tools/fsportcheck` (see `fsportcheck.h`;
@@ -623,11 +626,11 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 10.6–13.1 KB | — | 1.1–2.9 KB | — |
+| 10.9–13.5 KB | — | 1.1–2.9 KB | — |
 
 - **Levers:** low end without encryption and one consumer; high end with encryption and 4.
 - **Peak Stack** is ssffsr's own; add the port's program call. Without encryption the peak is
-  Mount (1168 B), then a Service that opens a sector (992 B); with it, Mount and Format deriving
+  Mount (1152 B), then a Service that opens a sector (1096 B); with it, Mount and Format deriving
   keys (2.9 KB and 2.6 KB). With `ssffssim` as the port the measured peak is 1.8–2.9 KB.
   `tools/fsresources/run.sh` fails on a peak above this range, a heap call, static RAM,
   recursion or a VLA.

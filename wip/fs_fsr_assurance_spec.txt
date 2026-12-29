@@ -554,8 +554,9 @@ LR03 [D] Records read back exactly, in order
      Limits: a record longer than SSF_FSR_MAX_RECORD, from a build with a larger one, reads as
        CORRUPT though good if the buffer holds SSF_FSR_MAX_RECORD bytes but not the record.
        In the oldest sector an erase that was cut, or that an open left behind with DEVICE (LR15),
-       can take a run of whole records and leave bytes after them: a reader passes those records
-       with no outcome (amended 2026-12-29, E2-01).
+       can take a run of whole records and leave bytes after them, or begin inside the record that
+       ends at a reader's service cursor: a reader passes those records with no outcome (amended
+       2026-12-29, E2-01, G2-02).
      Refuted by: altered bytes, a changed order, or a missing record with no outcome for the gap.
 
 LR04 [D] Failed append

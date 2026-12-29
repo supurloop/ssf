@@ -1,0 +1,14 @@
+Control: A header that does not read in the walk from the head, in an outage, counts as no next sector.
+Entry: LR14, LR15
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1951,7 +1951,6 @@ static bool _SSFFSRFindNext(SSFFSRVol_t
+             (_SSFFSRIsHeaderOurs(hdrOut, j, n) == false) || (hdrOut->sequence != expect))
+         {
+             /* A read that failed twice is an outage to the caller, not a missing header */
+-            *isFailOut = isAnyFail;
+             break;
+         }
+         passed = hdrOut->passed;

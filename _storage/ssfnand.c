@@ -84,8 +84,7 @@
 #define SSF_NAND_BLOCK_ERASED  (1u)            /* Erased this mount, not yet used */
 #define SSF_NAND_BLOCK_ACTIVE  (2u)            /* A virtual sector's block */
 #define SSF_NAND_BLOCK_MAP     (3u)            /* The map block */
-#define SSF_NAND_BLOCK_HELD    (4u)            /* A map this mount saw may need it: kept until */
-                                               /* this session's own map is on NAND            */
+#define SSF_NAND_BLOCK_HELD    (4u)            /* A map this mount saw may need it: kept */
 #define SSF_NAND_BLOCK_FAILED  (5u)            /* An erase or program failed */
 #define SSF_NAND_BLOCK_BAD     (6u)            /* Factory bad mark: never erased */
 #define SSF_NAND_BLOCK_OTHER   (7u)            /* In Mount: it starts with a map not looked at */
@@ -96,10 +95,8 @@
 #define SSF_NAND_SECTOR_NOIMAGE  (0x02u)       /* Its block has no image: the log is at page 0 */
 #define SSF_NAND_SECTOR_LOST     (0x04u)       /* A log page lost both header copies */
 #define SSF_NAND_SECTOR_SCRUB    (0x08u)       /* A read corrected bits at the threshold */
-#define SSF_NAND_SECTOR_FAILED   (0x20u)       /* A page of its block failed: the block is    */
-                                               /* retired when the sector moves               */
-#define SSF_NAND_SECTOR_SCRUBBED (0x10u)       /* The task rewrote it for a scrub: not again    */
-                                               /* until the patrol next begins on it            */
+#define SSF_NAND_SECTOR_FAILED   (0x20u)       /* A page failed: its block retires at the move */
+#define SSF_NAND_SECTOR_SCRUBBED (0x10u)       /* Scrubbed by the task in this patrol round */
 
 /* What a page read holds (readKind) */
 #define SSF_NAND_PAGE_CLEAN (0u)               /* Erased: all 0xFF, corrected or not */
@@ -120,8 +117,7 @@ typedef struct
     uint32_t epoch;                    /* Map: its own. Data: of the map to name its block first */
     uint16_t commit;                   /* Data: the commit of that map to do so */
     uint16_t len;                      /* Payload bytes used */
-    uint32_t offset;                   /* Data: offset in the sector. Map: no older one than of  */
-                                       /* this epoch counts any more                             */
+    uint32_t offset;                   /* Data: offset in the sector. Map: the epoch floor */
     uint32_t sequence;                 /* Of the page's program, over the whole device */
     uint32_t eraseCount;               /* Of the page's block */
     uint32_t crc;                      /* Payload CRC-32 */
@@ -452,6 +448,7 @@ static bool _SSFNANDDecodeHdr(const SSFNAND_t *nand, const uint8_t *in, SSFNANDH
     /* Is it no data page either, or is its sector or its length out of range? */
     if ((hdrOut->kind != SSF_NAND_KIND_IMAGE) && (hdrOut->kind != SSF_NAND_KIND_LOG)) return false;
     if (hdrOut->sector >= nand->sectorCount) return false;
+    /* Is the length out of range for a page? */
     if ((hdrOut->len == 0) || (hdrOut->len > nand->payloadSize)) return false;
     return ((uint64_t)hdrOut->offset + hdrOut->len) <=
            _SSFNANDPartOf(nand, hdrOut->sector)->sectorSize;

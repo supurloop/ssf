@@ -1,0 +1,15 @@
+Control: A reader at a service cursor passes a sector whose records an erase took, all of them, with no outcome.
+Entry: LR03, LR07
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2999,7 +2999,7 @@ static SSF_NOINLINE bool _SSFFSRIsRestOf
+             (_SSFFSRRecHdrDecode(buf, sizeof(buf), &rec) == false))
+         {
+             /* Yes, a tear if bytes follow it; if all is blank up to the reader, an erase's */
+-            return (_SSFFSRIsBlankVoted(vol, base + pos, reader->pos - pos) == false);
++            return true;
+         }
+         last = pos;
+         pos += SSF_FSR_RECORD_SIZE((uint32_t)rec.length, _SSFFSRCheckSize(vol));

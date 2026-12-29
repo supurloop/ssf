@@ -55,9 +55,7 @@ typedef enum
     SSF_FS_SIM_CUT_PREFIX,             /* The cut op lands up to a seeded place, then nothing */
     SSF_FS_SIM_CUT_NEARLY_DONE,        /* The cut op lands except for 1 to 3 seeded bits */
     SSF_FS_SIM_CUT_UNREADABLE,         /* As TORN, and 1 to 3 seeded units of the op fail reads */
-    SSF_FS_SIM_CUT_CLEARS,             /* An erase cut clears seeded bits of the old content, as */
-                                       /* on a part that programs a sector before it erases it; */
-                                       /* a program cut is as TORN                               */
+    SSF_FS_SIM_CUT_CLEARS,             /* Erase: clears seeded bits of old data. Program: TORN */
     SSF_FS_SIM_CUT_MAX
 } SSFFSSimCut_t;
 
@@ -115,12 +113,10 @@ typedef struct
     uint64_t busyPolls;                /* SSFFSSimIsBusy() calls that returned true */
     uint64_t busyWaits;                /* Accesses that first finished an erase in flight */
     uint64_t readFaults;               /* Read faults that fired */
-    uint64_t unreadableDropped;        /* Units an UNREADABLE cut drew and could not mark: the */
-                                       /* table held SSF_FS_SIM_MAX_UNREADABLE */
+    uint64_t unreadableDropped;        /* Units an UNREADABLE cut could not mark: table full */
 } SSFFSSimCounters_t;
 
-/* Caller allocated; fields are private to ssffssim                    */
-/* Zero it before its first Init, which reads it to trap a second Init */
+/* Caller allocated and zeroed before its first Init, which traps a second; fields are private */
 typedef struct
 {
     uint8_t *mem;

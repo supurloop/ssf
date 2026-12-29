@@ -20,7 +20,8 @@ VERDICT
   Not converged: one lock path in ssfnand with SSF_NAND_PRE_ERASED 3 or more (G3-01), two marginal-bit paths
   in ssffs (G1-01, G1-02), one outage path in ssffsr (G2-01), and simulator strictness (G4-01, G4-02).
 
-STATUS    Each entry is marked in place when fixed.
+STATUS    Each entry is marked in place when fixed. 2026-12-29: all fixed but G4-01 (the owner's choice); three
+          wordings of the frozen standards wait for approval (NA12 for G4-01, AR08 for G1-03, NT01 for G6-02).
 
 ====================================================================================================
 HIGH
@@ -45,60 +46,111 @@ G1-01  Medium, P2  ssffs: a file no call named can be lost after a cut reclaim c
           the source. At the next Mount the two copies tie (ssffs.c:1924-1948), the first scanned wins, the
           verified copy is erased, and the file is lost when the weak bit fails. Decision 23 covers it by the
           letter. Evidence: s1 g101.c. Fix proposed: one program unit (void the cut copy).
+  FIXED 2026-12-29: when a sector is reclaimed, a file record elsewhere that the index does not use and that
+          has the sequence of one it does is voided (_SSFFSIsUnusedCopy in _SSFFSVoidLost), after the new copy
+          is read back. Voiding it at the first change would lose the file of FS-26 (a source that decays after
+          Mount, saved by the intact copy), so the copy stays until its source goes. g101: lost at 0 (was 1).
+          Test: the end of _SSFFSUTDecayedSource. Mutant ssffs_AR05_copykept. ssffs.md says so.
 G1-02  Medium, P2  ssffs: Format's first erase, cut as it begins, leaves a header that reads good at Mount
   What:   The old volume goes on in that sector with no mark on it; when the header fails at a later Mount,
           acknowledged writes are gone (on 2 sectors, the volume). Not in ssffs.md or the AR01 / AR12 limits.
           Evidence: s1 g103.c. Fix proposed: Format writes the retirement marks before it erases a sector
           with a header.
+  FIXED 2026-12-29: Format programs the two retirement marks of the first sector of the old volume before it
+          erases it (_SSFFSProgramObsolete, 2 programs more a Format; a failure of the marks is ignored).
+          g103: 0 NOT_FOUND (was 4). Test _SSFFSUTFormatCut. Mutant ssffs_AR12_formatmark. ssffs.md says so.
 G2-01  Medium, P2  ssffsr: CORRUPT and a skipped good sector, with no DEVICE, in a read outage beside a bad sector
   What:   One lasting bad sector passed over; a reader in the sector before it; an outage of 2 or more reads
           that starts at one of two reads of that ReadRecord (_SSFFSRFindNext, ssffsr.c:1922-1958). Against
           ssffsr.md "returns DEVICE ... passes nothing" and LR14. A trial fix cleared it. Evidence: s2.
+  FIXED 2026-12-29: _SSFFSRFindNext reads each header further on once, and if any did not read, the short
+          answer is not taken: the walk from the head decides, and a header that fails there too is DEVICE.
+          (The trial fix, DEVICE at once, skipped a good sector when a passed-over header never reads.)
+          scen 5: 0 CORRUPT for outages of 2, 3, 5, 40 and 1000000 reads. Test: the outage loop of
+          _SSFFSRUTReadPassed. Mutants ssffsr_LR14_nextoutage, ssffsr_LR14_walkoutage; ssffsr_LR14_next is
+          gone with the second read it removed.
 G3-02  Medium (NA15, a document figure)  ssfnand.md wear: 115 erases above the mean, ratio 1.68
   What:   PRE_ERASED 0, 128 blocks, 8 sectors, one program per boot: blocks never used take the lowest count
           read and stay at 0 erases. Document: within 60, at most 1.4. Evidence: s3/h/wear.c, wear_g2.txt.
+  FIXED 2026-12-29, in the document (no change to ssfnand.c): ssfnand.md gives 60 and 1.4 for a boot every 2
+          programs or more, and up to 120 erases and 1.7 for a boot after every program on 128 blocks with 8
+          sectors, with the reason. Measured again: 8 seeds at 2 programs a boot, at most 36; 6 seeds at
+          1, at most 121 at a mean of 1562, no more than at 625.
 G4-01  Medium, P3  ssfnand programs a page that read all 0xFF with CORRECTED; ssfnandsim traps it
   What:   Inside NF (FlipBit and a PART erase, or NF08). NA12 does not define "clean erased": either ssfnand
           breaks NA12 or the simulator and ssfnandsim.md:37, :329 are too strict. No field effect expected.
           The lenient fix needs a sentence in NA12. Evidence: s4 nand/nrep 1, 2.
+  OPEN: the owner's choice. Recommended: the lenient reading (NA12 defines clean erased by NP03: all 0xFF,
+          GOOD or CORRECTED), then the simulator's rule and ssfnandsim.md:37, :329 follow. Nothing changed.
 
 ====================================================================================================
 LOW
 ====================================================================================================
 G1-03  ssffs: a deletion record left with one copy is not written again by Reclaim when there is room for one
        pair but not two; moreWork is false (ssffs.c:4677-4724, 2893-2901). s1 g102.c.
+       FIXED 2026-12-29, in the document: the code is meant so (the mend keeps one pair's room free for a
+       Remove). ssffs.md says "not room for two pairs". AR08's limit says "room for the pair": wording OPEN.
 G2-02  ssffsr: after a cut in the pass-over erase that leaves the header and no bytes after the erased records, a
        FROM_SERVICE reader mid-sector passes them with no outcome (_SSFFSRIsRestOfTear); the document promises
        one CORRUPT. A second shape needs the pending LR03 / LR07 limit.
+       FIXED 2026-12-29: an undecodable header before the reader is the rest of a tear only if the bytes
+       between are not blank (_SSFFSRIsRestOfTear): the first shape now returns CORRUPT. The second (the
+       tear begins inside the record that ends at the service cursor) is in the LR03 limit and ssffsr.md.
+       Test _SSFFSRUTErasedRest. Mutant ssffsr_LR03_erasedall.
 G2-03  ssffsr: SSFFSRFormat never clears isRetry: only the first sector gets two tries (document and LR11:
        "fails twice").
+       FIXED 2026-12-29: each sector gets two tries. Test _SSFFSRUTFormatTwoTries. Mutant
+       ssffsr_LR11_onetry.
 G4-02  ssffssim too strict: after SetWeak on a cut program, a mount and SetWeakErased(false), ssffsr programs the
        place (C08 allows it) and the simulator traps (ssffssim.c:691). s4 nor/wrep.
+       FIXED 2026-12-29: SSFFSSimProgram accepts bytes whose only 0 bits are marginal or weak
+       (_SSFFSSimWeakMask). wrep: no trap. Test _SSFFSSimUTWeak. ssffssim.md says so.
 G4-03  ssffs: _SSFFSReclaimObsolete programs a unit twice after a cut left one 0 bit and one wrong-bit read
        made it look erased (F02 + F06). The simulator's trap is right. P1.
+       FIXED 2026-12-29: _SSFFSProgramObsolete programs a unit only after two reads show it erased. Test: a
+       case of _SSFFSUTReclaimStep. Mutant ssffs_C08_oneread.
 G6-01  ssfnand.md Usage example: AppStorageIdle calls SSFNANDTask without testing _appIsUp; after a failed
        start it traps (ssfnand.c:2088).
+       FIXED 2026-12-29: the example tests _appIsUp.
 G6-02  fsnandcheck programs only the first blank slot, so offsets only rise; a mutant that loses a program below
        written bytes passes all 28 searches (the unit test and nandfuzz catch it). run.sh's "does not show"
        list also leaves out Format, Unmount, a second partition, factory bad blocks, firm CORRECTED pages.
        NT01 needs wording if the tool stays.
+       FIXED 2026-12-29 in run.sh's list (the tool is unchanged: the unit tests and nandfuzz make those
+       calls). NT01's "every order of upper calls": wording OPEN.
 G6-03  Mutants README: ssfnand_NA14_erasecache survives the nand0 build too, not only NA12_aheadused.
+       FIXED 2026-12-29: both README sentences name it.
 
 ====================================================================================================
 NOTE AND INFO
 ====================================================================================================
 G3-03  ssfnand.md:635-637: IsRemountNeeded "takes a cut"; a decay of the newest log page sets it too.
+       FIXED 2026-12-29 in ssfnand.md.
 G1-04  ssffs.md IS_BUSY polls: 7 in a WriteFile and 6 in a Remove seen without faults (document: 6 and 5).
+       FIXED 2026-12-29 in ssffs.md (7 and 6). C14's parenthesis in the standard is unchanged.
 G2-04  ssffsr.md Porting does not state P05 (the port changes only the requested range).
+       FIXED 2026-12-29: a Porting bullet.
 G6-04  README: deadstack finds ssffsr_LS08_wipe in 68 of 100 builds, not 56.
+       FIXED 2026-12-29.
 G6-05  Flash figures stale: ssffs 20.1 to 22.6 KB (doc 20.0 to 22.5), ssffsr 10.9 to 13.5 KB (doc 10.6 to
        13.1); ssffsr.md "Mount 1168 B, Service 992 B" measure 1152 and 1096.
+       FIXED 2026-12-29, measured again after the fixes: ssffs 20.3 to 22.7 KB, ssffsr 10.9 to 13.5 KB (the
+       documents and README.md), Mount 1152 B, Service 1096 B.
 G6-06  NT04 and the README name C3-03, C3-04, C3-09 as put back; no mutant is labelled with them.
+       FIXED 2026-12-29: the Control lines of ssfnand_NA01_nofloor (C3-03), ssfnand_NA03_weakread (C3-04)
+       and ssfnand_NA03_noweak (C3-09) name them; all three are in the faults list of fsnandcheck.
 G6-07  Two comments say less than the code: _SSFFSIsRetiring's header, isMapScrub (ssfnand.h:132).
+       FIXED 2026-12-29.
 G6-08  optcheck prints "0 options, 0 dead: pass" outside a git repository; features.sh skips an unknown row
        name silently and exits 0.
+       FIXED 2026-12-29: optcheck exits 2 when it finds no option; features.sh exits 2 on an unknown row.
 G6-09  claude.ssf leftovers: one three-line header block (ssffs.c:499), 21 two-line comments in headers and
        ssfnand.c, compound conditionals without a question (ssffs.c 66, ssffsr.c 24, ssfnand.c 3).
+       FIXED 2026-12-29: the block and the two-line comments are one line each; 77 questions added (ssffs.c
+       60, ssffsr.c 16, ssfnand.c 1). Left: conditionals with a comment of another form right above, else-if
+       arms, loop conditions and one in a test macro of ssfcfg.c. Comments only: the code tokens of the three
+       files are the same before and after; 30 mutant patches and the fuzz control
+       ssffsr_marginal refreshed for their context.
 
 FROM AUDIT 5 (wordings of the frozen standards): NT01 and NA05, T03's mutant name, LR15's limit and a limit
   in LR03 / LR07 were approved by the owner and added 2026-12-29.

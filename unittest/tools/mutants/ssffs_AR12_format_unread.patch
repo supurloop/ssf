@@ -4,9 +4,9 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1076,7 +1076,7 @@ static SSFFSOutcome_t _SSFFSFormatSector
-     for (i = 0; i < sectorCount; i++)
+@@ -1113,7 +1113,7 @@ static SSFFSOutcome_t _SSFFSFormatSector
      {
+         /* Does the sector have no header now, and may one of an older volume come back? */
          if ((_SSFFSReadAnyHeader(ctxOpt, NULL, i, &hdr, NULL) == false) &&
 -            _SSFFSMayHeaderReturn(ctxOpt, i, newGen, true)) (void)_SSFFSEraseVerify(ctxOpt, i);
 +            _SSFFSMayHeaderReturn(ctxOpt, i, newGen, false)) (void)_SSFFSEraseVerify(ctxOpt, i);

@@ -4,10 +4,10 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -1818,7 +1818,7 @@ static SSFFSROutcome_t _SSFFSROpenSector
-         if (passed >= max) break;
+@@ -1858,7 +1858,7 @@ static SSFFSROutcome_t _SSFFSROpenSector
          passed++;
      }
+     /* Did the flash answer, with the count below its limit? */
 -    if (isAnswering && (vol->spareFails < SSF_FSR_MAX_PASSED)) vol->spareFails++;
 +    if (vol->spareFails < SSF_FSR_MAX_PASSED) vol->spareFails++;
  

@@ -711,7 +711,7 @@ static void _SSFFSUTFormat(void)
     SSFFSSimResetCounters(&_ssfFSUTSim);
     SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, NULL, NULL));
     SSFFSSimGetCounters(&_ssfFSUTSim, &counters);
-    SSF_ASSERT((counters.erases == 2) && (counters.programs == 2));
+    SSF_ASSERT((counters.erases == 2) && (counters.programs == 4));
     _SSFFSUTCheckSector(0, SSF_FS_UT_SECTORS, 2);
     _SSFFSUTCheckSector(1, SSF_FS_UT_SECTORS, 2);
     SSF_ASSERT((_SSFFSUTEraseCount(0) == 1) && (_SSFFSUTEraseCount(1) == 1));
@@ -795,7 +795,7 @@ static void _SSFFSUTFormat(void)
     SSF_ASSERT((counters.erases == 0) && (counters.programs == 0));
 
     /* Device failure at every program/erase op: blank device (programs only), then formatted */
-    /* (two erases and two programs)                                                          */
+    /* (two obsolete marks, whose failure is passed over, then two erases and two programs)   */
     for (k = 0; k < SSF_FS_UT_SECTORS; k++)
     {
         _SSFFSUTSimInit();
@@ -804,14 +804,16 @@ static void _SSFFSUTFormat(void)
         SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, NULL, &outcome) == false);
         SSF_ASSERT(outcome == SSF_FS_OUTCOME_DEVICE);
     }
-    for (k = 0; k < 4u; k++)
+    for (k = 0; k < 6u; k++)
     {
         _SSFFSUTSimInit();
         SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, NULL, NULL));
         SSFFSSimFailAt(&_ssfFSUTSim, k);
         outcome = SSF_FS_OUTCOME_MAX;
-        SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, NULL, &outcome) == false);
-        SSF_ASSERT(outcome == SSF_FS_OUTCOME_DEVICE);
+        SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, NULL, &outcome) ==
+                   (k < 2u));
+        SSF_ASSERT(outcome == ((k < 2u) ? SSF_FS_OUTCOME_OK : SSF_FS_OUTCOME_DEVICE));
+        SSF_ASSERT(_ssfFSUTSim.isFailArmed == false);
     }
 
     /* A sector whose header copies cannot be read is neither blank nor file-free: left for    */
@@ -834,7 +836,7 @@ static void _SSFFSUTFormat(void)
     for (k = 0; k < SSF_FS_UT_SECTORS; k++) _SSFFSUTPutHeader((uint16_t)k, 3, 4);
     SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSUTSim, 0));
     SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSUTSim, SSF_FS_HEADER_COPY_OFFSET(1)));
-    SSFFSSimCutAt(&_ssfFSUTSim, 2, SSF_FS_SIM_CUT_CLEAN);
+    SSFFSSimCutAt(&_ssfFSUTSim, 4, SSF_FS_SIM_CUT_CLEAN);
     SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, NULL, &outcome) == false);
     SSFFSSimPowerOn(&_ssfFSUTSim);
     SSF_ASSERT(_SSFFSUTGetHeader(0, &hdr) && (hdr.generation == 3u));
@@ -857,7 +859,8 @@ static void _SSFFSUTFormatCut(void)
     const size_t ss = SSF_FS_SECTOR_SIZE;
 
     /* Old volume, generation 1, files in sectors 1 and 3; Format erases sectors 0 and 2 */
-    /* (file-free, D75: four ops) and never touches the sectors with files               */
+    /* (file-free, D75: six ops with the two obsolete marks of sector 0, G1-02 of         */
+    /* wip/fs_audit_6.txt) and never touches the sectors with files                       */
     _SSFFSUTSimInit();
     SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, SSF_FS_UT_SECTORS, NULL, 0, NULL, &outcome));
     _SSFFSUTPutFile(1, "a.cfg", 1);
@@ -866,7 +869,7 @@ static void _SSFFSUTFormatCut(void)
 
     for (kind = SSF_FS_SIM_CUT_CLEAN; kind < SSF_FS_SIM_CUT_MAX; kind++)
     {
-        for (k = 0; k < 4u; k++)
+        for (k = 0; k < 6u; k++)
         {
             _SSFFSUTSimInit();
             memcpy(_ssfFSUTMem, _ssfFSUTSnap, sizeof(_ssfFSUTMem));
@@ -876,6 +879,13 @@ static void _SSFFSUTFormatCut(void)
                        false);
             SSF_ASSERT(outcome == SSF_FS_OUTCOME_DEVICE);
             SSFFSSimPowerOn(&_ssfFSUTSim);
+            /* The erase of sector 0 is the third op: by then both its obsolete units are */
+            /* programmed, so a header that the cut erase leaves cannot bring it back     */
+            if ((k == 2u) && _SSFFSUTGetHeader(0, &hdr) && (hdr.generation == 1u))
+            {
+                SSF_ASSERT(_ssfFSUTMem[SSF_FS_OBSOLETE_OFFSET(0)] != 0xffu);
+                SSF_ASSERT(_ssfFSUTMem[SSF_FS_OBSOLETE_OFFSET(1)] != 0xffu);
+            }
             SSF_ASSERT(memcmp(&_ssfFSUTMem[ss], &_ssfFSUTSnap[ss], ss) == 0);
             SSF_ASSERT(memcmp(&_ssfFSUTMem[3u * ss], &_ssfFSUTSnap[3u * ss], ss) == 0);
 
@@ -980,7 +990,7 @@ static void _SSFFSUTFormatCutTwice(void)
         _SSFFSUTSimInit();
         SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, count, NULL, 0, NULL, &outcome));
         for (i = 1; i < count; i++) _SSFFSUTPutFile(i, (i == 1u) ? "a.cfg" : "b.cfg", i);
-        SSFFSSimCutAt(&_ssfFSUTSim, 2, SSF_FS_SIM_CUT_CLEAN);
+        SSFFSSimCutAt(&_ssfFSUTSim, 4, SSF_FS_SIM_CUT_CLEAN);
         SSF_ASSERT(SSFFSFormat(&_ssfFSUTSim, count, NULL, 0, NULL, &outcome) == false);
         SSFFSSimPowerOn(&_ssfFSUTSim);
         SSF_ASSERT(_SSFFSUTGetHeader(0, &hdr) && (hdr.generation == 2u));
@@ -2770,6 +2780,23 @@ static void _SSFFSUTDecayedSource(void)
     _SSFFSUTRemount(&vol);
     _SSFFSUTCheckImageFile(&vol, "a", 300, 3);
     _SSFFSUTCheckRead(&vol, "c", SSF_FS_UT_WHOLE_LEN, 5, SSF_FS_OUTCOME_OK);
+    SSFFSUnmount(&vol);
+
+    /* Nothing decays (G1-01 of wip/fs_audit_6.txt): the reclaim of sector 1 copies "a" again, */
+    /* reads the copy back and voids the first one, which the cut may have left weak: at the   */
+    /* next Mount the two cannot tie                                                           */
+    _SSFFSUTDecayedSourceImage(&vol);
+    SSF_ASSERT(_SSFFSUTIsVoided(0, 1) == false);
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "c", SSF_FS_UT_WHOLE_LEN, 5, SSF_FS_OUTCOME_OK));
+    SSF_ASSERT(_SSFFSUTEntry(&vol, "a") != NULL);
+    SSF_ASSERT((_SSFFSUTEntry(&vol, "a")->current.ext[0].sector != 1u) &&
+               ((_SSFFSUTEntry(&vol, "a")->current.ext[0].sector != 0u) ||
+                (_SSFFSUTEntry(&vol, "a")->current.ext[0].slot != 1u)));
+    SSF_ASSERT(_SSFFSUTIsVoided(0, 1));
+    _SSFFSUTCheckImageFile(&vol, "a", 300, 3);
+    _SSFFSUTRemount(&vol);
+    _SSFFSUTCheckImageFile(&vol, "a", 300, 3);
+    _SSFFSUTCheckSize(&vol, "keep", 3000, SSF_FS_OUTCOME_OK);
     SSFFSUnmount(&vol);
 }
 
@@ -6346,6 +6373,21 @@ static void _SSFFSUTReclaimStep(void)
     SSF_ASSERT(vol.sector[0].eraseCount == 1u);
     SSFFSStat(&vol, &stat);
     SSF_ASSERT((stat.minEraseCount == 0u) && (stat.maxEraseCount == 1u));
+    SSFFSUnmount(&vol);
+
+    /* The same with obsolete unit 0 holding one 0 bit, as a cut left it, and one read that   */
+    /* shows the unit erased (G4-03 of wip/fs_audit_6.txt): it is read again, not programmed  */
+    /* a second time (C08; the simulator would trap), so one program less                     */
+    _SSFFSUTFresh(&vol, 4);
+    for (k = 1; k <= 3u; k++) SSF_ASSERT(_SSFFSUTWrite(&vol, "f", 3600, k, SSF_FS_OUTCOME_OK));
+    _ssfFSUTMem[SSF_FS_OBSOLETE_OFFSET(0)] = 0xfeu;
+    SSF_ASSERT(SSFFSSimReadFaultAdd(&_ssfFSUTSim, SSF_FS_OBSOLETE_OFFSET(0), 0,
+                                    SSF_FS_SIM_READ_FAULT_FLIP, 0));
+    _SSFFSUTOps(&programs, &erases);
+    _SSFFSUTReclaim(&vol, true, SSF_FS_OUTCOME_OK, false);
+    _SSFFSUTOps(&programs2, &erases2);
+    SSF_ASSERT((programs2 == (programs + 2u)) && (erases2 == (erases + 1u)));
+    SSF_ASSERT(_ssfFSUTSim.counters.readFaults == 1u);
     SSFFSUnmount(&vol);
 
     /* Mixed victim: live records copied with the same sequence, previous dropped (D87) */

@@ -301,7 +301,8 @@
 #
 # Env:    SSF_NINJA_JOBS   compile jobs at once (default: ninja's own, about the number of CPUs)
 # Exit:   0 if every selected variant builds with no errors or warnings and every test
-#         passes; 1 otherwise. Per-variant logs: unittest/build-cov/variants/<variant>/.
+#         passes; 1 otherwise; 2 if a variant named is not in the table (none is run).
+#         Per-variant logs: unittest/build-cov/variants/<variant>/.
 
 set -u
 
@@ -566,6 +567,12 @@ _opt_header() {
 want="$*"
 slow=" fsexhaust fsrexhaust fsrexhaustp1 fsendure fsrendure nandupperall "   # Not in a run of all
 fail=0
+# A row name that is not in the table would be skipped, and the run would pass without it
+for name in $want; do
+    if ! echo "$VARIANTS" | grep -q "^$name|"; then
+        echo "[features] unknown row: $name" >&2; exit 2
+    fi
+done
 # Working tree as a commit object, without touching the index or stash list (HEAD if clean)
 if ! tree=$(cd "$R" && git stash create); then
     echo "[features] no snapshot of the working tree (is another git command running?)" >&2; exit 1

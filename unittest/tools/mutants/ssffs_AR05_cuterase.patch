@@ -4,9 +4,9 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -845,7 +845,7 @@ static bool _SSFFSMountIsLeftover(void *
-     {
+@@ -847,7 +847,7 @@ static bool _SSFFSMountIsLeftover(void *
          chunk = SSF_MIN((size_t)(SSF_FS_SECTOR_SIZE - done), sizeof(work));
+         /* Does any part of the sector not read, or not read erased? */
          if ((SSF_FS_PORT_READ(ctx, SSF_FS_SECTOR_OFFSET(i) + done, work, chunk) == false) ||
 -            (_SSFFSIsErased(work, chunk) == false)) return true;
 +            (_SSFFSIsErased(work, chunk) == false)) return false;

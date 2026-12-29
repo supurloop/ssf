@@ -1,0 +1,14 @@
+Control: Format erases the first file-free sector of the old volume without marking it obsolete: a header the cut erase leaves can bring it back.
+Entry: AR12, AR01
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1091,7 +1091,6 @@ static SSFFSOutcome_t _SSFFSFormatSector
+             if ((empties == 0u) && (pass == 2u))
+             {
+                 /* Yes, marked obsolete first: a cut erase may leave its header reading good */
+-                (void)_SSFFSProgramObsolete(ctxOpt, i);
+             }
+             if (_SSFFSFormatSector(ctxOpt, i, sectorCount, newGen, maxEraseCount, recKeyOpt,
+                                    kcvOpt, saltOpt, true) == false)

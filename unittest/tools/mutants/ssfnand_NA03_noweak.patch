@@ -1,4 +1,4 @@
-Control: The sector with the newest log page is not moved before the first write.
+Control: The sector with the newest log page is not moved before the first write (C3-09).
 Entry: NA03
 Caught-by: unit
 

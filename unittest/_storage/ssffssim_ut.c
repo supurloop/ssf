@@ -876,10 +876,14 @@ static void _SSFFSSimUTWeak(size_t pu)
     SSF_ASSERT(SSFFSSimSetWeakErased(&sim, true));
     SSF_ASSERT(SSFFSSimRead(&sim, 112, buf, 16) && _SSFFSSimUTAllEqual(buf, 16, 0xf0u));
 
-    /* Reading programmed, they take none */
+    /* Reading programmed, they still take a program: the module may have read them erased   */
+    /* before (C08's limit; G4-02 of wip/fs_audit_6.txt). Bytes with other 0 bits take none */
     SSFFSSimSetWeak(&sim, 64, 16);
     SSF_ASSERT(SSFFSSimSetWeakErased(&sim, false));
-    SSF_ASSERT_TEST(SSFFSSimProgram(&sim, 64, data, 16));
+    memset(buf, 0xff, sizeof(buf));
+    SSF_ASSERT(SSFFSSimProgram(&sim, 64, buf, 16));
+    SSF_ASSERT(SSFFSSimRead(&sim, 64, buf, 16) && (memcmp(buf, data, 16) == 0));
+    SSF_ASSERT_TEST(SSFFSSimProgram(&sim, 80, data, 16));
 
     /* An erase of another sector keeps them, one of theirs settles them */
     SSF_ASSERT(SSFFSSimEraseStart(&sim, SSF_FS_SIM_UT_SECTOR_SIZE));

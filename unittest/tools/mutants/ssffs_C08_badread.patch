@@ -4,14 +4,14 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -3096,8 +3096,8 @@ static bool _SSFFSIsSlotErased(const SSF
-     SSF_REQUIRE(vol != NULL);
+@@ -3170,8 +3170,8 @@ static bool _SSFFSIsSlotErased(const SSF
  
      pos = SSF_FS_SECTOR_OFFSET(i) + SSF_FS_HEADER_REGION + ((uint32_t)k * SSF_FS_SLOT_REGION);
+     /* Does the body not read, or not read erased? */
 -    if ((SSF_FS_PORT_READ(vol->ctx, pos, buf, sizeof(buf)) == false) ||
 -        (_SSFFSIsErased(buf, sizeof(buf)) == false)) return false;
 +    (void)SSF_FS_PORT_READ(vol->ctx, pos, buf, sizeof(buf));
 +    if (_SSFFSIsErased(buf, sizeof(buf)) == false) return false;
+     /* Does the status unit not read, or not read erased? */
      if ((SSF_FS_PORT_READ(vol->ctx, pos + SSF_FS_SLOT_PROG_SIZE, buf, SSF_FS_PROGRAM_UNIT) ==
           false) || (_SSFFSIsErased(buf, SSF_FS_PROGRAM_UNIT) == false)) return false;
-     return true;

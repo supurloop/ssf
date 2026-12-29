@@ -48,8 +48,7 @@ extern "C" {
 /* Typedefs                                                                                      */
 /* --------------------------------------------------------------------------------------------- */
 
-/* Device geometry and ECC model. Codeword i covers data chunk i and spare chunk i: the data and */
-/* the spare area are each split into codewords equal chunks.                                    */
+/* Device geometry and ECC model: codeword i covers chunk i of the data and of the spare area */
 typedef struct
 {
     uint16_t blockCount;               /* Erase blocks, >= 1 */
@@ -67,12 +66,9 @@ typedef enum
 {
     SSF_NAND_SIM_CUT_MIN = -1,
     SSF_NAND_SIM_CUT_CLEAN,            /* No effect */
-    SSF_NAND_SIM_CUT_TORN,             /* Program: part lands, the page reads uncorrectable.      */
-                                       /* Erase: each page seeded kept, erased or torn.          */
-    SSF_NAND_SIM_CUT_NEARLY_ERASED,    /* Program: the page reads erased, with 1 corrected bit.   */
-                                       /* Erase: every page reads so.                            */
-    SSF_NAND_SIM_CUT_MARGINAL,         /* Program: lands, reads good until SSFNANDSimAge().       */
-                                       /* Erase: as NEARLY_ERASED.                               */
+    SSF_NAND_SIM_CUT_TORN,             /* Program: uncorrectable. Erase: pages kept, erased, torn */
+    SSF_NAND_SIM_CUT_NEARLY_ERASED,    /* The page, or each of the block, reads erased, 1 bit off */
+    SSF_NAND_SIM_CUT_MARGINAL,         /* Program: good until SSFNANDSimAge(). Erase: as NEARLY */
     SSF_NAND_SIM_CUT_MAX
 } SSFNANDSimCut_t;
 
@@ -81,12 +77,9 @@ typedef enum
 {
     SSF_NAND_SIM_FAIL_MIN = -1,
     SSF_NAND_SIM_FAIL_STATUS,          /* Returns false; as a TORN cut of the op                  */
-    SSF_NAND_SIM_FAIL_LATE,            /* The op completes, then returns false; no program into a */
-                                       /* block erased so until it is erased again                */
-    SSF_NAND_SIM_FAIL_SILENT,          /* Returns true. Program: as a TORN cut. Erase: completes, */
-                                       /* but programs into the block land torn until re-erased. */
-    SSF_NAND_SIM_FAIL_PART,            /* Returns true. Program: no effect, but the page is used. */
-                                       /* Erase: page 0 only; the others keep what they hold.    */
+    SSF_NAND_SIM_FAIL_LATE,            /* The op completes, then returns false */
+    SSF_NAND_SIM_FAIL_SILENT,          /* Returns true. Program: torn. Erase: later programs tear */
+    SSF_NAND_SIM_FAIL_PART,            /* Returns true. Program: no effect. Erase: page 0 only */
     SSF_NAND_SIM_FAIL_MAX
 } SSFNANDSimFail_t;
 
@@ -117,8 +110,7 @@ typedef struct
     uint8_t bit;
 } SSFNANDSimError_t;
 
-/* Caller allocated; fields are private to ssfnandsim                  */
-/* Zero it before its first Init, which reads it to trap a second Init */
+/* Caller allocated and zeroed before its first Init, which traps a second; fields are private */
 typedef struct
 {
     SSFNANDSimGeometry_t geo;

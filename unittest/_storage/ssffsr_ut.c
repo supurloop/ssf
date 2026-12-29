@@ -2999,6 +2999,7 @@ static void _SSFFSRUTReadPassed(void)
     uint8_t log;
     uint8_t place;
     uint8_t how;
+    uint8_t span;
 
     for (pass = 0; pass < 2u; pass++)
     {
@@ -3073,7 +3074,9 @@ static void _SSFFSRUTReadPassed(void)
                     devices = _SSFFSRUTModelReadAll(&vol, &reader, 0, 0, &tears);
                     SSFFSSimGetCounters(&sim, &counters);
                     SSF_ASSERT(tears == 0);
+                    /* DEVICE only for the first read of the header, which is not this search's */
                     SSF_ASSERT((devices <= counters.readFaults) && (counters.readFaults <= 1u));
+                    SSF_ASSERT((at == 0) || (devices == 0));
                     SSF_ASSERT((place != 0) || (counters.readFaults == 0));
                     fired += (uint32_t)counters.readFaults;
                     given += devices;
@@ -3099,6 +3102,30 @@ static void _SSFFSRUTReadPassed(void)
                     SSFFSSimDeInit(&sim);
                     if (place == 0) break;
                 }
+            }
+        }
+
+        /* A read outage of 2 to 8 reads from each read of the pass on (G2-01 of              */
+        /* wip/fs_audit_6.txt): DEVICE while it lasts, and no record of the window is skipped */
+        for (span = 2u; span <= 8u; span += 3u)
+        {
+            for (at = 0; at < 48u; at++)
+            {
+                _SSFFSRUTPassedStart(&vol, &sim, len, 2u);
+                SSF_ASSERT(SSFFSSimSetBadErase(&sim, 4u * ss));
+                while (vol.head != 3u) _SSFFSRUTModelAppend(&vol, len);
+                _SSFFSRUTModelFill(&vol, len);
+                _SSFFSRUTModelAppend(&vol, len);
+                SSF_ASSERT((vol.head == 5u) && (vol.headPassed == 1u));
+                _SSFFSRUTModelFill(&vol, len);
+                _SSFFSRUTModelAppend(&vol, len);
+                SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+                SSFFSSimReadOutageAt(&sim, at, span);
+                (void)_SSFFSRUTModelReadAll(&vol, &reader, 0, 0, &tears);
+                SSF_ASSERT(tears == 0);
+                SSFFSSimDisarm(&sim);
+                SSFFSRUnmount(&vol);
+                SSFFSSimDeInit(&sim);
             }
         }
 
@@ -3726,6 +3753,8 @@ static void _SSFFSRUTBreakRecHdr(uint16_t i, uint64_t start, uint64_t offset)
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests an older sector whose records from the third on read erased, as a cut erase can    */
 /* leave it (LR03, LR07): a reader gets CORRUPT there, once, then the next sector's records.     */
+/* With every record of the sector erased, a reader at a service cursor in it gets it too (G2-02 */
+/* of wip/fs_audit_6.txt).                                                                       */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRUTErasedRest(void)
 {
@@ -3756,6 +3785,16 @@ static void _SSFFSRUTErasedRest(void)
         SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
         _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, SSF_FSR_UT_LEN(12u));
         _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, SSF_FSR_UT_LEN(12u));
+        _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_CORRUPT, 0);
+        _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, SSF_FSR_UT_LEN(12u));
+        _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_END, 0);
+
+        /* The erase took the first two records too; consumer 0 had serviced them */
+        SSF_ASSERT(SSFFSRService(&vol, 0, cut, NULL));
+        memset(&_ssfFSRUTMem[((size_t)b * SSF_FSR_SECTOR_SIZE) + SSF_FSR_RECORD_AREA], 0xff,
+               SSF_FSR_SECTOR_SIZE - SSF_FSR_RECORD_AREA);
+        SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_SERVICE, 0);
+        SSF_ASSERT(SSFFSRTell(&reader) == cut);
         _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_CORRUPT, 0);
         _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, SSF_FSR_UT_LEN(12u));
         _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_END, 0);
@@ -5423,6 +5462,29 @@ static void _SSFFSRUTFormatAs(SSFFSROutcome_t expect)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests that Format gives each sector two tries (LR11; G2-03 of wip/fs_audit_6.txt): the   */
+/* first never erases and is passed over, the next fails one erase and still becomes the head.   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTFormatTwoTries(void)
+{
+    SSFFSRVol_t vol;
+    uint16_t first;
+
+    _SSFFSRUTFreshVolume(&vol);
+    first = (uint16_t)((vol.head + 1u) % SSF_FSR_UT_SECTORS);
+    SSFFSRUnmount(&vol);
+    SSF_ASSERT(SSFFSSimSetBadErase(&_ssfFSRUTSim, (uint32_t)first * SSF_FSR_SECTOR_SIZE));
+    /* The two erases of the first sector fail by themselves; the third erase is the next one's */
+    SSFFSSimFailAt(&_ssfFSRUTSim, 2u);
+    _SSFFSRUTFormatAs(SSF_FSR_OUTCOME_OK);
+    SSF_ASSERT(_ssfFSRUTSim.isFailArmed == false);
+    SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+    SSF_ASSERT(vol.head == ((first + 1u) % SSF_FSR_UT_SECTORS));
+    SSFFSRUnmount(&vol);
+    _SSFFSRUTSimDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests a flash that does not answer: every header read failing is DEVICE at Mount and     */
 /* Format, never NOT_FORMATTED, and Format erases nothing (ssffsr audit 5 R01, KD01 a), with the */
 /* helpers' key.                                                                                 */
@@ -5538,6 +5600,7 @@ static void _SSFFSRUTNoAnswer(void)
 
     _ssfFSRUTKeyOpt = NULL;
     _SSFFSRUTNoAnswerOnce();
+    _SSFFSRUTFormatTwoTries();
     _SSFFSRUTFormatOutage();
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
     _ssfFSRUTKeyOpt = _ssfFSRUTKey;
@@ -7546,6 +7609,7 @@ static void _SSFFSRUTWearCuts(uint32_t n, bool isReport)
     bool isOpened;
     bool isSpareErased;
     bool wasCutInOpen = false;
+    SSFFSSimCut_t kind;
 
     _SSFFSRUTFreshVolume(&vol);
     memset(_ssfFSRUTEraseCounts, 0, sizeof(_ssfFSRUTEraseCounts));
@@ -7566,8 +7630,13 @@ static void _SSFFSRUTWearCuts(uint32_t n, bool isReport)
         if ((_ssfFSRUTSim.isCutArmed == false) &&
             (((rng >> 16) % ((isNear == false) ? 256u : (wasCutInOpen ? 2u : 4u))) == 0))
         {
-            SSFFSSimCutAt(&_ssfFSRUTSim, (rng >> 24) % 8u,
-                          (SSFFSSimCut_t)((rng >> 8) % (uint32_t)SSF_FS_SIM_CUT_MAX));
+            /* A long run can fill the simulator's table of unreadable units: up to 3 more must */
+            /* fit (C1-02), else the next kind                                                  */
+            kind = (SSFFSSimCut_t)((rng >> 8) % (uint32_t)SSF_FS_SIM_CUT_MAX);
+            if ((kind == SSF_FS_SIM_CUT_UNREADABLE) &&
+                ((_ssfFSRUTSim.unreadableCount + 3u) > SSF_FS_SIM_MAX_UNREADABLE))
+            { kind = (SSFFSSimCut_t)((kind + 1) % SSF_FS_SIM_CUT_MAX); }
+            SSFFSSimCutAt(&_ssfFSRUTSim, (rng >> 24) % 8u, kind);
         }
 
         memcpy(before, _ssfFSRUTEraseCounts, sizeof(before));

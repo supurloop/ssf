@@ -346,6 +346,17 @@ static uint8_t _SSFFSSimMarginalMask(const SSFFSSim_t *sim, uint32_t offset)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns the weak bits of the byte at offset as a mask, 0 if none.                             */
+/* --------------------------------------------------------------------------------------------- */
+static uint8_t _SSFFSSimWeakMask(const SSFFSSim_t *sim, uint32_t offset)
+{
+    SSF_REQUIRE(sim != NULL);
+
+    if ((offset < sim->weakOffset) || ((offset - sim->weakOffset) >= sim->weakLen)) return 0;
+    return sim->weak[offset - sim->weakOffset];
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Gives each marginal bit read a seeded value, or its held one, in dataOut.                     */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSSimReadMarginal(SSFFSSim_t *sim, uint32_t offset, uint8_t *dataOut, size_t len)
@@ -685,13 +696,13 @@ bool SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len
     SSF_REQUIRE(((offset % sim->programUnit) == 0) && ((len % sim->programUnit) == 0));
     SSF_REQUIRE((offset < sim->memSize) && (len <= (sim->memSize - offset)));
     _SSFFSSimWait(sim);
-    /* Erased, decayed, or 0 only in marginal bits */
+    /* Erased, decayed, or 0 only in marginal or weak bits: those read erased before */
     for (i = 0; i < len; i++)
     {
         SSF_REQUIRE((sim->mem[offset + i] == 0xffu) ||
                     _SSFFSSimIsDecayed(sim, (uint32_t)(offset + i)) ||
-                    ((sim->mem[offset + i] | _SSFFSSimMarginalMask(sim, offset + (uint32_t)i)) ==
-                     0xffu));
+                    ((sim->mem[offset + i] | _SSFFSSimMarginalMask(sim, offset + (uint32_t)i) |
+                      _SSFFSSimWeakMask(sim, offset + (uint32_t)i)) == 0xffu));
     }
 
     /* No unit a program has landed in since its erase, whatever the data was */

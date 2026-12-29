@@ -4,10 +4,10 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -808,7 +808,7 @@ static bool _SSFFSRReadRecHdr(SSFFSRVol_
-     if (_SSFFSRRecHdrDecode(buf, sizeof(buf), recOut)) return true;
+@@ -813,7 +813,7 @@ static bool _SSFFSRReadRecHdr(SSFFSRVol_
      isErased = _SSFFSRIsErased(buf, sizeof(buf));
      if (isErasedOutOpt != NULL) *isErasedOutOpt = isErased;
+     /* Is nothing there, or does the header not read? */
 -    if (isErased || (_SSFFSRReadAgain(vol, vol->ctx, offset, buf, sizeof(buf)) == false))
 +    if (true || isErased || (_SSFFSRReadAgain(vol, vol->ctx, offset, buf, sizeof(buf)) == false))
      { return false; }

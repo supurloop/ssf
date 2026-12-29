@@ -34,9 +34,9 @@ factory bad blocks and worn blocks.
     used page that it left, and that reads erased, may be programmed, once. The layer above
     cannot tell such a page from an erased one. See
     [`SSFNANDSimPageProgram()`](#ssfnandsimpageprogram).
-  - No program of a free page that a read showed with a bit error
-    ([`SSFNANDSimFlipBit()`](#ssfnandsimflipbit)): it read `CORRECTED` or `UNCORRECTABLE`, not
-    clean erased. A page with bit errors that no read showed programs, and keeps them.
+  - No program of a free page whose last read showed more bit errors than the ECC corrects
+    ([`SSFNANDSimFlipBit()`](#ssfnandsimflipbit)): it read `UNCORRECTABLE`, not clean erased. A
+    page that read `CORRECTED`, or whose bit errors no read showed, programs and keeps them.
   - No program into a block whose last erase was cut or returned `false`, even if all of it reads
     erased. A `CLEAN` cut has no effect, so it leaves the block as it was.
   - No program or erase of a factory bad block.
@@ -325,10 +325,10 @@ bool SSFNANDSimPageProgram(void *ctx, uint16_t block, uint16_t page, const uint8
                            const uint8_t *spare);
 ```
 
-Port page program, under the [strict rules](#notes). A free page that a read showed with a
-bit error traps, as one already used: the layer above must not program a page that it read as
-not clean erased. A page whose bit errors no read showed programs, returns `true` and keeps
-them: it then reads `CORRECTED` or `UNCORRECTABLE` by their count, so the layer above must read
+Port page program, under the [strict rules](#notes). A free page last read `UNCORRECTABLE` for its
+bit errors traps, as one already used: the layer above must not program a page that it read as
+not clean erased. A page that read `CORRECTED` is clean erased, all `0xFF`. It programs, as does
+one whose bit errors no read showed; the call returns `true` and the page keeps the errors: it then reads `CORRECTED` or `UNCORRECTABLE` by their count, so the layer above must read
 back what it programs.
 
 A used page is reached only after an erase of its block that failed `PART`: every other erase
@@ -545,9 +545,9 @@ bool SSFNANDSimFlipBit(SSFNANDSim_t *sim, uint16_t block, uint16_t page, uint16_
 ```
 
 Adds a bit error (read disturb, retention) that counts against its codeword on every read. The
-same bit again is still one error. A free page that a read shows with one may not be programmed
-until its block is erased or a read fault on the page ends; a program of a page not read so
-keeps the error.
+same bit again is still one error. A free page whose last read was `UNCORRECTABLE` for its errors
+may not be programmed until its block is erased, a read fault on the page ends or it reads
+`CORRECTED`; a program of a page not read so keeps the errors.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

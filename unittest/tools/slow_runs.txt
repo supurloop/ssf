@@ -3,6 +3,17 @@ SLOW RUNS OF THE STORAGE TESTS (T12 of wip/fs_fsr_assurance_spec.txt)
 The parts of the evidence for ssffs, ssffsr and ssfnand that no quick run covers. Run them again
 after a change to one of the modules or to a simulator, and replace the entry below.
 
+2026-12-29, after the entry below: ssfnandsim.c takes a corrected erased page as clean (G4-01), and
+            two initializers in ssffsr.c for MSVC (git hash-object: ssfnandsim.c fe067d72,
+            ssffsr.c b2df5c02; the others as below). Same host. All pass. The rows below not named
+            here stand.
+
+  features.sh nandupperall, and fsrsec512 fsrcons4 thread0 nandpre0.
+  unittest/tools/mutants/run.sh: 477 mutants, 0 not as expected. tools/fsfuzz/run.sh: 482 jobs, none
+  failed. tools/fsrace/run.sh and tools/fsresources/run.sh: pass.
+  Cross targets, all 12 at once, each mode in its own copy: --nand all, --ssffsr all and --tests
+  "SSFFSSimUnitTest SSFNANDSimUnitTest SSFNANDUnitTest SSFCfgUnitTest" all: 12 pass each.
+
 2026-12-29, last: the fixes of audit 6 (wip/fs_audit_6.txt), run before they were committed (git
             hash-object: ssffs.c fb596f2f, ssffsr.c 28ae71c1, ssfnand.c f9059d4f, ssffssim.c
             9922b476, ssfnandsim.c 406613c4, ssfcfg.c 33ef8756). ssfnand.c differs from

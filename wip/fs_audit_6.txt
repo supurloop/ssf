@@ -20,8 +20,8 @@ VERDICT
   Not converged: one lock path in ssfnand with SSF_NAND_PRE_ERASED 3 or more (G3-01), two marginal-bit paths
   in ssffs (G1-01, G1-02), one outage path in ssffsr (G2-01), and simulator strictness (G4-01, G4-02).
 
-STATUS    Each entry is marked in place when fixed. 2026-12-29: all fixed but G4-01 (the owner's choice); three
-          wordings of the frozen standards wait for approval (NA12 for G4-01, AR08 for G1-03, NT01 for G6-02).
+STATUS    Each entry is marked in place when fixed. 2026-12-29: all fixed. The owner approved the wordings of
+          NA12 (G4-01), AR08 (G1-03) and NT01 (G6-02), added the same day. Nothing is open.
 
 ====================================================================================================
 HIGH
@@ -80,8 +80,9 @@ G4-01  Medium, P3  ssfnand programs a page that read all 0xFF with CORRECTED; ss
   What:   Inside NF (FlipBit and a PART erase, or NF08). NA12 does not define "clean erased": either ssfnand
           breaks NA12 or the simulator and ssfnandsim.md:37, :329 are too strict. No field effect expected.
           The lenient fix needs a sentence in NA12. Evidence: s4 nand/nrep 1, 2.
-  OPEN: the owner's choice. Recommended: the lenient reading (NA12 defines clean erased by NP03: all 0xFF,
-          GOOD or CORRECTED), then the simulator's rule and ssfnandsim.md:37, :329 follow. Nothing changed.
+  FIXED 2026-12-29, the owner's choice: NA12 defines clean erased by NP03 (D13), all 0xFF with OK or
+          CORRECTED. ssfnandsim traps a program of a free page only if its last read was UNCORRECTABLE, and
+          ssfnandsim.md says so. ssfnand.c is unchanged. nrep 1 and 2: no trap.
 
 ====================================================================================================
 LOW
@@ -89,7 +90,7 @@ LOW
 G1-03  ssffs: a deletion record left with one copy is not written again by Reclaim when there is room for one
        pair but not two; moreWork is false (ssffs.c:4677-4724, 2893-2901). s1 g102.c.
        FIXED 2026-12-29, in the document: the code is meant so (the mend keeps one pair's room free for a
-       Remove). ssffs.md says "not room for two pairs". AR08's limit says "room for the pair": wording OPEN.
+       Remove). ssffs.md says "not room for two pairs". AR08's limit says so too (approved).
 G2-02  ssffsr: after a cut in the pass-over erase that leaves the header and no bytes after the erased records, a
        FROM_SERVICE reader mid-sector passes them with no outcome (_SSFFSRIsRestOfTear); the document promises
        one CORRUPT. A second shape needs the pending LR03 / LR07 limit.
@@ -117,7 +118,7 @@ G6-02  fsnandcheck programs only the first blank slot, so offsets only rise; a m
        list also leaves out Format, Unmount, a second partition, factory bad blocks, firm CORRECTED pages.
        NT01 needs wording if the tool stays.
        FIXED 2026-12-29 in run.sh's list (the tool is unchanged: the unit tests and nandfuzz make those
-       calls). NT01's "every order of upper calls": wording OPEN.
+       calls). NT01 names what is outside its bounds (approved).
 G6-03  Mutants README: ssfnand_NA14_erasecache survives the nand0 build too, not only NA12_aheadused.
        FIXED 2026-12-29: both README sentences name it.
 

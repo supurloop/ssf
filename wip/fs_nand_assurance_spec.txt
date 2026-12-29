@@ -3,7 +3,7 @@ ssfnand: RELIABILITY ASSURANCE SPECIFICATION
 =====================================================================================================
 Date       : 2026-12-27, interface at 51dfc127 (branch mqtt)
 Status     : settled 2026-12-27 by decisions D1 to D7 at the end, and frozen (CHANGE CONTROL);
-             NA10, NA14, NF06, NP13 and NF03 amended 2026-12-28 by D8 to D12.
+             NA10, NA14, NF06, NP13 and NF03 amended 2026-12-28 by D8 to D12, NA12 2026-12-29 by D13.
              Nothing is open. No verdict on the code is given here. Where the docs
              or the code differ from an entry, this file is the standard and they are to change.
 Purpose    : what ssffs, ssffsr and the application may rely on when they run on ssfnand, stated so
@@ -193,7 +193,8 @@ Flash rules
 -----------
 NA12 [D] NAND rules
      Shall: a page is programmed once between erases of its block, whole, in ascending order, and only
-       if it read clean erased. The spare is never written. No page is programmed in a block whose
+       if it read clean erased: all 0xFF with OK or CORRECTED, as NP03 has it (amended 2026-12-29,
+       D13). The spare is never written. No page is programmed in a block whose
        last erase was cut or failed. A factory bad block is never programmed or erased.
      Under: NF02 to NF09.
      Refuted by: any such port call.
@@ -269,6 +270,9 @@ NT01 Exhaustive within bounds. A checker runs the unmodified ssfnand.c on the sm
      the depth, the states and that the search ended by itself. A search stopped by time is no
      evidence for the claim. This carries NA01 to NA08, which random histories cannot. It finds
      no mutant of NA05: NT03 and the unit tests carry that entry (amended 2026-12-29, E6-04).
+     Outside its bounds, and carried by the unit tests and NT03: a program below bytes the sector
+     holds or without a read of both sectors before it, Format, Unmount, a second partition, a
+     factory bad block, a programmed page that reads CORRECTED (amended 2026-12-29, G6-02).
 NT02 Independent model. The checker's device and expected bytes come from this file, not from
      ssfnand.c or ssfnandsim.
 NT03 Random histories (tools/fsfuzz nandfuzz) at full geometry, for the sizes NT01 cannot reach. Its
@@ -366,3 +370,5 @@ D11 2026-12-28  K of NP13 is 4 + 2 x n, and n counts a decayed page too (no NQ e
 D12 2026-12-28  The spare of an unreadable page reads 0xFF but for up to 3 flipped bits, and a bad mark has
     more than 3 bits clear, on every block (NF03; no NQ entry). Not chosen: nothing assumed of the
     spare and factory marks recorded in the map; the case out of scope.
+D13 2026-12-29  Clean erased in NA12 is what NP03 calls erased: all 0xFF with OK or CORRECTED (no NQ entry;
+    G4-01 of wip/fs_audit_6.txt). Not chosen: OK alone, as an erased page may show a corrected bit.

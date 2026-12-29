@@ -49,7 +49,7 @@
 #define SSF_NAND_SIM_PAGE_TORN     (0x02u) /* Reads uncorrectable */
 #define SSF_NAND_SIM_PAGE_NEARLY   (0x04u) /* Reads erased, 1 bit corrected */
 #define SSF_NAND_SIM_PAGE_MARGINAL (0x08u) /* Reads good until SSFNANDSimAge() */
-#define SSF_NAND_SIM_PAGE_SEEN     (0x10u) /* Not used, and a read showed its bit errors */
+#define SSF_NAND_SIM_PAGE_SEEN     (0x10u) /* Not used, and last read uncorrectable */
 #define SSF_NAND_SIM_PAGE_HIDDEN   (0x20u) /* Used, and its last read was faulted to erased */
 
 /* Block state flags */
@@ -578,9 +578,15 @@ bool SSFNANDSimPageRead(void *ctx, uint16_t block, uint16_t page, uint8_t *dataO
     else *eccOut = SSF_NAND_ECC_OK;
     if (bitsOut != NULL) *bitsOut = (uint8_t)worst;
 
-    /* Did this read show bit errors in a free page? Then a program of it traps (DR01) */
-    if ((isErased == false) && ((state & SSF_NAND_SIM_PAGE_USED) == 0) &&
-        _SSFNANDSimHasErrors(sim, index)) sim->pageState[index] |= SSF_NAND_SIM_PAGE_SEEN;
+    /* Did this read show what a free page holds? */
+    if ((isErased == false) && ((state & SSF_NAND_SIM_PAGE_USED) == 0))
+    {
+        /* Yes, with more bit errors than the ECC corrects? Then a program of it traps (DR01) */
+        if ((*eccOut == SSF_NAND_ECC_UNCORRECTABLE) && _SSFNANDSimHasErrors(sim, index))
+        { sim->pageState[index] |= SSF_NAND_SIM_PAGE_SEEN; }
+        /* No, it reads erased, all 0xFF, corrected or not */
+        else { sim->pageState[index] &= (uint8_t)((~SSF_NAND_SIM_PAGE_SEEN) & 0xFFu); }
+    }
 
     /* Did this read show a used page as clean erased? */
     if (isErased && ((state & SSF_NAND_SIM_PAGE_USED) != 0))
@@ -623,7 +629,7 @@ bool SSFNANDSimPageProgram(void *ctx, uint16_t block, uint16_t page, const uint8
     /* Above, but used: an erase that failed PART left it. It may read erased to the layer above */
     SSF_REQUIRE(((state & SSF_NAND_SIM_PAGE_USED) == 0) ||
                 ((state & (SSF_NAND_SIM_PAGE_NEARLY | SSF_NAND_SIM_PAGE_HIDDEN)) != 0));
-    /* A page a read showed with injected bit errors is not clean erased to the layer above */
+    /* A page last read uncorrectable is not clean erased to the layer above; corrected is */
     SSF_REQUIRE((state & SSF_NAND_SIM_PAGE_SEEN) == 0);
     /* A program over what a used page holds lands torn; a nearly erased page holds nothing */
     isOver = ((state & SSF_NAND_SIM_PAGE_USED) != 0) && ((state & SSF_NAND_SIM_PAGE_NEARLY) == 0);

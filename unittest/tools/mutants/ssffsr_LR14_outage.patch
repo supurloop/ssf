@@ -5,7 +5,7 @@ Caught-by: unit
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
 @@ -3073,7 +3073,7 @@ static bool _SSFFSRReadRecordBody(SSFFSR
-     *recordLenOut = 0;
+     memset(&rec, 0, sizeof(rec));
  
      /* Is a failed read made again while the flash does not answer? */
 -    if (isRetry && (reader->offset >= vol->startOffset) && (reader->offset < vol->endOffset) &&

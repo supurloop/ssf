@@ -3,10 +3,31 @@ SLOW RUNS OF THE STORAGE TESTS (T12 of wip/fs_fsr_assurance_spec.txt)
 The parts of the evidence for ssffs, ssffsr and ssfnand that no quick run covers. Run them again
 after a change to one of the modules or to a simulator, and replace the entry below.
 
+2026-12-29, the fixes of audit 7 (wip/fs_audit_7.txt), run before they were committed (git
+            hash-object: ssffs.c 42cfc90d, ssffsr.c 4547f778, ssfnand.c 12f8f981, ssffssim.c
+            9922b476, ssfnandsim.c fe067d72, ssfcfg.c 33ef8756). Same host. All pass. This entry
+            replaces every row below.
+
+  features.sh with one row each, up to six at once, each in its own clone: fsexhaust 12 min,
+  fsendure 22 min, fsrexhaust and fsrexhaustp1 4 min, fsrendure and nandupperall 6 min. Then the
+  other 60 rows of the storage modules (43 of ssffs, ssffsr and their simulator again after the
+  last fix).
+  Hostile images, 60 s each, no abort and no time-out: ssffs 27,536 inputs at program unit 1 and
+  32,650 at 16; ssffsr 51,026 and 56,786. Controls: 9 of 9 caught.
+  tools/fsnandcheck/run.sh all, faults and walks, SECS=20: 29 complete searches with no history
+  left out, 25 faults found, 42 walks. tools/fsfuzz/run.sh, which now compares whole codes
+  (H6-03): 482 jobs, none failed.
+  unittest/tools/mutants/run.sh: 497 mutants, 0 not as expected; 19 min with the trace (the 171 of
+  ssffsr again after the last fix).
+  tools/ctcheck (18 storage cases), deadstack, fsrace, fsresources, fsportcheck: pass.
+  Cross targets, image localhost/ssf-cross (dadcc034), no network, two modes at once, each in its
+  own copy: --nand all, --ssffs all, --ssffsr all and --tests "SSFFSSimUnitTest SSFNANDSimUnitTest
+  SSFNANDUnitTest SSFCfgUnitTest" all: 12 pass each.
+
 2026-12-29, after the entry below: ssfnandsim.c takes a corrected erased page as clean (G4-01), and
             two initializers in ssffsr.c for MSVC (git hash-object: ssfnandsim.c fe067d72,
             ssffsr.c b2df5c02; the others as below). Same host. All pass. The rows below not named
-            here stand.
+            here stand. Commit 8e0cbf2b.
 
   features.sh nandupperall, and fsrsec512 fsrcons4 thread0 nandpre0.
   unittest/tools/mutants/run.sh: 477 mutants, 0 not as expected. tools/fsfuzz/run.sh: 482 jobs, none
@@ -14,7 +35,7 @@ after a change to one of the modules or to a simulator, and replace the entry be
   Cross targets, all 12 at once, each mode in its own copy: --nand all, --ssffsr all and --tests
   "SSFFSSimUnitTest SSFNANDSimUnitTest SSFNANDUnitTest SSFCfgUnitTest" all: 12 pass each.
 
-2026-12-29, last: the fixes of audit 6 (wip/fs_audit_6.txt), run before they were committed (git
+2026-12-29, last: the fixes of audit 6 (wip/fs_audit_6.txt; commit cce5351f), run before it (git
             hash-object: ssffs.c fb596f2f, ssffsr.c 28ae71c1, ssfnand.c f9059d4f, ssffssim.c
             9922b476, ssfnandsim.c 406613c4, ssfcfg.c 33ef8756). ssfnand.c differs from
             the next entry in comments only. Same host. All pass. This entry replaces every row

@@ -3,7 +3,8 @@ ssfnand: RELIABILITY ASSURANCE SPECIFICATION
 =====================================================================================================
 Date       : 2026-12-27, interface at 51dfc127 (branch mqtt)
 Status     : settled 2026-12-27 by decisions D1 to D7 at the end, and frozen (CHANGE CONTROL);
-             NA10, NA14, NF06, NP13 and NF03 amended 2026-12-28 by D8 to D12, NA12 2026-12-29 by D13.
+             NA10, NA14, NF06, NP13 and NF03 amended 2026-12-28 by D8 to D12, NA12 2026-12-29 by D13,
+             Combined faults 2026-12-29 by D14.
              Nothing is open. No verdict on the code is given here. Where the docs
              or the code differ from an entry, this file is the standard and they are to change.
 Purpose    : what ssffs, ssffsr and the application may rely on when they run on ssfnand, stated so
@@ -99,7 +100,8 @@ NF12 Misuse: a call outside its contract that the module can detect.
 
 Combined faults [D4]: an entry holds for each class it lists alone; and for each with NF02 and NF03
 together with ONE event of one other class it lists. The count starts again once every sector the
-event touched has been rewritten or erased with success. Anything beyond is NL01, not a finding.
+event touched has been rewritten or erased with success; [D14] an erase of a sector that is already
+erased writes nothing and does not count. Anything beyond is NL01, not a finding.
 
 =====================================================================================================
 NA  ASSURANCES
@@ -372,3 +374,6 @@ D12 2026-12-28  The spare of an unreadable page reads 0xFF but for up to 3 flipp
     spare and factory marks recorded in the map; the case out of scope.
 D13 2026-12-29  Clean erased in NA12 is what NP03 calls erased: all 0xFF with OK or CORRECTED (no NQ entry;
     G4-01 of wip/fs_audit_6.txt). Not chosen: OK alone, as an erased page may show a corrected bit.
+D14 2026-12-29  An erase of a sector that is already erased writes nothing, so it does not start the count
+    of the combined faults again (no NQ entry; H3-04 of wip/fs_audit_7.txt). Not chosen: a map
+    written at such an erase: a wear and time cost for two decays with only that between them.

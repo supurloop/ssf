@@ -121,7 +121,9 @@ encryption; no heap.
   whole at a later one. The first `WriteFile` or `Remove` after a Mount therefore voids each such
   record on flash, one program unit each, once, before it is answered, `UNCHANGED` and
   `NOT_FOUND` included; so an acknowledged result never loses to it. A record Mount found lost is
-  voided even if it reads whole by then (the first two a Mount finds that are not yet void; a cut leaves one). `Remove` of a file that is
+  voided even if it reads whole by then (the first two a Mount finds that are not yet void; a cut
+  leaves one), and so is one that reads good early in a Mount and wrong later in it. A record whose
+  program failed its check (`DEVICE`) is voided the same way by the next change. `Remove` of a file that is
   absent because its data failed the check voids that version too. So does a new name that takes
   the last index entry from such a file, and the first write or remove after a Mount that had no
   entry left for it: once void it cannot read whole later and leave flash with more names than
@@ -141,7 +143,9 @@ encryption; no heap.
   name, or be programmed over (every bit of the record marginal at once). A cut record or its
   data can also read whole at first, count, and be lost later: the file then reads an older
   version (`OLDER_VERSION`) or is gone, even if a call answered `UNCHANGED` in between or reclaim
-  has erased an older copy. And a good record that reads wrong through a whole Mount, at least
+  has erased an older copy. The same goes for a cut deletion record: a removed file can be back
+  (`OK`) after a `Remove` in between answered `NOT_FOUND`. Neither answer writes anything, so
+  neither makes a cut record that reads whole any stronger. And a good record that reads wrong through a whole Mount, at least
   four times in a row, but would read right again is voided by the first change after that Mount:
   its version is gone for good. Do not mount before the flash supply is stable. Last, a cut
   program can leave a weak bit in free space that still reads erased, and so can a cut erase in a
@@ -173,8 +177,9 @@ encryption; no heap.
   very end of that program can leave both copies reading whole with a weak bit in each. Mount
   cannot tell such a header from a good one, so the sector is used; if neither copy reads later,
   the files stored in it since are lost, though the calls returned `true`.
-- **Damaged free space:** a record is written only where its slot reads blank. If decay, a cut
-  erase or an attacker left bytes there, that call returns `DEVICE`, once: call it again, and the
+- **Damaged free space:** Mount reads each sector that has no records whole, once, and one that is
+  not blank, as a cut erase can leave it, is erased before it is used. In a sector with records, a
+  record is written only where its slot reads blank. If decay or an attacker left bytes there, that call returns `DEVICE`, once: call it again, and the
   record goes to another sector. Reclaim erases the first.
 - **Damaged and crafted flash:** a cut, decay, a bad read or a port failure never makes a call
   trap, hang or reset; it comes back as an outcome. Flash written by an attacker never makes a
@@ -190,11 +195,11 @@ encryption; no heap.
   | `OLDER_VERSION` | `ReadFile`, `Size` (true) | Newest version unreadable; an earlier one used: the one just before it, or an older one if reclaim has erased that. `Size` reports it once a `ReadFile` or Mount has found the damage. Mount finds it in the newest record's data, and in its slot when one bit of the slot is wrong; with more of the slot wrong or unreadable Mount cannot tell whose record it was, and the earlier version reads `OK`. Until the file is written or removed; a later Mount reports `OK` once reclaim has erased the lost version's records, or once the first write or remove after a Mount has marked a damaged slot void. |
   | `NOT_FOUND` | `ReadFile`, `Size`, `ListNext` (false); `Remove` (true) | No such file (`ListNext`: no more files) |
   | `FULL` | `WriteFile`, `Remove` (false) | No space even after reclaim. A failed `WriteFile` can leave the file reading `OLDER_VERSION`, as Mount would. `Remove` only when a cut, device failure or decay left a record of the file partly marked void (one bit cleared, or its mark unreadable), until reclaim moves that record; Mount does not clear it, and with no erased sector to spare reclaim may not move it until other files are removed or rewritten. Other files' removes are not affected. After an erase failure or a bad read that repeats, until the next Mount: see `DEVICE`. |
-  | `TOO_MANY_FILES` | `WriteFile`, `Mount` (false) | Index already holds `SSF_FS_MAX_FILES` files, a file a bad read hid at Mount included once it reads good again. Also a name dropped or not written because its record read wrong, while flash may still hold that record: with a sector excluded, until the next Mount. Also with a sector excluded (a failed erase, or a bad read that repeats in its blank check): deletion records are not released, so a new name can get this while entries are held only by deletion records, until the next Mount. Also while a sector's erase keeps failing: each removed name with older records in that sector keeps its entry, through Mount and Reclaim, until the sector erases or the volume is formatted; no file is lost. Also while a name hidden at Mount keeps its entry because its record cannot be voided (a cut left its status unit half programmed or unreadable): until reclaim erases that sector, which `SSFFSReclaim()` does not do for the entry's sake. Also when a cut left a removed name with one deletion record of two and the volume is too full to write the pair again: `SSFFSReclaim()` and a Mount do not free the entry. In both cases no file is lost, and removing any file frees it (seen with 512-byte sectors and four entries). Also when a reclaim's last program failed and every sector then holds data (in practice on 2 sectors): after a Mount the copies it made are not used and no reclaim has room, so deletion records keep their entries and writes can get `FULL`, until a file is removed or the volume is formatted. `Mount`: more than `SSF_FS_MAX_FILES` names have a file or a needed deletion record; names with neither, such as old deletion records, never count. |
+  | `TOO_MANY_FILES` | `WriteFile`, `Mount` (false) | Index already holds `SSF_FS_MAX_FILES` files, a file a bad read hid at Mount included once it reads good again. Also a name dropped or not written because its record read wrong, while flash may still hold that record: with a sector excluded, until the next Mount. Also with a sector excluded (a failed erase, or a bad read that repeats in its blank check): deletion records are not released, so a new name can get this while entries are held only by deletion records, until the next Mount. Also while a sector's erase keeps failing: each removed name with older records in that sector keeps its entry, through Mount and Reclaim, until the sector erases or the volume is formatted; no file is lost. Also while a name hidden at Mount keeps its entry because its record cannot be voided (a cut left its status unit half programmed or unreadable): until reclaim erases that sector, which `SSFFSReclaim()` does not do for the entry's sake. Also when a cut left a removed name with one deletion record of two and the volume is too full to write the pair again: `SSFFSReclaim()` and a Mount do not free the entry. In both cases no file is lost, and removing any file frees it (seen with 512-byte sectors and four entries). Also when a reclaim's last program failed and every sector then holds data (in practice on 2 sectors): after a Mount the copies it made are not used and no reclaim has room, so deletion records keep their entries and writes can get `FULL`, until a file is removed or the volume is formatted. Also, for one call, when the program that voids a name hidden at Mount fails: no file is lost, try again. `Mount`: more than `SSF_FS_MAX_FILES` names have a file or a needed deletion record; names with neither, such as old deletion records, never count. |
   | `BUF_TOO_SMALL` | `ReadFile` (false) | No file content left in `bufOut`, which may be zeroed (when the newest version failed its check in this call and the older one does not fit); `*readLen` is the file size |
   | `CORRUPT` | `ReadFile` (false) | File content lost; other files unaffected. Until the next Mount, which leaves the file out (`NOT_FOUND`); meanwhile `Size` gives `OK` with the lost version's size. |
   | `AUTH_FAIL` | `ReadFile` (false) | Encrypted file failed authentication; buffer zeroed |
-  | `DEVICE` | `Format`, `Mount`, `ReadFile`, `WriteFile`, `Remove`, `Reclaim` (false) | Program or erase failed (read-back verify included). `Mount`, `ReadFile`, `Format`: the [flash is not answering](#not-answering); nothing written or lost: try again, never format on it. `WriteFile`, `Remove`: the change is not made, now or after the next Mount (a write or remove whose record reads back as Mount reads it is `OK`, even if its program reported an error). One exception: a record that is whole but reads wrong twice in that check gives `DEVICE`, and the file can show it later. A failed `WriteFile` can leave the file reading `OLDER_VERSION`, as Mount would. Or the 64-bit write counter is used up (nothing written; read the files, format). After an erase failure the sector is left out until the next Mount; so it is after a bad read that repeats, in the blank check that follows an erase or of a record reclaim copies (a read that goes wrong once is read again and costs nothing). Writes, reclaims and removes that have to mark records void can then keep returning `DEVICE`, or writes `FULL` or (a new name) `TOO_MANY_FILES`, until the next Mount, on any small volume (most likely with 2 to 4 sectors); mount again to retry the sector. Over [`ssfnand`](ssfnand.md), first see whether the [layer needs a remount](ssfnand.md#ssfnandisremountneeded): until then every write returns `DEVICE`. |
+  | `DEVICE` | `Format`, `Mount`, `ReadFile`, `WriteFile`, `Remove`, `Reclaim` (false) | Program or erase failed (read-back verify included). `Mount`, `ReadFile`, `Format`: the [flash is not answering](#not-answering); nothing written or lost (but see there for a `Format` it stops in): try again, never format on it. `WriteFile`, `Remove`: the change is not made, now or after the next Mount (a write or remove whose record reads back as Mount reads it is `OK`, even if its program reported an error). One exception: a record that is whole but reads wrong twice in that check gives `DEVICE`, and the file can show it later. A failed `WriteFile` can leave the file reading `OLDER_VERSION`, as Mount would. Or the 64-bit write counter is used up (nothing written; read the files, format). After an erase failure the sector is left out until the next Mount; so it is after a bad read that repeats, in the blank check that follows an erase or of a record reclaim copies (a read that goes wrong once is read again and costs nothing). Writes, reclaims and removes that have to mark records void can then keep returning `DEVICE`, or writes `FULL` or (a new name) `TOO_MANY_FILES`, until the next Mount, on any small volume (most likely with 2 to 4 sectors); mount again to retry the sector. Over [`ssfnand`](ssfnand.md), first see whether the [layer needs a remount](ssfnand.md#ssfnandisremountneeded): until then every write returns `DEVICE`. |
   | `NOT_FORMATTED` | `Mount` (false) | No valid sector header, though at least one could be read |
   | `MISMATCH` | `Mount` (false) | Formatted with another geometry or format version, or with a larger `SSF_FS_MAX_FILE_SIZE` than this build's |
   | `MISMATCH` | `Format` (false) | Format generation counter exhausted |
@@ -468,7 +473,10 @@ example in `_opt/ssffs_opt.h`):
   `SSFFSReadFile()`, ssffs reads sector headers until one reads. If one does, only that place is
   bad, and it is read again. If none does, the flash is not answering: the call returns `DEVICE`,
   writes nothing and treats nothing as lost. `SSFFSMount()` does the same if every sector header it
-  found reads wrong when it reads them again. A port that reports success with wrong bytes, such as
+  found reads wrong when it reads them again. `SSFFSFormat()` that finds the flash not answering at
+  its start has written nothing. If the flash stops later it returns `DEVICE` too, and erases no
+  more: the new volume is there, or the old one less the files of the sectors erased by then.
+  A port that reports success with wrong bytes, such as
   all `0xFF` from a chip without power, cannot be told from damage.
 - **`offset`** is relative to the volume, `0` to `sectorCount x SSF_FS_SECTOR_SIZE - 1`; the
   port adds the base address. Erases are sector-aligned; programs are multiples of
@@ -618,10 +626,10 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 20.3–22.7 KB | — | 1.1–2.9 KB | — |
+| 21.0–23.5 KB | — | 1.1–2.9 KB | — |
 
 - Low end: no encryption, 4 sectors, 8 files. High end: encryption, 32 sectors, 32 files.
-  Encryption adds about 2.3 KB here plus its dependencies.
+  Encryption adds about 2.4 KB here plus its dependencies.
 - Peak stack is for up to 32 files: each file above that adds 24 bytes, in Mount (see
   `SSF_FS_MAX_FILES`). It excludes the port's program call; with `ssffssim` as the port it is
   1.8–2.9 KB.
@@ -755,7 +763,8 @@ a file-free sector takes the first new header. For a guarantee, also keep a non-
 outside the volume, set during Format, and format again at boot while it is set
 ([example](#ex-reformat)). Blank sectors get a header without an erase; other sectors are
 erased only until two are empty (file-free sectors first), so Format erases at most two, and
-each sector with a header an earlier Format was cut in or one that does not read. The
+each sector with a header an earlier Format was cut in or one that does not read. A sector that
+fails is passed over, so one that no longer erases does not stop Format while two others work. The
 rest keep their old headers and erase counts: Mount reports them in `needsEraseSectors` and
 `SSFFSReclaim()` erases them. A blank device reports erase counts `0`.
 
@@ -772,8 +781,8 @@ version 1 exists today.
 | `saltOpt` | in | `const uint8_t *` | `NULL` with no key, else `SSF_FS_SALT_SIZE` random bytes, fresh at each Format |
 | `outcomeOutOpt` | out | `SSFFSOutcome_t *` | Outcome. May be `NULL`. |
 
-**Returns:** `true` (`OK`); `false` with `DEVICE` (format again; if no sector header could be
-read, nothing was written) or `MISMATCH`.
+**Returns:** `true` (`OK`); `false` with `DEVICE` (format again; with fewer than two sectors that
+work every call fails; if no sector header could be read, nothing was written) or `MISMATCH`.
 
 <a id="ssffsmount"></a>
 

@@ -5755,6 +5755,166 @@ static void _SSFFSRUTMountFlicker(uint8_t mode)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests a newer header that a cut left one bit short, past bad bad sectors whose erase has */
+/* no effect, so that they keep good old headers (H2-01 of wip/fs_audit_7.txt): Mount closes the */
+/* head and the next Append erases that header, also if the bad sectors work again by then       */
+/* (isBack), so a record acknowledged then is there once the bit reads programmed.               */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTMountPastBad(uint16_t bad, bool isBack)
+{
+    static uint8_t snap[SSF_FSR_SECTOR_SIZE];
+    SSFFSRVol_t vol;
+    const size_t len = SSF_FSR_UT_LEN(100u);
+    uint8_t weak[SSF_FSR_HEADER_SIZE];
+    uint64_t at;
+    uint32_t base;
+    uint16_t head;
+    uint16_t i;
+    uint8_t *p;
+    uint8_t b;
+
+    /* Every sector has been the head once; the bad ones follow the next head */
+    _SSFFSRUTFreshVolume(&vol);
+    while (vol.headSequence < (2u * SSF_FSR_UT_SECTORS)) _SSFFSRUTAppendRec(&vol, len, true);
+    head = (uint16_t)((vol.head + 1u) % SSF_FSR_UT_SECTORS);
+    for (i = 1; i <= bad; i++)
+    {
+        SSF_ASSERT(SSFFSSimSetBadErase(&_ssfFSRUTSim, (uint32_t)((head + i) %
+                                       SSF_FSR_UT_SECTORS) * SSF_FSR_SECTOR_SIZE));
+    }
+    _SSFFSRUTFillToOpen(&vol);
+    _SSFFSRUTAppendRec(&vol, len, true);
+    SSF_ASSERT(vol.head == head);
+
+    /* The next open passes them over; the cut comes at the end of its header program */
+    _SSFFSRUTFillToOpen(&vol);
+    vol.spareFails = (uint8_t)bad;
+    while (SSFFSSimIsBusy(&_ssfFSRUTSim)) { }
+    memcpy(snap, &_ssfFSRUTMem[(size_t)head * SSF_FSR_SECTOR_SIZE], sizeof(snap));
+    _SSFFSRUTAppendRec(&vol, len, true);
+    SSF_ASSERT((vol.head == ((head + bad + 1u) % SSF_FSR_UT_SECTORS)) && (vol.headPassed == bad));
+    base = (uint32_t)vol.head * SSF_FSR_SECTOR_SIZE;
+    SSFFSRUnmount(&vol);
+    /* It comes before the record, and before the erase-ahead, which may be of the old head */
+    while (SSFFSSimIsBusy(&_ssfFSRUTSim)) { }
+    memcpy(&_ssfFSRUTMem[(size_t)head * SSF_FSR_SECTOR_SIZE], snap, sizeof(snap));
+    memset(&_ssfFSRUTMem[base + SSF_FSR_RECORD_AREA], 0xff,
+           SSF_FSR_SECTOR_SIZE - SSF_FSR_RECORD_AREA);
+    for (p = &_ssfFSRUTMem[base + SSF_FSR_HEADER_SIZE - 1u]; *p == 0xffu; p--) { }
+    for (b = 0; (*p & (1u << b)) != 0; b++) { }
+    *p |= (uint8_t)(1u << b);
+    memcpy(weak, &_ssfFSRUTMem[base], sizeof(weak));
+
+    SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+    SSF_ASSERT((vol.head == head) && vol.isHeadClosed && vol.isSkipNext && vol.isNewerAfter);
+    if (isBack) memset(_ssfFSRUTSim.badErase, 0, sizeof(_ssfFSRUTSim.badErase));
+    /* Each call passes one more bad sector over */
+    for (i = 1; (isBack == false) && (i < bad); i++) _SSFFSRUTAppendRec(&vol, 1u, false);
+    _SSFFSRUTAppendRec(&vol, 1u, true);
+    SSF_ASSERT((vol.headPassed == (isBack ? 0u : bad)) && (vol.isNewerAfter == false));
+    at = vol.lastOffset;
+    _SSFFSRUTCheckSameAsMount(&vol);
+    SSFFSRUnmount(&vol);
+
+    /* The bit reads programmed from now on, unless its sector was erased */
+    if (memcmp(weak, &_ssfFSRUTMem[base], sizeof(weak)) == 0) *p &= (uint8_t)~(1u << b);
+    SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+    _SSFFSRUTCheckLast(&vol, at, 1u);
+    SSFFSRUnmount(&vol);
+    _SSFFSRUTSimDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a bad sector back sectors after the head that no longer erases and whose header    */
+/* seems newer, as a cut erase may leave it (the fix of H2-01 of wip/fs_audit_7.txt): the good   */
+/* sectors before it are opened, none is passed over for it, and the log goes on.                */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTMountBadSeemsNewer(uint16_t back)
+{
+    SSFFSRVol_t vol;
+    const size_t len = SSF_FSR_UT_LEN(100u);
+    uint8_t *p;
+    uint32_t base;
+    uint32_t seq;
+    uint16_t head;
+    uint16_t i;
+
+    _SSFFSRUTFreshVolume(&vol);
+    while (vol.headSequence < (2u * SSF_FSR_UT_SECTORS)) _SSFFSRUTAppendRec(&vol, len, true);
+    head = vol.head;
+    base = (uint32_t)((head + back) % SSF_FSR_UT_SECTORS) * SSF_FSR_SECTOR_SIZE;
+    SSFFSRUnmount(&vol);
+    while (SSFFSSimIsBusy(&_ssfFSRUTSim)) { }
+    /* Its sequence reads higher and its checksum is wrong */
+    p = &_ssfFSRUTMem[base];
+    memset(p, 0xff, SSF_FSR_SECTOR_SIZE);
+    memcpy(p, "SFSR", 4);
+    SSF_ASSERT(SSFFSSimSetBadErase(&_ssfFSRUTSim, base));
+
+    SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+    SSF_ASSERT((vol.head == head) && (vol.isNewerAfter == (back == 2u)));
+    for (i = 1; i < back; i++)
+    {
+        seq = vol.headSequence;
+        while (vol.headSequence == seq) _SSFFSRUTAppendRec(&vol, len, true);
+        SSF_ASSERT((vol.head == ((head + i) % SSF_FSR_UT_SECTORS)) && (vol.headPassed == 0));
+    }
+    /* Then it is the next one: tried twice and passed over */
+    seq = vol.headSequence;
+    while (vol.headSequence == seq) _SSFFSRUTAppendRec(&vol, len, true);
+    SSF_ASSERT((vol.head == ((head + back + 1u) % SSF_FSR_UT_SECTORS)) && (vol.headPassed == 1u));
+    _SSFFSRUTCheckSameAsMount(&vol);
+    SSFFSRUnmount(&vol);
+    _SSFFSRUTSimDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests reads that stop in a Format of a full log while erases still work, from each read  */
+/* in turn (H2-02 of wip/fs_audit_7.txt): the log is there as it was, or gone; never a part.     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTFormatReadsStop(void)
+{
+    static uint8_t snap[sizeof(_ssfFSRUTMem)];
+    SSFFSRVol_t vol;
+    SSFFSROutcome_t outcome;
+    uint64_t start;
+    uint32_t r;
+    uint32_t devices = 0;
+    uint8_t salt[SSF_FSR_SALT_SIZE];
+
+    _SSFFSRUTFreshVolume(&vol);
+    while (vol.headSequence < (2u * SSF_FSR_UT_SECTORS))
+    { _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(100u), true); }
+    start = vol.startOffset;
+    SSFFSRUnmount(&vol);
+    while (SSFFSSimIsBusy(&_ssfFSRUTSim)) { }
+    memcpy(snap, _ssfFSRUTMem, sizeof(snap));
+    memcpy(salt, _ssfFSRUTSalt, sizeof(salt));
+    salt[3] ^= 0x5au;
+    /* Every read of the look at the headers, then every 61st of the blank checks */
+    for (r = 0; ; r += ((r < 64u) ? 1u : 61u))
+    {
+        SSF_ASSERT(r < (1000u + (4u * (SSF_FSR_SECTOR_SIZE / SSF_FSR_WORK_BUF_SIZE))));
+        memcpy(_ssfFSRUTMem, snap, sizeof(snap));
+        SSFFSSimReadOutageAt(&_ssfFSRUTSim, r, 0xfffffffful);
+        outcome = SSF_FSR_OUTCOME_MAX;
+        (void)SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, _ssfFSRUTKeyOpt,
+                           (_ssfFSRUTKeyOpt == NULL) ? 0 : SSF_FSR_KEY_SIZE,
+                           (_ssfFSRUTKeyOpt == NULL) ? NULL : salt, &outcome);
+        SSFFSSimReadOutageAt(&_ssfFSRUTSim, 0, 0);
+        while (SSFFSSimIsBusy(&_ssfFSRUTSim)) { }
+        SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+        SSF_ASSERT((vol.startOffset == start) || (vol.startOffset == vol.endOffset));
+        SSFFSRUnmount(&vol);
+        if (outcome == SSF_FSR_OUTCOME_OK) break;
+        SSF_ASSERT(outcome == SSF_FSR_OUTCOME_DEVICE);
+        devices++;
+    }
+    SSF_ASSERT(devices > SSF_FSR_UT_SECTORS);
+    _SSFFSRUTSimDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests a flash that stops answering for some reads, from each read in turn, in the Append */
 /* that opens a sector of a full ring, with the spare blank or not: the Append returns true or   */
 /* can be made again, no sector is passed over and only the oldest leaves the window (LR14).     */
@@ -6030,7 +6190,9 @@ static void _SSFFSRUTFlickerOutage(void)
         _SSFFSRUTOutageOpen(true);
         _SSFFSRUTOutageRecord();
         _SSFFSRUTOpenedFails(0);
-        if (_SSFFSRUTRecPrograms(SSF_FSR_UT_LEN(100u)) > 1u) _SSFFSRUTOpenedFails(1u);
+        /* Encrypted, a record takes fewer programs than the count, which is of a plain one */
+        if ((_ssfFSRUTKeyOpt == NULL) && (_SSFFSRUTRecPrograms(SSF_FSR_UT_LEN(100u)) > 1u))
+        { _SSFFSRUTOpenedFails(1u); }
         _SSFFSRUTOutageAgain(false);
         _SSFFSRUTOutageAgain(true);
     }
@@ -8084,7 +8246,8 @@ static void _SSFFSRUTFailGoesOn(void)
                     isOn = (k >= SSF_FSR_UT_HDR_PROGRAMS) &&
                            ((kind != SSF_FS_SIM_FAIL_LATE) || ((k + 1u) < n));
                     if (((kind == SSF_FS_SIM_FAIL_TORN) && ((k + 1u) == n)) ||
-                        ((kind != SSF_FS_SIM_FAIL_CLEAN) && (SSF_FSR_WORK_BUF_SIZE < 8u) && isOn))
+                        ((SSF_FSR_WORK_BUF_SIZE < 8u) && isOn &&
+                         ((kind != SSF_FS_SIM_FAIL_CLEAN) || ((k + 4u) >= n))))
                     { isOn = !vol.isHeadClosed; }
                     SSF_ASSERT(vol.isHeadClosed == (isOn == false));
                     SSF_ASSERT((vol.head == head) && (vol.startOffset == start));
@@ -11152,6 +11315,13 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTMountTearMisread();
     _SSFFSRUTMountCutMisread();
     _SSFFSRUTMountHeaderMisread();
+    _SSFFSRUTMountPastBad(1u, false);
+    _SSFFSRUTMountPastBad(2u, false);
+    _SSFFSRUTMountPastBad(1u, true);
+    _SSFFSRUTMountPastBad(2u, true);
+    _SSFFSRUTMountBadSeemsNewer(2u);
+    _SSFFSRUTMountBadSeemsNewer(3u);
+    _SSFFSRUTFormatReadsStop();
     _SSFFSRUTHeaderNeverReads();
     _SSFFSRUTReadQuery();
     _SSFFSRUTNoAnswer();

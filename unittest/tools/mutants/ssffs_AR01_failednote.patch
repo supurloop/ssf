@@ -1,0 +1,14 @@
+Control: a record whose program failed its checks is not voided before the next change is answered: a write answered UNCHANGED after a failed Remove is gone at the next Mount.
+Entry: AR01
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -3384,7 +3384,6 @@ static bool _SSFFSWriteExtent(SSFFSVol_t
+             sec->dataBottom += padded;
+         }
+         /* No, it may read whole later: voided before the next change is answered */
+-        else _SSFFSNoteLost(vol, i, locOut->slot);
+         return false;
+     }
+     if (isSlotOutOpt != NULL) *isSlotOutOpt = true;

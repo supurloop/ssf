@@ -114,8 +114,8 @@ typedef struct
     uint8_t kind;
     uint8_t flags;
     uint16_t sector;                   /* Map: commit number, 0 the first of its block */
-    uint32_t epoch;                    /* Map: its own. Data: of the map to name its block first */
-    uint16_t commit;                   /* Data: the commit of that map to do so */
+    uint32_t epoch;                    /* Map: its own. Data: of the map the next commit goes to */
+    uint16_t commit;                   /* Data: that commit's number */
     uint16_t len;                      /* Payload bytes used */
     uint32_t offset;                   /* Data: offset in the sector. Map: the epoch floor */
     uint32_t sequence;                 /* Of the page's program, over the whole device */
@@ -636,14 +636,19 @@ static bool _SSFNANDErase(SSFNAND_t *nand, uint16_t block)
 /* --------------------------------------------------------------------------------------------- */
 static uint16_t _SSFNANDLeastWorn(const SSFNAND_t *nand, uint8_t state)
 {
+    /* Of equals, the first after the map's block: a fixed order would leave some never used */
     uint16_t best = SSF_NAND_NONE;
+    uint32_t first;
+    uint32_t i;
     uint16_t b;
 
     SSF_REQUIRE(nand != NULL);
     SSF_REQUIRE((state == SSF_NAND_BLOCK_FREE) || (state == SSF_NAND_BLOCK_ERASED));
 
-    for (b = 0; b < nand->geo.blockCount; b++)
+    first = (nand->mapBlock == SSF_NAND_NONE) ? 0u : ((uint32_t)nand->mapBlock + 1u);
+    for (i = 0; i < nand->geo.blockCount; i++)
     {
+        b = (uint16_t)((first + i) % nand->geo.blockCount);
         if (nand->blockState[b] != state) continue;
         /* Is it the first in state, or less worn than the best so far? */
         if ((best == SSF_NAND_NONE) || (nand->eraseCount[b] < nand->eraseCount[best])) best = b;
@@ -664,12 +669,18 @@ static uint16_t _SSFNANDTake(SSFNAND_t *nand)
     SSF_REQUIRE(nand != NULL);
 
     b = _SSFNANDLeastWorn(nand, SSF_NAND_BLOCK_ERASED);
-    /* Is a block erased ahead? Then one read tells if the port answers */
+    /* Is a block erased ahead? One read tells if the port answers and the page is still erased */
     if (b != SSF_NAND_NONE)
     {
         /* Yes, in an outage it stays erased: a program now could not be verified */
         if (nand->readBlock == b) nand->isReadValid = false;
         if (_SSFNANDReadPage(nand, b, 0, &kind, &hdr) == false) return SSF_NAND_NONE;
+        /* Does its first page no longer read erased? Then it is erased again before use */
+        if (kind != SSF_NAND_PAGE_CLEAN)
+        {
+            nand->blockState[b] = SSF_NAND_BLOCK_FREE;
+            b = SSF_NAND_NONE;
+        }
     }
 
     /* Is no block erased ahead? Then the least-worn free one is erased, the next if it fails */
@@ -986,7 +997,7 @@ static bool _SSFNANDCommit(SSFNAND_t *nand, const SSFNANDChange_t *change)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Sets hdr to a data page of sector s, in a block that the next commit is to name first.        */
+/* Sets hdr to a data page of sector s, with the map and commit number that come next.           */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFNANDDataHdr(const SSFNAND_t *nand, SSFNANDHdr_t *hdr, uint8_t kind, uint16_t s,
                             uint32_t offset, uint32_t len)
@@ -2082,7 +2093,7 @@ bool SSFNANDIsRemountNeeded(SSFNAND_t *nand)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Erases a block ahead, scrubs or patrols one page; true if it wrote or marked something.       */
+/* Erases a block ahead, scrubs or patrols one page; true if it wrote, tried a scrub or marked.  */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFNANDTask(SSFNAND_t *nand)
 {

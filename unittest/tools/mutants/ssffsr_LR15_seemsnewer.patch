@@ -1,0 +1,16 @@
+Control: after a Mount that found a header that seems newer past the spare, the next open starts there: a bad sector with such a header stops the log.
+Entry: LR15
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1870,6 +1870,9 @@ static SSFFSROutcome_t _SSFFSROpenSector
+     /* Never as far as the head, the only sector sure to hold the volume */
+     max = SSF_MIN((uint16_t)(vol->sectorCount - 2u), (uint16_t)SSF_FSR_MAX_PASSED);
+     max = SSF_MIN(max, (uint16_t)vol->spareFails);
++    if (vol->isNewerAfter) vol->spareBase = 1u;
++    if (vol->isNewerAfter) vol->spareFails = 1u;
++    max = SSF_MAX(max, (uint16_t)vol->spareBase);
+     passed = vol->spareBase;
+     for (;;)
+     {

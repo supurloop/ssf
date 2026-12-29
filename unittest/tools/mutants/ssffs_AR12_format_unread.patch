@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1113,7 +1113,7 @@ static SSFFSOutcome_t _SSFFSFormatSector
-     {
-         /* Does the sector have no header now, and may one of an older volume come back? */
-         if ((_SSFFSReadAnyHeader(ctxOpt, NULL, i, &hdr, NULL) == false) &&
--            _SSFFSMayHeaderReturn(ctxOpt, i, newGen, true)) (void)_SSFFSEraseVerify(ctxOpt, i);
-+            _SSFFSMayHeaderReturn(ctxOpt, i, newGen, false)) (void)_SSFFSEraseVerify(ctxOpt, i);
-     }
-     return SSF_FS_OUTCOME_OK;
- }
+@@ -1185,7 +1185,7 @@ static SSFFSOutcome_t _SSFFSFormatSector
+         {
+             /* Does the sector have a header now, or can none of an older volume come back? */
+             if (_SSFFSReadAnyHeader(ctxOpt, NULL, i, &hdr, NULL) ||
+-                (_SSFFSMayHeaderReturn(ctxOpt, i, newGen, true) == false)) break;
++                (_SSFFSMayHeaderReturn(ctxOpt, i, newGen, false) == false)) break;
+             /* No, does any sector read now? If not this one may have the new header */
+             if (_SSFFSFormatAnswering(ctxOpt, sectorCount) == SSF_FS_NO_SECTOR)
+             { return SSF_FS_OUTCOME_DEVICE; }

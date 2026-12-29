@@ -1,0 +1,15 @@
+Control: a block erased ahead is programmed though its first page no longer reads erased.
+Entry: NA12
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -676,7 +676,7 @@ static uint16_t _SSFNANDTake(SSFNAND_t *
+         if (nand->readBlock == b) nand->isReadValid = false;
+         if (_SSFNANDReadPage(nand, b, 0, &kind, &hdr) == false) return SSF_NAND_NONE;
+         /* Does its first page no longer read erased? Then it is erased again before use */
+-        if (kind != SSF_NAND_PAGE_CLEAN)
++        if (false)
+         {
+             nand->blockState[b] = SSF_NAND_BLOCK_FREE;
+             b = SSF_NAND_NONE;

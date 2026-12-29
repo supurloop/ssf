@@ -1,0 +1,15 @@
+Control: Format goes on to a second sector with files of the old volume after an erase that failed took those of the first.
+Entry: AR12
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1076,7 +1076,7 @@ static bool _SSFFSFormatMayGoOn(void *ct
+     /* Does no header read? The flash does not answer, and more erases could empty it */
+     if (_SSFFSFormatAnswering(ctxOpt, sectorCount) == SSF_FS_NO_SECTOR) return false;
+     /* No files of the old volume may go from a second sector in one call */
+-    return (isHeld == false) || (_SSFFSFormatRank(ctxOpt, i, maxGen) == 4u);
++    return true;
+ }
+ 
+ /* --------------------------------------------------------------------------------------------- */

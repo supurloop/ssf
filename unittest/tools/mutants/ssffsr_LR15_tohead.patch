@@ -4,8 +4,8 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -1706,7 +1706,7 @@
-     if (vol->spareState == SSF_FSR_SPARE_ERASING) (void)_SSFFSRFinishErase(vol);
+@@ -1868,7 +1868,7 @@ static SSFFSROutcome_t _SSFFSROpenSector
+     if (vol->isNewerAfter) _SSFFSREraseNewer(vol);
  
      /* Never as far as the head, the only sector sure to hold the volume */
 -    max = SSF_MIN((uint16_t)(vol->sectorCount - 2u), (uint16_t)SSF_FSR_MAX_PASSED);

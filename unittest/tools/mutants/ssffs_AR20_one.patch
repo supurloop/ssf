@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -865,7 +865,7 @@ static bool _SSFFSFormatScan(void *c
-             if (hdr->generation > *maxGenOut) *maxGenOut = hdr->generation;
-             if (hdr->eraseCount > *maxEraseOut) *maxEraseOut = hdr->eraseCount;
-         }
--        if (readErrs == 2u) fails++;
-+        if (readErrs >= 1u) fails++;
+@@ -989,7 +989,7 @@ static uint16_t _SSFFSFormatAnswering(vo
+     for (i = 0; i < sectorCount; i++)
+     {
+         (void)_SSFFSReadAnyHeader(ctxOpt, NULL, i, &hdr, &readErrs);
+-        if (readErrs < 2u) return i;
++        if (readErrs < 1u) return i;
      }
-     return (fails != sectorCount);
+     return SSF_FS_NO_SECTOR;
  }

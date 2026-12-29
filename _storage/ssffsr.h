@@ -184,6 +184,7 @@ typedef struct
     bool isLastTorn;                   /* Head's last record is torn data; it stays open */
     bool isHeadSkip;                   /* The head's header has SSF_FSR_HEADER_FLAG_SKIP */
     bool isSkipNext;                   /* The next open skips a sequence */
+    bool isNewerAfter;                 /* A header past the spare may be newer: erased first */
     uint8_t headPassed;                /* The head's header's passed */
     uint8_t spareFails;                /* Failed tries to open: how many sectors one may pass */
     uint8_t spareBase;                 /* Sectors passed for good: a header program after failed */

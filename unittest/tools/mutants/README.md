@@ -17,7 +17,7 @@ C04).
 ## Running
 
 ```sh
-unittest/tools/mutants/run.sh                 # all 477, about 4 minutes on 24 CPUs
+unittest/tools/mutants/run.sh                 # all 497, about 4 minutes on 24 CPUs
 unittest/tools/mutants/run.sh 'ssffsr_LR14'   # those whose name matches a regex
 ```
 
@@ -81,7 +81,7 @@ survives is a missing test: write the test, show it failing on the mutant, then 
 
 ## By entry
 
-392 mutants of ssffs and ssffsr cover 74 of the 76 entries. The unit tests catch 368; the
+394 mutants of ssffs and ssffsr cover 74 of the 76 entries. The unit tests catch 370; the
 tools catch 19 more. The last column names the mutants that survive the unit tests; the
 sections after the table say why.
 
@@ -94,7 +94,7 @@ sections after the table say why.
 | C05 | Mount writes nothing | 2 | 2 |  |
 | C06 | Failed Mount is clean | 2 | 2 |  |
 | C07 | Unmount writes nothing and is optional | 2 | 2 |  |
-| C08 | Flash rules | 10 | 10 |  |
+| C08 | Flash rules | 12 | 12 |  |
 | C09 | Verified writes | 6 | 6 |  |
 | C10 | Damage does not stop the volume | 12 | 11 | `ssffs_C10_held` |
 | C11 | Build and volume compatibility | 6 | 6 |  |
@@ -102,26 +102,26 @@ sections after the table say why.
 | C13 | No heap, bounded RAM | 5 | 0 | `ssffs_C13_heap`, `ssffs_C13_static`, `ssffs_C13_stack`, `ssffsr_C13_vla`, `ssffsr_C13_rec` |
 | C14 | No busy loop | 3 | 3 |  |
 | C15 | Volumes are independent | 4 | 3 | `ssffs_C15_shared` |
-| AR01 | Durability | 4 | 4 |  |
+| AR01 | Durability | 6 | 6 |  |
 | AR02 | Atomic replace | 2 | 2 |  |
 | AR03 | A failed change is not made | 3 | 3 |  |
-| AR04 | Isolation between files | 1 | 1 |  |
-| AR05 | Marginal records never win | 26 | 25 | `ssffs_AR05_AR11_noretired` |
+| AR04 | Isolation between files | 2 | 2 |  |
+| AR05 | Marginal records never win | 28 | 27 | `ssffs_AR05_AR11_noretired` |
 | AR06 | Damaged content is detected | 9 | 9 |  |
 | AR07 | Fallback to the previous version | 7 | 7 |  |
 | AR08 | One decay event damages at most one file | 11 | 11 |  |
 | AR09 | The volume stays mountable | 2 | 2 |  |
-| AR10 | Reclaim loses nothing | 7 | 7 |  |
+| AR10 | Reclaim loses nothing | 10 | 10 |  |
 | AR11 | Deletion lasts | 24 | 23 | `ssffs_AR05_AR11_noretired` |
-| AR12 | Format is all or nothing | 13 | 13 |  |
+| AR12 | Format is all or nothing | 14 | 14 |  |
 | AR13 | Too large, too many, too full are refused whole | 2 | 2 |  |
 | AR14 | Space promises hold | 12 | 12 |  |
 | AR15 | Unchanged write costs nothing | 4 | 4 |  |
 | AR16 | Listing is stable | 1 | 1 |  |
-| AR17 | Worn sectors are fenced off and reported | 3 | 3 |  |
+| AR17 | Worn sectors are fenced off and reported | 4 | 4 |  |
 | AR18 | Counter exhaustion is safe | 3 | 3 |  |
 | AR19 | A transient bad read does not become a loss | 11 | 11 |  |
-| AR20 | Flash that does not answer is not a blank volume | 11 | 11 |  |
+| AR20 | Flash that does not answer is not a blank volume | 14 | 14 |  |
 | AS01 | Content confidentiality | 1 | 1 |  |
 | AS02 | Content authenticity, bound to the name | 1 | 1 |  |
 | AS03 | Authentication failure is closed | 1 | 1 |  |
@@ -132,21 +132,21 @@ sections after the table say why.
 | AS08 | No timing leak of secrets through branches | 2 | 0 | `ssffs_AS08_ct`, `ssffs_AS08_tag` |
 | AS09 | Standard constructions | 0 | 0 | No mutant: see below |
 | AS10 | Records and headers are authentic | 20 | 19 | `ssffs_AS10_k_live_unchecked` |
-| LR01 | Durability | 7 | 7 |  |
+| LR01 | Durability | 10 | 10 |  |
 | LR02 | Atomic append | 6 | 6 |  |
 | LR03 | Records read back exactly, in order | 12 | 12 |  |
 | LR04 | Failed append | 3 | 3 |  |
 | LR05 | Offsets only increase | 4 | 4 |  |
 | LR06 | Bounded, oldest-first loss in the ring | 6 | 6 |  |
-| LR07 | At-least-once service | 4 | 4 |  |
+| LR07 | At-least-once service | 5 | 5 |  |
 | LR08 | A cursor is always a record boundary | 3 | 3 |  |
 | LR09 | Damaged data is detected | 2 | 2 |  |
 | LR10 | Decay has a bounded reach | 2 | 2 |  |
-| LR11 | Format is all or nothing | 4 | 4 |  |
+| LR11 | Format is all or nothing | 5 | 5 |  |
 | LR12 | Reset is all or nothing | 3 | 3 |  |
 | LR13 | Flash that does not answer is not a blank volume | 10 | 9 | `ssffsr_LR13_noreread` |
 | LR14 | One bad read is not a loss | 20 | 20 |  |
-| LR15 | A lasting bad unit or sector never stops the log | 13 | 13 |  |
+| LR15 | A lasting bad unit or sector never stops the log | 20 | 20 |  |
 | LR16 | The spare is known blank before use | 3 | 3 |  |
 | LR17 | Even wear | 2 | 2 |  |
 | LR18 | Bounded work per call | 2 | 2 |  |
@@ -166,12 +166,13 @@ sections after the table say why.
 
 ## ssfnand
 
-85 mutants, each named after the first entry of the NAND standard it breaks. The unit tests catch
-80, each in every build but `ssfnand_NA12_aheadused` and `ssfnand_NA07_aheadoutage`, which need a
-pre-erased block, and `ssfnand_NA14_erasecache`, which the build with no spare block misses, and
-`tools/fsrace` the 5 without the lock. The table is of first entries.
+87 mutants, each named after the first entry of the NAND standard it breaks. The unit tests catch
+82, each in every build but `ssfnand_NA12_aheadused`, `ssfnand_NA12_aheaddecay`, `ssfnand_NA15_ties`
+and `ssfnand_NA07_aheadoutage`, which need a pre-erased block, and `ssfnand_NA14_erasecache`, which
+the build with no spare block misses, and `tools/fsrace` the 5 without the lock. The table is of first entries.
 Every NA entry has one. For NA17 `unittest/_storage/ssfnand_upper_main.c`, ssffs and ssffsr on the
-layer, fails too with `ssfnand_NA17_append`, and with 26 of the other 79 without `lock` in the name.
+layer, fails too with `ssfnand_NA17_append`, and with 26 of the 79 others
+without `lock` in the name that there were on 2026-12-28.
 
 | Entry | Promise | Mutants | Caught | Survive |
 |---|---|---|---|---|
@@ -186,10 +187,10 @@ layer, fails too with `ssfnand_NA17_append`, and with 26 of the other 79 without
 | NA09 | Mount succeeds | 2 | 2 |  |
 | NA10 | An outage looks like an outage | 3 | 3 |  |
 | NA11 | Damage stays where it is | 1 | 1 |  |
-| NA12 | NAND rules | 4 | 4 |  |
+| NA12 | NAND rules | 5 | 5 |  |
 | NA13 | Reads write nothing | 2 | 2 |  |
 | NA14 | Verify, retire, scrub | 16 | 16 |  |
-| NA15 | Bounded work and even wear | 4 | 4 |  |
+| NA15 | Bounded work and even wear | 5 | 5 |  |
 | NA16 | Misuse, crafted flash and threads | 8 | 3 | `ssfnand_NA16_lockerase`, `ssfnand_NA16_lockprogram`, `ssfnand_NA16_lockread`, `ssfnand_NA16_lockremount`, `ssfnand_NA16_locktask` |
 | NA17 | The upper volumes keep their promises | 1 | 1 |  |
 | NP13 | Spare blocks: what Format checks | 2 | 2 |  |
@@ -292,7 +293,8 @@ between. It stays, so that a new caller gets an outcome and not a wrong plan.
 
 The tests of ssffs, ssffsr and ssfnand trust `_storage/ssffssim.c` and `_storage/ssfnandsim.c`, so
 their own unit tests were checked the same way: every comparison, constant, flag and statement
-changed, one at a time, the unit test run plain and with sanitizers. No patch is kept here.
+changed, one at a time, the unit test run plain and with sanitizers, on 2026-12-27. No patch is
+kept here.
 
 | Simulator | Mutants | Do not compile | Survive |
 |---|---|---|---|

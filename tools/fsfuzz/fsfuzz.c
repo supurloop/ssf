@@ -158,6 +158,19 @@ static void dumpTrace(const char *code, const char *msg)
     fclose(f);
 }
 
+/* True if code is one of the codes in -i, whole: TMF is not in TMFBUSY                          */
+static bool isListed(const char *code)
+{
+    size_t n = strlen(code);
+    const char *p = gIgnore;
+    while ((p = strstr(p, code)) != NULL)
+    {
+        if ((p == gIgnore || p[-1] == ',') && (p[n] == 0 || p[n] == ',')) return true;
+        p += n;
+    }
+    return false;
+}
+
 /* Reports a failure. Codes listed in -i are counted and the history goes on.                    */
 static void fail(const char *code, const char *fmt, ...)
 {
@@ -166,7 +179,7 @@ static void fail(const char *code, const char *fmt, ...)
     va_start(ap, fmt);
     vsnprintf(msg, sizeof(msg), fmt, ap);
     va_end(ap);
-    if (strstr(gIgnore, code) != NULL)
+    if (isListed(code))
     {
         gSt.warns++;
         tr("  WARN(%s) %s", code, msg);
@@ -851,16 +864,25 @@ static void opWrite(int n, uint32_t len, uint32_t seed)
             { fail("FULL", "write %s len %u FULL but maxWriteBytes %zu (excluded %u)", nm->name, len, st.maxWriteBytes, st.excludedSectors); }
             break;
         case SSF_FS_OUTCOME_TOO_MANY_FILES:
-            if (!(st.fileCount == SSF_FS_MAX_FILES && !existed))
+        {
+            /* The index is full, before the call or since a file hidden at Mount read good in it. */
+            /* A call that was cut has no outcome to judge                                         */
+            SSFFSStat_t s3;
+            SSFFSStat(&gVol, &s3);
+            if (!cut && !((st.fileCount == SSF_FS_MAX_FILES || s3.fileCount == SSF_FS_MAX_FILES) && !existed))
             {
                 static int depth;
                 {
-                    int q; bool erasing = gSim.isErasing;
+                    int q; bool erasing = gSim.isErasing; const char *cl;
+                    /* The call itself may have excluded a sector */
+                    if (s3.excludedSectors > st.excludedSectors) st.excludedSectors = s3.excludedSectors;
                     for (q = 0; q < gNSec; q++) { if (gVol.sector[q].state == SSF_FS_SECTOR_ERASING) erasing = true; }
                     /* The classes ssffs.md states, each with its condition: an erase in flight, a sector */
                     /* excluded (until the next Mount), a hidden name held, no room to reclaim. Any other */
-                    /* is a failure (A5-06)                                                               */
-                    fail(erasing ? "TMFBUSY" : ((st.excludedSectors > 0) ? "TMFEXCL" : tmfClass("TMF")), "write %s TOO_MANY_FILES with %u files (existed %d, erase in flight %d, excluded %u)", nm->name, st.fileCount, existed, erasing, st.excludedSectors);
+                    /* is a failure (A5-06), but in the call whose program to void a hidden name failed   */
+                    cl = erasing ? "TMFBUSY" : ((st.excludedSectors > 0) ? "TMFEXCL" : tmfClass("TMF"));
+                    if (failFired && strcmp(cl, "TMF") == 0) cl = "TMFVOID";
+                    fail(cl, "write %s TOO_MANY_FILES with %u files (existed %d, erase in flight %d, excluded %u)", nm->name, st.fileCount, existed, erasing, st.excludedSectors);
                 }
                 if (clean && depth == 0 && isStrict())
                 {
@@ -891,6 +913,7 @@ static void opWrite(int n, uint32_t len, uint32_t seed)
                 }
             }
             break;
+        }
         case SSF_FS_OUTCOME_DEVICE:
             if (!devOK()) fail("DEVICE", "write %s DEVICE with no injected fault", nm->name);
             gCredit = false;
@@ -1429,7 +1452,9 @@ static void history(void)
     uint32_t busy, r, i;
     int n, modelCount;
 
+    /* Hashed: rnd64() adds the same constant, so seed s + 1 would be seed s, one draw on */
     gRng = gSeed * 0x9e3779b97f4a7c15ull + 0x1234567ull + (uint64_t)gMode * 1000003ull;
+    gRng = rnd64();
     for (i = 0; i < SSF_FS_KEY_SIZE; i++) { gKey[i] = (uint8_t)(i * 7 + 1); gWrongKey[i] = (uint8_t)(i * 7 + 2); }
     makeNames();
     memset(&gSim, 0, sizeof(gSim));

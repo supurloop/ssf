@@ -1,0 +1,15 @@
+Control: Format goes on to erase the next sector when the flash has stopped answering: a part of the old log is left.
+Entry: LR11
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2487,7 +2487,7 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t
+         isDone = _SSFFSREraseVerify(ctxOpt, scan.head) &&
+                  _SSFFSRProgramVerify(ctxOpt, SSF_FSR_SECTOR_OFFSET(scan.head), buf, sizeof(buf));
+         /* Is it done, or does the flash not answer, which says nothing about the sector? */
+-        if (isDone || (_SSFFSRIsAnswering(ctxOpt, sectorCount) == false)) break;
++        if (isDone) break;
+         /* Was it this sector's second try? Then the next sector, with two tries of its own */
+         if (isRetry)
+         {

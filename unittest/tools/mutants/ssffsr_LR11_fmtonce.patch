@@ -4,9 +4,9 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -2468,7 +2468,7 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t
-                  _SSFFSRProgramVerify(ctxOpt, SSF_FSR_SECTOR_OFFSET(scan.head), buf, sizeof(buf));
-         if (isDone) break;
+@@ -2489,7 +2489,7 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t
+         /* Is it done, or does the flash not answer, which says nothing about the sector? */
+         if (isDone || (_SSFFSRIsAnswering(ctxOpt, sectorCount) == false)) break;
          /* Was it this sector's second try? Then the next sector, with two tries of its own */
 -        if (isRetry)
 +        if (true)

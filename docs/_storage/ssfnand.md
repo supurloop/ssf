@@ -45,11 +45,13 @@ no heap.
 - **Other faults, one at a time:** what these notes promise holds for any number of power cuts
   together with one other fault: a failed program or erase, a bad read, a port outage or a page that
   decays. The next one may come once every sector the last one touched has been rewritten or erased.
+  Erasing a sector that is already erased writes nothing, so it does not count as such an erase.
   With more at once data can be lost or read older. The layer still keeps the NAND's own rules,
   writes nothing in a read or a mount, and does not trap.
 - **The first write after a mount** makes what the mount saw permanent, since a page a cut left may
   read differently each time: the sector with the newest log page moves, and a new map is written.
-  From then on nothing the mount did not see counts. Until then every block that a map a later
+  From then on nothing the mount did not see counts. An upper call that writes nothing, such as an
+  `UNCHANGED` or `NOT_FOUND` of [`ssffs`](ssffs.md), makes nothing permanent. Until then every block that a map a later
   mount might take for the newest needs is kept, and no sector takes a log page: each sector's
   first program after a mount moves it.
 - **If that newest page fails first**, programs and erases return `false`, reads of other data go
@@ -101,21 +103,19 @@ no heap.
   a copy of the last change reads. The patrol writes a new map when it finds a page of it lost. If
   both copies of the last change are lost, sectors can read older data or erased. So pump the task.
 - **Wear leveling:** dynamic. Every write that needs a block takes the least-erased free block of
-  the whole device that is not kept. A block erased ahead and not used before a reboot loses its
-  count: it takes the lowest one read, and is erased again before use. Measured on 40 to 128
-  blocks and 8 to 32 sectors, with a boot every 1 to 300 programs:
-  - `SSF_NAND_PRE_ERASED` `0`, every sector rewritten: the most worn block stays within 60
-    erases of the mean with a boot every 2 programs or more, so the ratio nears 1 as the device
-    ages (at most 1.4 at a mean of 100 or more). With a boot after every program, on 128 blocks
-    with 8 sectors, about 120 erases and 1.7 were seen: a block never used since Format takes the
-    lowest count read at each mount, and some stay unused for tens of thousands of boots. The gap
-    stops growing once every block has been used. A sector that is never rewritten keeps its block,
-    which takes no more erases: the other blocks then take blocks / (blocks - such sectors) times
-    the mean.
-  - `1` and up: each boot can cost the same block one more erase, so the most worn block has up to
-    one erase per boot more than the mean, plus the figure above. The ratio has no useful bound:
-    1.1 to 6 times the mean at `2` with a boot every 20 to 100 programs, highest on many blocks
-    with few sectors; 16 times, and twice the erases, with one program per boot.
+  the whole device that is not kept; of equals, the next one after the map's block. A block erased
+  ahead and not used before a reboot loses its count: it takes the lowest one read, and is erased
+  again before use. Measured on 40 to 128
+  blocks and 8 to 32 sectors, with a boot every 1 to 100 programs, to a mean of 1500 erases:
+  - `SSF_NAND_PRE_ERASED` `0`, every sector rewritten, in turn or in random order: the most worn
+    block has at most 1.02 times the mean (at a mean of 100 or more) with two blocks
+    or more for each sector, and 1.24 with 56 blocks for 32 sectors and a boot after every program.
+    With few blocks to spare the gap grows for good: with 40 blocks for 32 sectors, 1.9 times the
+    mean with a boot every 2 programs and 2.9 with one after every program (1.1 with one every 5).
+    A sector that is never rewritten keeps its block, which takes no more erases: the other blocks
+    then take blocks / (blocks - such sectors) times the mean.
+  - `2`: up to 1.3 times the mean from 80 blocks for 24 sectors on, and 1.7 with 40 for 32. With one
+    program per boot twice the erases, as blocks erased ahead and not used are erased again.
   - So check the boots expected in the product's life against the block's rated erases, and set `0`
     if they are not far fewer, or if most boots make only one or two writes.
 - **Erases:** [`SSFNANDEraseStart()`](#ssfnanderasestart) is done when it returns, and
@@ -254,7 +254,8 @@ With page size `S`, `pagesPerBlock` `P` and upper sector size `V`:
 - **Log pages per block:** `L = P - I`; `P` in the first block after an upper erase, which has no
   image. An upper program of `n` bytes uses `ceil(n / Pp)` log pages.
 - **Cost of a write:** an append that fits the log programs its log pages and nothing else. A move
-  is one block erase, `I` pages and 2 of the map; an upper erase, 2 of the map; every `(P - 4) / 2`
+  is one block erase, `I` pages and 2 of the map; an upper erase, 2 of the map; every
+  `(P - 4) / 2 + 1`
   changes of the map add a new map block (one erase, 4 pages). The first write after a mount
   adds a new map block and a move of the sector with the newest log page. Each block erase is
   followed by a read of its `P` pages.
@@ -272,7 +273,7 @@ With page size `S`, `pagesPerBlock` `P` and upper sector size `V`:
 | 512 | 16 | 8 | 4 KB | 10 | 6 |
 
 **Wear:** block erases are about (upper programs x pages each) / `L`, plus the map's: one for
-every `(P - 4) / 2` moves and upper erases, plus 2 for each mount that writes and one for each
+every `(P - 4) / 2 + 1` moves and upper erases, plus 2 for each mount that writes and one for each
 other sector first written after it. They spread over every good block not in use. Example: 300
 small programs a day into 4 KB ssffs sectors (`L = 61`) is about 5 erases a day. Spread over a
 1024-block device, each block is erased about once every 7 months.
@@ -405,7 +406,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 9.1 KB | — | 512 B | — |
+| 9.2 KB | — | 512 B | — |
 
 - Peak stack excludes the port's calls, made up to 456 B deep: a port that uses more than 56 B
   adds the rest. With `ssfnandsim` as the port it is 1.0 KB. An upper volume's peak stack adds
@@ -599,7 +600,7 @@ bool SSFNANDEraseStart(void *ctx, uint32_t offset);
 ```
 
 Upper port erase: writes a map in which the sector has no block, so it reads `0xFF`; done on
-return. It programs 2 pages and erases nothing, but every `(P - 4) / 2` changes of the map a new
+return. It programs 2 pages and erases nothing, but every `(P - 4) / 2 + 1` changes of the map a new
 map block (one erase, 4 pages). An erased sector costs nothing, unless this is the first write
 after a mount ([Sizing](#sizing)).
 
@@ -689,5 +690,6 @@ time; it is never required for correctness.
 |-----------|-----------|------|-------------|
 | `nand` | in-out | `SSFNAND_t *` | Mounted instance |
 
-**Returns:** `true` if it did work or its patrol marked something for a scrub (more work may
-follow); `false` after a plain patrol read, or if the device does not answer.
+**Returns:** `true` if it did work, tried a scrub or its patrol marked something for one (more work
+may follow); `false` after a plain patrol read, or if the device does not answer. In an outage each
+scrub that is due is tried once, and gives `true` once.

@@ -1,0 +1,15 @@
+Control: Format erases the sectors that do not read at its end without a look if any reads: in an outage it erases the new headers.
+Entry: AR20
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1187,8 +1187,6 @@ static SSFFSOutcome_t _SSFFSFormatSector
+             if (_SSFFSReadAnyHeader(ctxOpt, NULL, i, &hdr, NULL) ||
+                 (_SSFFSMayHeaderReturn(ctxOpt, i, newGen, true) == false)) break;
+             /* No, does any sector read now? If not this one may have the new header */
+-            if (_SSFFSFormatAnswering(ctxOpt, sectorCount) == SSF_FS_NO_SECTOR)
+-            { return SSF_FS_OUTCOME_DEVICE; }
+         }
+         /* Is it so twice, with the flash answering in between? */
+         if (pass == 2u) (void)_SSFFSEraseVerify(ctxOpt, i);

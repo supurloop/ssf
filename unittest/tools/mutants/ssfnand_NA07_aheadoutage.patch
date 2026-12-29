@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssfnand.c
 +++ b/_storage/ssfnand.c
-@@ -672,7 +672,7 @@ static uint16_t _SSFNANDTake(SSFNAND_t *
+@@ -674,7 +674,7 @@ static uint16_t _SSFNANDTake(SSFNAND_t *
      {
          /* Yes, in an outage it stays erased: a program now could not be verified */
          if (nand->readBlock == b) nand->isReadValid = false;
 -        if (_SSFNANDReadPage(nand, b, 0, &kind, &hdr) == false) return SSF_NAND_NONE;
 +        if (_SSFNANDReadPage(nand, b, 0, &kind, &hdr) == false) { }
-     }
- 
-     /* Is no block erased ahead? Then the least-worn free one is erased, the next if it fails */
+         /* Does its first page no longer read erased? Then it is erased again before use */
+         if (kind != SSF_NAND_PAGE_CLEAN)
+         {

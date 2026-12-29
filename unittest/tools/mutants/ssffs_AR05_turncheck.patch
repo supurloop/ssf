@@ -1,0 +1,16 @@
+Control: a record that turns bad in the last check of a version at Mount is not noted as lost.
+Entry: AR05
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -2048,8 +2048,7 @@ static bool _SSFFSIsVersionCompleteOnce(
+     if (scr->mask != (uint32_t)((1ull << SSF_FS_VER_EXT_COUNT(ver)) - 1u)) return false;
+     for (e = 0; e < SSF_FS_VER_EXT_COUNT(ver); e++)
+     {
+-        if ((_SSFFSReadSlot(vol, ver->ext[e].sector, ver->ext[e].slot, &slot) == false) &&
+-            (_SSFFSMountReadAgain(vol, ver->ext[e].sector, ver->ext[e].slot, &slot) == false))
++        if (_SSFFSReadSlot(vol, ver->ext[e].sector, ver->ext[e].slot, &slot) == false)
+         { return false; }
+         /* Is it one extent, whose CRC, already checked over the data, is the file CRC? */
+         if (SSF_FS_VER_EXT_COUNT(ver) == 1u) crc = slot.extCRC;

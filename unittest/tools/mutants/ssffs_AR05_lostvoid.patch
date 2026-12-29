@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1824,7 +1824,7 @@ static SSF_NOINLINE void _SSFFSMountLayo
+@@ -1980,7 +1980,7 @@ static SSF_NOINLINE void _SSFFSMountLayo
                  lostSlots++;
                  lostRun++;
                  /* One already void can never count again: it takes no place */
--                if ((vol->lostCount < SSF_FS_LOST_KEPT) && (_SSFFSIsSlotVoid(vol, i, k) == false))
-+                if (vol->lostCount < SSF_FS_LOST_KEPT)
-                 {
-                     vol->lost[vol->lostCount].sector = i;
-                     vol->lost[vol->lostCount].slot = k;
+-                if (_SSFFSIsSlotVoid(vol, i, k) == false) _SSFFSNoteLost(vol, i, k);
++                _SSFFSNoteLost(vol, i, k);
+                 /* Did the body not read, or is there no place for the slot? */
+                 if ((isBodyRead == false) || (_SSFFSPlaceLost(vol, i, k, body, &proven) == false))
+                 { isPlaced = false; }

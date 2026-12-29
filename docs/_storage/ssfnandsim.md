@@ -352,7 +352,7 @@ Either way the page is used again and a second program of it traps.
 |-----------|-----------|------|-------------|
 | `ctx` | in | `void *` | The `SSFNANDSim_t *` |
 | `block` | in | `uint16_t` | Less than `blockCount`; not factory bad; last erase complete |
-| `page` | in | `uint16_t` | Less than `pagesPerBlock`; above every used page of the block, or after an erase that failed `PART` not used unless it reads erased; not read with an injected bit error since the block's erase |
+| `page` | in | `uint16_t` | Less than `pagesPerBlock`; above every used page of the block, or after an erase that failed `PART` not used unless it reads erased; not read `UNCORRECTABLE` with injected bit errors since the block's erase |
 | `data` | in | `const uint8_t *` | `pageSize` bytes. Non-`NULL`. |
 | `spare` | in | `const uint8_t *` | `spareSize` bytes with `0xFF` at `bbmOffset`, or `NULL` for all `0xFF` |
 

@@ -71,7 +71,7 @@ def main():
             continue
         n = p[:-6]
         text = open(os.path.join(HERE, p)).read()
-        ents = re.search(r'^Entry: (.*)$', text, re.M).group(1).split()
+        ents = re.search(r'^Entry: (.*)$', text, re.M).group(1).replace(',', ' ').split()
         by = re.search(r'^Caught-by: (.*)$', text, re.M).group(1).strip()
         found = []
         for _, _, t in sorted(tests.get(n, [])):

@@ -1,0 +1,15 @@
+Control: of equally worn blocks the lowest number is always taken: with every sector written in turn most blocks are never used.
+Entry: NA15
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -645,7 +645,7 @@ static uint16_t _SSFNANDLeastWorn(const
+     SSF_REQUIRE(nand != NULL);
+     SSF_REQUIRE((state == SSF_NAND_BLOCK_FREE) || (state == SSF_NAND_BLOCK_ERASED));
+ 
+-    first = (nand->mapBlock == SSF_NAND_NONE) ? 0u : ((uint32_t)nand->mapBlock + 1u);
++    first = 0;
+     for (i = 0; i < nand->geo.blockCount; i++)
+     {
+         b = (uint16_t)((first + i) % nand->geo.blockCount);

@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -1257,7 +1257,7 @@ static bool _SSFFSRMountIsMisread(SSFFSR
-             return true;
+@@ -1269,7 +1269,7 @@ static bool _SSFFSRMountIsMisread(SSFFSR
+             }
          }
+         /* No, may it be newer? The first is judged below, by a stricter rule */
+-        else if ((back > 1u) && _SSFFSRMayBeNewer(vol, j)) vol->isNewerAfter = true;
++        else if ((back > 1u) && _SSFFSRMayBeNewer(vol, j)) vol->isNewerAfter = false;
+         else wasBlank = _SSFFSRIsBlankVoted(vol, SSF_FSR_SECTOR_OFFSET(j), SSF_FSR_HEADER_SIZE);
      }
--    else if (_SSFFSRMayBeNewer(vol, k))
-+    else if (false && _SSFFSRMayBeNewer(vol, k))
-     {
-         vol->isSkipNext = true;
-         vol->isHeadClosed = true;
+     /* May one past the first be newer? */

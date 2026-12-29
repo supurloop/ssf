@@ -4,9 +4,9 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1085,7 +1085,7 @@ static SSFFSOutcome_t _SSFFSFormatSector
-             { continue; }
-             hasHeader = _SSFFSReadAnyHeader(ctxOpt, NULL, i, &hdr, NULL);
+@@ -1157,7 +1157,7 @@ static SSFFSOutcome_t _SSFFSFormatSector
+                 hasHeader = _SSFFSReadAnyHeader(ctxOpt, NULL, i, &hdr, NULL);
+             }
              /* Are other sectors taken first? */
 -            if ((hasHeader && (headers == 1u)) || (_SSFFSFormatRank(ctxOpt, i, maxGen) > pass))
 +            if ( (_SSFFSFormatRank(ctxOpt, i, maxGen) > pass))

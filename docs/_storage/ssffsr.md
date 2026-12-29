@@ -58,7 +58,7 @@ encryption. No heap.
   before it are serviced. Reading services nothing: call `SSFFSRService()` with the reader's
   `SSFFSRTell()` once the records are handled. A cut in between delivers them again (at least
   once, never skipped). A cursor that flash puts inside a record (crafted or damaged) is moved
-  down to that record's start at Mount, so every `SSFFSRTell()` is a valid `SSFFSRService()`
+  down to that record's start at Mount, or on an encrypted volume to its sector's start, so every `SSFFSRTell()` is a valid `SSFFSRService()`
   offset. Each cursor move writes a small record, so service per batch. The ring
   drops old sectors serviced or not; a consumer that falls behind reads `LOST`.
 - **Durability:** Append, Service and Reset are complete on flash when they return; power may be
@@ -98,7 +98,8 @@ encryption. No heap.
   from a good one. Older sectors are lost too only if the sector header is no longer the newest.
   A newer header that reads bad at Mount, or good and bad by turns, could end the sector before it
   when it reads good later. Mount then takes no more records in that sector, and the next Append
-  opens another: the rest of one sector is given up.
+  opens another: the rest of one sector is given up. A bad sector may hold a good old header, so
+  Mount looks for the newer one past bad sectors in a row too, and the next Append erases it first.
   Known limit: a newer header that reads wholly erased at one Mount and whole at a later one, every
   bit weak at once, cannot be told from free space. Records appended between those Mounts are lost,
   though `Append` returned `true`.
@@ -196,7 +197,7 @@ encryption. No heap.
   | `LOST` | `ReadRecord` (false) | The reader's record was dropped (ring or `Reset`); the reader moved to the oldest record. |
   | `CORRUPT` | `ReadRecord` (false) | A record or the rest of a sector failed its checks, or a record is longer than `SSF_FSR_MAX_RECORD` and `bufOut`, and was skipped; `*recordLen` is 0. The buffer is zeroed for a bad or too long data record, and left as it was for a bad record header, sector header or service record. |
   | `AUTH_FAIL` | `ReadRecord` (false) | An encrypted record failed authentication (changed, decayed, or torn by a cut or a failed program) and was skipped; `*recordLen` is 0. The buffer is zeroed, or for a service record left as it was. |
-  | `DEVICE` | `Format`, `Mount`, `Append`, `Reset`, `Service`, `Task`, `ReadRecord` (false) | A program or erase failed (read-back verify included): try again; a bad sector is passed over. Over [`ssfnand`](ssfnand.md), first see whether the [layer needs a remount](ssfnand.md#ssfnandisremountneeded): until then every write returns `DEVICE`. `Mount`, `Format`: the flash is not answering; nothing written: try again, never format on it. `Append`: the record is not confirmed; it may still appear after a remount. The retry goes on in the same sector unless the record's first program failed (Durability, above). `Task`: the spare did not read back erased; the next sector open erases it again. `ReadRecord`: a read failed; the record was not passed, and nothing of it is in the buffer: zeroed if the record or its check did not read, else left as it was. |
+  | `DEVICE` | `Format`, `Mount`, `Append`, `Reset`, `Service`, `Task`, `ReadRecord` (false) | A program or erase failed (read-back verify included): try again; a bad sector is passed over. Over [`ssfnand`](ssfnand.md), first see whether the [layer needs a remount](ssfnand.md#ssfnandisremountneeded): until then every write returns `DEVICE`. `Mount`, `Format`: the flash is not answering; nothing written (`Format` can also stop later: the old log is then whole, or empty): try again, never format on it. `Append`: the record is not confirmed; it may still appear after a remount. The retry goes on in the same sector unless the record's first program failed (Durability, above). `Task`: the spare did not read back erased; the next sector open erases it again. `ReadRecord`: a read failed; the record was not passed, and nothing of it is in the buffer: zeroed if the record or its check did not read, else left as it was. |
   | `NOT_FORMATTED` | `Mount` (false) | No valid sector header. |
   | `MISMATCH` | `Mount`, `Format`, `Append`, `Reset`, `Service` (false) | `Mount`: another geometry or format version, or a crafted header. `Append`, `Reset`, `Service`: counters exhausted, which honest flash never reaches; format again. `Format`: counters exhausted and the salt is already on flash; format with a new salt. |
   | `KEY` | `Mount` (false) | Key missing for an encrypted volume, wrong, or given for an unencrypted one. With the right key, the flash was altered: never mount without the key. |
@@ -626,7 +627,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 10.9–13.5 KB | — | 1.1–2.9 KB | — |
+| 11.1–13.7 KB | — | 1.1–2.9 KB | — |
 
 - **Levers:** low end without encryption and one consumer; high end with encryption and 4.
 - **Peak Stack** is ssffsr's own; add the port's program call. Without encryption the peak is

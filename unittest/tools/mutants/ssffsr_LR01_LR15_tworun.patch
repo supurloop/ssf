@@ -1,0 +1,15 @@
+Control: Mount looks for a newer header no farther than two sectors after the head: two bad sectors in a row hide one a cut left weak.
+Entry: LR01, LR15
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1252,7 +1252,7 @@ static bool _SSFFSRMountIsMisread(SSFFSR
+     SSF_REQUIRE((vol != NULL) && (h != NULL));
+ 
+     vol->isNewerAfter = false;
+-    max = SSF_MIN((uint16_t)(vol->sectorCount - 1u), (uint16_t)(SSF_FSR_MAX_PASSED + 1u));
++    max = SSF_MIN((uint16_t)(vol->sectorCount - 1u), (uint16_t)(2u));
+     for (back = 1u; (back <= max) && (isEnd == false); back++)
+     {
+         j = (uint16_t)((vol->head + back) % vol->sectorCount);

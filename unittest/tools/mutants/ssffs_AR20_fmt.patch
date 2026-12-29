@@ -4,13 +4,13 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -993,7 +993,8 @@ static SSFFSOutcome_t _SSFFSFormatSector
+@@ -1100,7 +1100,8 @@ static SSFFSOutcome_t _SSFFSFormatSector
      SSF_REQUIRE((sectorCount >= SSF_FS_MIN_SECTORS) && (sectorCount <= SSF_FS_MAX_SECTORS));
  
-     /* Pass 1, reads only. Did no header copy read back? */
+     /* Pass 1, reads only. Does the flash not answer? */
 -    if (_SSFFSFormatScan(ctxOpt, sectorCount, &hdr, &maxGen, &maxEraseCount) == false)
 +    (void)_SSFFSFormatScan(ctxOpt, sectorCount, &hdr, &maxGen, &maxEraseCount);
 +    if (0)
      {
-         /* Yes, a device that does not answer: an erase now could land on a volume */
+         /* Yes, an erase now could land on a volume */
          return SSF_FS_OUTCOME_DEVICE;

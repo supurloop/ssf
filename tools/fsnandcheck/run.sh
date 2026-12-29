@@ -121,6 +121,7 @@ cuts p6 8 $LIMIT -b 10 -S -P -d 3 -i pP
 outp3 p6 8 $LIMIT -b 9 -S -P -d 3 -i pP -e 1 -m 8 -c 1
 hidden p6 8 $LIMIT -b 8 -S -P -d 6 -i pP -c 1 -o 10
 fail p6 6 $LIMIT -b 8 -S -P -d 2 -i pP -e 1 -m 1
+fail3 p6 6 $LIMIT -b 9 -S -d 3 -i pP -e 1 -m 1 -c 1
 outfail p6 6 $LIMIT -b 8 -S -P -d 2 -i pP -e 1 -m 3
 decay p6 4 $LIMIT -b 8 -S -P -d 2 -i pP -e 1 -m 4
 outp p6 4 $LIMIT -b 8 -S -P -d 2 -i pP -e 1 -m 8
@@ -205,7 +206,7 @@ NA07_markone 6 -b 24 -R -d 1000 -i pP -e 1 -m 31
 NA07_takeout 6 -b 10 -S -d 2 -i pP -e 1 -m 8 -c 1
 NA07_weakhdr 6 -b 8 -S -d 2 -i pP -c 1
 NA12_eraseread 6 -b 8 -S -P -d 3 -i pP -e 1 -m 16 -c 1
-NA14_retire 6 -b 9 -S -d 2 -i pP -e 1 -m 1 -c 1
+NA14_retire 6 -b 9 -S -d 3 -i pP -e 1 -m 1 -c 1
 NA01_scruberase 6 -b 8 -k -S -P -d 2 -i pP -T 2
 NA12_aheadused 6 -b 8 -k -S -P -d 2 -i pP -T 2
 NA02_last 6m -b 10 -S -P -d 2 -i pP

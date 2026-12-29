@@ -976,14 +976,34 @@ static void _SSFFSRequirePortGeometry(void *ctxOpt, uint16_t sectorCount)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Reads the newest generation and highest erase count; false if no header copy read back.       */
+/* Returns a sector with a header copy that the flash reads, whatever it holds, or NO_SECTOR.    */
+/* --------------------------------------------------------------------------------------------- */
+static uint16_t _SSFFSFormatAnswering(void *ctxOpt, uint16_t sectorCount)
+{
+    SSFFSHeader_t hdr;
+    uint16_t i;
+    uint8_t readErrs;
+
+    SSF_REQUIRE(sectorCount <= SSF_FS_MAX_SECTORS);
+
+    for (i = 0; i < sectorCount; i++)
+    {
+        (void)_SSFFSReadAnyHeader(ctxOpt, NULL, i, &hdr, &readErrs);
+        if (readErrs < 2u) return i;
+    }
+    return SSF_FS_NO_SECTOR;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Reads the newest generation and highest erase count; false if the flash stops answering.      */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSFormatScan(void *ctxOpt, uint16_t sectorCount, SSFFSHeader_t *hdr,
                              uint32_t *maxGenOut, uint32_t *maxEraseOut)
 {
-    uint16_t fails = 0;
+    /* A generation missed in a short outage would be given again: the old files would be back */
     uint16_t i;
     uint8_t readErrs;
+    uint8_t n;
 
     SSF_REQUIRE((hdr != NULL) && (maxGenOut != NULL) && (maxEraseOut != NULL));
 
@@ -991,17 +1011,24 @@ static bool _SSFFSFormatScan(void *ctxOpt, uint16_t sectorCount, SSFFSHeader_t *
     *maxEraseOut = 0;
     for (i = 0; i < sectorCount; i++)
     {
-        /* Does sector i have a valid header? */
-        if (_SSFFSReadAnyHeader(ctxOpt, NULL, i, hdr, &readErrs) &&
-            (hdr->version == SSF_FS_FORMAT_VERSION))
+        for (n = 0; n < 2u; n++)
         {
-            /* Yes, track the newest generation and highest erase count */
-            if (hdr->generation > *maxGenOut) *maxGenOut = hdr->generation;
-            if (hdr->eraseCount > *maxEraseOut) *maxEraseOut = hdr->eraseCount;
+            /* Does sector i have a valid header? */
+            if (_SSFFSReadAnyHeader(ctxOpt, NULL, i, hdr, &readErrs))
+            {
+                /* Yes, track the newest generation and highest erase count of this version */
+                if (hdr->version != SSF_FS_FORMAT_VERSION) break;
+                if (hdr->generation > *maxGenOut) *maxGenOut = hdr->generation;
+                if (hdr->eraseCount > *maxEraseOut) *maxEraseOut = hdr->eraseCount;
+                break;
+            }
+            /* No, did both copies read? */
+            if (readErrs == 0u) break;
+            /* No, does any sector read now? Then this one is read again, and bad if it fails */
+            if (_SSFFSFormatAnswering(ctxOpt, sectorCount) == SSF_FS_NO_SECTOR) return false;
         }
-        if (readErrs == 2u) fails++;
     }
-    return (fails != sectorCount);
+    return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1022,6 +1049,37 @@ static uint8_t _SSFFSFormatRank(void *ctxOpt, uint16_t i, uint32_t maxGen)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns the number of the volume's sectors that have a header (Format).                       */
+/* --------------------------------------------------------------------------------------------- */
+static uint16_t _SSFFSFormatHeaders(void *ctxOpt, uint16_t sectorCount)
+{
+    SSFFSHeader_t hdr;
+    uint16_t headers = 0;
+    uint16_t i;
+
+    SSF_REQUIRE(sectorCount <= SSF_FS_MAX_SECTORS);
+
+    for (i = 0; i < sectorCount; i++)
+    { if (_SSFFSReadAnyHeader(ctxOpt, NULL, i, &hdr, NULL)) headers++; }
+    return headers;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if Format may try another sector after sector i failed.                          */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSFormatMayGoOn(void *ctxOpt, uint16_t sectorCount, uint16_t i, uint32_t maxGen,
+                                bool isHeld)
+{
+    /* isHeld: the old volume has not ended, and had files in sector i */
+    SSF_REQUIRE(i < sectorCount);
+
+    /* Does no header read? The flash does not answer, and more erases could empty it */
+    if (_SSFFSFormatAnswering(ctxOpt, sectorCount) == SSF_FS_NO_SECTOR) return false;
+    /* No files of the old volume may go from a second sector in one call */
+    return (isHeld == false) || (_SSFFSFormatRank(ctxOpt, i, maxGen) == 4u);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Writes new headers to the volume's sectors (Format); returns OK or why it stopped.            */
 /* --------------------------------------------------------------------------------------------- */
 static SSFFSOutcome_t _SSFFSFormatSectors(void *ctxOpt, uint16_t sectorCount,
@@ -1033,18 +1091,18 @@ static SSFFSOutcome_t _SSFFSFormatSectors(void *ctxOpt, uint16_t sectorCount,
     uint32_t maxEraseCount;
     uint32_t newGen;
     uint16_t empties = 0;
-    uint16_t headers = 0;
+    uint16_t headers;
     uint16_t i;
     uint8_t pass;
     bool hasHeader;
-    bool isBlank[SSF_FS_MAX_SECTORS];
+    bool isDone[SSF_FS_MAX_SECTORS];
 
     SSF_REQUIRE((sectorCount >= SSF_FS_MIN_SECTORS) && (sectorCount <= SSF_FS_MAX_SECTORS));
 
-    /* Pass 1, reads only. Did no header copy read back? */
+    /* Pass 1, reads only. Does the flash not answer? */
     if (_SSFFSFormatScan(ctxOpt, sectorCount, &hdr, &maxGen, &maxEraseCount) == false)
     {
-        /* Yes, a device that does not answer: an erase now could land on a volume */
+        /* Yes, an erase now could land on a volume */
         return SSF_FS_OUTCOME_DEVICE;
     }
     /* Are the generations exhausted? */
@@ -1066,29 +1124,38 @@ static SSFFSOutcome_t _SSFFSFormatSectors(void *ctxOpt, uint16_t sectorCount,
     /* Pass 2: sectors that read blank twice get a header, no erase; the first ends the old one */
     for (i = 0; i < sectorCount; i++)
     {
-        isBlank[i] = (_SSFFSReadAnyHeader(ctxOpt, NULL, i, &hdr, NULL) == false) &&
-                     _SSFFSIsSectorBlank(ctxOpt, SSF_FS_SECTOR_OFFSET(i)) &&
-                     _SSFFSIsSectorBlank(ctxOpt, SSF_FS_SECTOR_OFFSET(i));
-        if (isBlank[i] == false) continue;
+        isDone[i] = (_SSFFSReadAnyHeader(ctxOpt, NULL, i, &hdr, NULL) == false) &&
+                    _SSFFSIsSectorBlank(ctxOpt, SSF_FS_SECTOR_OFFSET(i)) &&
+                    _SSFFSIsSectorBlank(ctxOpt, SSF_FS_SECTOR_OFFSET(i));
+        if (isDone[i] == false) continue;
+        /* Did the sector get its header? */
         if (_SSFFSFormatSector(ctxOpt, i, sectorCount, newGen, maxEraseCount, recKeyOpt, kcvOpt,
-                               saltOpt, false) == false)
+                               saltOpt, false)) empties++;
+        else
         {
-            return SSF_FS_OUTCOME_DEVICE;
+            /* No, pass 3 may erase it, if the flash still answers */
+            isDone[i] = false;
+            if (_SSFFSFormatMayGoOn(ctxOpt, sectorCount, i, maxGen, false) == false)
+            { return SSF_FS_OUTCOME_DEVICE; }
         }
-        empties++;
     }
 
     /* Pass 3: erase by rank until two sectors are empty; the only header waits for another one */
-    for (i = 0; i < sectorCount; i++)
-    { if (_SSFFSReadAnyHeader(ctxOpt, NULL, i, &hdr, NULL)) headers++; }
+    headers = _SSFFSFormatHeaders(ctxOpt, sectorCount);
     for (pass = 0; (pass < 5u) && (empties < 2u); pass++)
     {
         for (i = 0; (i < sectorCount) && (empties < 2u); i++)
         {
-            /* Does the sector already have a new header? */
-            if (isBlank[i] || (_SSFFSReadHeader(ctxOpt, i, &hdr) && (hdr.generation == newGen)))
-            { continue; }
+            /* Does the sector already have a new header, or did it fail? */
+            if (isDone[i]) continue;
             hasHeader = _SSFFSReadAnyHeader(ctxOpt, NULL, i, &hdr, NULL);
+            /* Is there no header because the flash does not answer? Then nothing is erased */
+            if (hasHeader == false)
+            {
+                if (_SSFFSFormatAnswering(ctxOpt, sectorCount) == SSF_FS_NO_SECTOR)
+                { return SSF_FS_OUTCOME_DEVICE; }
+                hasHeader = _SSFFSReadAnyHeader(ctxOpt, NULL, i, &hdr, NULL);
+            }
             /* Are other sectors taken first? */
             if ((hasHeader && (headers == 1u)) || (_SSFFSFormatRank(ctxOpt, i, maxGen) > pass))
             { continue; }
@@ -1098,22 +1165,33 @@ static SSFFSOutcome_t _SSFFSFormatSectors(void *ctxOpt, uint16_t sectorCount,
                 /* Yes, marked obsolete first: a cut erase may leave its header reading good */
                 (void)_SSFFSProgramObsolete(ctxOpt, i);
             }
+            /* Did the sector get its header? If not, one bad sector must not end every Format */
             if (_SSFFSFormatSector(ctxOpt, i, sectorCount, newGen, maxEraseCount, recKeyOpt,
-                                   kcvOpt, saltOpt, true) == false)
-            {
-                return SSF_FS_OUTCOME_DEVICE;
-            }
-            if (hasHeader == false) headers++;
-            empties++;
+                                   kcvOpt, saltOpt, true)) empties++;
+            else if (_SSFFSFormatMayGoOn(ctxOpt, sectorCount, i, maxGen,
+                                         (empties == 0u) && (pass == 4u)) == false)
+            { return SSF_FS_OUTCOME_DEVICE; }
+            isDone[i] = true;
+            headers = _SSFFSFormatHeaders(ctxOpt, sectorCount);
         }
     }
+    /* Do too few sectors work? */
+    if (empties < 2u) return SSF_FS_OUTCOME_DEVICE;
 
     /* The same for one that does not read: it may be the old volume's, so it goes last */
     for (i = 0; i < sectorCount; i++)
     {
-        /* Does the sector have no header now, and may one of an older volume come back? */
-        if ((_SSFFSReadAnyHeader(ctxOpt, NULL, i, &hdr, NULL) == false) &&
-            _SSFFSMayHeaderReturn(ctxOpt, i, newGen, true)) (void)_SSFFSEraseVerify(ctxOpt, i);
+        for (pass = 0; pass < 2u; pass++)
+        {
+            /* Does the sector have a header now, or can none of an older volume come back? */
+            if (_SSFFSReadAnyHeader(ctxOpt, NULL, i, &hdr, NULL) ||
+                (_SSFFSMayHeaderReturn(ctxOpt, i, newGen, true) == false)) break;
+            /* No, does any sector read now? If not this one may have the new header */
+            if (_SSFFSFormatAnswering(ctxOpt, sectorCount) == SSF_FS_NO_SECTOR)
+            { return SSF_FS_OUTCOME_DEVICE; }
+        }
+        /* Is it so twice, with the flash answering in between? */
+        if (pass == 2u) (void)_SSFFSEraseVerify(ctxOpt, i);
     }
     return SSF_FS_OUTCOME_OK;
 }
@@ -1268,6 +1346,45 @@ static bool _SSFFSIsExtentGood(SSFFSVol_t *vol, uint16_t i, const SSFFSSlot_t *s
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Remembers slot k of sector i as lost: the next change voids it, however it reads by then.     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSNoteLost(SSFFSVol_t *vol, uint16_t i, uint16_t k)
+{
+    uint8_t n;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(i < vol->sectorCount);
+
+    vol->isLostOwed = true;
+    for (n = 0; n < vol->lostCount; n++)
+    { if ((vol->lost[n].sector == i) && (vol->lost[n].slot == k)) return; }
+    /* Is there no place? Mount keeps its first ones; a change has voided them before it goes on */
+    if (n == SSF_FS_LOST_KEPT)
+    {
+        if (vol->magic != SSF_FS_INIT_MAGIC) return;
+        n--;
+    }
+    else vol->lostCount++;
+    vol->lost[n].sector = i;
+    vol->lost[n].slot = k;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if slot k of sector i, just read bad, reads good after all in Mount.             */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSMountReadAgain(SSFFSVol_t *vol, uint16_t i, uint16_t k, SSFFSSlot_t *slotOut)
+{
+    /* The layout found it good: a weak bit that turns within Mount must not leave it unnoted */
+    SSF_REQUIRE((vol != NULL) && (slotOut != NULL));
+
+    /* Is the volume mounted, or is the slot void? */
+    if ((vol->magic == SSF_FS_INIT_MAGIC) || _SSFFSIsSlotVoid(vol, i, k)) return false;
+    if (_SSFFSReadSlot(vol, i, k, slotOut)) return true;
+    _SSFFSNoteLost(vol, i, k);
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Advances (*iInOut, *kInOut) to the next valid slot of a data sector; false when none remain.  */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSNextSlot(SSFFSVol_t *vol, uint16_t *iInOut, uint16_t *kInOut,
@@ -1288,7 +1405,8 @@ static bool _SSFFSNextSlot(SSFFSVol_t *vol, uint16_t *iInOut, uint16_t *kInOut,
             /* Yes, try its remaining slots */
             while (*kInOut < vol->sector[*iInOut].slotCount)
             {
-                if (_SSFFSReadSlot(vol, *iInOut, *kInOut, slotOut)) return true;
+                if (_SSFFSReadSlot(vol, *iInOut, *kInOut, slotOut) ||
+                    _SSFFSMountReadAgain(vol, *iInOut, *kInOut, slotOut)) return true;
                 (*kInOut)++;
             }
         }
@@ -1680,7 +1798,7 @@ static bool _SSFFSPlaceLost(SSFFSVol_t *vol, uint16_t i, uint16_t k, uint8_t *bo
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true unless the slot position at pos, above dataBottom, has any written byte.         */
+/* Returns true unless the slot position at pos, all of it below dataBottom, has a written byte. */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSMountIsSlotAreaEnd(SSFFSVol_t *vol, uint16_t i, uint32_t pos,
                                      uint32_t dataBottom)
@@ -1722,14 +1840,21 @@ static void _SSFFSMountGap(SSFFSVol_t *vol, uint16_t i, uint16_t k, bool isPlace
     /* isPlaced: the data of every lost slot is known to lie above dataBottom */
     SSFFSSector_t *sec;
     bool isRetiring;
+    bool isUsed;
 
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(i < vol->sectorCount);
 
     sec = &vol->sector[i];
     isRetiring = ((sec->marks & SSF_FS_MARK_RETIRING) != 0);
-    /* Was its retirement cut, or did a unit decay, and does it hold nothing? */
-    if (isRetiring && (k == 0))
+    /* Does it hold nothing, but two looks show bytes that a cut erase may have left? */
+    isUsed = (k == 0) &&
+             (_SSFFSGapBottom(vol, i, SSF_FS_HEADER_REGION, SSF_FS_SECTOR_SIZE) !=
+              SSF_FS_SECTOR_SIZE) &&
+             (_SSFFSGapBottom(vol, i, SSF_FS_HEADER_REGION, SSF_FS_SECTOR_SIZE) !=
+              SSF_FS_SECTOR_SIZE);
+    /* So, or was its retirement cut, or did a unit decay, and does it hold nothing? */
+    if (isUsed || (isRetiring && (k == 0)))
     {
         /* Yes, it is erased before it is used */
         sec->marks = 0;
@@ -1862,12 +1987,7 @@ static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
                 lostSlots++;
                 lostRun++;
                 /* One already void can never count again: it takes no place */
-                if ((vol->lostCount < SSF_FS_LOST_KEPT) && (_SSFFSIsSlotVoid(vol, i, k) == false))
-                {
-                    vol->lost[vol->lostCount].sector = i;
-                    vol->lost[vol->lostCount].slot = k;
-                    vol->lostCount++;
-                }
+                if (_SSFFSIsSlotVoid(vol, i, k) == false) _SSFFSNoteLost(vol, i, k);
                 /* Did the body not read, or is there no place for the slot? */
                 if ((isBodyRead == false) || (_SSFFSPlaceLost(vol, i, k, body, &proven) == false))
                 { isPlaced = false; }
@@ -1935,7 +2055,8 @@ static bool _SSFFSIsVersionCompleteOnce(SSFFSVol_t *vol, SSFFSVersion_t *ver,
     if (scr->mask != (uint32_t)((1ull << SSF_FS_VER_EXT_COUNT(ver)) - 1u)) return false;
     for (e = 0; e < SSF_FS_VER_EXT_COUNT(ver); e++)
     {
-        if (_SSFFSReadSlot(vol, ver->ext[e].sector, ver->ext[e].slot, &slot) == false)
+        if ((_SSFFSReadSlot(vol, ver->ext[e].sector, ver->ext[e].slot, &slot) == false) &&
+            (_SSFFSMountReadAgain(vol, ver->ext[e].sector, ver->ext[e].slot, &slot) == false))
         { return false; }
         /* Is it one extent, whose CRC, already checked over the data, is the file CRC? */
         if (SSF_FS_VER_EXT_COUNT(ver) == 1u) crc = slot.extCRC;
@@ -3269,6 +3390,8 @@ static bool _SSFFSWriteExtent(SSFFSVol_t *vol, uint16_t i, SSFFSSlot_t *slotInOu
             sec->slotCount--;
             sec->dataBottom += padded;
         }
+        /* No, it may read whole later: voided before the next change is answered */
+        else _SSFFSNoteLost(vol, i, locOut->slot);
         return false;
     }
     if (isSlotOutOpt != NULL) *isSlotOutOpt = true;
@@ -4138,12 +4261,13 @@ static SSFFSOutcome_t _SSFFSCopyRecord(SSFFSVol_t *vol, uint16_t v, uint16_t k, 
 static bool _SSFFSTombCopySlot(SSFFSVol_t *vol, const SSFFSEntry_t *ent, uint16_t *kOut)
 {
     SSFFSSlot_t slot;
-    uint16_t i = ent->tomb.sector;
+    uint16_t i;
     uint16_t k;
     uint8_t c;
 
     SSF_REQUIRE((vol != NULL) && (ent != NULL) && (kOut != NULL));
 
+    i = ent->tomb.sector;
     for (c = 0; c < 2u; c++)
     {
         /* Is it the first try, the slot after? */
@@ -4204,11 +4328,12 @@ static bool _SSFFSFitsWithRest(SSFFSVol_t *vol, const SSFFSVersion_t *ver, uint1
                                uint16_t dest)
 {
     SSFFSSlot_t slot;
-    uint32_t bytes = vol->sector[v].liveBytes + SSF_FS_SLOT_REGION;
+    uint32_t bytes;
     uint8_t x;
 
     SSF_REQUIRE((vol != NULL) && (ver != NULL));
 
+    bytes = vol->sector[v].liveBytes + SSF_FS_SLOT_REGION;
     if (dest == SSF_FS_NO_SECTOR) return false;
     for (x = 0; x < SSF_FS_VER_EXT_COUNT(ver); x++)
     {
@@ -4605,6 +4730,38 @@ static void _SSFFSReclaimUndo(SSFFSVol_t *vol, uint16_t v, uint16_t dest)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Points the index at each unused copy whose own record in the index no longer reads good.      */
+/* --------------------------------------------------------------------------------------------- */
+static SSF_NOINLINE void _SSFFSTakeCopies(SSFFSVol_t *vol)
+{
+    /* Reclaim erases or voids unused copies: one may be the last good one of its record */
+    SSFFSSlot_t slot;
+    SSFFSSlot_t used;
+    SSFFSEntry_t *ent;
+    SSFFSLoc_t loc;
+    uint16_t i = 0;
+    uint16_t k = 0;
+    bool isFirst = true;
+
+    SSF_REQUIRE(vol != NULL);
+
+    while (_SSFFSNextSlot(vol, &i, &k, &isFirst, &slot))
+    {
+        if (_SSFFSIsUnusedCopy(vol, i, k, &slot) == false) continue;
+        ent = &vol->entry[_SSFFSFind(vol, slot.name)];
+        /* Is it of the previous version? Reclaim keeps that only where it stands */
+        if (((ent->flags & SSF_FS_ENTRY_HAS_CURRENT) == 0) ||
+            (slot.sequence != ent->current.sequence)) continue;
+        loc = ent->current.ext[slot.extIndex];
+        /* Does the record in the index read good? */
+        if (_SSFFSReadSlot(vol, loc.sector, loc.slot, &used) &&
+            _SSFFSIsExtentGood(vol, loc.sector, &used)) continue;
+        /* No, a copy that does takes its place */
+        (void)_SSFFSUseOtherCopy(vol, ent, slot.extIndex, loc.sector);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Reclaims sector v: moves its live records, then erases it; OK, FULL or DEVICE.                */
 /* --------------------------------------------------------------------------------------------- */
 static SSFFSOutcome_t _SSFFSReclaimSector(SSFFSVol_t *vol, uint16_t v)
@@ -4621,7 +4778,8 @@ static SSFFSOutcome_t _SSFFSReclaimSector(SSFFSVol_t *vol, uint16_t v)
     /* Is v a data sector? */
     if (sec->state == SSF_FS_SECTOR_DATA)
     {
-        /* Yes, can no step take its live records? */
+        /* Yes, can no step take its live records, those of the copies it needs included? */
+        _SSFFSTakeCopies(vol);
         if (_SSFFSReclaimPlan(vol, v, &step) == false) return SSF_FS_OUTCOME_FULL;
         for (e = 0; e < SSF_FS_MAX_FILES; e++)
         {

@@ -2199,12 +2199,13 @@ static void _SSFNANDUTPortDown(void)
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests the wear spread over reboots with the task pumped (A3-05): a block erased ahead    */
 /* and not yet used has no count at the next mount; it is not taken as the least worn block,     */
-/* so the same few blocks are not erased at every boot. It takes the lowest count read, so the   */
-/* spread grows with SSF_NAND_PRE_ERASED: the most worn block has 1.02 times the mean at 0, 1.15 */
-/* at 2, 1.24 at 3, 1.29 at 4, 2.23 at 8 and 1.72 at 16 and up (NL08), about the same after      */
-/* 24,000 and 40,000 steps.                                                                      */
+/* so the same few blocks are not erased at every boot. The most worn block has 1.01 times the   */
+/* mean with SSF_NAND_PRE_ERASED 0 and up to 1.08 with more. With isInTurn the sectors are       */
+/* written in turn and a boot comes every 2 programs (H3-02 of wip/fs_audit_7.txt): 1.02, and    */
+/* 3.9 when the lowest block number won among equals. Each block in use keeps its count over a   */
+/* mount, and the least worn block is taken wherever it stands.                                  */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFNANDUTRebootWear(void)
+static void _SSFNANDUTRebootWear(bool isInTurn)
 {
     uint32_t step;
     uint32_t r = 4321u;
@@ -2212,15 +2213,16 @@ static void _SSFNANDUTRebootWear(void)
     uint64_t total = 0;
     uint16_t s;
     uint16_t b;
+    uint16_t best;
 
     _SSFNANDUTFresh();
     for (step = 0; step < 12000u; step++)
     {
         r = (r * 1103515245u) + 12345u;
-        s = (uint16_t)((r >> 16) % SSF_NAND_UT_SECTORS);
+        s = (uint16_t)((isInTurn ? step : (r >> 16)) % SSF_NAND_UT_SECTORS);
         _SSFNANDUTAppend(s, 20u + ((r >> 4) % 40u), (uint8_t)step);
         (void)SSFNANDTask(&_ssfNANDUTNand);
-        if ((step % 20u) == 19u) SSF_ASSERT(_SSFNANDUTMount());
+        if ((step % (isInTurn ? 2u : 20u)) == 1u) SSF_ASSERT(_SSFNANDUTMount());
     }
     _SSFNANDUTCheck();
     for (b = 0; b < SSF_NAND_UT_BLOCKS; b++)
@@ -2228,10 +2230,33 @@ static void _SSFNANDUTRebootWear(void)
         total += _ssfNANDUTEraseCounts[b];
         if (_ssfNANDUTEraseCounts[b] > maxCount) maxCount = _ssfNANDUTEraseCounts[b];
     }
-    /* The most worn block is within half again of the mean; two and a half times it with more */
-    /* blocks erased ahead                                                                     */
-    SSF_ASSERT(((uint64_t)maxCount * SSF_NAND_UT_BLOCKS * 2u) <=
-               (total * ((SSF_NAND_PRE_ERASED <= 4u) ? 3u : 5u)));
+    /* The most worn block is within a quarter of the mean */
+    SSF_ASSERT(((uint64_t)maxCount * SSF_NAND_UT_BLOCKS * 4u) <= (total * 5u));
+
+    /* The count of a block in use is on its pages */
+    SSF_ASSERT(_SSFNANDUTMount());
+    for (s = 0; s < SSF_NAND_UT_SECTORS; s++)
+    {
+        b = _ssfNANDUTNand.sector[s].block;
+        SSF_ASSERT((_ssfNANDUTNand.eraseCount[b] * 2u) >= _ssfNANDUTEraseCounts[b]);
+    }
+
+    /* Of all free blocks, the last in the order they are looked at is the least worn */
+    _SSFNANDUTFresh();
+    SSF_ASSERT(_SSFNANDUTProgram(0, 0, 10, 1));
+    best = SSF_NAND_UT_NONE;
+    for (step = 1; step < SSF_NAND_UT_BLOCKS; step++)
+    {
+        b = (uint16_t)((_ssfNANDUTNand.mapBlock + step) % SSF_NAND_UT_BLOCKS);
+        if (_ssfNANDUTNand.blockState[b] != SSF_NAND_UT_STATE_FREE) continue;
+        _ssfNANDUTNand.eraseCount[b] = 100u;
+        best = b;
+    }
+    SSF_ASSERT(best != SSF_NAND_UT_NONE);
+    _ssfNANDUTNand.eraseCount[best] = 50u;
+    maxCount = _ssfNANDUTEraseCounts[best];
+    SSF_ASSERT(_SSFNANDUTProgram(1, 0, 10, 2));
+    SSF_ASSERT(_ssfNANDUTEraseCounts[best] == (maxCount + 1u));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -4241,7 +4266,8 @@ static void _SSFNANDUTTaskOutage(void)
     ahead = 0;
     for (block = 0; block < SSF_NAND_UT_BLOCKS; block++)
     { if (_ssfNANDUTNand.blockState[block] == SSF_NAND_UT_STATE_ERASED) ahead++; }
-    SSF_ASSERT(ahead == SSF_NAND_UT_AHEAD);
+    /* All but the map block and the sector's, if that many are asked for */
+    SSF_ASSERT(ahead == SSF_MIN(SSF_NAND_PRE_ERASED, SSF_NAND_UT_BLOCKS - 2u));
     SSFNANDSimReadFailAt(&_ssfNANDUTSim, 0, UINT32_MAX);
     for (i = 0; i < 6u; i++) SSF_ASSERT(_SSFNANDUTErase(0) == false);
     SSFNANDSimReadFailAt(&_ssfNANDUTSim, 0, 0);
@@ -4257,6 +4283,38 @@ static void _SSFNANDUTTaskOutage(void)
     SSFNANDSimReadFailAt(&_ssfNANDUTSim, 0, UINT32_MAX);
     for (i = 0; i < 20u; i++) SSF_ASSERT(SSFNANDTask(&_ssfNANDUTNand) == false);
     SSFNANDSimReadFailAt(&_ssfNANDUTSim, 0, 0);
+    _SSFNANDUTCheck();
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a block erased ahead whose first page no longer reads (H3-01 of                    */
+/* wip/fs_audit_7.txt): it is erased again before it is used; the simulator traps a program of a */
+/* page that does not read erased.                                                               */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTAheadDecay(void)
+{
+    uint32_t erases;
+    uint16_t b;
+    uint16_t i;
+
+    if (SSF_NAND_UT_AHEAD == 0u) return;
+    _SSFNANDUTFresh();
+    _SSFNANDUTAppend(0, 10u, 1u);
+    while (SSFNANDTask(&_ssfNANDUTNand)) { }
+    /* The next block taken: the only one erased ahead that is left */
+    for (b = 0; _ssfNANDUTNand.blockState[b] != SSF_NAND_UT_STATE_ERASED; b++) { }
+    for (i = (uint16_t)(b + 1u); i < SSF_NAND_UT_BLOCKS; i++)
+    {
+        if (_ssfNANDUTNand.blockState[i] == SSF_NAND_UT_STATE_ERASED)
+        { _ssfNANDUTNand.blockState[i] = SSF_NAND_UT_STATE_FREE; }
+    }
+    for (i = 0; i < 3u; i++)
+    { SSF_ASSERT(SSFNANDSimFlipBit(&_ssfNANDUTSim, b, 0, (uint16_t)(40u + i), 1)); }
+    erases = _ssfNANDUTEraseCounts[b];
+    for (i = 0; (i < 200u) && (_ssfNANDUTEraseCounts[b] == erases); i++)
+    { _SSFNANDUTAppend((uint16_t)(i % SSF_NAND_UT_SECTORS), 100u, (uint8_t)i); }
+    SSF_ASSERT(_ssfNANDUTEraseCounts[b] > erases);
+    SSF_ASSERT(_SSFNANDUTFailedBlocks() == 0);
     _SSFNANDUTCheck();
 }
 
@@ -4289,7 +4347,8 @@ void SSFNANDUnitTest(void)
     _SSFNANDUTTransient();
     _SSFNANDUTMountFlicker();
     _SSFNANDUTPortDown();
-    _SSFNANDUTRebootWear();
+    _SSFNANDUTRebootWear(false);
+    _SSFNANDUTRebootWear(true);
     _SSFNANDUTOneCodeword();
     _SSFNANDUTRefine();
     _SSFNANDUTGeometries();
@@ -4299,7 +4358,6 @@ void SSFNANDUnitTest(void)
     _SSFNANDUTMarks();
     _SSFNANDUTRetired();
     _SSFNANDUTLeftMaps();
-    _SSFNANDUTSureMaps();
     _SSFNANDUTHeldBlocks();
     _SSFNANDUTFailedMoves(true);
     _SSFNANDUTFailedMoves(false);
@@ -4315,6 +4373,8 @@ void SSFNANDUnitTest(void)
     {
         _SSFNANDUTEcc();
         _SSFNANDUTErasedBits();
+        _SSFNANDUTAheadDecay();
+        _SSFNANDUTSureMaps();
         _SSFNANDUTStuckBits();
         _SSFNANDUTCompactBad();
         _SSFNANDUTFirm();

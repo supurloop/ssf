@@ -1,0 +1,16 @@
+Control: Format stops at the first sector that fails: one that no longer erases stops every Format.
+Entry: AR17
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1138,8 +1138,7 @@ static SSFFSOutcome_t _SSFFSFormatSector
+             /* Did the sector get its header? If not, one bad sector must not end every Format */
+             if (_SSFFSFormatSector(ctxOpt, i, sectorCount, newGen, maxEraseCount, recKeyOpt,
+                                    kcvOpt, saltOpt, true)) empties++;
+-            else if (_SSFFSFormatMayGoOn(ctxOpt, sectorCount, i, maxGen,
+-                                         (empties == 0u) && (pass == 4u)) == false)
++            else if (true)
+             { return SSF_FS_OUTCOME_DEVICE; }
+             isDone[i] = true;
+             headers = _SSFFSFormatHeaders(ctxOpt, sectorCount);

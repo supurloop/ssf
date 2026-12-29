@@ -4,8 +4,8 @@ Caught-by: unit
 
 --- a/_storage/ssfnand.c
 +++ b/_storage/ssfnand.c
-@@ -649,7 +649,7 @@ static uint16_t _SSFNANDLeastWorn(const
-     {
+@@ -651,7 +651,7 @@ static uint16_t _SSFNANDLeastWorn(const
+         b = (uint16_t)((first + i) % nand->geo.blockCount);
          if (nand->blockState[b] != state) continue;
          /* Is it the first in state, or less worn than the best so far? */
 -        if ((best == SSF_NAND_NONE) || (nand->eraseCount[b] < nand->eraseCount[best])) best = b;

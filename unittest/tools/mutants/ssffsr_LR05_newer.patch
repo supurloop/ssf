@@ -4,13 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -1253,8 +1253,7 @@ static bool _SSFFSRMountIsMisread(SSFFSR
-         /* Is it newer? If not it is the oldest one */
-         if (_SSFFSRIsHeaderOurs(h, k, vol->sectorCount) && (h->sequence > vol->headSequence))
-         {
--            vol->isSkipNext = true;
--            return true;
-+            return false;
+@@ -1265,7 +1265,7 @@ static bool _SSFFSRMountIsMisread(SSFFSR
+             if (_SSFFSRIsHeaderOurs(h, j, vol->sectorCount) && (h->sequence > vol->headSequence))
+             {
+                 if (back > 1u) vol->isSkipNext = true;
+-                return true;
++                return false;
+             }
          }
-     }
-     else if (_SSFFSRMayBeNewer(vol, k))
+         /* No, may it be newer? The first is judged below, by a stricter rule */

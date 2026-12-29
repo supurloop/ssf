@@ -77,6 +77,7 @@
 #                  last program failed), until a file is removed
 #   TMFBADSEC      in a history with a sector that never erases or a unit that never programs:
 #                  removed names keep their entries through Mount and Reclaim
+#   TMFVOID        in the call whose program to void a name hidden at Mount failed
 #                  Any other TOO_MANY_FILES with an entry free fails: TMF, TMFPUMP (still after
 #                  reclaim), TMFMOUNT (still after Mount) (A5-06)
 #   RMFULL         a remove's FULL after a device failure; RMFULLPUMP and RMFULLMOUNT (still FULL
@@ -209,7 +210,7 @@ if [ -e "$out/log/build_failed" ]; then
 fi
 
 # One line per job: a log name, then the command
-accept=TMFBUSY,TMFEXCL,TMFPUMPX,TMFHELD,TMFNOROOM,TMFBADSEC,RMFULL,RMHALFVOID,MAXW,FMTMIX,RESIDUE
+accept=TMFBUSY,TMFEXCL,TMFVOID,TMFPUMPX,TMFHELD,TMFNOROOM,TMFBADSEC,RMFULL,RMHALFVOID,MAXW,FMTMIX,RESIDUE
 list() {
     if [ "$what" = all ] || [ "$what" = nand ]; then
         for b in $nand_names; do for m in 7 17 31 33 79 129 257 545 1055 2063; do

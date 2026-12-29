@@ -227,9 +227,9 @@ typedef struct
     uint16_t sectorCount;
     uint16_t activeSector;
     bool encrypted;
-    SSFFSLoc_t lost[SSF_FS_LOST_KEPT]; /* Slots the last Mount found lost, lostCount of them */
+    SSFFSLoc_t lost[SSF_FS_LOST_KEPT]; /* Slots found lost, or whose program failed; lostCount */
     uint8_t lostCount;
-    bool isLostOwed;                   /* Mount found lost slots; void them before a change */
+    bool isLostOwed;                   /* There are lost slots; void them before a change */
     bool isLiveOwed;                   /* A failed read made liveBytes too low; count again */
     bool isTombOwed;                   /* A deletion record may lack a copy; reclaim looks */
     bool isReleaseOwed;                /* An erase finished mid-write; release its tombstones */

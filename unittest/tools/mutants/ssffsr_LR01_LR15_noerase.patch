@@ -1,0 +1,14 @@
+Control: after a Mount that found a weak newer header past bad sectors, the next open does not erase it: if a bad sector works again, the weak header stays and is the newest later.
+Entry: LR01, LR15
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1865,7 +1865,6 @@ static SSFFSROutcome_t _SSFFSROpenSector
+ 
+     /* An erase-ahead still unfinished is finished first */
+     if (vol->spareState == SSF_FSR_SPARE_ERASING) (void)_SSFFSRFinishErase(vol);
+-    if (vol->isNewerAfter) _SSFFSREraseNewer(vol);
+ 
+     /* Never as far as the head, the only sector sure to hold the volume */
+     max = SSF_MIN((uint16_t)(vol->sectorCount - 2u), (uint16_t)SSF_FSR_MAX_PASSED);

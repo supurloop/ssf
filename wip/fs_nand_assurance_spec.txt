@@ -252,7 +252,8 @@ NL03 [D5] The newest acknowledged page of the device decays before another write
      with true, as before it.
 NL04 [D6] Too few good blocks (NP13): a program or erase that could only be made with a block kept
      against a later fault returns false, for good if no block comes free. Data still reads.
-NL05 The page sequence (2^32 - 1 programs) or a sector's generation (2^32 - 2) has run out.
+NL05 The page sequence or the map's epoch has reached 0xFFF00000: programs and erases return false
+     until a new Format.
 NL06 A block that did not erase in Format keeps its data, and an unrepeated cut Format leaves blocks:
      a sector may then show data from before the Format.
 NL07 Changed geometry, partitions or layer version with no new Format (NP07).

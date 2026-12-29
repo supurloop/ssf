@@ -246,14 +246,17 @@ D6-10  FIXED Low       55 functions of ssfnand.c have no assertion and are not l
               2 of ssfcfg.c; the helpers left without are listed in ssfnand.md, ssffs.md and ssffsr.md. ssfnand.c grows from
               8.2 to 9.1 KB of flash. 71 mutant patches were made again for the new lines, each with the same change.
 
-INFO
+INFO (fixed 2026-12-28 but for what is marked OPEN)
 D1-08  "Damaged free space" in ssffs.md: a cut erase can cause it too.
 D1-09  an idle SSFFSReclaim() can poll IS_BUSY 3 times; ssffs.md says 2.
+       FIXED: measured in the unit tests, at most 3 in a Reclaim or Remove and 5 in a WriteFile; ssffs.md says so.
 D4-05  ssfnandsim does not trap a program after an erase that failed LATE; nandcheck does.
+       FIXED: it traps now, until the block is erased again; its unit test, document and header say so.
 D4-06  wrong comment at SSFNANDSimPageRead().
 D5-03  ssffsr.md:416: a crafted header can also give MISMATCH, not only KEY.
 D6-08  stale words: NL05 (generation; the limit is 0xFFF00000), fsfuzz/run.sh, features.sh header, ssfnand_upper_main.c:1339.
-D6-11  169 of 454 function header comments are longer than one line; ssffs.c:61 has 101 characters.
+       FIXED. NL05 reworded, approved by the user.
+D6-11  OPEN: 169 of 454 function header comments are longer than one line; ssffs.c:61 has 101 characters (that line: fixed with D6-09).
 
 STANDARD: only D1-05, D1-06, D2-05, D2-06 and D6-08 need words in a standard, all to state a gap or
   correct a word. None changes what is promised for the cases already covered.

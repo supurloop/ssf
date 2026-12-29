@@ -34,7 +34,7 @@
 #            cycle to the next); 2 failed programs and erases of five kinds; 4 port outages; 8 bits
 #            corrected, and single reads that do not correct; 16 a cut page reads erased at some
 #            power cycles; 32 it stops reading within a mount; 64 pages decay; 128 the page
-#            sequence near its end; 256 the sector generations near theirs; 512 a cut page may
+#            sequence near its end; 256 the map's epoch near its end; 512 a cut page may
 #            change at any read; 1024 a factory bad and a worn block; 2048 as few blocks as Format
 #            takes. Run here: 7 17 31 33 79 129 257 545 1055 2063.
 #            Each device geometry is drawn: 4 to 64 pages a block, 1 to 16 codewords, 1 or 2

@@ -54,7 +54,7 @@
 /* Block state flags */
 #define SSF_NAND_SIM_BLOCK_FACTORY_BAD (0x01u) /* Never programmed or erased (DR08) */
 #define SSF_NAND_SIM_BLOCK_WORN        (0x02u) /* Every program and erase fails */
-#define SSF_NAND_SIM_BLOCK_INCOMPLETE  (0x04u) /* Last erase did not finish: no program */
+#define SSF_NAND_SIM_BLOCK_INCOMPLETE  (0x04u) /* Last erase cut or failed: no program  */
 #define SSF_NAND_SIM_BLOCK_WEAK        (0x08u) /* Silently failed erase: programs land torn */
 
 typedef enum
@@ -452,7 +452,7 @@ static bool _SSFNANDSimBadRead(SSFNANDSim_t *sim, uint8_t *dataOut, uint8_t *spa
 /* --------------------------------------------------------------------------------------------- */
 /* Port read of a whole page: copies its data to dataOut and spare to spareOut (either may be    */
 /* NULL) and sets *eccOut and *bitsOut (the worst codeword's corrected bits; optional). Returns  */
-/* false, with nothing written or counted, while powered off or in a read outage.                */
+/* false while powered off or in a read outage: the outputs then hold a fill, not page data.     */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFNANDSimPageRead(void *ctx, uint16_t block, uint16_t page, uint8_t *dataOut,
                         uint8_t *spareOut, SSFNANDEcc_t *eccOut, uint8_t *bitsOut)
@@ -702,7 +702,12 @@ bool SSFNANDSimBlockErase(void *ctx, uint16_t block)
         return true;
     }
     _SSFNANDSimEraseApply(sim, block);
-    if (op == SSF_NAND_SIM_OP_FAIL_LATE) return false;
+    if (op == SSF_NAND_SIM_OP_FAIL_LATE)
+    {
+        /* Erased, but reported as failed: no program may trust it */
+        sim->blockState[block] |= SSF_NAND_SIM_BLOCK_INCOMPLETE;
+        return false;
+    }
     if (op == SSF_NAND_SIM_OP_FAIL_SILENT) sim->blockState[block] |= SSF_NAND_SIM_BLOCK_WEAK;
     return true;
 }

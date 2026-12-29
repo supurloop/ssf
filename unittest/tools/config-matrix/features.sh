@@ -256,6 +256,13 @@
 #   nandupper2, nandupper4, nandupper8   ssffs and ssffsr on ssfnand at program units 2, 4 and 8
 #                (the program ssfnand-upper-p16 alone, at that unit; the build runs 1 and 16)
 #   nandparts255 SSF_NAND_MAX_PARTS 255
+#   nandcw1      SSF_NAND_SIM_MAX_CODEWORDS 1 (the test's device then has 1 codeword, not 2)
+#   nanderr1     SSF_NAND_SIM_MAX_ERRORS 1 (the cases that need more bit errors at once are left
+#                out)
+#   nandmin      SSF_NAND_MAX_BLOCKS 40, MAX_PAGES_PER_BLOCK 8, MAX_PAGE_SIZE 512, MAX_SPARE_SIZE
+#                16, MAX_SECTORS 6: the test's own device exactly
+#   nandmax      SSF_NAND_MAX_BLOCKS 15808, MAX_PAGES_PER_BLOCK 512, MAX_PAGE_SIZE 16384,
+#                MAX_SPARE_SIZE 2048 (the geometry cases then reach the largest device)
 #
 # Slow parts of the storage tests (spec T12), each at program units 16 and 1; minutes each, so they
 # run only when named. slow_runs.txt beside this directory has the last results:
@@ -264,13 +271,6 @@
 #   fsrexhaust, fsrexhaustp1   the same for ssffsr, in 4 KB sectors (64 KB: over 50 min)
 #   fsendure, fsrendure     their endurance tests, with the wear reports
 #   nandupperall  ssffs and ssffsr on ssfnand with a fault at every NAND operation (NUP_STRIDE 1)
-#   nandcw1      SSF_NAND_SIM_MAX_CODEWORDS 1 (the test's device then has 1 codeword, not 2)
-#   nanderr1     SSF_NAND_SIM_MAX_ERRORS 1 (the cases that need more bit errors at once are left
-#                out)
-#   nandmin      SSF_NAND_MAX_BLOCKS 40, MAX_PAGES_PER_BLOCK 8, MAX_PAGE_SIZE 512, MAX_SPARE_SIZE
-#                16, MAX_SECTORS 6: the test's own device exactly
-#   nandmax      SSF_NAND_MAX_BLOCKS 15808, MAX_PAGES_PER_BLOCK 512, MAX_PAGE_SIZE 16384,
-#                MAX_SPARE_SIZE 2048 (the geometry cases then reach the largest device)
 #
 # The curve / RSA-size combinations and crypto profiles of run.sh (which needs MSBuild on
 # Windows and runs the full suite), here with the targeted tests:

@@ -1022,12 +1022,15 @@ static void _SSFNANDSimUTFail(void)
         SSF_ASSERT(_SSFNANDSimUTOutIsErased());
     }
 
-    /* Erase LATE: false, but the block is erased and usable */
+    /* Erase LATE: false, and the block reads erased; but a program into it traps until it is */
+    /* erased again                                                                           */
     SSF_ASSERT(SSFNANDSimPageProgram(&sim, 0, 0, _ssfNANDSimUTData, _ssfNANDSimUTSpare));
     SSFNANDSimFailAt(&sim, 0, SSF_NAND_SIM_FAIL_LATE);
     SSF_ASSERT(SSFNANDSimBlockErase(&sim, 0) == false);
     SSF_ASSERT(_SSFNANDSimUTRead(&sim, 0, 0, NULL) == SSF_NAND_ECC_OK);
     SSF_ASSERT(_SSFNANDSimUTOutIsErased());
+    SSF_ASSERT_TEST(SSFNANDSimPageProgram(&sim, 0, 0, _ssfNANDSimUTData, _ssfNANDSimUTSpare));
+    SSF_ASSERT(SSFNANDSimBlockErase(&sim, 0));
     SSF_ASSERT(SSFNANDSimPageProgram(&sim, 0, 0, _ssfNANDSimUTData, _ssfNANDSimUTSpare));
     SSF_ASSERT(_SSFNANDSimUTRead(&sim, 0, 0, NULL) == SSF_NAND_ECC_OK);
 
@@ -1111,8 +1114,8 @@ static void _SSFNANDSimUTBadBlocks(void)
     SSF_ASSERT(SSFNANDSimPageProgram(&sim, 3, 2, _ssfNANDSimUTData, _ssfNANDSimUTSpare) == false);
     SSF_ASSERT(_SSFNANDSimUTRead(&sim, 3, 2, NULL) == SSF_NAND_ECC_UNCORRECTABLE);
 
-    /* An erase armed LATE completes: the block takes a program, which fails as worn. One armed */
-    /* SILENT completes and leaves the block weak                                              */
+    /* An erase armed LATE completes, but a program traps. One armed SILENT completes and leaves */
+    /* the block weak                                                                           */
     SSFNANDSimFailAt(&sim, 0, SSF_NAND_SIM_FAIL_LATE);
     SSF_ASSERT(SSFNANDSimBlockErase(&sim, 3) == false);
     for (pg = 0; pg < SSF_NAND_SIM_UT_PPB; pg++)
@@ -1120,7 +1123,7 @@ static void _SSFNANDSimUTBadBlocks(void)
         SSF_ASSERT(_SSFNANDSimUTRead(&sim, 3, pg, NULL) == SSF_NAND_ECC_OK);
         SSF_ASSERT(_SSFNANDSimUTOutIsErased());
     }
-    SSF_ASSERT(SSFNANDSimPageProgram(&sim, 3, 0, _ssfNANDSimUTData, _ssfNANDSimUTSpare) == false);
+    SSF_ASSERT_TEST(SSFNANDSimPageProgram(&sim, 3, 0, _ssfNANDSimUTData, _ssfNANDSimUTSpare));
     SSFNANDSimFailAt(&sim, 0, SSF_NAND_SIM_FAIL_SILENT);
     SSF_ASSERT(SSFNANDSimBlockErase(&sim, 3));
     SSF_ASSERT(_SSFNANDSimUTRead(&sim, 3, 0, NULL) == SSF_NAND_ECC_OK);
@@ -1129,8 +1132,8 @@ static void _SSFNANDSimUTBadBlocks(void)
     SSF_ASSERT(SSFNANDSimPageProgram(&sim, 3, 0, _ssfNANDSimUTData, _ssfNANDSimUTSpare) == false);
     SSF_ASSERT(_SSFNANDSimUTRead(&sim, 3, 0, NULL) == SSF_NAND_ECC_OK);
     SSF_ASSERT(_SSFNANDSimUTOutIsFill());
-    SSFNANDSimFailAt(&sim, 0, SSF_NAND_SIM_FAIL_LATE);
-    SSF_ASSERT(SSFNANDSimBlockErase(&sim, 3) == false);
+    SSFNANDSimFailAt(&sim, 0, SSF_NAND_SIM_FAIL_PART);
+    SSF_ASSERT(SSFNANDSimBlockErase(&sim, 3));
 
     /* With nothing armed every program lands torn and fails, every erase is incomplete and */
     /* fails                                                                                */

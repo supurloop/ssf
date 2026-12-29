@@ -33,7 +33,8 @@ factory bad blocks and worn blocks.
   - No program of a free page that a read showed with a bit error
     ([`SSFNANDSimFlipBit()`](#ssfnandsimflipbit)): it read `CORRECTED` or `UNCORRECTABLE`, not
     clean erased. A page with bit errors that no read showed programs, and keeps them.
-  - No program into a block whose last erase did not finish.
+  - No program into a block whose last erase was cut or returned `false`, even if all of it reads
+    erased. A `CLEAN` cut has no effect, so it leaves the block as it was.
   - No program or erase of a factory bad block.
   - No spare that clears the bad-block byte (`bbmOffset`).
 - **Op:** one `SSFNANDSimPageProgram()` or `SSFNANDSimBlockErase()` call. Fault hooks count
@@ -222,7 +223,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | `SSFNANDSimGeometry_t` | Struct | `blockCount` (≥ 1), `pagesPerBlock` (≥ 1), `pageSize` (512 to 16384, a multiple of `codewords`), `spareSize` (a multiple of `codewords`, ≥ `codewords`), `codewords` (1 to `SSF_NAND_SIM_MAX_CODEWORDS`), `eccBits` (≥ 1), `bbmOffset` (spare byte of the bad-block mark, < `spareSize`), `isBitCountReported` (`false`: reads report `SSF_NAND_ECC_BITS_UNKNOWN`) |
 | `SSFNANDSim_t` | Struct | One simulated device; caller-owned, fields private |
 | `SSFNANDSimCut_t` | Enum | Power-cut kind; see the [table](#cuts) |
-| `SSFNANDSimFail_t` | Enum | `SSF_NAND_SIM_FAIL_STATUS` (returns `false`; as a `TORN` cut of the op), `SSF_NAND_SIM_FAIL_LATE` (the op completes, then returns `false`), `SSF_NAND_SIM_FAIL_SILENT` (returns `true`; a program lands torn, an erase completes but later programs into the block land torn until it is erased again), `SSF_NAND_SIM_FAIL_PART` (returns `true`; a program has no effect but uses the page, an erase erases page 0 only: the other pages keep what they hold, and a program of a used one asserts) |
+| `SSFNANDSimFail_t` | Enum | `SSF_NAND_SIM_FAIL_STATUS` (returns `false`; as a `TORN` cut of the op), `SSF_NAND_SIM_FAIL_LATE` (the op completes, then returns `false`; a block erased so must be erased again before a program), `SSF_NAND_SIM_FAIL_SILENT` (returns `true`; a program lands torn, an erase completes but later programs into the block land torn until it is erased again), `SSF_NAND_SIM_FAIL_PART` (returns `true`; a program has no effect but uses the page, an erase erases page 0 only: the other pages keep what they hold, and a program of a used one asserts) |
 | `SSFNANDSimReadFault_t` | Enum | What a faulted read returns: `SSF_NAND_SIM_READ_FAULT_ECC` (`UNCORRECTABLE`, the data with the page's bit errors), `SSF_NAND_SIM_READ_FAULT_ERASED` (all `0xFF` with `OK`, as a clean erased page) |
 | `SSFNANDSimCounters_t` | Struct | `reads`, `programs`, `erases`, `corrected` (reads that reported `CORRECTED`), `uncorrectable` (reads that reported `UNCORRECTABLE`), `sparePrograms` (programs given spare bytes) |
 

@@ -426,7 +426,8 @@ every record; the choice is per volume.
   rollback: a record's tag binds its sector and offset but not the records before it, so records
   appended at the same offsets before and after the rollback each read `OK`, in any combination.
   An attacker with flash access can make records read as `LOST` (by erasing or corrupting
-  headers) or a keyed Mount fail with `KEY`, but cannot forge records, cursors or window starts.
+  headers) or a keyed Mount fail with `KEY` or `MISMATCH` (by changing or copying headers), but
+  cannot forge records, cursors or window starts.
   They can move the end of the log forward, by at most the rest of the newest sector, with bytes
   written after the newest record: Mount finds the end by the record headers, which carry only a
   CRC-32. Those bytes read `AUTH_FAIL`, the records before and after them read as before, and the

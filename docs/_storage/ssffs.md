@@ -167,9 +167,9 @@ encryption; no heap.
   very end of that program can leave both copies reading whole with a weak bit in each. Mount
   cannot tell such a header from a good one, so the sector is used; if neither copy reads later,
   the files stored in it since are lost, though the calls returned `true`.
-- **Damaged free space:** a record is written only where its slot reads blank. If decay or an
-  attacker left bytes there, that call returns `DEVICE`, once: call it again, and the record goes
-  to another sector. Reclaim erases the first.
+- **Damaged free space:** a record is written only where its slot reads blank. If decay, a cut
+  erase or an attacker left bytes there, that call returns `DEVICE`, once: call it again, and the
+  record goes to another sector. Reclaim erases the first.
 - **Damaged and crafted flash:** a cut, decay, a bad read or a port failure never makes a call
   trap, hang or reset; it comes back as an outcome. Flash written by an attacker never makes a
   call read or write outside the volume object, its stack, the caller's buffers or the volume's
@@ -470,8 +470,10 @@ example in `_opt/ssffs_opt.h`):
 - **The port decides what waits:** `ERASE_START` may return at once or erase before
   returning; `READ` and `PROGRAM` must wait while the device is still erasing. A port with
   only a blocking erase erases in `ERASE_START` and returns `false` from `IS_BUSY`.
-- **What waits where:** ssffs never polls `IS_BUSY` in a loop. A Remove may poll twice, and so may
-  a reclaim that first has to give another sector a header ([Timing](#notes)). With a
+- **What waits where:** ssffs never polls `IS_BUSY` in a loop. One call can poll it a few times, as
+  it finishes one erase and starts the next: in the unit tests at most 3 times in a Reclaim or
+  Remove and 5 in a WriteFile. A Reclaim that finds an erase still running polls once and returns
+  ([Timing](#notes)). With a
   non-blocking `ERASE_START`, a call that reads or programs while an erase runs waits in the port's
   `READ` or `PROGRAM`; pump `SSFFSReclaim()` until `moreWork` is `false` to keep that rare. Kick the
   watchdog in the port's wait.

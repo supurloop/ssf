@@ -81,7 +81,8 @@ typedef enum
 {
     SSF_NAND_SIM_FAIL_MIN = -1,
     SSF_NAND_SIM_FAIL_STATUS,          /* Returns false; as a TORN cut of the op                  */
-    SSF_NAND_SIM_FAIL_LATE,            /* The op completes, then returns false                    */
+    SSF_NAND_SIM_FAIL_LATE,            /* The op completes, then returns false; no program into a */
+                                       /* block erased so until it is erased again                */
     SSF_NAND_SIM_FAIL_SILENT,          /* Returns true. Program: as a TORN cut. Erase: completes, */
                                        /* but programs into the block land torn until re-erased. */
     SSF_NAND_SIM_FAIL_PART,            /* Returns true. Program: no effect, but the page is used. */

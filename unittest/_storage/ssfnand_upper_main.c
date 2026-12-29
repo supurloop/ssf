@@ -1336,8 +1336,8 @@ static uint32_t _NUPRunFaults(bool isKeyed)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Runs the stream with cuts and failures of every kind at every NUP_STRIDE-th NAND program or   */
-/* erase, then with the read fault histories, unkeyed and keyed.                                 */
+/* Runs the stream with a cut, then with a failure, at every NUP_STRIDE-th NAND program or erase, */
+/* the kinds in turn, then with the read fault histories, unkeyed and keyed.                     */
 /* --------------------------------------------------------------------------------------------- */
 int main(void)
 {

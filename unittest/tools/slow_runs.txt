@@ -3,12 +3,21 @@ SLOW RUNS OF THE STORAGE TESTS (T12 of wip/fs_fsr_assurance_spec.txt)
 The parts of the evidence for ssffs, ssffsr and ssfnand that no quick run covers. Run them again
 after a change to one of the modules or to a simulator, and replace the entry below.
 
-2026-12-28, later: only the checker, extended (bad reads, 2-page records, NA08, NA11), on ssfnand.c
-            86c577cc, run before it was committed. Same host. All pass.
+2026-12-28, later: ssfnand.c with its assertions (git hash-object: ssfnand.c 86c577cc, ssfnandsim.c
+            e42c1797), and the checker extended (bad reads, 2-page records, NA08, NA11). Same host.
+            All pass.
 
   tools/fsnandcheck/run.sh all, walks and faults, SECS=20, two at once: 28 complete searches, 42
   walks, 24 faults found; 7 min.
-  ssfnand.c has assertions added since the entry below: its other rows were not run again.
+  features.sh nandupperall (NUP_STRIDE 1, program units 16 and 1): 156 s with its build.
+  ssfnand-upper with NUP_FAULT_FIRST 0 and the three fault strides 1, in parts at once, with
+  NUP_STRIDE 500: NUP_FAULT_FIRST k and NUP_FAULT_STRIDE n for each k below n (n 4 at 16, 8 at 1):
+  13 s and 39 s; NUP_PAGE_STRIDE 1: 8 s and 99 s; NUP_OUTAGE_STRIDE 1: 76 s and 523 s. The parts
+  make every fault of the one run; what a history draws at random can differ. The last two need the
+  default fault stride: with next to no fault histories the test's own count of them fails.
+  Cross targets, image localhost/ssf-cross (dadcc034), no network, all 12 at once:
+  unittest/tools/cross-test/run.sh --nand all: 12 pass, program units 16 and 1; 74 s.
+  unittest/tools/cross-test/run.sh --tests "SSFNANDSimUnitTest SSFNANDUnitTest" all: 12 pass; 79 s.
 
 2026-12-28, ssfnand with the fixes of its review, run before they were committed (git hash-object:
             ssfnand.c 51590675, ssfnandsim.c 87d5f411; the other three files as in the last entry

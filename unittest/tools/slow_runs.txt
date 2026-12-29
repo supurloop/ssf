@@ -3,6 +3,20 @@ SLOW RUNS OF THE STORAGE TESTS (T12 of wip/fs_fsr_assurance_spec.txt)
 The parts of the evidence for ssffs, ssffsr and ssfnand that no quick run covers. Run them again
 after a change to one of the modules or to a simulator, and replace the entry below.
 
+2026-12-28, last: the cross targets, after ssfnandsim.c began to trap a program into a block whose
+            erase returned false (git hash-object: ssffs.c 228ab590, ssffsr.c 78d3f1cc, ssfnand.c
+            0e888a86, ssffssim.c 51b61657, ssfnandsim.c 9c204718, ssfcfg.c ad185061).
+            Same host. All pass.
+
+  Cross targets, image localhost/ssf-cross (dadcc034), no network, all 12 at once, two modes at a
+  time, each in its own copy of the tree (the modes share a build directory):
+  unittest/tools/cross-test/run.sh --nand all, --ssffs all and --ssffsr all: 12 pass each, program
+  units 16 and 1; 105 s, 375 s and 651 s.
+  unittest/tools/cross-test/run.sh --tests "SSFNANDSimUnitTest SSFNANDUnitTest SSFCfgUnitTest" all:
+  12 pass; 124 s.
+  ssfnand-upper with NUP_STRIDE 1 passed at 16 and 1 with that ssfnandsim.c too. The other host rows
+  of the next entry were not run again: since then ssfnand.c changed in comments only.
+
 2026-12-28, later: ssfnand.c with its assertions (git hash-object: ssfnand.c 86c577cc, ssfnandsim.c
             e42c1797), and the checker extended (bad reads, 2-page records, NA08, NA11). Same host.
             All pass.

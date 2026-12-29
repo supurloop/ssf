@@ -1636,6 +1636,7 @@ static void _SSFFSUTMountHeaderCopies(void)
     SSFFSUnmount(&vol);
 }
 
+#if SSF_FS_UT_SECTORS_12 && SSF_FS_UT_FILE_12K
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests sector classification, erase counts and the Mount failure outcomes (D80).          */
 /* --------------------------------------------------------------------------------------------- */
@@ -1737,6 +1738,7 @@ static void _SSFFSUTMountSectors(void)
     SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome) == false);
     SSF_ASSERT(outcome == SSF_FS_OUTCOME_KEY);
 }
+#endif /* SSF_FS_UT_SECTORS_12 && SSF_FS_UT_FILE_12K */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Names each unit test file "nNN" (NN = n), or with prefix p.                                   */
@@ -3852,6 +3854,7 @@ static void _SSFFSUTObsoleteUnit(uint16_t i, uint8_t c, bool isProgrammed)
            isProgrammed ? 0x00 : 0xff, SSF_FS_PROGRAM_UNIT);
 }
 
+#if SSF_FS_UT_SCALED
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests the sequence Mount gives out with a sector marked obsolete (FS-15): if one of its  */
 /* obsolete units was cut and later reads erased, the sector and its records come back, so       */
@@ -3895,7 +3898,9 @@ static void _SSFFSUTSequenceObsolete(void)
         SSFFSUnmount(&vol);
     }
 }
+#endif /* SSF_FS_UT_SCALED */
 
+#if SSF_FS_UT_STD
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests a tombstone whose older record lies only in a sector marked obsolete (FS-21): it  */
 /* stays needed until that sector is erased, so if an obsolete unit was cut and later reads     */
@@ -3965,6 +3970,7 @@ static void _SSFFSUTTombUntilErased(void)
         SSFFSUnmount(&vol);
     }
 }
+#endif /* SSF_FS_UT_STD */
 
 #define SSF_FS_UT_ROOM(sec) \
     ((sec)->dataBottom - (SSF_FS_HEADER_REGION + ((uint32_t)(sec)->slotCount * SSF_FS_SLOT_REGION)))
@@ -4224,12 +4230,14 @@ static void _SSFFSUTCreateAfterRelease(void)
     }
 }
 
+#define SSF_FS_UT_BIG_LEN (3000u)
+
+#if SSF_FS_UT_STD
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests a new name at a full index whose tombstone release has nowhere to move its victim  */
 /* until a needs-erase sector is erased (FS-24): the write erases it first, releases, and gets   */
 /* an entry rather than return TOO_MANY_FILES.                                                   */
 /* --------------------------------------------------------------------------------------------- */
-#define SSF_FS_UT_BIG_LEN (3000u)
 static void _SSFFSUTCreateAfterErase(void)
 {
     SSFFSVol_t vol;
@@ -4265,7 +4273,9 @@ static void _SSFFSUTCreateAfterErase(void)
     _SSFFSUTCheckAbsent(&vol, "z");
     SSFFSUnmount(&vol);
 }
+#endif /* SSF_FS_UT_STD */
 
+#if SSF_FS_UT_STD
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests a new name at a full index with no empty sector, as a cut in a reclaim leaves it   */
 /* (F5-04). Case 0: a tombstone holds an entry, so the write makes an empty sector, releases the */
@@ -4327,6 +4337,7 @@ static void _SSFFSUTCreateNoEmpty(void)
         SSFFSUnmount(&vol);
     }
 }
+#endif /* SSF_FS_UT_STD */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests that a deletion record stays needed when the flash stops answering, at each read,  */
@@ -4689,6 +4700,7 @@ static void _SSFFSUTFallbackImage(SSFFSVol_t *vol)
     _SSFFSUTCorruptData(2, 0);
 }
 
+#if SSF_FS_UT_STD
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests what Size and a later Mount report around a decayed newest version (AR07 limits):  */
 /* Size reads only the index, so it gives the newest version until a read finds the damage;     */
@@ -4747,6 +4759,7 @@ static void _SSFFSUTFallbackGone(void)
     SSFFSUnmount(&vol);
     while (SSFFSSimIsBusy(&_ssfFSUTSim)) {}
 }
+#endif /* SSF_FS_UT_STD */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests reclaim of a needed tombstone whose only copy decays after Mount (FS-8): the pair  */
@@ -5564,6 +5577,7 @@ static void _SSFFSUTWriteRead(void)
     SSFFSUnmount(&vol);
 }
 
+#if SSF_FS_UT_SCALED
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests R02 (identical writes are free) and ReadFile's checks and fallback (D46, D85).     */
 /* --------------------------------------------------------------------------------------------- */
@@ -5649,6 +5663,7 @@ static void _SSFFSUTWriteSame(void)
     SSF_ASSERT(_SSFFSUTAllEqual(&_ssfFSUTRead[80], sizeof(_ssfFSUTRead) - 80u, 0xa5u));
     SSFFSUnmount(&vol);
 }
+#endif /* SSF_FS_UT_SCALED */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests Remove (D25, D44) and the file count limit (D79).                                  */
@@ -5872,6 +5887,7 @@ static void _SSFFSUTCheckVoidA(SSFFSVol_t *vol, bool isGone, bool isRemount)
     SSF_ASSERT(vol->nextSequence > 5u);
 }
 
+#if SSF_FS_UT_SCALED
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests the void in place (FS-36) of a file with an older version on flash: 3 sectors with */
 /* no empty one (as a cut can leave): "p" in sector 0; "a" versions 2 and 3 (8 bytes), the second */
@@ -6071,6 +6087,7 @@ static void _SSFFSUTRemoveVoid(void)
     _SSFFSUTCheckImageFile(&vol, "a", SSF_FS_UT_RR_A_LEN, 5u);
     SSFFSUnmount(&vol);
 }
+#endif /* SSF_FS_UT_SCALED */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests a Remove that needs a reclaim step whose gain is only active room less than a      */
@@ -6274,6 +6291,7 @@ static void _SSFFSUTMixedCheck(SSFFSVol_t *vol)
     _SSFFSUTScriptCheck(vol, _ssfFSUTMixA, SSF_FS_UT_COUNT(_ssfFSUTMixA));
 }
 
+#if SSF_FS_UT_STD && SSF_FS_UT_MIN_EXT_256
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests SSFFSReclaim steps (D27, D30, D87): nothing useful, fully stale and mixed victims. */
 /* --------------------------------------------------------------------------------------------- */
@@ -6389,6 +6407,7 @@ static void _SSFFSUTReclaimStep(void)
     SSF_ASSERT((vol.sector[5].eraseCount == 1u) && (vol.sector[6].eraseCount == 1u));
     SSFFSUnmount(&vol);
 }
+#endif /* SSF_FS_UT_STD && SSF_FS_UT_MIN_EXT_256 */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Sets a model sector for the planner tests.                                                    */
@@ -10114,6 +10133,7 @@ static void _SSFFSUTReformatted(SSFFSVol_t *vol, uint16_t count, uint32_t busy)
     SSFFSSimResetCounters(&_ssfFSUTSim);
 }
 
+#if SSF_FS_UT_STD
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests the pump (D117), planning around a running erase (D124), idle finishing (D125).    */
 /* --------------------------------------------------------------------------------------------- */
@@ -10226,6 +10246,7 @@ static void _SSFFSUTBackground(void)
     _SSFFSUTCheckRead(&vol, "k", 200, 6, SSF_FS_OUTCOME_OK);
     SSFFSUnmount(&vol);
 }
+#endif /* SSF_FS_UT_STD */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests a power cut between any two calls of a workload with erases in the background.     */
@@ -11119,6 +11140,7 @@ static void _SSFFSUTEncryptSizes(void)
     _ssfFSUTKeyOpt = NULL;
 }
 
+#if SSF_FS_UT_STD
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests encrypted volumes (FS-M08): round trips, sizes, R02 by tag, KEY outcomes, key     */
 /* zeroization, tamper cases (D57) and the workloads and threads on an encrypted volume.         */
@@ -11350,6 +11372,7 @@ static void _SSFFSUTEncrypt(void)
 #endif
     _ssfFSUTKeyOpt = NULL;
 }
+#endif /* SSF_FS_UT_STD */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Authenticated records (FS-30): what someone who writes the flash without the key can forge    */
@@ -12710,6 +12733,7 @@ static void _SSFFSUTPowerCutsBusy(void)
 #endif
 }
 
+#if SSF_FS_UT_STD && SSF_FS_UT_WORK_64
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests a device failure (D86) and a power cut (R01) at every op of a replace and remove;  */
 /* after a failure RAM reads as the next Mount does (audit 3 S11).                               */
@@ -12815,6 +12839,7 @@ static void _SSFFSUTWriteFaults(void)
         SSF_ASSERT(k == 1u);
     }
 }
+#endif /* SSF_FS_UT_STD && SSF_FS_UT_WORK_64 */
 
 #endif /* SSF_FS_ENABLE_STORAGE_SIM */
 

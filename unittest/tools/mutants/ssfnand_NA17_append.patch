@@ -4,8 +4,8 @@ Caught-by: unit
 
 --- a/_storage/ssfnand.c
 +++ b/_storage/ssfnand.c
-@@ -1695,7 +1695,8 @@ bool SSFNANDProgram(void *ctx, uint32_t
-     /* rewrite its index entries at any time (A3-08). Asserted after the release                */
+@@ -1858,7 +1858,8 @@ bool SSFNANDProgram(void *ctx, uint32_t
+     /* rewrite its index entries at any time. Asserted after the release                      */
      SSF_NAND_THREAD_SYNC_ACQUIRE(nand);
      isUnwritten = (nand->sector[s].block == SSF_NAND_NONE) ||
 -                  (_SSFNANDIsLogged(nand, s, within, (uint32_t)len) == false);

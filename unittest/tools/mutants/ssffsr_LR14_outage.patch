@@ -4,7 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -2856,7 +2856,7 @@
+@@ -3073,7 +3073,7 @@ static bool _SSFFSRReadRecordBody(SSFFSR
      *recordLenOut = 0;
  
      /* Is a failed read made again while the flash does not answer? */
@@ -12,4 +12,4 @@ Caught-by: unit
 +    if (false && (reader->offset >= vol->startOffset) && (reader->offset < vol->endOffset) &&
          (_SSFFSRIsAnswering(vol->ctx, vol->sectorCount) == false))
      {
-         /* Yes, an outage is not damage: DEVICE, and nothing is passed (F7-02) */
+         /* Yes, an outage is not damage: DEVICE, and nothing is passed */

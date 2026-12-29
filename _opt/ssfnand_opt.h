@@ -48,12 +48,12 @@ extern "C" {
 #define SSF_NAND_MAX_PARTS          (2u)
 #endif
 
-/* Blocks SSFNANDTask keeps erased ahead of allocation (plan 9.3, 9.4) */
+/* Blocks SSFNANDTask keeps erased ahead of allocation */
 #ifndef SSF_NAND_PRE_ERASED
 #define SSF_NAND_PRE_ERASED         (2u)
 #endif
 
-/* Good blocks Format requires beyond one per virtual sector (plan ND10) */
+/* Good blocks Format requires beyond one per virtual sector */
 #ifndef SSF_NAND_SPARE_BLOCKS
 #define SSF_NAND_SPARE_BLOCKS       (24u)
 #endif
@@ -102,8 +102,8 @@ extern "C" {
 #error SSF_NAND_SIM_MAX_CODEWORDS must be 1..16.
 #endif
 
-/* Instance lock (plan ND13): one mutex per mounted instance, held for each whole call; empty */
-/* without thread support. The member is declared only with thread support.                  */
+/* Instance lock: one mutex per mounted instance, held for each whole call; empty without */
+/* thread support. The member is declared only with thread support.                       */
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
 #define SSF_NAND_THREAD_SYNC_DECLARATION SSF_MUTEX_DECLARATION(mutex)
 #define SSF_NAND_THREAD_SYNC_INIT(nand) SSF_MUTEX_INIT(((nand)->mutex))

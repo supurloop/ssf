@@ -179,7 +179,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 5.5 KB | — | 700–710 B | — |
+| 5.6 KB | — | 700–720 B | — |
 
 - `SSFFSSim_t` is caller-owned: 520 bytes, plus the device memory and the optional
   erase-count array (4 bytes per sector).

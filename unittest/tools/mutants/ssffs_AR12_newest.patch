@@ -4,8 +4,8 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -891,7 +891,7 @@ static uint8_t _SSFFSFormatRank(void *ct
- 
+@@ -969,7 +969,7 @@ static uint8_t _SSFFSFormatRank(void *ct
+     hasHeader = _SSFFSReadAnyHeader(ctxOpt, NULL, i, &hdr, NULL);
      if (_SSFFSSectorHasFiles(ctxOpt, i, maxGen)) return hasHeader ? 4u : 3u;
      if (hasHeader == false) return 0;
 -    return (hdr.generation == maxGen) ? 2u : 1u;

@@ -10,7 +10,7 @@
 extern "C" {
 #endif
 
-/* Options are independent of ssffs's (wip/stream_plan.txt S13); set both on a shared device. */
+/* Options are independent of ssffs's; set both on a shared device. */
 
 /* Erase sector size of the NOR device, bytes; a multiple of SSF_FSR_PROGRAM_UNIT */
 #ifndef SSF_FSR_SECTOR_SIZE
@@ -22,7 +22,7 @@ extern "C" {
 #define SSF_FSR_PROGRAM_UNIT        (1u)
 #endif
 
-/* Largest record SSFFSRAppend() accepts, bytes (S05) */
+/* Largest record SSFFSRAppend() accepts, bytes */
 #ifndef SSF_FSR_MAX_RECORD
 #define SSF_FSR_MAX_RECORD          (4096u)
 #endif
@@ -33,12 +33,12 @@ extern "C" {
 #define SSF_FSR_WORK_BUF_SIZE       (64u)
 #endif
 
-/* Consumers whose service cursors each volume tracks (S18) */
+/* Consumers whose service cursors each volume tracks */
 #ifndef SSF_FSR_MAX_CONSUMERS
 #define SSF_FSR_MAX_CONSUMERS       (1u)
 #endif
 
-/* 1 to compile in record encryption and authentication (S08), else 0 */
+/* 1 to compile in record encryption and authentication, else 0 */
 #ifndef SSF_FSR_ENABLE_ENCRYPTION
 #if SSF_CONFIG_FSR_UNIT_TEST == 1
 #define SSF_FSR_ENABLE_ENCRYPTION   (1u)   /* The unit test covers the encrypted path */
@@ -59,8 +59,8 @@ extern "C" {
 #endif
 
 /* Bytes of dead stack an encrypted volume's calls zero before they return, 0 to not zero any: */
-/* compilers spill key words that no wipe in the source can name (FS-38). A multiple of 8. It   */
-/* grows with the work buffer, which lies above the frames that hold them (F8-03).             */
+/* compilers spill key words that no wipe in the source can name. A multiple of 8. It          */
+/* grows with the work buffer, which lies above the frames that hold them.                     */
 #ifndef SSF_FSR_STACK_WIPE_SIZE
 #define SSF_FSR_STACK_WIPE_SIZE \
     (2304u + ((SSF_FSR_WORK_BUF_SIZE > 64u) ? (((SSF_FSR_WORK_BUF_SIZE - 63u) / 2u) * 8u) : 0u))
@@ -76,8 +76,8 @@ extern "C" {
 #define SSF_FSR_ENDURANCE_TEST (0u)
 #endif
 
-/* Volume lock (stream_plan 18, as ssffs D51, D52): one mutex per mounted volume, held for each */
-/* whole call; empty without thread support. The member is declared only with thread support.   */
+/* Volume lock: one mutex per mounted volume, held for each whole call; empty without thread */
+/* support. The member is declared only with thread support.                                 */
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
 #define SSF_FSR_THREAD_SYNC_DECLARATION SSF_MUTEX_DECLARATION(mutex)
 #define SSF_FSR_THREAD_SYNC_INIT(vol) SSF_MUTEX_INIT(((vol)->mutex))
@@ -110,7 +110,7 @@ extern "C" {
 #if (SSF_FSR_MAX_CONSUMERS < 1u) || (SSF_FSR_MAX_CONSUMERS > 4u)
 #error SSF_FSR_MAX_CONSUMERS must be 1..4.
 #endif
-/* The default passes 65536 only with a work buffer too large, reported above (C6-04) */
+/* The default passes 65536 only with a work buffer too large, reported above */
 #if (SSF_FSR_WORK_BUF_SIZE <= 15872ul) && \
     ((SSF_FSR_STACK_WIPE_SIZE > 65536ul) || ((SSF_FSR_STACK_WIPE_SIZE % 8u) != 0u))
 #error SSF_FSR_STACK_WIPE_SIZE must be 0..65536 and a multiple of 8.

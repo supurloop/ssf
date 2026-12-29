@@ -51,7 +51,7 @@ typedef enum
     SSF_FS_SIM_CUT_MIN = -1,
     SSF_FS_SIM_CUT_CLEAN,              /* The cut op has no effect */
     SSF_FS_SIM_CUT_TORN,               /* The cut op takes partial, seeded effect */
-    SSF_FS_SIM_CUT_SPARSE,             /* The cut op changes one seeded bit per 64 bytes (D95) */
+    SSF_FS_SIM_CUT_SPARSE,             /* The cut op changes one seeded bit per 64 bytes */
     SSF_FS_SIM_CUT_PREFIX,             /* The cut op lands up to a seeded place, then nothing */
     SSF_FS_SIM_CUT_NEARLY_DONE,        /* The cut op lands except for 1 to 3 seeded bits */
     SSF_FS_SIM_CUT_UNREADABLE,         /* As TORN, and 1 to 3 seeded units of the op fail reads */
@@ -116,11 +116,11 @@ typedef struct
     uint64_t busyWaits;                /* Accesses that first finished an erase in flight */
     uint64_t readFaults;               /* Read faults that fired */
     uint64_t unreadableDropped;        /* Units an UNREADABLE cut drew and could not mark: the */
-                                       /* table held SSF_FS_SIM_MAX_UNREADABLE (C1-02)         */
+                                       /* table held SSF_FS_SIM_MAX_UNREADABLE */
 } SSFFSSimCounters_t;
 
-/* Caller allocated; fields are private to ssffssim */
-/* Zero it before its first Init, which reads it to trap a second Init (A1-09) */
+/* Caller allocated; fields are private to ssffssim                    */
+/* Zero it before its first Init, which reads it to trap a second Init */
 typedef struct
 {
     uint8_t *mem;
@@ -156,7 +156,7 @@ typedef struct
     uint8_t weak[SSF_FS_SIM_MAX_WEAK]; /* A set bit: that bit of the range is weak */
     uint32_t badProgram[SSF_FS_SIM_MAX_BAD_PROGRAM];   /* Units whose every program fails */
     uint8_t badProgramCount;
-    uint8_t badReadFill;               /* What the next failed read leaves in dataOut (T03) */
+    uint8_t badReadFill;               /* What the next failed read leaves in dataOut */
     uint8_t *unitMap;                  /* A set bit: that unit was programmed since its erase */
     uint8_t badErase[SSF_FS_SIM_MAX_BAD_ERASE / 8u];   /* A set bit: that sector never erases */
     uint32_t eraseBusy;                /* Busy polls each erase start leaves in flight */

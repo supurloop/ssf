@@ -4,10 +4,10 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -5163,7 +5163,6 @@ static int16_t _SSFFSClaimEntry(SSFFSVol
+@@ -5241,7 +5241,6 @@ static int16_t _SSFFSClaimEntry(SSFFSVol
+         { result = _SSFFSSpaceStep(vol, true); }
          /* Still none? A deletion record that a cut left with one copy counts as two in its */
          /* sector, which may then be too full to reclaim: the pair is made again elsewhere  */
-         /* (A5-05)                                                                          */
 -        if (result == SSF_FS_OUTCOME_UNCHANGED) result = _SSFFSMendStep(vol, true);
          if (result == SSF_FS_OUTCOME_UNCHANGED) break;
          if (result != SSF_FS_OUTCOME_OK)

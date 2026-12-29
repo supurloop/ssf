@@ -7,7 +7,7 @@ Caught-by: unit
 @@ -2610,7 +2610,7 @@ static bool _SSFFSRAppendBody(SSFFSRVol_
  
      /* Was a sector opened? Erase ahead after the record, so the record is durable first; also if */
-     /* it failed, or a later open would wait for the erase (LR18)                                 */
+     /* it failed, or a later open would wait for the erase                                        */
 -    if (isOpened) _SSFFSREraseAhead(vol);
 +    if (isOpened && isOK) _SSFFSREraseAhead(vol);
      _SSFFSRSetOutcome(outcomeOutOpt, isOK ? SSF_FSR_OUTCOME_OK : SSF_FSR_OUTCOME_DEVICE);

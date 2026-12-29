@@ -210,7 +210,7 @@ static bool _SSFFSRIsRecHdrValid(const SSFFSRRecHdr_t *rec)
     if (rec->type == SSF_FSR_REC_TYPE_DATA)
     {
         /* Yes, no consumer and any length: a build with a larger SSF_FSR_MAX_RECORD may have */
-        /* written it (F6-01). Callers check that the record fits its sector                  */
+        /* written it. Callers check that the record fits its sector                          */
         return (rec->length > 0) && (rec->consumer == 0);
     }
     /* Is it a service record? */
@@ -259,7 +259,7 @@ static bool _SSFFSRRecHdrDecode(const uint8_t *buf, size_t bufLen, SSFFSRRecHdr_
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if the len bytes at offset read back equal to data. A chunk that fails to read   */
-/* or reads different is read once more: one bad read is not a bad program (LR14).               */
+/* or reads different is read once more: one bad read is not a bad program.                      */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSRIsProgrammed(void *ctx, uint32_t offset, const uint8_t *data, size_t len)
 {
@@ -298,7 +298,7 @@ static bool _SSFFSRProgramVerify(void *ctx, uint32_t offset, const uint8_t *data
 
 /* --------------------------------------------------------------------------------------------- */
 /* Zeroes the dead stack below the caller, where the cipher and hash calls it made ran: the      */
-/* compiler spills key words there that no wipe in the source names (FS-38). Not inlined, so its */
+/* compiler spills key words there that no wipe in the source names. Not inlined, so its         */
 /* buffer takes the place of those calls' frames.                                                */
 /* --------------------------------------------------------------------------------------------- */
 #if (SSF_FSR_ENABLE_ENCRYPTION == 1) && (SSF_FSR_STACK_WIPE_SIZE > 0u)
@@ -348,7 +348,7 @@ static bool _SSFFSRMayBeProgrammed(void *ctx, uint16_t n, uint32_t offset, const
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if len bytes at offset were read into buf. In volOpt's Mount, a failed read is   */
 /* made again once the flash is seen to answer, so a failure is the unit's; if the flash does    */
-/* not answer, the guard notes it for Mount (FS-34).                                             */
+/* not answer, the guard notes it for Mount.                                                     */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSRRead(SSFFSRVol_t *volOpt, void *ctx, uint32_t offset, uint8_t *buf, size_t len)
 {
@@ -402,7 +402,7 @@ static bool _SSFFSRIsBlank(SSFFSRVol_t *volOpt, void *ctx, uint32_t offset, uint
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if len bytes at offset read back erased in two of up to three reads: where Mount */
 /* closes the head on flash that is not blank, one wrong read must not decide either way; in a   */
-/* full ring a head closed early drops the oldest sector at the next Append (A6-05).             */
+/* full ring a head closed early drops the oldest sector at the next Append.                     */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSRIsBlankVoted(SSFFSRVol_t *vol, uint32_t offset, uint32_t len)
 {
@@ -764,6 +764,10 @@ static bool _SSFFSRCheckRecord(SSFFSRVol_t *vol, uint16_t i, uint32_t seq, uint6
         { _SSFFSRDecrypt(vol, seq, recNonce, pos, payloadOutOpt, rec->length); }
         return isGood;
     }
+#else
+    (void)seq;
+    (void)nonce;
+    (void)start;
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
 
     /* CRC-32 over the record header and the payload, then compare with the stored check */
@@ -794,7 +798,7 @@ static bool _SSFFSRIsRecordGood(SSFFSRVol_t *vol, uint16_t i, uint32_t seq, uint
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if the record header at offset decodes into recOut, read again if it does not    */
-/* (FSR-9). *isErasedOutOpt: its first read gave erased flash, or its next two did (A6-05).      */
+/* (FSR-9). *isErasedOutOpt: its first read gave erased flash, or its next two did.              */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSRReadRecHdr(SSFFSRVol_t *vol, uint32_t offset, SSFFSRRecHdr_t *recOut,
                               bool *isErasedOutOpt)
@@ -814,7 +818,7 @@ static bool _SSFFSRReadRecHdr(SSFFSRVol_t *vol, uint32_t offset, SSFFSRRecHdr_t 
     { return false; }
     if (_SSFFSRRecHdrDecode(buf, sizeof(buf), recOut)) return true;
     /* Erased only on the second read is no end: the weak bits of a tear can read so once. On */
-    /* the third too it is one: the first read was the wrong one (A6-05)                       */
+    /* the third too it is one: the first read was the wrong one                              */
     if (_SSFFSRIsErased(buf, sizeof(buf)) && (isErasedOutOpt != NULL) &&
         _SSFFSRReadAgain(vol, vol->ctx, offset, buf, sizeof(buf)))
     { *isErasedOutOpt = _SSFFSRIsErased(buf, sizeof(buf)); }
@@ -839,8 +843,8 @@ static uint32_t _SSFFSRFirstProgram(const SSFFSRVol_t *vol, uint16_t length)
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if the head's bad last record, at pos, has bytes past its first program: each    */
 /* program is verified before the next, so its header landed whole and its size can be trusted.  */
-/* Else the header may have weak bits, which could hide records written after it (F9-03): one    */
-/* wrong read must not keep the head open (C6-02).                                               */
+/* Else the header may have weak bits, which could hide records written after it: one            */
+/* wrong read must not keep the head open.                                                       */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSRIsHeaderWhole(SSFFSRVol_t *vol, uint32_t pos, const SSFFSRRecHdr_t *rec)
 {
@@ -859,7 +863,7 @@ static bool _SSFFSRIsHeaderWhole(SSFFSRVol_t *vol, uint32_t pos, const SSFFSRRec
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns the position of the newest data record before the torn one at pos in sector i, 0 if   */
-/* none. Bad ones right before it were torn too, by cuts of the Appends before (F9-03): passed   */
+/* none. Bad ones right before it were torn too, by cuts of the Appends before: passed           */
 /* over. start: the sector's logical start.                                                      */
 /* --------------------------------------------------------------------------------------------- */
 static uint32_t _SSFFSRDataBeforeTorn(SSFFSRVol_t *vol, uint16_t i, uint32_t seq, uint64_t nonce,
@@ -928,7 +932,7 @@ static void _SSFFSRScanHead(SSFFSRVol_t *vol)
         /* Erased header: the end; anything else must be a record that fits the sector */
         if (_SSFFSRReadRecHdr(vol, base + pos, &next, &isErased) == false)
         { isTorn = (isErased == false); break; }
-        /* rec stays the last record's: one that does not fit must not lend it a length (A6-03) */
+        /* rec stays the last record's: one that does not fit must not lend it a length */
         size = SSF_FSR_RECORD_SIZE((uint32_t)next.length, _SSFFSRCheckSize(vol));
         if (size > (SSF_FSR_SECTOR_SIZE - pos)) { isTorn = true; break; }
         rec = next;
@@ -982,7 +986,7 @@ static void _SSFFSRScanHead(SSFFSRVol_t *vol)
         if ((isTorn == false) && (isLastGood == false) &&
             (_SSFFSRIsHeaderWhole(vol, lastPos, &rec) == false))
         {
-            /* Yes, the head ends before it; else after it, and stays open (F9-03) */
+            /* Yes, the head ends before it; else after it, and stays open */
             isTorn = true;
             pos = lastPos;
         }
@@ -990,8 +994,8 @@ static void _SSFFSRScanHead(SSFFSRVol_t *vol)
 
     /* Is anything after the last record not blank? A torn program can leave its header erased. */
     /* Two of up to three reads decide: one wrong read of a tear's last bit would reopen the    */
-    /* head and program its units again (FS-41), and one of a blank tail would close the head,  */
-    /* which in a full ring drops the oldest sector at the next Append (A6-05)                  */
+    /* head and program its units again, and one of a blank tail would close the head,          */
+    /* which in a full ring drops the oldest sector at the next Append                          */
     if ((isTorn == false) &&
         (_SSFFSRIsBlankVoted(vol, base + pos, SSF_FSR_SECTOR_SIZE - pos) == false))
     { isTorn = true; }
@@ -1280,7 +1284,7 @@ static bool _SSFFSRMountIsMisread(SSFFSRVol_t *vol, SSFFSRHeader_t *h)
         vol->isHeadClosed = true;
         return false;
     }
-    /* No, is sector j written with no header? Two of three reads decide (A6-05) */
+    /* No, is sector j written with no header? Two of three reads decide */
     if (_SSFFSRIsBlankVoted(vol, SSF_FSR_SECTOR_OFFSET(j), SSF_FSR_HEADER_SIZE) == false)
     {
         /* Yes, a newer head decayed: the next open skips its sequence and the head is closed */
@@ -1406,7 +1410,7 @@ static SSFFSROutcome_t _SSFFSRMountScan(SSFFSRVol_t *vol, const uint8_t *keyOpt,
     }
 
     /* Or the scan's one good read of the head's header was the wrong one: a cut left it a bit */
-    /* short. Records appended after it would be gone at the next Mount (C6-15)                 */
+    /* short. Records appended after it would be gone at the next Mount                        */
     *isMisreadOut = _SSFFSRMountIsMisread(vol, &h) ||
                     (_SSFFSRReadHeaderOrFail(vol, vol->ctx, vol->head, &h, NULL, NULL) == false);
     return SSF_FSR_OUTCOME_OK;
@@ -1514,7 +1518,7 @@ static bool _SSFFSRPutEncrypted(SSFFSRVol_t *vol, SSFFSRRecWriter_t *wr, const u
     SSF_REQUIRE(wr != NULL);
     SSF_REQUIRE(hdr != NULL);
     SSF_REQUIRE(data != NULL);
-    /* A Service record's payload may be longer than the app's longest record (FS-40) */
+    /* A Service record's payload may be longer than the app's longest record */
     SSF_REQUIRE((len > 0) && ((len <= SSF_FSR_MAX_RECORD) || (len == SSF_FSR_SERVICE_LEN)));
 
     /* A fresh nonce per record: no rollback of the head to an older image reuses a keystream */
@@ -1613,11 +1617,11 @@ static bool _SSFFSRProgramRecord(SSFFSRVol_t *vol, uint8_t type, uint8_t consume
         if (((wr.offset - base) < _SSFFSRFirstProgram(vol, len)) || wr.isWhole)
         {
             /* Yes, the head is closed: nothing after the record could be trusted to be found, */
-            /* and no reader of this mount may see a record that was answered false (LR04)     */
+            /* and no reader of this mount may see a record that was answered false            */
             vol->isHeadClosed = true;
             return false;
         }
-        /* No, its header was verified: the head goes on after it, as after a Mount (C6-01) */
+        /* No, its header was verified: the head goes on after it, as after a Mount */
         vol->isLastTorn = (type == SSF_FSR_REC_TYPE_DATA);
     }
     vol->headPos += size;
@@ -1767,7 +1771,7 @@ static SSFFSROutcome_t _SSFFSROpenAt(SSFFSRVol_t *vol, uint8_t passed, uint64_t 
     s = (uint16_t)(((uint32_t)vol->head + 1u + passed) % vol->sectorCount);
     vol->readGuard = SSF_FSR_GUARD_ON;
     _SSFFSROpenWindow(vol, s, passed, vol->headSequence + step, start, streamStart, &win);
-    /* Did the flash stop answering? Headers that did not read would leave the window (LR14) */
+    /* Did the flash stop answering? Headers that did not read would leave the window */
     if (vol->readGuard == SSF_FSR_GUARD_SILENT) return SSF_FSR_OUTCOME_DEVICE;
     vol->readGuard = SSF_FSR_GUARD_OFF;
 
@@ -1839,7 +1843,7 @@ static SSFFSROutcome_t _SSFFSROpenAt(SSFFSRVol_t *vol, uint8_t passed, uint64_t 
 
 /* --------------------------------------------------------------------------------------------- */
 /* Opens the next sector. A first failure is tried again at once; a sector that fails again is   */
-/* bad, and passed over: each call may pass one more, and starts at the first again (F7-03).     */
+/* bad, and passed over: each call may pass one more, and starts at the first again.             */
 /* --------------------------------------------------------------------------------------------- */
 static SSFFSROutcome_t _SSFFSROpenSector(SSFFSRVol_t *vol, uint64_t streamStart,
                                          const uint64_t *cursors)
@@ -1917,11 +1921,11 @@ static void _SSFFSREraseAhead(SSFFSRVol_t *vol)
 /* Finds the window sector right after sector i (not the head) of sequence seq, bad ones passed  */
 /* over: true with it in *nextOut and its header in hdrOut, only sequence, nonce and sectorStart */
 /* set for the head. Else false; *isFailOut: the read of the sector next to i failed. A header   */
-/* past that one is read again if it fails or does not decode: one bad read is not damage        */
-/* (LR14). A sector passed over may hold a header that landed and follows i too, so unless the   */
-/* only header that follows i is the next sector's, the window sector is found from the head     */
-/* back, as Mount finds it. Every header is read from here, not through a helper: the header key */
-/* is then used no deeper on the stack than for a log with no bad sector (LS08).                 */
+/* past that one is read again if it fails or does not decode: one bad read is not damage. A     */
+/* sector passed over may hold a header that landed and follows i too, so unless the only header */
+/* that follows i is the next sector's, the window sector is found from the head back, as Mount  */
+/* finds it. Every header is read from here, not through a helper: the header key is then used   */
+/* no deeper on the stack than for a log with no bad sector.                                     */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSRFindNext(SSFFSRVol_t *vol, uint16_t i, uint32_t seq, uint16_t *nextOut,
                             SSFFSRHeader_t *hdrOut, bool *isFailOut)
@@ -2065,7 +2069,7 @@ static void _SSFFSRReaderAt(SSFFSRReader_t *reader, uint16_t i, uint32_t seq, ui
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if start, of a sector after the reader's, lies from the reader to the head's     */
 /* start. One of crafted flash that does not would send the reader back to records it has read,  */
-/* by LOST too, or past the end (C6-05).                                                         */
+/* by LOST too, or past the end.                                                                 */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSRIsStartAhead(const SSFFSRVol_t *vol, const SSFFSRReader_t *reader,
                                 uint64_t start)
@@ -2080,7 +2084,7 @@ static bool _SSFFSRIsStartAhead(const SSFFSRVol_t *vol, const SSFFSRReader_t *re
 /* --------------------------------------------------------------------------------------------- */
 /* Moves reader to the next readable window sector: OK if the next one, CORRUPT if any skipped.  */
 /* On DEVICE reader->skip says where to go on: sectors already passed are not read again, or two */
-/* bad ones would take turns to fail for ever (F7-02).                                           */
+/* bad ones would take turns to fail for ever.                                                   */
 /* --------------------------------------------------------------------------------------------- */
 static SSFFSROutcome_t _SSFFSRReaderSkipSector(SSFFSRVol_t *vol, SSFFSRReader_t *reader,
                                                uint32_t damageAt, uint32_t *failAtOut)
@@ -2421,7 +2425,7 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, siz
         }
 
         /* Every sector but the new head first, so no old header outlives the new one. One that */
-        /* does not read back goes too: a cut restart may leave it so for good (FS-39)          */
+        /* does not read back goes too: a cut restart may leave it so for good                  */
         for (i = 1; i < sectorCount; i++)
         {
             if (_SSFFSREraseVerify(ctxOpt, i) == false)
@@ -2457,9 +2461,9 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, siz
     }
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
 
-    /* A first failure is tried again at once; a sector that fails again is bad, and passed over */
-    /* (F7-03), but never the old head: until the new header is on flash it holds the old        */
-    /* volume. A restart passes none, as an old header there would be the newer one              */
+    /* A first failure is tried again at once; a sector that fails again is bad, and passed      */
+    /* over, but never the old head: until the new header is on flash it holds the old volume. A */
+    /* restart passes none, as an old header there would be the newer one                        */
     tries = scan.isExhausted ? 1u : (scan.isAnyValid ? (sectorCount - 1u) : sectorCount);
     i = 0;
     while ((i < tries) && (scan.maxSequence < 0xfffffffful))
@@ -2527,7 +2531,7 @@ bool SSFFSRMount(SSFFSRVol_t *vol, void *ctxOpt, uint16_t sectorCount, const uin
         vol->readGuard = SSF_FSR_GUARD_ON;
         outcome = _SSFFSRMountScan(vol, keyOpt, &isMisread);
         /* Did the flash stop answering on the way? What was not read would count as lost, and */
-        /* a later open would erase it (FS-34)                                                 */
+        /* a later open would erase it                                                         */
         if (vol->readGuard == SSF_FSR_GUARD_SILENT) outcome = SSF_FSR_OUTCOME_DEVICE;
         vol->readGuard = SSF_FSR_GUARD_OFF;
     }
@@ -2609,7 +2613,7 @@ static bool _SSFFSRAppendBody(SSFFSRVol_t *vol, const uint8_t *data, size_t data
     }
 
     /* Was a sector opened? Erase ahead after the record, so the record is durable first; also if */
-    /* it failed, or a later open would wait for the erase (LR18)                                 */
+    /* it failed, or a later open would wait for the erase                                        */
     if (isOpened) _SSFFSREraseAhead(vol);
     _SSFFSRSetOutcome(outcomeOutOpt, isOK ? SSF_FSR_OUTCOME_OK : SSF_FSR_OUTCOME_DEVICE);
     return isOK;
@@ -2648,7 +2652,7 @@ static bool _SSFFSRResetBody(SSFFSRVol_t *vol, SSFFSROutcome_t *outcomeOutOpt)
     SSF_REQUIRE(vol != NULL);
 
     /* Empty: nothing to drop, every cursor already at the end, and no failed Append or tear in */
-    /* the head: its record may have landed, whole or in part, and be read later (F7-01)        */
+    /* the head: its record may have landed, whole or in part, and be read later                */
     isEmpty = (vol->startOffset == vol->endOffset) && (vol->isHeadClosed == false);
     for (c = 0; c < SSF_FSR_CURSOR_SLOTS; c++)
     {
@@ -3076,7 +3080,7 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
     if (isRetry && (reader->offset >= vol->startOffset) && (reader->offset < vol->endOffset) &&
         (_SSFFSRIsAnswering(vol->ctx, vol->sectorCount) == false))
     {
-        /* Yes, an outage is not damage: DEVICE, and nothing is passed (F7-02) */
+        /* Yes, an outage is not damage: DEVICE, and nothing is passed */
         return _SSFFSRReadFailed(reader, damageAt, outcomeOutOpt);
     }
     for (;;)
@@ -3105,7 +3109,7 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
             /* Is it longer than this build's maximum, which bufOut could hold? */
             if ((rec.length > SSF_FSR_MAX_RECORD) && (bufSize >= SSF_FSR_MAX_RECORD))
             {
-                /* Yes, pass it, or a reader with a buffer for any record would be stuck (F6-01) */
+                /* Yes, pass it, or a reader with a buffer for any record would be stuck */
                 reader->offset += size;
                 reader->pos += size;
                 memset(bufOut, 0, bufSize);

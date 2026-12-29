@@ -172,7 +172,7 @@ static uint16_t _SSFNANDCheckConfig(const SSFNANDGeometry_t *geo,
 
     SSF_REQUIRE(geo != NULL);
     SSF_REQUIRE(parts != NULL);
-    /* 1..SSF_NAND_MAX_PARTS, as one test: no compare that a type's range decides (C3-18) */
+    /* 1..SSF_NAND_MAX_PARTS, as one test: no compare that a type's range decides */
     SSF_REQUIRE(((uint32_t)partCount - 1u) < SSF_NAND_MAX_PARTS);
     SSF_REQUIRE((geo->blockCount >= 2u) && (geo->blockCount <= SSF_NAND_MAX_BLOCKS));
     SSF_REQUIRE((geo->pagesPerBlock >= SSF_NAND_MAP_START) &&
@@ -229,6 +229,8 @@ static const SSFNANDPart_t *_SSFNANDPartOf(const SSFNAND_t *nand, uint16_t s)
 {
     uint8_t i;
 
+    SSF_REQUIRE((nand != NULL) && (s < nand->sectorCount));
+
     for (i = 0; i < nand->partCount; i++)
     {
         if ((s >= nand->part[i].firstSector) &&
@@ -240,10 +242,12 @@ static const SSFNANDPart_t *_SSFNANDPartOf(const SSFNAND_t *nand, uint16_t s)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns the data offset of header copy B: the start of the last codeword (plan 8.1).          */
+/* Returns the data offset of header copy B: the start of the last codeword.                     */
 /* --------------------------------------------------------------------------------------------- */
 static uint32_t _SSFNANDCopyB(const SSFNAND_t *nand)
 {
+    SSF_REQUIRE(nand != NULL);
+
     if (nand->geo.codewords == 1u) return (uint32_t)nand->geo.pageSize - SSF_NAND_HDR_SIZE;
     return (uint32_t)nand->geo.pageSize - (nand->geo.pageSize / nand->geo.codewords);
 }
@@ -253,6 +257,8 @@ static uint32_t _SSFNANDCopyB(const SSFNAND_t *nand)
 /* --------------------------------------------------------------------------------------------- */
 static uint16_t _SSFNANDLogStart(const SSFNAND_t *nand, uint16_t s)
 {
+    SSF_REQUIRE((nand != NULL) && (s < nand->sectorCount));
+
     if ((nand->sector[s].flags & SSF_NAND_SECTOR_NOIMAGE) != 0) return 0;
     return _SSFNANDPartOf(nand, s)->imagePages;
 }
@@ -263,8 +269,14 @@ static uint16_t _SSFNANDLogStart(const SSFNAND_t *nand, uint16_t s)
 /* --------------------------------------------------------------------------------------------- */
 static uint32_t _SSFNANDPayloadAt(const SSFNAND_t *nand, uint32_t pos, uint32_t *runOut)
 {
-    uint32_t b = _SSFNANDCopyB(nand);
-    uint32_t r1 = b - SSF_NAND_HDR_SIZE;
+    uint32_t b;
+    uint32_t r1;
+
+    SSF_REQUIRE((nand != NULL) && (runOut != NULL));
+    SSF_REQUIRE(pos < ((uint32_t)nand->geo.pageSize - (2u * SSF_NAND_HDR_SIZE)));
+
+    b = _SSFNANDCopyB(nand);
+    r1 = b - SSF_NAND_HDR_SIZE;
 
     if (pos < r1) { *runOut = r1 - pos; return SSF_NAND_HDR_SIZE + pos; }
     *runOut = nand->geo.pageSize - (SSF_NAND_HDR_SIZE + SSF_NAND_HDR_SIZE + pos);
@@ -279,6 +291,9 @@ static void _SSFNANDPayloadGet(const SSFNAND_t *nand, const uint8_t *buf, uint32
 {
     uint32_t run;
     uint32_t at;
+
+    SSF_REQUIRE((nand != NULL) && (buf != NULL) && (out != NULL));
+    SSF_REQUIRE((pos + len) <= ((uint32_t)nand->geo.pageSize - (2u * SSF_NAND_HDR_SIZE)));
 
     while (len > 0)
     {
@@ -299,6 +314,9 @@ static void _SSFNANDPayloadPut(SSFNAND_t *nand, uint32_t pos, const uint8_t *in,
     uint32_t run;
     uint32_t at;
 
+    SSF_REQUIRE((nand != NULL) && (in != NULL));
+    SSF_REQUIRE((pos + len) <= ((uint32_t)nand->geo.pageSize - (2u * SSF_NAND_HDR_SIZE)));
+
     while (len > 0)
     {
         at = _SSFNANDPayloadAt(nand, pos, &run);
@@ -315,11 +333,19 @@ static void _SSFNANDPayloadPut(SSFNAND_t *nand, uint32_t pos, const uint8_t *in,
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFNANDPayloadSpread(SSFNAND_t *nand, uint32_t n)
 {
-    uint32_t vec = SSF_NAND_VEC_ENTRY * nand->sectorCount;
-    uint32_t b = _SSFNANDCopyB(nand);
-    uint32_t r1 = b - (SSF_NAND_HDR_SIZE + vec);
-    uint32_t run = SSF_MIN(n, r1);
-    uint32_t end = b + SSF_NAND_HDR_SIZE + (n - run);
+    uint32_t vec;
+    uint32_t b;
+    uint32_t r1;
+    uint32_t run;
+    uint32_t end;
+
+    SSF_REQUIRE((nand != NULL) && (n <= nand->payloadSize));
+
+    vec = SSF_NAND_VEC_ENTRY * nand->sectorCount;
+    b = _SSFNANDCopyB(nand);
+    r1 = b - (SSF_NAND_HDR_SIZE + vec);
+    run = SSF_MIN(n, r1);
+    end = b + SSF_NAND_HDR_SIZE + (n - run);
 
     /* The later run first: it moves up over nothing still to be moved */
     memmove(&nand->writeBuf[b + SSF_NAND_HDR_SIZE], &nand->writeBuf[run], n - run);
@@ -335,9 +361,12 @@ static void _SSFNANDPayloadSpread(SSFNAND_t *nand, uint32_t n)
 /* --------------------------------------------------------------------------------------------- */
 static uint32_t _SSFNANDPayloadCRC(const SSFNAND_t *nand, const uint8_t *buf)
 {
-    uint32_t b = _SSFNANDCopyB(nand);
+    uint32_t b;
     uint32_t crc;
 
+    SSF_REQUIRE((nand != NULL) && (buf != NULL));
+
+    b = _SSFNANDCopyB(nand);
     crc = SSFCRC32(&buf[SSF_NAND_HDR_SIZE], b - SSF_NAND_HDR_SIZE, SSF_CRC32_INITIAL);
     return SSFCRC32(&buf[b + SSF_NAND_HDR_SIZE],
                     (uint32_t)nand->geo.pageSize - b - SSF_NAND_HDR_SIZE, crc);
@@ -382,6 +411,8 @@ static void _SSFNANDPut32(uint8_t *out, uint32_t value)
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFNANDEncodeHdr(const SSFNANDHdr_t *hdr, uint8_t *out)
 {
+    SSF_REQUIRE((hdr != NULL) && (out != NULL));
+
     out[0] = hdr->kind;
     out[1] = hdr->flags;
     _SSFNANDPut16(&out[2], hdr->sector);
@@ -401,6 +432,8 @@ static void _SSFNANDEncodeHdr(const SSFNANDHdr_t *hdr, uint8_t *out)
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDDecodeHdr(const SSFNAND_t *nand, const uint8_t *in, SSFNANDHdr_t *hdrOut)
 {
+    SSF_REQUIRE((nand != NULL) && (in != NULL) && (hdrOut != NULL));
+
     if (_SSFNANDGet16(&in[28]) != SSFCRC16(in, SSF_NAND_HDR_SIZE - 2u, SSF_CRC16_INITIAL))
     { return false; }
     hdrOut->kind = in[0];
@@ -428,6 +461,8 @@ static bool _SSFNANDDecodeHdr(const SSFNAND_t *nand, const uint8_t *in, SSFNANDH
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDDecodePage(const SSFNAND_t *nand, SSFNANDHdr_t *hdrOut)
 {
+    SSF_REQUIRE((nand != NULL) && (hdrOut != NULL));
+
     return _SSFNANDDecodeHdr(nand, nand->readBuf, hdrOut) ||
            _SSFNANDDecodeHdr(nand, &nand->readBuf[_SSFNANDCopyB(nand)], hdrOut);
 }
@@ -438,8 +473,13 @@ static bool _SSFNANDDecodePage(const SSFNAND_t *nand, SSFNANDHdr_t *hdrOut)
 /* --------------------------------------------------------------------------------------------- */
 static uint8_t _SSFNANDClassify(const SSFNAND_t *nand, SSFNANDEcc_t ecc, SSFNANDHdr_t *hdrOut)
 {
-    uint32_t size = (uint32_t)nand->geo.pageSize + nand->geo.spareSize;
+    uint32_t size;
     uint32_t i;
+
+    SSF_REQUIRE((nand != NULL) && (hdrOut != NULL));
+    SSF_REQUIRE((ecc > SSF_NAND_ECC_MIN) && (ecc < SSF_NAND_ECC_MAX));
+
+    size = (uint32_t)nand->geo.pageSize + nand->geo.spareSize;
 
     if (ecc != SSF_NAND_ECC_UNCORRECTABLE)
     {
@@ -459,6 +499,8 @@ static void _SSFNANDMarkScrub(SSFNAND_t *nand, uint16_t block)
 {
     uint16_t s;
 
+    SSF_REQUIRE((nand != NULL) && (block < nand->geo.blockCount));
+
     if (block == nand->mapBlock) nand->isMapScrub = true;
     for (s = 0; s < nand->sectorCount; s++)
     { if (nand->sector[s].block == block) nand->sector[s].flags |= SSF_NAND_SECTOR_SCRUB; }
@@ -475,6 +517,9 @@ static bool _SSFNANDReadPage(SSFNAND_t *nand, uint16_t block, uint16_t page, uin
     SSFNANDEcc_t ecc = SSF_NAND_ECC_UNCORRECTABLE;
     uint8_t bits = SSF_NAND_ECC_BITS_UNKNOWN;
     uint8_t i;
+
+    SSF_REQUIRE((nand != NULL) && (kindOut != NULL) && (hdrOut != NULL));
+    SSF_REQUIRE((block < nand->geo.blockCount) && (page < nand->geo.pagesPerBlock));
 
     if (nand->isReadValid && (nand->readBlock == block) && (nand->readPage == page))
     {
@@ -524,6 +569,9 @@ static bool _SSFNANDWritePage(SSFNAND_t *nand, uint16_t block, uint16_t page, SS
     uint8_t kind;
     bool isOK;
 
+    SSF_REQUIRE((nand != NULL) && (hdr != NULL));
+    SSF_REQUIRE((block < nand->geo.blockCount) && (page < nand->geo.pagesPerBlock));
+
     nand->sequence++;
     hdr->sequence = nand->sequence;
     hdr->eraseCount = nand->eraseCount[block];
@@ -551,6 +599,8 @@ static bool _SSFNANDErase(SSFNAND_t *nand, uint16_t block)
     SSFNANDHdr_t hdr;
     uint16_t p;
     uint8_t kind;
+
+    SSF_REQUIRE((nand != NULL) && (block < nand->geo.blockCount));
 
     if (nand->readBlock == block) nand->isReadValid = false;
     nand->isPortFailed = false;
@@ -581,6 +631,9 @@ static uint16_t _SSFNANDLeastWorn(const SSFNAND_t *nand, uint8_t state)
     uint16_t best = SSF_NAND_NONE;
     uint16_t b;
 
+    SSF_REQUIRE(nand != NULL);
+    SSF_REQUIRE((state == SSF_NAND_BLOCK_FREE) || (state == SSF_NAND_BLOCK_ERASED));
+
     for (b = 0; b < nand->geo.blockCount; b++)
     {
         if (nand->blockState[b] != state) continue;
@@ -596,7 +649,11 @@ static uint16_t _SSFNANDLeastWorn(const SSFNAND_t *nand, uint8_t state)
 /* --------------------------------------------------------------------------------------------- */
 static uint16_t _SSFNANDTake(SSFNAND_t *nand)
 {
-    uint16_t b = _SSFNANDLeastWorn(nand, SSF_NAND_BLOCK_ERASED);
+    uint16_t b;
+
+    SSF_REQUIRE(nand != NULL);
+
+    b = _SSFNANDLeastWorn(nand, SSF_NAND_BLOCK_ERASED);
 
     while (b == SSF_NAND_NONE)
     {
@@ -629,6 +686,8 @@ static bool _SSFNANDIsLogged(const SSFNAND_t *nand, uint16_t s, uint32_t within,
 {
     uint16_t p;
 
+    SSF_REQUIRE((nand != NULL) && (s < nand->sectorCount));
+
     for (p = _SSFNANDLogStart(nand, s); p < nand->sector[s].ext; p++)
     { if (_SSFNANDIsInPage(nand, s, p, within, len)) return true; }
     return false;
@@ -642,10 +701,17 @@ static bool _SSFNANDIsLogged(const SSFNAND_t *nand, uint16_t s, uint32_t within,
 static bool _SSFNANDReadImage(SSFNAND_t *nand, uint16_t s, uint32_t within, uint32_t n,
                               uint8_t *out, bool *isHoleOut)
 {
-    const SSFNANDSector_t *sec = &nand->sector[s];
+    const SSFNANDSector_t *sec;
     SSFNANDHdr_t hdr;
-    uint32_t start = within - (within % nand->payloadSize);
+    uint32_t start;
     uint8_t kind;
+
+    SSF_REQUIRE((nand != NULL) && (out != NULL) && (isHoleOut != NULL));
+    SSF_REQUIRE((s < nand->sectorCount) &&
+                (((within % nand->payloadSize) + n) <= nand->payloadSize));
+
+    sec = &nand->sector[s];
+    start = within - (within % nand->payloadSize);
 
     memset(out, 0xff, n);
     *isHoleOut = (sec->flags & SSF_NAND_SECTOR_LOST) != 0;
@@ -674,7 +740,7 @@ static bool _SSFNANDReadImage(SSFNAND_t *nand, uint16_t s, uint32_t within, uint
 static bool _SSFNANDReadBytes(SSFNAND_t *nand, uint16_t s, uint32_t within, uint32_t n,
                               uint8_t *out, bool *isLostOut)
 {
-    const SSFNANDSector_t *sec = &nand->sector[s];
+    const SSFNANDSector_t *sec;
     SSFNANDHdr_t hdr;
     uint32_t from;
     uint32_t to;
@@ -682,6 +748,10 @@ static bool _SSFNANDReadBytes(SSFNAND_t *nand, uint16_t s, uint32_t within, uint
     uint16_t p;
     uint8_t kind;
     bool isHole;
+
+    SSF_REQUIRE((nand != NULL) && (out != NULL) && (s < nand->sectorCount));
+
+    sec = &nand->sector[s];
 
     if (sec->block == SSF_NAND_NONE) { memset(out, 0xff, n); return true; }
     if (_SSFNANDReadImage(nand, s, within, n, out, &isHole) == false) return false;
@@ -722,11 +792,17 @@ static bool _SSFNANDReadBytes(SSFNAND_t *nand, uint16_t s, uint32_t within, uint
 static void _SSFNANDBuildMap(SSFNAND_t *nand, const SSFNANDChange_t *change)
 {
     uint8_t entry[SSF_NAND_MAP_ENTRY];
-    uint32_t pos = ((uint32_t)nand->geo.blockCount + 7u) / 8u;
+    uint32_t pos;
     uint16_t retire = SSF_NAND_NONE;
     uint16_t b;
     uint16_t s;
     uint8_t bits = 0;
+
+    SSF_REQUIRE((nand != NULL) && (change != NULL));
+    SSF_REQUIRE(((change->sector == SSF_NAND_NONE) || (change->sector < nand->sectorCount)) &&
+                ((change->block == SSF_NAND_NONE) || (change->block < nand->geo.blockCount)));
+
+    pos = ((uint32_t)nand->geo.blockCount + 7u) / 8u;
 
     if ((change->sector != SSF_NAND_NONE) &&
         ((nand->sector[change->sector].flags & SSF_NAND_SECTOR_FAILED) != 0))
@@ -763,6 +839,9 @@ static bool _SSFNANDWriteMap(SSFNAND_t *nand, uint16_t block, uint32_t page, uin
 {
     SSFNANDHdr_t hdr;
 
+    SSF_REQUIRE((nand != NULL) && (block < nand->geo.blockCount));
+    SSF_REQUIRE((page + copies) <= nand->geo.pagesPerBlock);
+
     memset(&hdr, 0, sizeof(hdr));
     hdr.kind = SSF_NAND_KIND_MAP;
     hdr.sector = commit;
@@ -783,6 +862,8 @@ static bool _SSFNANDNewMap(SSFNAND_t *nand, const SSFNANDChange_t *change)
 {
     uint16_t block;
     uint16_t b;
+
+    SSF_REQUIRE((nand != NULL) && (change != NULL));
 
     for (;;)
     {
@@ -822,8 +903,14 @@ static bool _SSFNANDNewMap(SSFNAND_t *nand, const SSFNANDChange_t *change)
 static bool _SSFNANDCommit(SSFNAND_t *nand, const SSFNANDChange_t *change)
 {
     SSFNANDSector_t *sec;
-    uint32_t page = SSF_NAND_MAP_START + (SSF_NAND_MAP_NEXT * (uint32_t)nand->mapCommit);
+    uint32_t page;
     bool isDone = false;
+
+    SSF_REQUIRE((nand != NULL) && (change != NULL));
+    SSF_REQUIRE(((change->sector == SSF_NAND_NONE) || (change->sector < nand->sectorCount)) &&
+                ((change->block == SSF_NAND_NONE) || (change->block < nand->geo.blockCount)));
+
+    page = SSF_NAND_MAP_START + (SSF_NAND_MAP_NEXT * (uint32_t)nand->mapCommit);
 
     nand->isPortFailed = false;
 
@@ -870,6 +957,9 @@ static bool _SSFNANDCommit(SSFNAND_t *nand, const SSFNANDChange_t *change)
 static void _SSFNANDDataHdr(const SSFNAND_t *nand, SSFNANDHdr_t *hdr, uint8_t kind, uint16_t s,
                             uint32_t offset, uint32_t len)
 {
+    SSF_REQUIRE((nand != NULL) && (hdr != NULL));
+    SSF_REQUIRE((s < nand->sectorCount) && (len <= nand->payloadSize));
+
     memset(hdr, 0, sizeof(*hdr));
     hdr->kind = kind;
     hdr->sector = s;
@@ -889,11 +979,20 @@ static bool _SSFNANDCompactPage(SSFNAND_t *nand, uint16_t s, uint16_t p, uint16_
                                 bool *isReadOut)
 {
     SSFNANDHdr_t hdr;
-    uint32_t start = (uint32_t)p * nand->payloadSize;
-    uint32_t end = SSF_MIN(_SSFNANDPartOf(nand, s)->sectorSize, start + nand->payloadSize);
-    uint32_t from = SSF_MAX(start, within);
-    uint32_t to = SSF_MIN(end, within + len);
+    uint32_t start;
+    uint32_t end;
+    uint32_t from;
+    uint32_t to;
     bool isLost = false;
+
+    SSF_REQUIRE((nand != NULL) && (isReadOut != NULL));
+    SSF_REQUIRE((s < nand->sectorCount) && (block < nand->geo.blockCount));
+    SSF_REQUIRE((data != NULL) || (len == 0));
+
+    start = (uint32_t)p * nand->payloadSize;
+    end = SSF_MIN(_SSFNANDPartOf(nand, s)->sectorSize, start + nand->payloadSize);
+    from = SSF_MAX(start, within);
+    to = SSF_MIN(end, within + len);
 
     *isReadOut = _SSFNANDReadBytes(nand, s, start, end - start, nand->writeBuf, &isLost);
     if (*isReadOut == false) return false;
@@ -911,10 +1010,15 @@ static bool _SSFNANDCompact(SSFNAND_t *nand, uint16_t s, uint32_t within, const 
                             uint32_t len)
 {
     SSFNANDChange_t change;
-    uint16_t pages = _SSFNANDPartOf(nand, s)->imagePages;
+    uint16_t pages;
     uint16_t block;
     uint16_t p;
     bool isRead = true;
+
+    SSF_REQUIRE((nand != NULL) && (s < nand->sectorCount));
+    SSF_REQUIRE((data != NULL) || (len == 0));
+
+    pages = _SSFNANDPartOf(nand, s)->imagePages;
 
     for (;;)
     {
@@ -950,6 +1054,8 @@ static bool _SSFNANDCommitErased(SSFNAND_t *nand, uint16_t s)
 {
     SSFNANDChange_t change;
 
+    SSF_REQUIRE((nand != NULL) && ((s == SSF_NAND_NONE) || (s < nand->sectorCount)));
+
     change.sector = s;
     change.block = SSF_NAND_NONE;
     change.ext = 0;
@@ -965,6 +1071,8 @@ static bool _SSFNANDCommitErased(SSFNAND_t *nand, uint16_t s)
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDSettle(SSFNAND_t *nand, uint16_t erased)
 {
+    SSF_REQUIRE((nand != NULL) && ((erased == SSF_NAND_NONE) || (erased < nand->sectorCount)));
+
     if (nand->isRemountNeeded) return false;
     if ((nand->sequence >= SSF_NAND_COUNT_MAX) || (nand->maxEpoch >= SSF_NAND_COUNT_MAX))
     { return false; }
@@ -984,10 +1092,15 @@ static bool _SSFNANDWriteLog(SSFNAND_t *nand, uint16_t s, uint16_t block, uint16
 {
     SSFNANDHdr_t hdr;
     uint8_t entry[SSF_NAND_VEC_ENTRY];
-    uint32_t pages = (len + nand->payloadSize - 1u) / nand->payloadSize;
+    uint32_t pages;
     uint32_t n;
     uint32_t k;
     uint16_t i;
+
+    SSF_REQUIRE((nand != NULL) && (data != NULL));
+    SSF_REQUIRE((s < nand->sectorCount) && (block < nand->geo.blockCount) && (len > 0));
+
+    pages = (len + nand->payloadSize - 1u) / nand->payloadSize;
 
     for (k = 0; k < pages; k++)
     {
@@ -1018,6 +1131,9 @@ static void _SSFNANDIndexLog(SSFNAND_t *nand, uint16_t s, uint16_t page, uint32_
 {
     uint32_t n;
 
+    SSF_REQUIRE((nand != NULL) && (s < nand->sectorCount));
+    SSF_REQUIRE((len > 0) && (nand->sector[s].block != SSF_NAND_NONE));
+
     for (; len > 0; page++)
     {
         n = SSF_MIN((uint32_t)nand->payloadSize, len);
@@ -1036,6 +1152,9 @@ static bool _SSFNANDProgramFirst(SSFNAND_t *nand, uint16_t s, uint32_t within,
                                  const uint8_t *data, uint32_t len)
 {
     SSFNANDChange_t change;
+
+    SSF_REQUIRE((nand != NULL) && (data != NULL));
+    SSF_REQUIRE((s < nand->sectorCount) && (len > 0) && (nand->sector[s].block == SSF_NAND_NONE));
 
     for (;;)
     {
@@ -1065,6 +1184,8 @@ static bool _SSFNANDIsReadable(SSFNAND_t *nand, uint16_t s, uint32_t within, uin
 {
     uint32_t n;
 
+    SSF_REQUIRE((nand != NULL) && (s < nand->sectorCount));
+
     for (; len > 0; len -= n)
     {
         n = SSF_MIN(len, nand->payloadSize - (within % nand->payloadSize));
@@ -1083,8 +1204,14 @@ static bool _SSFNANDIsReadable(SSFNAND_t *nand, uint16_t s, uint32_t within, uin
 static bool _SSFNANDProgramBody(SSFNAND_t *nand, uint16_t s, uint32_t within,
                                 const uint8_t *data, uint32_t len)
 {
-    SSFNANDSector_t *sec = &nand->sector[s];
-    uint32_t pages = (len + nand->payloadSize - 1u) / nand->payloadSize;
+    SSFNANDSector_t *sec;
+    uint32_t pages;
+
+    SSF_REQUIRE((nand != NULL) && (data != NULL));
+    SSF_REQUIRE((s < nand->sectorCount) && (len > 0));
+
+    sec = &nand->sector[s];
+    pages = (len + nand->payloadSize - 1u) / nand->payloadSize;
 
     if (_SSFNANDSettle(nand, SSF_NAND_NONE) == false) return false;
     if (_SSFNANDIsReadable(nand, s, within, len) == false) return false;
@@ -1120,6 +1247,9 @@ static void _SSFNANDSetup(SSFNAND_t *nand, void *portCtx, const SSFNANDGeometry_
     uint16_t first = 0;
     uint16_t s;
     uint8_t i;
+
+    SSF_REQUIRE((nand != NULL) && (geo != NULL) && (parts != NULL));
+    SSF_REQUIRE((partCount > 0) && (total > 0));
 
     memset(nand, 0, sizeof(SSFNAND_t));
     nand->portCtx = portCtx;
@@ -1158,6 +1288,9 @@ static bool _SSFNANDLook(SSFNAND_t *nand, uint16_t block, SSFNANDLook_t *lookOut
     uint8_t clear = 0;
     uint8_t copies = 0;
     uint8_t i;
+
+    SSF_REQUIRE((nand != NULL) && (lookOut != NULL));
+    SSF_REQUIRE(block < nand->geo.blockCount);
 
     memset(lookOut, 0, sizeof(*lookOut));
     for (p = 0; p < nand->geo.pagesPerBlock; p++)
@@ -1216,6 +1349,9 @@ static bool _SSFNANDFindCommit(SSFNAND_t *nand, uint16_t block, uint32_t epoch, 
     uint32_t end = SSF_NAND_MAP_START;
     uint8_t kind;
 
+    SSF_REQUIRE((nand != NULL) && (isFoundOut != NULL));
+    SSF_REQUIRE(block < nand->geo.blockCount);
+
     if (commit != 0)
     {
         page = SSF_NAND_MAP_START + (SSF_NAND_MAP_NEXT * ((uint32_t)commit - 1u));
@@ -1248,6 +1384,9 @@ static bool _SSFNANDFindLast(SSFNAND_t *nand, uint16_t block, uint32_t epoch, ui
     uint8_t kind;
     bool isFound;
 
+    SSF_REQUIRE((nand != NULL) && (lastOut != NULL) && (isFoundOut != NULL));
+    SSF_REQUIRE(block < nand->geo.blockCount);
+
     *lastOut = 0;
     *isFoundOut = false;
     for (commit = 0; end <= nand->geo.pagesPerBlock; commit++, end += SSF_NAND_MAP_NEXT)
@@ -1273,9 +1412,13 @@ static bool _SSFNANDFindLast(SSFNAND_t *nand, uint16_t block, uint32_t epoch, ui
 static void _SSFNANDHoldNamed(SSFNAND_t *nand)
 {
     uint8_t entry[SSF_NAND_MAP_ENTRY];
-    uint32_t pos = ((uint32_t)nand->geo.blockCount + 7u) / 8u;
+    uint32_t pos;
     uint16_t block;
     uint16_t s;
+
+    SSF_REQUIRE(nand != NULL);
+
+    pos = ((uint32_t)nand->geo.blockCount + 7u) / 8u;
 
     for (s = 0; s < nand->sectorCount; s++)
     {
@@ -1298,11 +1441,15 @@ static void _SSFNANDHoldNamed(SSFNAND_t *nand)
 static void _SSFNANDUseMap(SSFNAND_t *nand)
 {
     uint8_t entry[SSF_NAND_MAP_ENTRY];
-    uint32_t pos = ((uint32_t)nand->geo.blockCount + 7u) / 8u;
+    uint32_t pos;
     uint16_t block;
     uint16_t b;
     uint16_t s;
     uint8_t bits = 0;
+
+    SSF_REQUIRE(nand != NULL);
+
+    pos = ((uint32_t)nand->geo.blockCount + 7u) / 8u;
 
     for (b = 0; b < nand->geo.blockCount; b++)
     {
@@ -1343,6 +1490,8 @@ static bool _SSFNANDMountBlocks(SSFNAND_t *nand)
     uint32_t least = 0;
     uint16_t b;
 
+    SSF_REQUIRE(nand != NULL);
+
     for (b = 0; b < nand->geo.blockCount; b++)
     {
         if (_SSFNANDLook(nand, b, &look) == false) return false;
@@ -1370,6 +1519,8 @@ static bool _SSFNANDNextMap(SSFNAND_t *nand, uint16_t *blockOut, SSFNANDLook_t *
     SSFNANDLook_t look;
     uint16_t b;
 
+    SSF_REQUIRE((nand != NULL) && (blockOut != NULL) && (lookOut != NULL));
+
     *blockOut = SSF_NAND_NONE;
     for (b = 0; b < nand->geo.blockCount; b++)
     {
@@ -1393,6 +1544,8 @@ static bool _SSFNANDHoldWritten(SSFNAND_t *nand, uint32_t epoch, uint16_t last)
 {
     SSFNANDLook_t look;
     uint16_t b;
+
+    SSF_REQUIRE(nand != NULL);
 
     for (b = 0; b < nand->geo.blockCount; b++)
     {
@@ -1423,6 +1576,8 @@ static bool _SSFNANDMountMaps(SSFNAND_t *nand)
     uint16_t b;
     bool isFound;
     bool isSure = false;
+
+    SSF_REQUIRE(nand != NULL);
 
     while (isSure == false)
     {
@@ -1470,13 +1625,19 @@ static bool _SSFNANDMountMaps(SSFNAND_t *nand)
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDMountLog(SSFNAND_t *nand, uint16_t s, uint32_t *newestOut)
 {
-    SSFNANDSector_t *sec = &nand->sector[s];
+    SSFNANDSector_t *sec;
     SSFNANDHdr_t hdr;
     uint32_t epoch = 0;
     uint16_t commit = 0;
-    uint16_t end = sec->ext;
+    uint16_t end;
     uint16_t p;
     uint8_t kind;
+
+    SSF_REQUIRE((nand != NULL) && (newestOut != NULL));
+    SSF_REQUIRE((s < nand->sectorCount) && (nand->sector[s].block != SSF_NAND_NONE));
+
+    sec = &nand->sector[s];
+    end = sec->ext;
 
     /* A page older than the block's first is one that an erase left there */
     if (_SSFNANDReadPage(nand, sec->block, 0, &kind, &hdr) == false) return false;
@@ -1517,6 +1678,8 @@ static bool _SSFNANDMountLogs(SSFNAND_t *nand)
     uint16_t ext;
     uint16_t s;
     uint16_t p;
+
+    SSF_REQUIRE(nand != NULL);
 
     for (s = 0; s < nand->sectorCount; s++)
     {
@@ -1632,7 +1795,7 @@ SSFNANDPart_t *SSFNANDGetPart(SSFNAND_t *nand, uint8_t index)
 
 /* --------------------------------------------------------------------------------------------- */
 /* Port read: copies len bytes at partition offset offset to dataOut. Returns false if a byte    */
-/* cannot be read (U5).                                                                          */
+/* cannot be read.                                                                               */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFNANDRead(void *ctx, uint32_t offset, uint8_t *dataOut, size_t len)
 {
@@ -1652,7 +1815,7 @@ bool SSFNANDRead(void *ctx, uint32_t offset, uint8_t *dataOut, size_t len)
 
     /* Did the last port read fail? Then the device must answer first: a sector with no block */
     /* or no page for these bytes reads with none, and the upper volume would take a device   */
-    /* that is not answering for one whose other sectors are damaged (A8-03)                  */
+    /* that is not answering for one whose other sectors are damaged                          */
     if (nand->isPortDown)
     { isOK = _SSFNANDReadPage(nand, nand->readBlock, nand->readPage, &kind, &hdr); }
     while (isOK && (len > 0))
@@ -1673,7 +1836,7 @@ bool SSFNANDRead(void *ctx, uint32_t offset, uint8_t *dataOut, size_t len)
 
 /* --------------------------------------------------------------------------------------------- */
 /* Port program: writes len bytes of data at partition offset offset, inside one sector, over    */
-/* bytes not programmed since its last erase (U2). Returns true once on NAND and verified (U1).  */
+/* bytes not programmed since its last erase. Returns true once on NAND and verified.            */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFNANDProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len)
 {
@@ -1692,7 +1855,7 @@ bool SSFNANDProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len)
     s = (uint16_t)(part->firstSector + (offset / part->sectorSize));
 
     /* Checked under the lock: the task or another partition's write may compact sector s and */
-    /* rewrite its index entries at any time (A3-08). Asserted after the release                */
+    /* rewrite its index entries at any time. Asserted after the release                      */
     SSF_NAND_THREAD_SYNC_ACQUIRE(nand);
     isUnwritten = (nand->sector[s].block == SSF_NAND_NONE) ||
                   (_SSFNANDIsLogged(nand, s, within, (uint32_t)len) == false);
@@ -1726,10 +1889,12 @@ bool SSFNANDEraseStart(void *ctx, uint32_t offset)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Port busy check: always false, as SSFNANDEraseStart completes the erase (plan 8.5).           */
+/* Port busy check: always false, as SSFNANDEraseStart completes the erase.                      */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFNANDIsBusy(void *ctx)
 {
+    SSF_REQUIRE(ctx != NULL);
+
     (void)_SSFNANDPartFromCtx(ctx);
     return false;
 }
@@ -1748,6 +1913,8 @@ static bool _SSFNANDPatrol(SSFNAND_t *nand)
     uint16_t page;
     uint8_t kind;
     bool isBefore;
+
+    SSF_REQUIRE(nand != NULL);
 
     for (tries = 0; tries <= ((uint32_t)nand->sectorCount + 1u); tries++)
     {
@@ -1773,7 +1940,7 @@ static bool _SSFNANDPatrol(SSFNAND_t *nand)
         page = nand->patrolPage;
         nand->patrolPage++;
 
-        /* The patrol is back at it: the task may scrub it again (C3-07) */
+        /* The patrol is back at it: the task may scrub it again */
         if (page == 0)
         {
             if (sec == NULL) nand->isMapScrubbed = false;
@@ -1790,7 +1957,7 @@ static bool _SSFNANDPatrol(SSFNAND_t *nand)
             return (isBefore == false) && nand->isMapScrub;
         }
 
-        /* The last page before the mount may be marginal: it scrubs at any correction (ND18) */
+        /* The last page before the mount may be marginal: it scrubs at any correction */
         if ((nand->patrolSector == nand->weakSector) && (page == (sec->ext - 1u)) &&
             (nand->readEcc == SSF_NAND_ECC_CORRECTED)) sec->flags |= SSF_NAND_SECTOR_SCRUB;
         return (isBefore == false) && ((sec->flags & SSF_NAND_SECTOR_SCRUB) != 0);
@@ -1800,12 +1967,14 @@ static bool _SSFNANDPatrol(SSFNAND_t *nand)
 
 /* --------------------------------------------------------------------------------------------- */
 /* Moves the map or one sector marked for a scrub to a new block, each once in a round of the    */
-/* patrol (C3-07). Returns true if there was one.                                                */
+/* patrol. Returns true if there was one.                                                        */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDScrub(SSFNAND_t *nand)
 {
     SSFNANDSector_t *sec;
     uint16_t s;
+
+    SSF_REQUIRE(nand != NULL);
 
     if (nand->isMapScrub && (nand->isMapScrubbed == false))
     {
@@ -1833,7 +2002,7 @@ static bool _SSFNANDScrub(SSFNAND_t *nand)
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns true if programs and erases fail until the volumes and nand are mounted again: a page */
-/* a power cut left marginal read at Mount and no longer does (F2-11).                           */
+/* a power cut left marginal read at Mount and no longer does.                                   */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFNANDIsRemountNeeded(SSFNAND_t *nand)
 {
@@ -1849,7 +2018,7 @@ bool SSFNANDIsRemountNeeded(SSFNAND_t *nand)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Background step for the app to pump (ND11), one of, in order: erases the least-worn free      */
+/* Background step for the app to pump, one of, in order: erases the least-worn free             */
 /* block while fewer than SSF_NAND_PRE_ERASED are erased ahead; moves the map or a sector marked */
 /* for a scrub; reads one page on patrol. Returns true if it erased or programmed, or the patrol */
 /* marked something; false after a plain patrol read.                                            */
@@ -1866,7 +2035,7 @@ bool SSFNANDTask(SSFNAND_t *nand)
     SSF_NAND_THREAD_SYNC_ACQUIRE(nand);
     for (b = 0; b < nand->geo.blockCount; b++)
     { if (nand->blockState[b] == SSF_NAND_BLOCK_ERASED) erased++; }
-    /* Fewer than SSF_NAND_PRE_ERASED, written so that no type's range decides it at 0 (C3-18) */
+    /* Fewer than SSF_NAND_PRE_ERASED, written so that no type's range decides it at 0 */
     if ((erased + 1u) <= SSF_NAND_PRE_ERASED)
     {
         b = _SSFNANDLeastWorn(nand, SSF_NAND_BLOCK_FREE);

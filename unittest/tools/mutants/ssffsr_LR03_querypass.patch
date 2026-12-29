@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -2688,7 +2688,7 @@ static bool _SSFFSRReadRecordBody(SSFFSR
+@@ -3103,7 +3103,7 @@ static bool _SSFFSRReadRecordBody(SSFFSR
          {
  #if SSF_FSR_MAX_RECORD < 65535ul   /* Else no record is longer */
              /* Is it longer than this build's maximum, which bufOut could hold? */
 -            if ((rec.length > SSF_FSR_MAX_RECORD) && (bufSize >= SSF_FSR_MAX_RECORD))
 +            if ((rec.length > SSF_FSR_MAX_RECORD) && (bufOut != NULL))
              {
-                 /* Yes, pass it, or a reader with a buffer for any record would be stuck (F6-01) */
+                 /* Yes, pass it, or a reader with a buffer for any record would be stuck */
                  reader->offset += size;

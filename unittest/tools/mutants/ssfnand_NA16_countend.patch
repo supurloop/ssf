@@ -4,9 +4,9 @@ Caught-by: unit
 
 --- a/_storage/ssfnand.c
 +++ b/_storage/ssfnand.c
-@@ -955,7 +955,7 @@ static bool _SSFNANDCommitErased(SSFNAND
- static bool _SSFNANDSettle(SSFNAND_t *nand, uint16_t erased)
- {
+@@ -1074,7 +1074,7 @@ static bool _SSFNANDSettle(SSFNAND_t *na
+     SSF_REQUIRE((nand != NULL) && ((erased == SSF_NAND_NONE) || (erased < nand->sectorCount)));
+ 
      if (nand->isRemountNeeded) return false;
 -    if ((nand->sequence >= SSF_NAND_COUNT_MAX) || (nand->maxEpoch >= SSF_NAND_COUNT_MAX))
 +    if (false)

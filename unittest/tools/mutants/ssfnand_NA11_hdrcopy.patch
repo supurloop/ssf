@@ -4,10 +4,10 @@ Caught-by: unit
 
 --- a/_storage/ssfnand.c
 +++ b/_storage/ssfnand.c
-@@ -428,8 +428,7 @@ static bool _SSFNANDDecodeHdr(const SSFN
- /* --------------------------------------------------------------------------------------------- */
- static bool _SSFNANDDecodePage(const SSFNAND_t *nand, SSFNANDHdr_t *hdrOut)
+@@ -463,8 +463,7 @@ static bool _SSFNANDDecodePage(const SSF
  {
+     SSF_REQUIRE((nand != NULL) && (hdrOut != NULL));
+ 
 -    return _SSFNANDDecodeHdr(nand, nand->readBuf, hdrOut) ||
 -           _SSFNANDDecodeHdr(nand, &nand->readBuf[_SSFNANDCopyB(nand)], hdrOut);
 +    return _SSFNANDDecodeHdr(nand, nand->readBuf, hdrOut);

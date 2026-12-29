@@ -4,10 +4,10 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -1278,7 +1278,7 @@
+@@ -1515,7 +1515,7 @@ static bool _SSFFSRPutEncrypted(SSFFSRVo
      SSF_REQUIRE(hdr != NULL);
      SSF_REQUIRE(data != NULL);
-     /* A Service record's payload may be longer than the app's longest record (FS-40) */
+     /* A Service record's payload may be longer than the app's longest record */
 -    SSF_REQUIRE((len > 0) && ((len <= SSF_FSR_MAX_RECORD) || (len == SSF_FSR_SERVICE_LEN)));
 +    SSF_REQUIRE((len > 0) && (len <= SSF_FSR_MAX_RECORD));
  

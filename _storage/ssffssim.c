@@ -118,6 +118,8 @@ static bool _SSFFSSimIsDecayed(const SSFFSSim_t *sim, uint32_t offset)
 {
     uint16_t i;
 
+    SSF_REQUIRE((sim != NULL) && (offset < sim->memSize));
+
     for (i = 0; i < sim->decayedCount; i++) { if (sim->decayed[i] == offset) return true; }
     return false;
 }
@@ -129,6 +131,9 @@ static void _SSFFSSimForgetDecayed(SSFFSSim_t *sim, uint32_t offset, size_t len)
 {
     uint16_t i;
     uint16_t j;
+
+    SSF_REQUIRE(sim != NULL);
+    SSF_REQUIRE(((uint64_t)offset + len) <= sim->memSize);
 
     for (i = 0, j = 0; i < sim->decayedCount; i++)
     {
@@ -262,7 +267,7 @@ static bool _SSFFSSimIsUnreadable(const SSFFSSim_t *sim, uint32_t offset, size_t
 /* --------------------------------------------------------------------------------------------- */
 /* Marks 1 to SSF_FS_SIM_CUT_UNITS seeded units in len bytes at offset unreadable, as a cut on a */
 /* part with ECC leaves them. Once SSF_FS_SIM_MAX_UNREADABLE are marked it marks fewer, or none, */
-/* and counts each mark it dropped (C1-02).                                                      */
+/* and counts each mark it dropped.                                                              */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSSimCutUnits(SSFFSSim_t *sim, uint32_t offset, size_t len)
 {
@@ -280,7 +285,7 @@ static void _SSFFSSimCutUnits(SSFFSSim_t *sim, uint32_t offset, size_t len)
 
 /* --------------------------------------------------------------------------------------------- */
 /* Forgets marginal bits in len bytes at offset, which read stably again: all if erased (dataOpt */
-/* NULL), else those dataOpt programs to 0. Programming a 1 does not touch the cell (F1-03).     */
+/* NULL), else those dataOpt programs to 0. Programming a 1 does not touch the cell.             */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSSimForgetMarginal(SSFFSSim_t *sim, uint32_t offset, const uint8_t *dataOpt,
                                     size_t len)
@@ -386,8 +391,8 @@ static bool _SSFFSSimIsBadProgram(const SSFFSSim_t *sim, uint32_t offset, size_t
 /* --------------------------------------------------------------------------------------------- */
 /* A fault was simulated: forgets the programmed units that read erased. What was programmed     */
 /* there was 0xFF, and a module that saw an op or a read fail, or mounts again, may take the     */
-/* unit for an erased one and program it (C08's limit). So the record traps a second program of  */
-/* a unit that reads erased only in a stretch with no fault.                                     */
+/* unit for an erased one and program it. So the record traps a second program of a unit that    */
+/* reads erased only in a stretch with no fault.                                                 */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSSimUnitsFault(SSFFSSim_t *sim)
 {
@@ -406,7 +411,7 @@ static void _SSFFSSimUnitsFault(SSFFSSim_t *sim)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Forgets that the units of the sector at offset were programmed (C08), after an erase, whole   */
+/* Forgets that the units of the sector at offset were programmed, after an erase, whole         */
 /* or cut: a unit a cut erase leaves not reading erased is trapped by its bytes.                 */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSSimUnitsErased(SSFFSSim_t *sim, uint32_t offset)
@@ -474,7 +479,7 @@ static void _SSFFSSimEraseTear(SSFFSSim_t *sim, uint32_t offset, SSFFSSimCut_t k
     { _SSFFSSimCutOrdered(sim, offset, NULL, sim->sectorSize, kind); }
     else if (kind == SSF_FS_SIM_CUT_SPARSE)
     {
-        /* Sparse: one bit set to 1 per span, an erase cut early (D95) */
+        /* Sparse: one bit set to 1 per span, an erase cut early */
         for (k = 0; k < sim->sectorSize; k += SSF_FS_SIM_SPARSE_SPAN)
         {
             _SSFFSSimRandom(sim, mask, 2);
@@ -509,7 +514,7 @@ static void _SSFFSSimEraseTear(SSFFSSim_t *sim, uint32_t offset, SSFFSSimCut_t k
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* The port's wait (D116): finishes an erase in flight before an access, counting the wait.      */
+/* The port's wait: finishes an erase in flight before an access, counting the wait.             */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSSimWait(SSFFSSim_t *sim)
 {
@@ -607,7 +612,7 @@ static bool _SSFFSSimReadFaults(SSFFSSim_t *sim, uint32_t offset, size_t len,
 
 /* --------------------------------------------------------------------------------------------- */
 /* Fills the len bytes at dataOut for a read that fails, as a real port may leave other bytes    */
-/* there: in turn a pattern, erased bytes and zeros (T03). Returns false, the read's result.     */
+/* there: in turn a pattern, erased bytes and zeros. Returns false, the read's result.           */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSSimBadRead(SSFFSSim_t *sim, uint32_t offset, uint8_t *dataOut, size_t len)
 {
@@ -698,14 +703,14 @@ bool SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len
                      0xffu));
     }
 
-    /* No unit a program has landed in since its erase, whatever the data was (C08) */
+    /* No unit a program has landed in since its erase, whatever the data was */
     for (i = offset / sim->programUnit; (sim->unitMap != NULL) &&
          (i < ((offset + len) / sim->programUnit)); i++)
     { SSF_REQUIRE((sim->unitMap[i / 8u] & (1u << (i % 8u))) == 0); }
 
     op = _SSFFSSimNextOp(sim);
     /* A unit that fails every program tears this one; a cut, a failure armed for this op, */
-    /* or power off wins (C1-01)                                                            */
+    /* or power off wins                                                                   */
     if ((op == SSF_FS_SIM_OP_NORMAL) && _SSFFSSimIsBadProgram(sim, offset, len))
     { op = SSF_FS_SIM_OP_FAIL_TORN; }
     if (op != SSF_FS_SIM_OP_NORMAL) _SSFFSSimUnitsFault(sim);
@@ -742,7 +747,7 @@ bool SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len
         { _SSFFSSimCutOrdered(sim, offset, data, len, sim->cutKind); }
         else if (sim->cutKind == SSF_FS_SIM_CUT_SPARSE)
         {
-            /* Sparse: at most one bit the op would clear per span, an op cut early (D95) */
+            /* Sparse: at most one bit the op would clear per span, an op cut early */
             for (i = 0; i < len; i += SSF_FS_SIM_SPARSE_SPAN)
             {
                 _SSFFSSimRandom(sim, mask, 2);
@@ -768,7 +773,7 @@ bool SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len
     }
     /* Reported programmed and reading as written: its units take no other program before an */
     /* erase. One reported failed, or that a read-back shows did not land, may be programmed */
-    /* again where it reads erased (C08)                                                     */
+    /* again where it reads erased                                                           */
     for (i = offset / sim->programUnit; (sim->unitMap != NULL) &&
          (op != SSF_FS_SIM_OP_FAIL_LATE) && (i < ((offset + len) / sim->programUnit)); i++)
     {
@@ -799,7 +804,7 @@ bool SSFFSSimEraseStart(void *ctx, uint32_t offset)
     _SSFFSSimWait(sim);
     op = _SSFFSSimNextOp(sim);
     /* A sector that never erases fails with no effect; a cut, a failure armed for this op, */
-    /* or power off wins (C1-01)                                                             */
+    /* or power off wins                                                                    */
     if ((sector < SSF_FS_SIM_MAX_BAD_ERASE) &&
         ((sim->badErase[sector / 8u] & (1u << (sector % 8u))) != 0) &&
         (op == SSF_FS_SIM_OP_NORMAL))
@@ -809,8 +814,8 @@ bool SSFFSSimEraseStart(void *ctx, uint32_t offset)
     {
     case SSF_FS_SIM_OP_NORMAL:
     case SSF_FS_SIM_OP_FAIL_SILENT:
-        /* Busy polls left: the erase stays in flight and memory changes at completion (D122); */
-        /* a silent erase changes nothing, at once or at completion                            */
+        /* Busy polls left: the erase stays in flight and memory changes at completion; */
+        /* a silent erase changes nothing, at once or at completion                     */
         if (sim->eraseBusy == 0)
         { if (op == SSF_FS_SIM_OP_NORMAL) _SSFFSSimEraseApply(sim, offset); }
         else
@@ -904,7 +909,7 @@ void SSFFSSimCutAt(SSFFSSim_t *sim, uint32_t opIndex, SSFFSSimCut_t kind)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Cuts power now, between ops; an erase in flight is cut as kind (D123).                        */
+/* Cuts power now, between ops; an erase in flight is cut as kind.                               */
 /* --------------------------------------------------------------------------------------------- */
 void SSFFSSimCutNow(SSFFSSim_t *sim, SSFFSSimCut_t kind)
 {
@@ -927,6 +932,8 @@ void SSFFSSimCutNow(SSFFSSim_t *sim, SSFFSSimCut_t kind)
 /* --------------------------------------------------------------------------------------------- */
 void SSFFSSimFailAt(SSFFSSim_t *sim, uint32_t opIndex)
 {
+    SSF_REQUIRE(sim != NULL);
+
     SSFFSSimFailKindAt(sim, opIndex, SSF_FS_SIM_FAIL_CLEAN);
 }
 
@@ -1041,10 +1048,10 @@ void SSFFSSimFlipBit(SSFFSSim_t *sim, uint32_t offset, uint8_t bit)
     SSF_REQUIRE(offset < sim->memSize);
     SSF_REQUIRE(bit < 8u);
 
-    /* A 1 -> 0 flip of a byte that holds 0xFF is remembered so a later program may land on it */
-    /* (plan 27.2); one of a byte that holds anything else is not, and exempts nothing. A byte */
-    /* that holds 0xFF because 0xFF was programmed is exempt too: only the unit map tells it   */
-    /* from an erased one (C08)                                                                */
+    /* A 1 -> 0 flip of a byte that holds 0xFF is remembered so a later program may land on  */
+    /* it; one of a byte that holds anything else is not, and exempts nothing. A byte that   */
+    /* holds 0xFF because 0xFF was programmed is exempt too: only the unit map tells it from */
+    /* an erased one                                                                         */
     if ((sim->mem[offset] == 0xffu) && (_SSFFSSimIsDecayed(sim, offset) == false))
     {
         SSF_REQUIRE(sim->decayedCount < SSF_FS_SIM_MAX_DECAYED);
@@ -1160,7 +1167,7 @@ bool SSFFSSimSetWeakErased(SSFFSSim_t *sim, bool isErased)
         if (isErased) sim->mem[sim->weakOffset + i] |= sim->weak[i];
         else sim->mem[sim->weakOffset + i] &= (uint8_t)~sim->weak[i];
     }
-    /* A unit that now reads erased may be taken for an erased one (C08) */
+    /* A unit that now reads erased may be taken for an erased one */
     _SSFFSSimUnitsFault(sim);
     return (left != 0);
 }
@@ -1202,10 +1209,10 @@ void SSFFSSimSetMarginalHold(SSFFSSim_t *sim, bool isHeld)
 
 /* --------------------------------------------------------------------------------------------- */
 /* Traps, from now on, a program of a unit that a program has landed in since its sector's       */
-/* erase (C08): mapOpt, of mapSize bytes, holds one bit per unit and is zeroed. NULL stops it.   */
-/* A unit whose program left it reading erased counts too, until the next simulated fault of     */
-/* any kind or power-on: after one a module may take such a unit for an erased one (C08's        */
-/* limit). Not for a test that writes the device memory itself: the map does not see that.       */
+/* erase: mapOpt, of mapSize bytes, holds one bit per unit and is zeroed. NULL stops it. A       */
+/* unit whose program left it reading erased counts too, until the next simulated fault of any   */
+/* kind or power-on: after one a module may take such a unit for an erased one. Not for a test   */
+/* that writes the device memory itself: the map does not see that.                              */
 /* --------------------------------------------------------------------------------------------- */
 void SSFFSSimTrackUnits(SSFFSSim_t *sim, uint8_t *mapOpt, size_t mapSize)
 {

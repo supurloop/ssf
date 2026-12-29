@@ -208,7 +208,8 @@ encryption. No heap.
   programs, and on an erase the port is still running.
 - **No DBC in per-field and per-byte helpers:** `_SSFFSRPutU16`, `_SSFFSRGetU16`,
   `_SSFFSRPutU64`, `_SSFFSRGetU64`, `_SSFFSRIsErased` and `_SSFFSRCtrBlock` run once per field,
-  byte or block for callers that have already checked their parameters.
+  byte or block for callers that have already checked their parameters. `_SSFFSRIsKeyValid`,
+  `_SSFFSRIsSectorCountValid` and `_SSFFSRPrevSequence` have none either: they take any value.
 
 <a id="usage"></a>
 

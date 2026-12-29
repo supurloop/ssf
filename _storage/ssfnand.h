@@ -51,8 +51,8 @@ extern "C" {
 /* Typedefs                                                                                      */
 /* --------------------------------------------------------------------------------------------- */
 
-/* The ECC result of a page read, as the port reports it (plan ND03): each port maps its device  */
-/* or controller status onto these                                                               */
+/* The ECC result of a page read, as the port reports it: each port maps its device or */
+/* controller status onto these                                                        */
 typedef enum
 {
     SSF_NAND_ECC_MIN = -1,
@@ -71,7 +71,7 @@ typedef struct
     uint16_t spareSize;                /* Spare bytes, 1..SSF_NAND_MAX_SPARE_SIZE */
     uint8_t codewords;                 /* ECC codewords per page; pageSize is a multiple */
     uint8_t bbmOffset;                 /* Spare byte of page 0 holding the factory bad mark, */
-                                       /* < spareSize, so one of the first 256 (C3-16)       */
+                                       /* < spareSize, so one of the first 256 */
     uint8_t scrubBits;                 /* Corrected bits that get a page's sector rewritten */
                                        /* (any count if the port reports none); 0: never  */
 } SSFNANDGeometry_t;
@@ -143,7 +143,7 @@ typedef struct SSFNAND
     uint16_t patrolPage;
     SSFNANDEcc_t readEcc;              /* ECC result of the last port read */
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
-    SSF_NAND_THREAD_SYNC_DECLARATION;  /* Instance lock (plan ND13) */
+    SSF_NAND_THREAD_SYNC_DECLARATION;  /* Instance lock */
 #endif
     uint32_t magic;
 } SSFNAND_t;

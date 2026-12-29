@@ -4,10 +4,10 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -1264,7 +1264,7 @@ static bool _SSFFSRMountIsMisread(SSFFSR
+@@ -1281,7 +1281,7 @@ static bool _SSFFSRMountIsMisread(SSFFSR
          return false;
      }
-     /* No, is sector j written with no header? Two of three reads decide (A6-05) */
+     /* No, is sector j written with no header? Two of three reads decide */
 -    if (_SSFFSRIsBlankVoted(vol, SSF_FSR_SECTOR_OFFSET(j), SSF_FSR_HEADER_SIZE) == false)
 +    if (_SSFFSRIsBlank(vol, vol->ctx, SSF_FSR_SECTOR_OFFSET(j), SSF_FSR_HEADER_SIZE) == false)
      {

@@ -4,10 +4,10 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -2507,7 +2507,6 @@ bool SSFFSRMount(SSFFSRVol_t *vol, void
+@@ -2528,7 +2528,6 @@ bool SSFFSRMount(SSFFSRVol_t *vol, void
          outcome = _SSFFSRMountScan(vol, keyOpt, &isMisread);
          /* Did the flash stop answering on the way? What was not read would count as lost, and */
-         /* a later open would erase it (FS-34)                                                 */
+         /* a later open would erase it                                                         */
 -        if (vol->readGuard == SSF_FSR_GUARD_SILENT) outcome = SSF_FSR_OUTCOME_DEVICE;
          vol->readGuard = SSF_FSR_GUARD_OFF;
      }

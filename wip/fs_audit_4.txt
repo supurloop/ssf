@@ -220,7 +220,9 @@ D6-03  FIXED Low       nandcheck never calls SSFNANDTask() and builds PRE_ERASED
               FIXED 2026-12-28: option -T, PRE_ERASED 2 builds, three complete searches, a walk for each page count. The two
               faults are mutants ssfnand_NA01_scruberase and ssfnand_NA12_aheadused, found by a complete search. The state
               hash now holds the patrol's place, which the reviewer's copy left out.
-D6-07  OPEN  Low       clang: 27 and 3 array-bounds warnings in rows fsmaxsec2 and fsfsize1 (ssffs_ut.c).
+D6-07  FIXED Low       clang: 27 and 3 array-bounds warnings in rows fsmaxsec2 and fsfsize1 (ssffs_ut.c).
+              FIXED 2026-12-28: 12 tests are compiled only under the condition they run under.
+              Also 3 clang unused-parameter warnings in ssffsr.c with no encryption, seen on the way.
 documents and rules
 D5-02  FIXED Low       ssffsr.md has no flash layout, and neither document gives the HKDF info strings (AS09, LS10, T06).
               FIXED 2026-12-28. A decoder written from the new section alone (Python, its own crypto library) reads the images
@@ -229,8 +231,12 @@ D6-05  FIXED Low       fsfuzz/run.sh:59: the default of -k is 7, not 6.
               FIXED 2026-12-28 so.
 D6-06  FIXED Low       ssffsr.md:493: wrong anchor, the text is under ssffs.md#porting.
               FIXED 2026-12-28 so.
-D6-09  OPEN  Low       about 193 comment lines carry audit, decision or plan references (claude.ssf).
-D6-10  OPEN  Low       55 functions of ssfnand.c have no assertion and are not listed in ssfnand.md; a few elsewhere.
+D6-09  FIXED Low       about 193 comment lines carry audit, decision or plan references (claude.ssf).
+              FIXED 2026-12-28 in _storage and its option headers. Comments only: the code tokens are the same.
+D6-10  FIXED Low       55 functions of ssfnand.c have no assertion and are not listed in ssfnand.md; a few elsewhere.
+              FIXED 2026-12-28: assertions in 50 functions of ssfnand.c, 13 of ssfnandsim.c, 5 of ssffs.c, 3 of ssffssim.c and
+              2 of ssfcfg.c; the helpers left without are listed in ssfnand.md, ssffs.md and ssffsr.md. ssfnand.c grows from
+              8.2 to 9.1 KB of flash. 71 mutant patches were made again for the new lines, each with the same change.
 
 INFO
 D1-08  "Damaged free space" in ssffs.md: a cut erase can cause it too.

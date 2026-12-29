@@ -4,8 +4,8 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -3777,7 +3777,7 @@
-         /* whose erase failed does not (FS-45)                                                   */
+@@ -4192,7 +4192,7 @@ static SSF_NOINLINE bool _SSFFSUseOtherC
+         /* whose erase failed does not                                                        */
          if ((i == v) || ((vol->sector[i].state != SSF_FS_SECTOR_DATA) &&
                           ((vol->sector[i].state != SSF_FS_SECTOR_EXCLUDED) ||
 -                          ((vol->sector[i].marks & SSF_FS_MARK_SOURCE) == 0)))) continue;

@@ -4,8 +4,8 @@ Caught-by: unit
 
 --- a/_storage/ssfnand.c
 +++ b/_storage/ssfnand.c
-@@ -673,7 +673,7 @@ static bool _SSFNANDReadBytes(SSFNAND_t
-     bool isHole;
+@@ -754,7 +754,7 @@ static bool _SSFNANDReadBytes(SSFNAND_t
+     sec = &nand->sector[s];
  
      if (sec->block == SSF_NAND_NONE) { memset(out, 0xff, n); return true; }
 -    if (_SSFNANDReadImage(nand, s, within, n, out, &isHole) == false) return false;

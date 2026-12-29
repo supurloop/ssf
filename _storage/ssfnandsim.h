@@ -116,8 +116,8 @@ typedef struct
     uint8_t bit;
 } SSFNANDSimError_t;
 
-/* Caller allocated; fields are private to ssfnandsim */
-/* Zero it before its first Init, which reads it to trap a second Init (A1-09) */
+/* Caller allocated; fields are private to ssfnandsim                  */
+/* Zero it before its first Init, which reads it to trap a second Init */
 typedef struct
 {
     SSFNANDSimGeometry_t geo;
@@ -144,7 +144,7 @@ typedef struct
     uint32_t readFaultCount;
     SSFNANDSimReadFault_t readFaultKind;
     bool isPoweredOff;
-    uint8_t badReadFill;               /* What the next failed read leaves in its buffers (T03) */
+    uint8_t badReadFill;               /* What the next failed read leaves in its buffers */
     uint32_t magic;
 } SSFNANDSim_t;
 

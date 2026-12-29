@@ -4,11 +4,13 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -1357,6 +1357,5 @@
+@@ -1407,8 +1407,7 @@ static SSFFSROutcome_t _SSFFSRMountScan(
+ 
      /* Or the scan's one good read of the head's header was the wrong one: a cut left it a bit */
-     /* short. Records appended after it would be gone at the next Mount (C6-15)                 */
+     /* short. Records appended after it would be gone at the next Mount                        */
 -    *isMisreadOut = _SSFFSRMountIsMisread(vol, &h) ||
 -                    (_SSFFSRReadHeaderOrFail(vol, vol->ctx, vol->head, &h, NULL, NULL) == false);
 +    *isMisreadOut = _SSFFSRMountIsMisread(vol, &h);
      return SSF_FSR_OUTCOME_OK;
  }
+ 

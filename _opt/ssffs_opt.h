@@ -48,18 +48,18 @@ extern "C" {
 /* 1 to compile in AES-SIV file encryption, else 0 */
 #ifndef SSF_FS_ENABLE_ENCRYPTION
 #if SSF_CONFIG_FS_UNIT_TEST == 1
-#define SSF_FS_ENABLE_ENCRYPTION    (1u)   /* The unit test covers the encrypted path (D57) */
+#define SSF_FS_ENABLE_ENCRYPTION    (1u)   /* The unit test covers the encrypted path */
 #else
 #define SSF_FS_ENABLE_ENCRYPTION    (0u)
 #endif
 #endif
 
 /* Bytes of dead stack an encrypted volume's calls zero before they return, 0 to not zero any: */
-/* compilers spill key words that no wipe in the source can name (FS-38). A multiple of 8. It   */
-/* grows with what lies above the frames that hold them: the work buffer (F8-03), Mount's 24    */
-/* bytes for each file over 32 and the 12 bytes for each extent of a file over 5 (A7-01).       */
-/* SSF_FS_MAX_EXTENTS is ssffs.h's, derived from the options; it is known where this is used.   */
-/* The default stops at the option's limit, 65536 (about 2,650 files).                          */
+/* compilers spill key words that no wipe in the source can name. A multiple of 8. It          */
+/* grows with what lies above the frames that hold them: the work buffer, Mount's 24           */
+/* bytes for each file over 32 and the 12 bytes for each extent of a file over 5.              */
+/* SSF_FS_MAX_EXTENTS is ssffs.h's, derived from the options; it is known where this is used.  */
+/* The default stops at the option's limit, 65536 (about 2,650 files).                         */
 #ifndef SSF_FS_STACK_WIPE_SIZE
 #define SSF_FS_STACK_WIPE_WANT \
     (2560ul + ((SSF_FS_WORK_BUF_SIZE > 64u) ? (((SSF_FS_WORK_BUF_SIZE - 63u) / 2u) * 8u) : 0u) + \
@@ -139,8 +139,8 @@ extern "C" {
 #error SSF_FS_ENABLE_ENCRYPTION must be 0 or 1.
 #endif
 
-/* Volume lock (D51, D52): one mutex per mounted volume, held for each whole call; empty     */
-/* without thread support. The member is declared only with thread support.                  */
+/* Volume lock: one mutex per mounted volume, held for each whole call; empty */
+/* without thread support. The member is declared only with thread support.   */
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
 #define SSF_FS_THREAD_SYNC_DECLARATION SSF_MUTEX_DECLARATION(mutex)
 #define SSF_FS_THREAD_SYNC_INIT(vol) SSF_MUTEX_INIT(((vol)->mutex))

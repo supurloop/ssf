@@ -4,10 +4,10 @@ Caught-by: unit
 
 --- a/_storage/ssfnand.c
 +++ b/_storage/ssfnand.c
-@@ -401,8 +401,6 @@ static void _SSFNANDEncodeHdr(const SSFN
- /* --------------------------------------------------------------------------------------------- */
- static bool _SSFNANDDecodeHdr(const SSFNAND_t *nand, const uint8_t *in, SSFNANDHdr_t *hdrOut)
+@@ -434,8 +434,6 @@ static bool _SSFNANDDecodeHdr(const SSFN
  {
+     SSF_REQUIRE((nand != NULL) && (in != NULL) && (hdrOut != NULL));
+ 
 -    if (_SSFNANDGet16(&in[28]) != SSFCRC16(in, SSF_NAND_HDR_SIZE - 2u, SSF_CRC16_INITIAL))
 -    { return false; }
      hdrOut->kind = in[0];

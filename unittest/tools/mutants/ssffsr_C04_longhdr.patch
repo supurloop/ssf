@@ -4,10 +4,10 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -865,9 +865,9 @@ static void _SSFFSRScanHead(SSFFSRVol_t
+@@ -929,9 +929,9 @@ static void _SSFFSRScanHead(SSFFSRVol_t
          if (_SSFFSRReadRecHdr(vol, base + pos, &next, &isErased) == false)
          { isTorn = (isErased == false); break; }
-         /* rec stays the last record's: one that does not fit must not lend it a length (A6-03) */
+         /* rec stays the last record's: one that does not fit must not lend it a length */
 +        rec = next;
          size = SSF_FSR_RECORD_SIZE((uint32_t)next.length, _SSFFSRCheckSize(vol));
          if (size > (SSF_FSR_SECTOR_SIZE - pos)) { isTorn = true; break; }

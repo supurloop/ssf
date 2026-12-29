@@ -122,6 +122,9 @@ no heap.
 - **Format and Mount** take the same port context, geometry and partition list. Changing the
   geometry or the partitions needs a new Format, which erases the device. So does a device
   written by an earlier version of the layer: it mounts with every sector erased.
+- **No DBC in per-field, per-header and per-log-page helpers:** `_SSFNANDGet16`, `_SSFNANDGet32`,
+  `_SSFNANDPut16`, `_SSFNANDPut32`, `_SSFNANDMapSize` and `_SSFNANDIsInPage` run once per field,
+  header or log page for callers that have already checked their parameters.
 
 <a id="usage"></a>
 
@@ -391,7 +394,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 8.2 KB | — | 512 B | — |
+| 9.1 KB | — | 512 B | — |
 
 - Peak stack excludes the port's calls, made up to 456 B deep: a port that uses more than 56 B
   adds the rest. With `ssfnandsim` as the port it is 1.0 KB. An upper volume's peak stack adds

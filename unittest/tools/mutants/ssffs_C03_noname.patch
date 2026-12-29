@@ -4,10 +4,10 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -5654,7 +5654,7 @@ static bool _SSFFSRemoveBody(SSFFSVol_t
+@@ -5718,7 +5718,7 @@ static bool _SSFFSRemoveBody(SSFFSVol_t
      }
      /* Did reclaim find the file's record decayed and free the entry? It is still the name's: its */
-     /* tombstone is written from the entry later (F5-01)                                          */
+     /* tombstone is written from the entry later                                                  */
 -    if ((ent->flags & SSF_FS_ENTRY_IN_USE) == 0)
 +    if ((ent->flags & SSF_FS_ENTRY_IN_USE) == 0xffu)
      {

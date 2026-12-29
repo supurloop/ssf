@@ -4,9 +4,9 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -5158,7 +5158,7 @@ static int16_t _SSFFSClaimEntry(SSFFSVol
+@@ -5237,7 +5237,7 @@ static int16_t _SSFFSClaimEntry(SSFFSVol
          /* A space step may give the release its destination; it erases a sector that      */
-         /* needs it first (FS-24, F5-04)                                                   */
+         /* needs it first                                                                  */
          if ((result == SSF_FS_OUTCOME_UNCHANGED) &&
 -            (_SSFFSIsAnyNeedsErase(vol) || _SSFFSIsReleaseStuck(vol)))
 +            _SSFFSIsAnyNeedsErase(vol))

@@ -174,7 +174,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 3.6 KB | — | 630–650 B | — |
+| 3.9 KB | — | 630–650 B | — |
 
 - `SSFNANDSim_t` is caller-owned: 312 bytes at the defaults, plus the device memory
   ([`SSFNANDSimMemSize()`](#ssfnandsimmemsize)) and the optional erase-count array (4 bytes per

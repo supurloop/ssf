@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1723,7 +1723,7 @@ static SSF_NOINLINE void _SSFFSMountLayo
+@@ -1867,7 +1867,7 @@ static SSF_NOINLINE void _SSFFSMountLayo
  
          /* Mount looks one slot past an erased one, so it would not find a slot written after two */
-         /* lost ones that later read erased: two or more at the end leave no room (FS-48)         */
+         /* lost ones that later read erased: two or more at the end leave no room                 */
 -        _SSFFSMountGap(vol, i, k, isPlaced && (lostRun < 2u), isLost);
 +        _SSFFSMountGap(vol, i, k, isPlaced, isLost);
      }
-     /* A lost slot may decode at a later Mount: each may hold a sequence above the newest (FS-9) */
+     /* A lost slot may decode at a later Mount: each may hold a sequence above the newest */
      vol->nextSequence = (topSeq < (SSF_FS_SEQ_CEILING - 1u - (uint64_t)lostSlots)) ?

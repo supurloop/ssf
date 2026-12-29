@@ -205,7 +205,8 @@ encryption; no heap.
     port is still running.
 - **No DBC in per-field and per-byte helpers:** `_SSFFSPutU16`, `_SSFFSGetU16`, `_SSFFSGetU64`
   and `_SSFFSIsErased` run once per field or byte for callers that have already checked their
-  parameters.
+  parameters. `_SSFFSIsNameValid` and `_SSFFSIsKeyValid` have none either: they take any value and
+  are what the public functions check their arguments with.
 
 <a id="usage"></a>
 
@@ -609,7 +610,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 19.9–22.4 KB | — | 1.1–2.9 KB | — |
+| 20.0–22.5 KB | — | 1.1–2.9 KB | — |
 
 - Low end: no encryption, 4 sectors, 8 files. High end: encryption, 32 sectors, 32 files.
   Encryption adds about 2.3 KB here plus its dependencies.

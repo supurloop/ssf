@@ -4,10 +4,10 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -3959,7 +3959,7 @@ static SSFFSOutcome_t _SSFFSReadLiveSlot
+@@ -4023,7 +4023,7 @@ static SSFFSOutcome_t _SSFFSReadLiveSlot
  
-     /* One wrong read is not decay (audit S05), and one failed read excludes no sector (C5-01): */
-     /* a slot that does not read or does not decode is read again                               */
+     /* One wrong read is not decay, and one failed read excludes no sector: a slot that does */
+     /* not read or does not decode is read again                                             */
 -    for (c = 0; c < 2u; c++)
 +    for (c = 0; c < 1u; c++)
      {

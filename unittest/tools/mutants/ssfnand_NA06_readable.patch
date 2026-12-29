@@ -4,8 +4,8 @@ Caught-by: unit
 
 --- a/_storage/ssfnand.c
 +++ b/_storage/ssfnand.c
-@@ -1076,7 +1076,7 @@ static bool _SSFNANDProgramBody(SSFNAND_
-     uint32_t pages = (len + nand->payloadSize - 1u) / nand->payloadSize;
+@@ -1214,7 +1214,7 @@ static bool _SSFNANDProgramBody(SSFNAND_
+     pages = (len + nand->payloadSize - 1u) / nand->payloadSize;
  
      if (_SSFNANDSettle(nand, SSF_NAND_NONE) == false) return false;
 -    if (_SSFNANDIsReadable(nand, s, within, len) == false) return false;

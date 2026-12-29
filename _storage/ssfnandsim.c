@@ -120,6 +120,9 @@ static uint32_t _SSFNANDSimIndex(const SSFNANDSim_t *sim, uint16_t block, uint16
 /* --------------------------------------------------------------------------------------------- */
 static uint8_t *_SSFNANDSimRaw(const SSFNANDSim_t *sim, uint32_t index)
 {
+    SSF_REQUIRE((sim != NULL) &&
+                (index < ((uint32_t)sim->geo.blockCount * sim->geo.pagesPerBlock)));
+
     return &sim->pages[(size_t)index * ((size_t)sim->geo.pageSize + sim->geo.spareSize)];
 }
 
@@ -128,12 +131,16 @@ static uint8_t *_SSFNANDSimRaw(const SSFNANDSim_t *sim, uint32_t index)
 /* --------------------------------------------------------------------------------------------- */
 static uint16_t _SSFNANDSimGetNext(const SSFNANDSim_t *sim, uint16_t block)
 {
+    SSF_REQUIRE((sim != NULL) && (block < sim->geo.blockCount));
+
     return (uint16_t)(sim->nextPage[block * 2u] |
                       ((uint16_t)sim->nextPage[(block * 2u) + 1u] << 8));
 }
 
 static void _SSFNANDSimSetNext(SSFNANDSim_t *sim, uint16_t block, uint16_t page)
 {
+    SSF_REQUIRE((sim != NULL) && (block < sim->geo.blockCount));
+
     sim->nextPage[block * 2u] = (uint8_t)page;
     sim->nextPage[(block * 2u) + 1u] = (uint8_t)(page >> 8);
 }
@@ -144,6 +151,8 @@ static void _SSFNANDSimSetNext(SSFNANDSim_t *sim, uint16_t block, uint16_t page)
 static SSFNANDSimOp_t _SSFNANDSimNextOp(SSFNANDSim_t *sim)
 {
     SSFNANDSimOp_t op = SSF_NAND_SIM_OP_NORMAL;
+
+    SSF_REQUIRE(sim != NULL);
 
     /* Ops while powered off have no effect and do not advance the countdowns */
     if (sim->isPoweredOff) return SSF_NAND_SIM_OP_OFF;
@@ -180,6 +189,8 @@ static void _SSFNANDSimRandom(SSFNANDSim_t *sim, uint8_t *maskOut, size_t len)
 {
     size_t chunk;
 
+    SSF_REQUIRE((sim != NULL) && (maskOut != NULL));
+
     while (len > 0)
     {
         chunk = (len < SSF_PRNG_RANDOM_MAX_SIZE) ? len : SSF_PRNG_RANDOM_MAX_SIZE;
@@ -197,6 +208,10 @@ static void _SSFNANDSimForgetErrors(SSFNANDSim_t *sim, uint32_t first, uint32_t 
     uint32_t k;
     uint16_t i;
     uint16_t j;
+
+    SSF_REQUIRE(sim != NULL);
+    SSF_REQUIRE(((uint64_t)first + count) <=
+                ((uint32_t)sim->geo.blockCount * sim->geo.pagesPerBlock));
 
     for (k = 0; k < count; k++)
     { sim->pageState[first + k] &= (uint8_t)((~SSF_NAND_SIM_PAGE_SEEN) & 0xFFu); }
@@ -216,6 +231,9 @@ static bool _SSFNANDSimHasErrors(const SSFNANDSim_t *sim, uint32_t index)
 {
     uint16_t i;
 
+    SSF_REQUIRE((sim != NULL) &&
+                (index < ((uint32_t)sim->geo.blockCount * sim->geo.pagesPerBlock)));
+
     for (i = 0; i < sim->errorCount; i++) { if (sim->errors[i].page == index) return true; }
     return false;
 }
@@ -226,9 +244,15 @@ static bool _SSFNANDSimHasErrors(const SSFNANDSim_t *sim, uint32_t index)
 static void _SSFNANDSimTear(SSFNANDSim_t *sim, uint32_t index)
 {
     uint8_t mask[SSF_PRNG_RANDOM_MAX_SIZE];
-    uint8_t *raw = _SSFNANDSimRaw(sim, index);
-    size_t len = (size_t)sim->geo.pageSize + sim->geo.spareSize;
+    uint8_t *raw;
+    size_t len;
     size_t k;
+
+    SSF_REQUIRE((sim != NULL) &&
+                (index < ((uint32_t)sim->geo.blockCount * sim->geo.pagesPerBlock)));
+
+    raw = _SSFNANDSimRaw(sim, index);
+    len = (size_t)sim->geo.pageSize + sim->geo.spareSize;
 
     for (k = 0; k < len; k++)
     {
@@ -244,7 +268,12 @@ static void _SSFNANDSimTear(SSFNANDSim_t *sim, uint32_t index)
 static void _SSFNANDSimProgramApply(SSFNANDSim_t *sim, uint32_t index, const uint8_t *data,
                                     const uint8_t *spare, bool isTorn)
 {
-    uint8_t *raw = _SSFNANDSimRaw(sim, index);
+    uint8_t *raw;
+
+    SSF_REQUIRE((sim != NULL) && (data != NULL) &&
+                (index < ((uint32_t)sim->geo.blockCount * sim->geo.pagesPerBlock)));
+
+    raw = _SSFNANDSimRaw(sim, index);
 
     memcpy(raw, data, sim->geo.pageSize);
     if (spare != NULL) memcpy(&raw[sim->geo.pageSize], spare, sim->geo.spareSize);
@@ -259,7 +288,11 @@ static void _SSFNANDSimProgramApply(SSFNANDSim_t *sim, uint32_t index, const uin
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFNANDSimEraseApply(SSFNANDSim_t *sim, uint16_t block)
 {
-    uint32_t first = (uint32_t)block * sim->geo.pagesPerBlock;
+    uint32_t first;
+
+    SSF_REQUIRE((sim != NULL) && (block < sim->geo.blockCount));
+
+    first = (uint32_t)block * sim->geo.pagesPerBlock;
 
     memset(_SSFNANDSimRaw(sim, first), 0xff,
            (size_t)sim->geo.pagesPerBlock * ((size_t)sim->geo.pageSize + sim->geo.spareSize));
@@ -277,7 +310,11 @@ static void _SSFNANDSimEraseApply(SSFNANDSim_t *sim, uint16_t block)
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFNANDSimErasePart(SSFNANDSim_t *sim, uint16_t block)
 {
-    uint32_t first = (uint32_t)block * sim->geo.pagesPerBlock;
+    uint32_t first;
+
+    SSF_REQUIRE((sim != NULL) && (block < sim->geo.blockCount));
+
+    first = (uint32_t)block * sim->geo.pagesPerBlock;
 
     memset(_SSFNANDSimRaw(sim, first), 0xff, (size_t)sim->geo.pageSize + sim->geo.spareSize);
     sim->pageState[first] = 0;
@@ -295,9 +332,13 @@ static void _SSFNANDSimErasePart(SSFNANDSim_t *sim, uint16_t block)
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFNANDSimEraseIncomplete(SSFNANDSim_t *sim, uint16_t block, bool isNearly)
 {
-    uint32_t first = (uint32_t)block * sim->geo.pagesPerBlock;
+    uint32_t first;
     uint32_t i;
     uint8_t r;
+
+    SSF_REQUIRE((sim != NULL) && (block < sim->geo.blockCount));
+
+    first = (uint32_t)block * sim->geo.pagesPerBlock;
 
     if (isNearly)
     {
@@ -330,6 +371,8 @@ static void _SSFNANDSimEraseIncomplete(SSFNANDSim_t *sim, uint16_t block, bool i
 /* --------------------------------------------------------------------------------------------- */
 size_t SSFNANDSimMemSize(const SSFNANDSimGeometry_t *geo)
 {
+    SSF_REQUIRE(geo != NULL);
+
     return _SSFNANDSimCheckGeo(geo);
 }
 
@@ -376,7 +419,7 @@ void SSFNANDSimDeInit(SSFNANDSim_t *sim)
 
 /* --------------------------------------------------------------------------------------------- */
 /* Fills the buffers given for a read that fails, as a real port may leave other bytes in them:  */
-/* in turn a pattern, erased bytes and zeros, with a good ECC result (T03). Returns false, the   */
+/* in turn a pattern, erased bytes and zeros, with a good ECC result. Returns false, the         */
 /* read's result.                                                                                */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDSimBadRead(SSFNANDSim_t *sim, uint8_t *dataOut, uint8_t *spareOut,
@@ -568,9 +611,9 @@ bool SSFNANDSimPageProgram(void *ctx, uint16_t block, uint16_t page, const uint8
     SSF_REQUIRE(page >= _SSFNANDSimGetNext(sim, block));
     /* Above, but not erased: an erase that failed PART left it */
     SSF_REQUIRE((sim->pageState[index] & SSF_NAND_SIM_PAGE_USED) == 0);
-    /* A page a read showed with bit errors read CORRECTED or UNCORRECTABLE, not clean erased  */
-    /* (C1-03). The rules above already cover a page that reads nearly erased: it is a used    */
-    /* page or in a block whose erase did not finish                                           */
+    /* A page a read showed with bit errors read CORRECTED or UNCORRECTABLE, not clean erased. */
+    /* The rules above already cover a page that reads nearly erased: it is a used page or in  */
+    /* a block whose erase did not finish                                                      */
     SSF_REQUIRE((sim->pageState[index] & SSF_NAND_SIM_PAGE_SEEN) == 0);
     /* Counted for every call, also one cut clean or made while off: the layer gives none */
     if (spare != NULL) sim->counters.sparePrograms++;
@@ -598,7 +641,7 @@ bool SSFNANDSimPageProgram(void *ctx, uint16_t block, uint16_t page, const uint8
     }
 
     /* The page is used whatever the outcome. A worn block tears the program; a failure armed */
-    /* for this op wins (C1-06)                                                                */
+    /* for this op wins                                                                       */
     _SSFNANDSimSetNext(sim, block, (uint16_t)(page + 1u));
     if (((sim->blockState[block] & SSF_NAND_SIM_BLOCK_WORN) != 0) && (op == SSF_NAND_SIM_OP_NORMAL))
     {
@@ -646,7 +689,7 @@ bool SSFNANDSimBlockErase(void *ctx, uint16_t block)
         { _SSFNANDSimEraseIncomplete(sim, block, sim->cutKind != SSF_NAND_SIM_CUT_TORN); }
         return false;
     }
-    /* A worn block leaves the erase incomplete; a failure armed for this op wins (C1-06) */
+    /* A worn block leaves the erase incomplete; a failure armed for this op wins */
     if ((((sim->blockState[block] & SSF_NAND_SIM_BLOCK_WORN) != 0) &&
          (op == SSF_NAND_SIM_OP_NORMAL)) || (op == SSF_NAND_SIM_OP_FAIL))
     {

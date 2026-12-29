@@ -170,7 +170,7 @@ static bool _SSFCfgWrite(uint8_t *data, uint16_t dataLen, dataId_t dataId,
     header.crc = _SSFCfgCRC(&header, data);
 
     /* Is the same block already stored? Checked once more if not: one wrong read would erase */
-    /* and rewrite a good block, with the window in which a power cut loses it (A2-04)        */
+    /* and rewrite a good block, with the window in which a power cut loses it                */
     for (tries = 0; (isAlways == false) && (tries < SSF_CFG_READ_TRIES); tries++)
     {
         /* Is the same header, and so length, version and CRC, stored? */
@@ -218,23 +218,27 @@ _ssfcfgReadExit:
 /* --------------------------------------------------------------------------------------------- */
 bool SSFCfgWrite(uint8_t *data, uint16_t dataLen, dataId_t dataId, dataVersion_t dataVersion)
 {
+    SSF_REQUIRE(data != NULL);
+
     return _SSFCfgWrite(data, dataLen, dataId, dataVersion, false);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Erases and writes data to storage, also if it matches existing storage: a block that a power  */
 /* cut left with marginal cells reads whole now and may not later, and SSFCfgWrite() would leave */
-/* it as it is (A2-02).                                                                          */
+/* it as it is.                                                                                  */
 /* --------------------------------------------------------------------------------------------- */
 void SSFCfgRewrite(uint8_t *data, uint16_t dataLen, dataId_t dataId, dataVersion_t dataVersion)
 {
+    SSF_REQUIRE(data != NULL);
+
     (void)_SSFCfgWrite(data, dataLen, dataId, dataVersion, true);
 }
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns SSF_CFG_DATA_VERSION_INVALID if cfg bad, else version with dataOut and dataLenOut     */
 /* set. A block that does not check is read once more: one wrong read is not a bad block, and    */
-/* callers answer "not found" by writing defaults over it (A2-01).                               */
+/* callers answer "not found" by writing defaults over it.                                       */
 /* --------------------------------------------------------------------------------------------- */
 dataVersion_t SSFCfgRead(uint8_t *dataOut, uint16_t *dataLenOut, size_t dataSize, dataId_t dataId)
 {
@@ -255,7 +259,7 @@ dataVersion_t SSFCfgRead(uint8_t *dataOut, uint16_t *dataLenOut, size_t dataSize
          tries++)
     {
         /* Read Header. A port read that fails may deliver nothing: what the buffer held, maybe */
-        /* the header of the read before, must not pass for it, so it reads as erased (C2-01)    */
+        /* the header of the read before, must not pass for it, so it reads as erased           */
         memset(&header, 0xff, sizeof(header));
         SSF_CFG_READ((uint8_t *)&header, sizeof(header), dataId, 0);
 

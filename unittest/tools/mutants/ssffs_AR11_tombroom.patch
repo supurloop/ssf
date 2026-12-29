@@ -4,8 +4,8 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -4848,7 +4848,7 @@ static SSFFSOutcome_t _SSFFSMakeRoom(SSF
-         /* copy into a reserve that holds the pair can leave no step that fits (FS-14)           */
+@@ -4907,7 +4907,7 @@ static SSFFSOutcome_t _SSFFSMakeRoom(SSF
+         /* copy into a reserve that holds the pair can leave no step that fits                */
          for (steps = 0; steps < SSF_FS_RECLAIM_MAX_STEPS(vol->sectorCount); steps++)
          {
 -            result = _SSFFSTombRoomStep(vol);

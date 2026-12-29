@@ -203,8 +203,8 @@ typedef struct
     uint8_t flags;
 } SSFFSEntry_t;
 
-/* Lost slots Mount remembers, one for each cut; more are voided only if they still do not read  */
-/* when a change comes (F5-02)                                                                   */
+/* Lost slots Mount remembers, one for each cut; more are voided only if they still do not read */
+/* when a change comes                                                                          */
 #define SSF_FS_LOST_KEPT (2u)
 
 /* Per-sector state */

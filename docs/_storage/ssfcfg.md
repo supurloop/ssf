@@ -110,7 +110,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 520–570 B | 4.0–12 KB | 140 B | — |
+| 550–590 B | 4.0–12 KB | 140 B | — |
 
 - **Static RAM:** RAM storage uses `SSF_CFG_MAX_SECTORS` × `SSF_CFG_MAX_STORAGE_SIZE`; hardware
   storage uses none, but for the lock and its flag in a thread-safe build.

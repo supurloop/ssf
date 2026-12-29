@@ -4,10 +4,10 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -209,7 +209,8 @@ static bool _SSFFSRIsRecHdrValid(const S
+@@ -211,7 +211,8 @@ static bool _SSFFSRIsRecHdrValid(const S
      {
          /* Yes, no consumer and any length: a build with a larger SSF_FSR_MAX_RECORD may have */
-         /* written it (F6-01). Callers check that the record fits its sector                  */
+         /* written it. Callers check that the record fits its sector                          */
 -        return (rec->length > 0) && (rec->consumer == 0);
 +        return (rec->length > 0) && (rec->consumer == 0) &&
 +               ((uint32_t)rec->length <= SSF_FSR_MAX_RECORD);

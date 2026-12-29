@@ -4,11 +4,11 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -1555,7 +1555,6 @@
+@@ -1614,7 +1614,6 @@ static bool _SSFFSRProgramRecord(SSFFSRV
          {
              /* Yes, the head is closed: nothing after the record could be trusted to be found, */
-             /* and no reader of this mount may see a record that was answered false (LR04)     */
+             /* and no reader of this mount may see a record that was answered false            */
 -            vol->isHeadClosed = true;
              return false;
          }
-         /* No, its header was verified: the head goes on after it, as after a Mount (C6-01) */
+         /* No, its header was verified: the head goes on after it, as after a Mount */

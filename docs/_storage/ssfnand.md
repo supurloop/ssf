@@ -42,6 +42,11 @@ no heap.
   order within its block, and read back. The spare area is never written.
 - **Power cuts:** an upper program or erase is done or not done, after any number of cuts in a
   row. Mount only reads, so a reboot loop wears nothing.
+- **Other faults, one at a time:** what these notes promise holds for any number of power cuts
+  together with one other fault: a failed program or erase, a bad read, a port outage or a page that
+  decays. The next one may come once every sector the last one touched has been rewritten or erased.
+  With more at once data can be lost or read older. The layer still keeps the NAND's own rules,
+  writes nothing in a read or a mount, and does not trap.
 - **The first write after a mount** makes what the mount saw permanent, since a page a cut left may
   read differently each time: the sector with the newest log page moves, and a new map is written.
   From then on nothing the mount did not see counts. Until then every block that a map a later
@@ -466,8 +471,9 @@ unmounted. Configuration a build cannot hold traps (`SSF_REQUIRE`).
 | `parts` | in | `const SSFNANDPartConfig_t *` | `partCount` partitions. Non-`NULL`. |
 | `partCount` | in | `uint8_t` | 1 to `SSF_NAND_MAX_PARTS` |
 
-**Returns:** `true` if the erased blocks hold the reserve; `false` if they do not, or a port
-read failed.
+**Returns:** `true` if the erased blocks hold the reserve; `false` if they do not, or if a port read
+failed in the look for bad blocks, with nothing erased then. A port read that fails later, in the
+check of an erase, only leaves that block out of the count, as one that did not erase.
 
 <a id="ssfnandmount"></a>
 

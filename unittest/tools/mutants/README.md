@@ -195,7 +195,7 @@ layer, fails too with `ssfnand_NA17_append`, and with 26 of the other 76 without
 - `ssfnand_NA16_lock*`: a call without the lock. The unit test has one thread. `tools/fsrace` runs
   two partitions on two threads with the task on a third, and reports each of the five.
 - `tools/fsnandcheck/run.sh faults` checks that the exhaustive and the random searches of
-  `tools/fsnandcheck` find 20 of the mutants too, among them
+  `tools/fsnandcheck` find 24 of the mutants too, among them
   the faults C3-01 to C3-05, C3-09 and C3-20 of `wip/fs_audit_3.txt` put back.
 
 Changing every comparison, constant, flag and statement of `ssfnand.c`, one at a time, gave 1251

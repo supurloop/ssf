@@ -38,10 +38,13 @@
 #            change at any read; 1024 a factory bad and a worn block; 2048 as few blocks as Format
 #            takes. Run here: 7 17 31 33 79 129 257 545 1055 2063.
 #            Each device geometry is drawn: 4 to 64 pages a block, 1 to 16 codewords, 1 or 2
-#            partitions. In an outage reads, programs and erases all fail. The model also traps a page programmed twice or out of order, a program
-#            in a block whose erase was cut, any use of a factory bad block, a Mount that writes, and
-#            writes refused with blocks enough left: 4 good ones beyond the sectors, and 2 more
-#            for each outage since the last acknowledged write and each block a cut left unsure
+#            partitions. In an outage reads, programs and erases all fail. The model also traps a
+#            page programmed twice or out of order, a program in a block whose erase was cut, any
+#            use of a factory bad block, a Mount that writes, and writes refused with blocks enough
+#            left: 4 good ones beyond the sectors, and 2 more for each outage since the last
+#            acknowledged write, each block a cut left unsure and each with a decayed page. After a
+#            decay only the bytes it may hide may read false (NA11), and a write after a request
+#            for a new mount must fail (NA08)
 #   ssffs and ssffsr fail a history (DROPPED) in which a cut that leaves unreadable units could not
 #   mark all the units it drew, as the simulator's table was full: that cut was weaker than its
 #   shape.

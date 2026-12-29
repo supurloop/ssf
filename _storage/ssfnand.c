@@ -1707,8 +1707,9 @@ static bool _SSFNANDMountLogs(SSFNAND_t *nand)
 /* --------------------------------------------------------------------------------------------- */
 /* Erases every block of the device behind portCtx but the factory-marked ones. nand is scratch, */
 /* and not mounted on return. Returns false with nothing erased if a page read failed at the     */
-/* port or too few blocks are unmarked; and if fewer blocks than the partitions' sectors and     */
-/* SSF_NAND_SPARE_BLOCKS erased.                                                                 */
+/* port in the look for marks, or too few blocks are unmarked; and if fewer blocks than the      */
+/* partitions' sectors and SSF_NAND_SPARE_BLOCKS erased. A block whose check after its erase     */
+/* fails at the port is one that did not erase.                                                  */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFNANDFormat(SSFNAND_t *nand, void *portCtx, const SSFNANDGeometry_t *geo,
                    const SSFNANDPartConfig_t *parts, uint8_t partCount)

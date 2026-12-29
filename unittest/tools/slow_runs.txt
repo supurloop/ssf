@@ -3,6 +3,13 @@ SLOW RUNS OF THE STORAGE TESTS (T12 of wip/fs_fsr_assurance_spec.txt)
 The parts of the evidence for ssffs, ssffsr and ssfnand that no quick run covers. Run them again
 after a change to one of the modules or to a simulator, and replace the entry below.
 
+2026-12-28, later: only the checker, extended (bad reads, 2-page records, NA08, NA11), on ssfnand.c
+            86c577cc, run before it was committed. Same host. All pass.
+
+  tools/fsnandcheck/run.sh all, walks and faults, SECS=20, two at once: 28 complete searches, 42
+  walks, 24 faults found; 7 min.
+  ssfnand.c has assertions added since the entry below: its other rows were not run again.
+
 2026-12-28, ssfnand with the fixes of its review, run before they were committed (git hash-object:
             ssfnand.c 51590675, ssfnandsim.c 87d5f411; the other three files as in the last entry
             below). Same host. All pass.

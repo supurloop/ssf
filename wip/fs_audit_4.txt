@@ -189,10 +189,18 @@ D2-06  FIXED Low, P1   a new header that reads wholly erased at one Mount and wh
               FIXED 2026-12-28 in ssffsr.md ("Weak bits after a cut"). s2/grp.c on the current code: lost only if the whole
               program reads erased. Clause added to LR01, approved by the user.
 ssfnand (Notes: no entry refuted)
-D3-02  OPEN  Note      nandcheck and nandfuzz do not check NA08 and NA11, nandcheck has no NF05 event and only one-page images;
+D3-02  FIXED Note      nandcheck and nandfuzz do not check NA08 and NA11, nandcheck has no NF05 event and only one-page images;
               mutants of these pass both (NT01, NT03, NT04). The layer is right on them in the reviewer's model.
-D3-03  OPEN  Note      ssfnand.md does not state NL01, the bound on combined faults (also D6-04).
-D3-04  OPEN  Note      SSFNANDFormat() Returns and the comment at ssfnand.c:1546: a failed read in the erase pass can still give true.
+              FIXED 2026-12-28: nandcheck has a bad read (-m 32), the checks ASKED (NA08) and GIVEN (NA11, by byte range)
+              and jobs with 2-page records and 3-page images (m*). nandfuzz has both checks, excuses only the bytes a
+              decay may hide, checks NP13 in its decay modes, and one-header decays that leave one header, not two.
+              NA02_last, NA08_remount, NA11_hdrcopy and NA14_tries are now found by both and are in "run.sh faults";
+              the three of NA05 by nandfuzz. The walk that finds NA01_firstgone did so by luck, 1 of 5 seeds; half its
+              map decays now aim at the newest map, 8 of 8. The layer passes all of it.
+D3-03  FIXED Note      ssfnand.md does not state NL01, the bound on combined faults (also D6-04).
+              FIXED 2026-12-28 in ssfnand.md ("Other faults, one at a time").
+D3-04  FIXED Note      SSFNANDFormat() Returns and the comment at ssfnand.c:1546: a failed read in the erase pass can still give true.
+              FIXED 2026-12-28: both say so. NL06 declares the effect; the code is unchanged.
 simulators and evidence
 D4-02  FIXED Low       ssffssim holds at most 8 marginal bits, so it cannot make D1-01's slot; not in T03's list nor "Not modelled".
               This is why no test or fuzzer found D1-01. Fix: a call that turns a range of a cut program.

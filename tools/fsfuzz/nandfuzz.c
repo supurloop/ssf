@@ -85,7 +85,11 @@ static uint8_t candNew[MAXS][MAXC];  /* Added since the mount: an acknowledged w
 static int ncand[MAXS];
 static uint8_t ambOld[MAXS];         /* More than one image at the mount */
 static uint8_t failOK[MAXS];         /* A read may fail until a write is acknowledged */
-static uint8_t mayFail[MAXS];        /* Decayed: reads and writes may fail until erased */
+/* Bytes a decay may make read false until they are programmed or the sector is erased: LOST; or  */
+/* once the sector has moved to a new block: LOST_MOVED (NA11)                                    */
+#define LOST       1
+#define LOST_MOVED 2
+static uint8_t lost[MAXS][SECMAX];
 static int isAcked;                  /* A write of this mount was acknowledged */
 
 static uint32_t rs, seed0;
@@ -162,6 +166,8 @@ static void DecayData(const Pg_t *p, uint8_t *out)
     {
         for (i = HDRS; i < (PAGE - (PAGE / (uint32_t)CW)); i++) out[i] ^= (uint8_t)Nx(&s);
         if (CW == 1) { for (i = 0; i < 6u; i++) out[30u + (Nx(&s) % 400u)] ^= 1; }
+        n = (p->seed & 4u) ? 0 : (CW == 1) ? PAGE - HDRS : PAGE - (PAGE / (uint32_t)CW);
+        for (i = 0; i < HDRS; i++) out[n + i] ^= (uint8_t)(1u + (Nx(&s) % 255u));
     }
     else { for (i = 0; i < PAGE; i++) out[i] ^= (uint8_t)Nx(&s); }
 }
@@ -178,6 +184,18 @@ static void CutPage(Pg_t *p, const uint8_t *src)
     if (src != NULL) memcpy(p->d, src, PAGE);
     p->st = ST_CUT; p->seed = rnd(); p->nerr = 0; p->unc = 0;
     DrawLook(p);
+}
+/* An image page of sector s is written: the holes of its old block are holes of the new one */
+static void LostMove(int s)
+{
+    uint32_t i;
+    for (i = 0; i < ssize[s]; i++) { if (lost[s][i] & LOST_MOVED) lost[s][i] |= LOST; }
+}
+/* Is a byte of [off, off + len) of sector s one a decay may hide? */
+static int IsLost(int s, uint32_t off, uint32_t len)
+{
+    for (; len > 0; len--, off++) { if (lost[s][off] & LOST) return 1; }
+    return 0;
 }
 /* In a page's header */
 static uint32_t Epoch(const Pg_t *p)
@@ -283,6 +301,7 @@ bool DevProgram(void *ctx, uint16_t b, uint16_t page, const uint8_t *src, const 
     if (weak[b]) Die("plan 8.4: program into block %u, whose erase was cut", b);
     opCount++; sPrograms++;
     hi[b] = page;
+    if (src[0] == 'I') LostMove(src[2]);
     if (Fires(&cutAt, opCount))
     {
         if (rn(8) != 0) CutPage(p, src);   /* else no effect at all */
@@ -424,16 +443,42 @@ static bool Read(int s, uint32_t off, uint8_t *out, uint32_t len)
     inCall = 0;
     return r;
 }
-/* May a read of sector s fail, with outHits outages before it? */
-static int MayFail(int s, unsigned long before)
-{ return failOK[s] || mayFail[s] || (outHits != before) || nand.isPortDown; }
+/* May a read of len bytes at off of sector s fail, with outHits outages before it? */
+static int MayFail(int s, uint32_t off, uint32_t len, unsigned long before)
+{ return failOK[s] || IsLost(s, off, len) || (outHits != before) || nand.isPortDown; }
+
+/* A sector with lost bytes does not read whole: every other byte of it still must (NA11), with   */
+/* the value of img if that is known                                                              */
+static void CheckRest(int s, const uint8_t *img)
+{
+    unsigned long before = outHits;
+    uint32_t off, n;
+    for (off = 0; off < ssize[s]; off += n)
+    {
+        n = 1;
+        if (lost[s][off] & LOST) continue;
+        while (((off + n) < ssize[s]) && !(lost[s][off + n] & LOST)) n++;
+        if (Read(s, off, rbuf, n) == false)
+        {
+            if (MayFail(s, off, n, before)) return;
+            Die("GIVEN: sector %d bytes %u to %u do not read, and no decay hit them", s, off,
+                off + n - 1u);
+        }
+        if ((img != NULL) && (memcmp(rbuf, &img[off], n) != 0))
+        { Die("DATA: sector %d bytes %u to %u, beside lost ones, differ", s, off, off + n - 1u); }
+    }
+}
 
 static void CheckSector(int s)
 {
     unsigned long before = outHits;
     uint32_t i;
     if (Read(s, 0, rbuf, ssize[s]) == false)
-    { if (!MayFail(s, before)) Die("READ: sector %d does not read", s); return; }
+    {
+        if (!MayFail(s, 0, ssize[s], before)) Die("READ: sector %d does not read", s);
+        if (IsLost(s, 0, ssize[s])) CheckRest(s, viewKnown[s] ? view[s] : NULL);
+        return;
+    }
     if (!viewKnown[s])
     {
         if (FindCand(s, rbuf) < 0) Die("DATA: sector %d is none of its %d images", s, ncand[s]);
@@ -479,9 +524,11 @@ static void Mount(void)
         memset(candNew[s], 0, sizeof(candNew[s]));
         if (Read(s, 0, rbuf, ssize[s]) == false)
         {
-            if (!MayFail(s, before)) Die("READ: sector %d does not read after a mount", s);
+            if (!MayFail(s, 0, ssize[s], before))
+            { Die("READ: sector %d does not read after a mount", s); }
             viewKnown[s] = (ncand[s] == 1);
             if (viewKnown[s]) memcpy(view[s], cand[s][0], ssize[s]);
+            if (viewKnown[s] && IsLost(s, 0, ssize[s])) CheckRest(s, view[s]);
             T("  mounted: sector %d does not read", s);
             continue;
         }
@@ -553,6 +600,30 @@ static int FreeBlocks(void)
 
 /* ------------------------------------------------------------------------------------------ */
 /* Operations                                                                                  */
+/* Blocks with a page that no longer corrects: 2 more spare ones for each (NP13) */
+static int DecayedBlocks(void)
+{
+    int b, i, n = 0;
+    for (b = 0; b < B; b++)
+    {
+        for (i = 0; (i < P) && !((pg[b][i].st == ST_GOOD) && pg[b][i].unc); i++) { }
+        if ((i < P) && !fbad[b]) n++;
+    }
+    return n;
+}
+/* A new mount is asked for: until then nothing is written (NA08) */
+static void CheckAsked(void)
+{
+    volatile long ops = opCount;
+    int s = (int)rn((uint32_t)NS);
+    bool r;
+    if (setjmp(cutJmp) != 0) Die("REMOUNT: needed, and an erase writes before it");
+    inCall = 1;
+    r = SSFNANDEraseStart(SSFNANDGetPart(&nand, (uint8_t)spart[s]), (uint32_t)sidx[s] * ssize[s]);
+    inCall = 0;
+    if (r || (opCount != ops)) Die("REMOUNT: needed, and an erase works without");
+    if (!SSFNANDIsRemountNeeded(&nand)) Die("REMOUNT: needed, and no more after an erase");
+}
 /* Programs len bytes of data at off of sector s, or erases it if len is 0 */
 static void Write(int s, uint32_t off, uint32_t len)
 {
@@ -585,7 +656,8 @@ static void Write(int s, uint32_t off, uint32_t len)
         memcpy(view[s], after, ssize[s]);
         viewKnown[s] = 1;
         failOK[s] = 0;
-        if (len == 0) mayFail[s] = 0;
+        if (len > 0) memset(&lost[s][off], 0, len);
+        else memset(lost[s], 0, ssize[s]);
         return;
     }
     T("  failed");
@@ -594,16 +666,18 @@ static void Write(int s, uint32_t off, uint32_t len)
     {
         /* A sector's image and a map need a block each. Out of them, by failures or by what cuts */
         /* left, or at the end of a count: refused, and the history ends. Not so with 4 good      */
-        /* blocks beyond the sectors and 2 more for each unsure one and each outage (NA07, NP13)  */
-        if ((FreeBlocks() < 2) && !(mode & M_DECAY) &&
-            ((B - NS - lostBlocks) >= (4 + (2 * (SSF_MAX(unsureMax, UnsureBlocks()) + outsRow)))))
+        /* blocks beyond the sectors and 2 more for each unsure one, each outage and each decayed */
+        /* page's (NA07, NP13)                                                                    */
+        if ((FreeBlocks() < 2) && ((B - NS - lostBlocks) >=
+            (4 + (2 * (SSF_MAX(unsureMax, UnsureBlocks()) + outsRow + DecayedBlocks())))))
         {
-            Die("WRITE: no block left: %d blocks, %d sectors, %d failed, %d unsure, %d outages",
-                B, NS, lostBlocks, SSF_MAX(unsureMax, UnsureBlocks()), outsRow);
+            Die("WRITE: no block left: %d blocks, %d sectors, %d failed, %d unsure, %d outages, "
+                "%d with a decay", B, NS, lostBlocks, SSF_MAX(unsureMax, UnsureBlocks()), outsRow,
+                DecayedBlocks());
         }
         if ((FreeBlocks() < 2) || (nand.sequence >= COUNTMAX) || (nand.maxEpoch >= COUNTMAX))
         { T("  no block left"); isEnd = 1; sEnded++; return; }
-        if (!mayFail[s])
+        if ((len == 0) || !IsLost(s, off, len))
         { Die("WRITE: fails with %d blocks free and no reason", FreeBlocks()); }
     }
     if (nand.isRemountNeeded)
@@ -612,6 +686,7 @@ static void Write(int s, uint32_t off, uint32_t len)
         if (!(mode & (M_FADE | M_REDRAW | M_DECAY | M_ECC)))
         { Die("REMOUNT: needed, but no page changed since the mount"); }
         T(" remount (needed)");
+        CheckAsked();
         Unmount();
         Mount();
     }
@@ -644,7 +719,11 @@ static void OpProgram(void)
     }
     if (tries == 6u) { if (rn(3) == 0) Write(s, 0, 0); return; }
     if (Read(s, off, rbuf, len) == false)
-    { if (!MayFail(s, before)) Die("READ: s%d off %u len %u does not read", s, off, len); return; }
+    {
+        if (!MayFail(s, off, len, before))
+        { Die("READ: s%d off %u len %u does not read", s, off, len); }
+        return;
+    }
     for (i = 0; i < len; i++)
     {
         if (rbuf[i] != 0xffu) Die("DATA: s%d off %u does not read erased", s, off + i);
@@ -666,7 +745,7 @@ static void OpSpan(void)
     if (len > sizeof(rbuf)) len = sizeof(rbuf);
     r = Read(first, off, rbuf, len);
     for (k = first; k < (first + parts[pi].sectorCount); k++)
-    { if (failOK[k] || mayFail[k] || !viewKnown[k]) isUnsure = 1; }
+    { if (failOK[k] || IsLost(k, 0, ssize[k]) || !viewKnown[k]) isUnsure = 1; }
     if (isUnsure) return;
     if (!r)
     { if ((outHits == before) && !nand.isPortDown) Die("READ: span does not read"); return; }
@@ -696,6 +775,24 @@ static uint32_t SeqOf(const Pg_t *p)
 {
     return p->d[16] | ((uint32_t)p->d[17] << 8) | ((uint32_t)p->d[18] << 16) |
            ((uint32_t)p->d[19] << 24);
+}
+/* A decay hits page p of sector s's block. Lost are the bytes it holds; in an image page it has  */
+/* bytes of, once the sector moves, those that read erased; and if a log page may show no header, */
+/* all of the sector that do, as nothing tells what it held                                       */
+static void LostAdd(int s, const Pg_t *p)
+{
+    uint32_t off, len, i, payl = PAYL;
+    int isBare = (p->d[0] == 'L') && ((p->seed & 3u) != 1u);
+    memcpy(&off, &p->d[12], sizeof(off));
+    len = p->d[10] | ((uint32_t)p->d[11] << 8);
+    for (i = 0; i < ssize[s]; i++)
+    {
+        if ((i >= off) && (i < (off + len))) lost[s][i] |= LOST | LOST_MOVED;
+        if ((viewKnown[s] ? view[s][i] : cand[s][0][i]) != 0xffu) continue;
+        if (((i / payl) >= (off / payl)) && ((i / payl) <= ((off + len - 1u) / payl)))
+        { lost[s][i] |= LOST_MOVED; }
+        if (isBare) lost[s][i] |= LOST | LOST_MOVED;
+    }
 }
 /* A page stops correcting: one of a sector, not the device's newest log page (D5); or one of the */
 /* map, not while another of its block does not correct, which must cost nothing                 */
@@ -728,7 +825,7 @@ static void OpDecay(void)
     e = 3 + (2 * nand.mapCommit);
     if ((i != 0xffff) && (pg[i][e].st == ST_GOOD) && (SeqOf(&pg[i][e]) > SeqOf(&pg[b][p]))) k = 1;
     if (!k) return;
-    pg[b][p].unc = 1; pg[b][p].seed = rnd(); mayFail[s] = 1; sDecays++;
+    pg[b][p].unc = 1; pg[b][p].seed = rnd(); LostAdd(s, &pg[b][p]); sDecays++;
     T(" decay at %d/%d (sector %d)", b, p, s);
 }
 
@@ -746,7 +843,7 @@ static void Setup(void)
     memset(pg, 0, sizeof(pg)); memset(weak, 0, sizeof(weak));
     memset(isHit, 0, sizeof(isHit));
     memset(fbad, 0, sizeof(fbad)); memset(worn, 0, sizeof(worn));
-    memset(failOK, 0, sizeof(failOK)); memset(mayFail, 0, sizeof(mayFail));
+    memset(failOK, 0, sizeof(failOK)); memset(lost, 0, sizeof(lost));
     memset(ambOld, 0, sizeof(ambOld));
     opCount = readCount = 0; cutAt = failAt = outAt = eccAt = outOp = -1;
     outHits = 0; isEnd = 0; trn = 0; lostBlocks = 0; outsRow = 0; unsureMax = 0; firmEpoch = 0;

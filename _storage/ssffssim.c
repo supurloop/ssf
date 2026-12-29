@@ -485,8 +485,7 @@ static void _SSFFSSimEraseTear(SSFFSSim_t *sim, uint32_t offset, SSFFSSimCut_t k
     }
     else if (kind == SSF_FS_SIM_CUT_CLEARS)
     {
-        /* Cut while the part programs the sector before erasing it: seeded 1 bits go to 0. */
-        /* A decayed byte it changes holds 0 bits decay did not make: no longer exempt       */
+        /* Cut in the pre-erase program: seeded 1 bits go to 0; a changed byte is not exempt */
         for (k = 0; k < sim->sectorSize; k++)
         {
             if ((k % sizeof(mask)) == 0) _SSFFSSimRandom(sim, mask, sizeof(mask));
@@ -701,8 +700,7 @@ bool SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len
     { SSF_REQUIRE((sim->unitMap[i / 8u] & (1u << (i % 8u))) == 0); }
 
     op = _SSFFSSimNextOp(sim);
-    /* A unit that fails every program tears this one; a cut, a failure armed for this op, */
-    /* or power off wins                                                                   */
+    /* Does a unit that fails every program tear this one? A cut, armed failure or power off wins */
     if ((op == SSF_FS_SIM_OP_NORMAL) && _SSFFSSimIsBadProgram(sim, offset, len))
     { op = SSF_FS_SIM_OP_FAIL_TORN; }
     if (op != SSF_FS_SIM_OP_NORMAL) _SSFFSSimUnitsFault(sim);
@@ -763,9 +761,7 @@ bool SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len
     default:
         return false;
     }
-    /* Reported programmed and reading as written: its units take no other program before an */
-    /* erase. One reported failed, or that a read-back shows did not land, may be programmed */
-    /* again where it reads erased                                                           */
+    /* Units that read as written take no other program before an erase; others may be retried */
     for (i = offset / sim->programUnit; (sim->unitMap != NULL) &&
          (op != SSF_FS_SIM_OP_FAIL_LATE) && (i < ((offset + len) / sim->programUnit)); i++)
     {
@@ -795,8 +791,7 @@ bool SSFFSSimEraseStart(void *ctx, uint32_t offset)
 
     _SSFFSSimWait(sim);
     op = _SSFFSSimNextOp(sim);
-    /* A sector that never erases fails with no effect; a cut, a failure armed for this op, */
-    /* or power off wins                                                                    */
+    /* Does a sector that never erases fail with no effect? Cut, armed failure or power off wins */
     if ((sector < SSF_FS_SIM_MAX_BAD_ERASE) &&
         ((sim->badErase[sector / 8u] & (1u << (sector % 8u))) != 0) &&
         (op == SSF_FS_SIM_OP_NORMAL))
@@ -806,8 +801,7 @@ bool SSFFSSimEraseStart(void *ctx, uint32_t offset)
     {
     case SSF_FS_SIM_OP_NORMAL:
     case SSF_FS_SIM_OP_FAIL_SILENT:
-        /* Busy polls left: the erase stays in flight and memory changes at completion; */
-        /* a silent erase changes nothing, at once or at completion                     */
+        /* No busy polls? Then the erase lands now, else at completion; a silent one never lands */
         if (sim->eraseBusy == 0)
         { if (op == SSF_FS_SIM_OP_NORMAL) _SSFFSSimEraseApply(sim, offset); }
         else
@@ -1034,12 +1028,10 @@ void SSFFSSimFlipBit(SSFFSSim_t *sim, uint32_t offset, uint8_t bit)
     SSF_REQUIRE(offset < sim->memSize);
     SSF_REQUIRE(bit < 8u);
 
-    /* A 1 -> 0 flip of a byte that holds 0xFF is remembered so a later program may land on  */
-    /* it; one of a byte that holds anything else is not, and exempts nothing. A byte that   */
-    /* holds 0xFF because 0xFF was programmed is exempt too: only the unit map tells it from */
-    /* an erased one                                                                         */
+    /* Does the byte hold 0xFF, erased or programmed so, and is it not yet remembered? */
     if ((sim->mem[offset] == 0xffu) && (_SSFFSSimIsDecayed(sim, offset) == false))
     {
+        /* Yes, remember the flip so that a later program may land on the byte */
         SSF_REQUIRE(sim->decayedCount < SSF_FS_SIM_MAX_DECAYED);
         sim->decayed[sim->decayedCount] = offset;
         sim->decayedCount++;

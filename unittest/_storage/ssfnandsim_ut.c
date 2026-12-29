@@ -1048,7 +1048,7 @@ static void _SSFNANDSimUTFail(void)
     SSF_ASSERT(_SSFNANDSimUTRead(&sim, 0, 0, NULL) == SSF_NAND_ECC_OK);
 
     /* PART: true. A program leaves the page erased, but used. An erase erases page 0 only: the */
-    /* others read as before, and a program of one asserts                                      */
+    /* others read as before, and a program of one that does not read erased asserts            */
     SSFNANDSimFailAt(&sim, 0, SSF_NAND_SIM_FAIL_PART);
     SSF_ASSERT(SSFNANDSimPageProgram(&sim, 0, 1, _ssfNANDSimUTData, _ssfNANDSimUTSpare));
     SSF_ASSERT(_SSFNANDSimUTRead(&sim, 0, 1, NULL) == SSF_NAND_ECC_OK);
@@ -1076,6 +1076,129 @@ static void _SSFNANDSimUTFail(void)
     SSF_ASSERT(_SSFNANDSimUTRead(&sim, 0, 1, NULL) == SSF_NAND_ECC_OK);
     SSF_ASSERT(_SSFNANDSimUTOutIsErased());
     SSF_ASSERT(SSFNANDSimPageProgram(&sim, 0, 1, _ssfNANDSimUTData, _ssfNANDSimUTSpare));
+    SSFNANDSimDeInit(&sim);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests a used page that reads erased in a block whose erase failed PART: the layer above  */
+/* cannot tell it from an erased one and may program it, so that program must not trap. A page   */
+/* that reads nearly erased takes the program whole, whether a cut program or a cut erase left   */
+/* it; a page that holds something, hidden by an ERASED read fault, takes it torn. A used page   */
+/* whose last read was not erased still traps.                                                   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDSimUTPartEraseReadsErased(void)
+{
+    static const SSFNANDSimCut_t kinds[] =
+        { SSF_NAND_SIM_CUT_NEARLY_ERASED, SSF_NAND_SIM_CUT_MARGINAL };
+    SSFNANDSim_t sim;
+    SSFNANDSimCounters_t c;
+    size_t k;
+    uint8_t bits;
+
+    _SSFNANDSimUTInit(&sim, true);
+    _SSFNANDSimUTFill(0x31);
+
+    /* A program cut NEARLY_ERASED on page 1, a whole page 2, then an erase that fails PART */
+    SSF_ASSERT(SSFNANDSimPageProgram(&sim, 1, 0, _ssfNANDSimUTData, _ssfNANDSimUTSpare));
+    SSFNANDSimCutAt(&sim, 0, SSF_NAND_SIM_CUT_NEARLY_ERASED);
+    SSF_ASSERT(SSFNANDSimPageProgram(&sim, 1, 1, _ssfNANDSimUTData, _ssfNANDSimUTSpare) == false);
+    SSFNANDSimPowerOn(&sim);
+    SSF_ASSERT(SSFNANDSimPageProgram(&sim, 1, 2, _ssfNANDSimUTData, _ssfNANDSimUTSpare));
+    SSF_ASSERT_TEST(SSFNANDSimPageProgram(&sim, 1, 1, _ssfNANDSimUTData, _ssfNANDSimUTSpare));
+    SSFNANDSimFailAt(&sim, 0, SSF_NAND_SIM_FAIL_PART);
+    SSF_ASSERT(SSFNANDSimBlockErase(&sim, 1));
+    SSF_ASSERT(_SSFNANDSimUTRead(&sim, 1, 0, NULL) == SSF_NAND_ECC_OK);
+    SSF_ASSERT(_SSFNANDSimUTOutIsErased());
+    SSF_ASSERT(_SSFNANDSimUTRead(&sim, 1, 1, &bits) == SSF_NAND_ECC_CORRECTED);
+    SSF_ASSERT((bits == 1) && _SSFNANDSimUTOutIsErased());
+    SSF_ASSERT(_SSFNANDSimUTRead(&sim, 1, 2, NULL) == SSF_NAND_ECC_OK);
+    SSF_ASSERT(_SSFNANDSimUTOutIsFill());
+
+    /* Page 2 does not read erased: it traps. Page 1 does: the program lands whole, once */
+    SSF_ASSERT_TEST(SSFNANDSimPageProgram(&sim, 1, 2, _ssfNANDSimUTData, _ssfNANDSimUTSpare));
+    SSF_ASSERT(SSFNANDSimPageProgram(&sim, 1, 0, _ssfNANDSimUTData, _ssfNANDSimUTSpare));
+    SSFNANDSimGetCounters(&sim, &c);
+    SSF_ASSERT(c.programs == 4u);
+    SSF_ASSERT(SSFNANDSimPageProgram(&sim, 1, 1, _ssfNANDSimUTData, _ssfNANDSimUTSpare));
+    SSFNANDSimGetCounters(&sim, &c);
+    SSF_ASSERT(c.programs == 5u);
+    SSF_ASSERT(_SSFNANDSimUTRead(&sim, 1, 1, &bits) == SSF_NAND_ECC_OK);
+    SSF_ASSERT((bits == 0) && _SSFNANDSimUTOutIsFill());
+    SSF_ASSERT_TEST(SSFNANDSimPageProgram(&sim, 1, 1, _ssfNANDSimUTData, _ssfNANDSimUTSpare));
+    SSF_ASSERT_TEST(SSFNANDSimPageProgram(&sim, 1, 2, _ssfNANDSimUTData, _ssfNANDSimUTSpare));
+    SSF_ASSERT(SSFNANDSimBlockErase(&sim, 1));
+    SSF_ASSERT(SSFNANDSimPageProgram(&sim, 1, 2, _ssfNANDSimUTData, _ssfNANDSimUTSpare));
+
+    /* The same page from an erase cut NEARLY_ERASED or MARGINAL, then an erase that fails PART */
+    for (k = 0; k < (sizeof(kinds) / sizeof(kinds[0])); k++)
+    {
+        SSF_ASSERT(SSFNANDSimBlockErase(&sim, 2));
+        SSF_ASSERT(SSFNANDSimPageProgram(&sim, 2, 0, _ssfNANDSimUTData, _ssfNANDSimUTSpare));
+        SSF_ASSERT(SSFNANDSimPageProgram(&sim, 2, 1, _ssfNANDSimUTData, _ssfNANDSimUTSpare));
+        SSFNANDSimCutAt(&sim, 0, kinds[k]);
+        SSF_ASSERT(SSFNANDSimBlockErase(&sim, 2) == false);
+        SSFNANDSimPowerOn(&sim);
+        SSF_ASSERT_TEST(SSFNANDSimPageProgram(&sim, 2, 1, _ssfNANDSimUTData, _ssfNANDSimUTSpare));
+        SSFNANDSimFailAt(&sim, 0, SSF_NAND_SIM_FAIL_PART);
+        SSF_ASSERT(SSFNANDSimBlockErase(&sim, 2));
+        SSF_ASSERT(_SSFNANDSimUTRead(&sim, 2, 0, NULL) == SSF_NAND_ECC_OK);
+        SSF_ASSERT(_SSFNANDSimUTOutIsErased());
+        SSF_ASSERT(_SSFNANDSimUTRead(&sim, 2, 1, &bits) == SSF_NAND_ECC_CORRECTED);
+        SSF_ASSERT((bits == 1) && _SSFNANDSimUTOutIsErased());
+        SSF_ASSERT(SSFNANDSimPageProgram(&sim, 2, 1, _ssfNANDSimUTData, _ssfNANDSimUTSpare));
+        SSF_ASSERT(_SSFNANDSimUTRead(&sim, 2, 1, &bits) == SSF_NAND_ECC_OK);
+        SSF_ASSERT((bits == 0) && _SSFNANDSimUTOutIsFill());
+        SSF_ASSERT_TEST(SSFNANDSimPageProgram(&sim, 2, 1, _ssfNANDSimUTData,
+                                              _ssfNANDSimUTSpare));
+    }
+
+    /* A cut program of the nearly erased page: NEARLY_ERASED leaves it so, used */
+    SSF_ASSERT(SSFNANDSimBlockErase(&sim, 1));
+    SSFNANDSimCutAt(&sim, 0, SSF_NAND_SIM_CUT_NEARLY_ERASED);
+    SSF_ASSERT(SSFNANDSimPageProgram(&sim, 1, 1, _ssfNANDSimUTData, _ssfNANDSimUTSpare) == false);
+    SSFNANDSimPowerOn(&sim);
+    SSFNANDSimFailAt(&sim, 0, SSF_NAND_SIM_FAIL_PART);
+    SSF_ASSERT(SSFNANDSimBlockErase(&sim, 1));
+    SSFNANDSimCutAt(&sim, 0, SSF_NAND_SIM_CUT_NEARLY_ERASED);
+    SSF_ASSERT(SSFNANDSimPageProgram(&sim, 1, 1, _ssfNANDSimUTData, _ssfNANDSimUTSpare) == false);
+    SSFNANDSimPowerOn(&sim);
+    SSF_ASSERT(_SSFNANDSimUTRead(&sim, 1, 1, &bits) == SSF_NAND_ECC_CORRECTED);
+    SSF_ASSERT((bits == 1) && _SSFNANDSimUTOutIsErased());
+    SSF_ASSERT_TEST(SSFNANDSimPageProgram(&sim, 1, 1, _ssfNANDSimUTData, _ssfNANDSimUTSpare));
+
+    /* A whole page hidden by an ERASED read fault. A read that shows what it holds: it traps */
+    SSF_ASSERT(SSFNANDSimBlockErase(&sim, 3));
+    for (k = 0; k < 4u; k++)
+    {
+        SSF_ASSERT(SSFNANDSimPageProgram(&sim, 3, (uint16_t)k, _ssfNANDSimUTData,
+                                         _ssfNANDSimUTSpare));
+    }
+    SSFNANDSimReadFaultAt(&sim, 3, 1, SSF_NAND_SIM_READ_FAULT_ERASED, 1);
+    SSFNANDSimFailAt(&sim, 0, SSF_NAND_SIM_FAIL_PART);
+    SSF_ASSERT(SSFNANDSimBlockErase(&sim, 3));
+    SSF_ASSERT(_SSFNANDSimUTRead(&sim, 3, 1, NULL) == SSF_NAND_ECC_OK);
+    SSF_ASSERT(_SSFNANDSimUTOutIsErased());
+    SSF_ASSERT(_SSFNANDSimUTRead(&sim, 3, 1, NULL) == SSF_NAND_ECC_OK);
+    SSF_ASSERT(_SSFNANDSimUTOutIsFill());
+    SSF_ASSERT_TEST(SSFNANDSimPageProgram(&sim, 3, 1, _ssfNANDSimUTData, _ssfNANDSimUTSpare));
+
+    /* Its last read erased: the program is taken, reports success and lands torn over the page */
+    SSFNANDSimReadFaultAt(&sim, 3, 1, SSF_NAND_SIM_READ_FAULT_ERASED, 1);
+    SSF_ASSERT(_SSFNANDSimUTRead(&sim, 3, 1, NULL) == SSF_NAND_ECC_OK);
+    SSF_ASSERT(_SSFNANDSimUTOutIsErased());
+    SSF_ASSERT_TEST(SSFNANDSimPageProgram(&sim, 3, 2, _ssfNANDSimUTData, _ssfNANDSimUTSpare));
+    SSF_ASSERT(SSFNANDSimPageProgram(&sim, 3, 1, _ssfNANDSimUTData, _ssfNANDSimUTSpare));
+    SSF_ASSERT(_SSFNANDSimUTRead(&sim, 3, 1, NULL) == SSF_NAND_ECC_UNCORRECTABLE);
+    SSF_ASSERT_TEST(SSFNANDSimPageProgram(&sim, 3, 1, _ssfNANDSimUTData, _ssfNANDSimUTSpare));
+
+    /* The same with a LATE failure: torn too, and reported. A page not read since still traps */
+    SSFNANDSimReadFaultAt(&sim, 3, 2, SSF_NAND_SIM_READ_FAULT_ERASED, 1);
+    SSF_ASSERT(_SSFNANDSimUTRead(&sim, 3, 2, NULL) == SSF_NAND_ECC_OK);
+    SSF_ASSERT(_SSFNANDSimUTOutIsErased());
+    SSFNANDSimFailAt(&sim, 0, SSF_NAND_SIM_FAIL_LATE);
+    SSF_ASSERT(SSFNANDSimPageProgram(&sim, 3, 2, _ssfNANDSimUTData, _ssfNANDSimUTSpare) == false);
+    SSF_ASSERT(_SSFNANDSimUTRead(&sim, 3, 2, NULL) == SSF_NAND_ECC_UNCORRECTABLE);
+    SSF_ASSERT_TEST(SSFNANDSimPageProgram(&sim, 3, 3, _ssfNANDSimUTData, _ssfNANDSimUTSpare));
     SSFNANDSimDeInit(&sim);
 }
 
@@ -1634,6 +1757,7 @@ void SSFNANDSimUnitTest(void)
     _SSFNANDSimUTCutErase();
     _SSFNANDSimUTTornErase();
     _SSFNANDSimUTFail();
+    _SSFNANDSimUTPartEraseReadsErased();
     _SSFNANDSimUTBadBlocks();
     _SSFNANDSimUTSeed();
     _SSFNANDSimUTDisarm();

@@ -64,10 +64,7 @@
 #define SSF_NAND_HDR_SIZE      (30u)           /* One page header copy */
 #define SSF_NAND_MAX_CODEWORDS (16u)
 
-/* A map block: SSF_NAND_MAP_START copies of commit 0, then SSF_NAND_MAP_NEXT of each later one. */
-/* Each copy is verified before the next is written. A map with two copies that read is whole:   */
-/* one alone may be a page that a cut left, whose firm copy before it decayed. With its last     */
-/* seen, at least three are sound: neither a cut nor a page lost to decay takes it back          */
+/* A map block: MAP_START verified copies of commit 0, then MAP_NEXT of each later commit */
 #define SSF_NAND_MAP_START     (4u)
 #define SSF_NAND_MAP_NEXT      (2u)
 #define SSF_NAND_MAP_ENTRY     (5u)            /* Bytes a map has for each sector */
@@ -232,6 +229,7 @@ static const SSFNANDPart_t *_SSFNANDPartOf(const SSFNAND_t *nand, uint16_t s)
 
     for (i = 0; i < nand->partCount; i++)
     {
+        /* Is s one of this partition's sectors? */
         if ((s >= nand->part[i].firstSector) &&
             ((s - nand->part[i].firstSector) < nand->part[i].sectorCount))
         { return &nand->part[i]; }
@@ -247,6 +245,7 @@ static uint32_t _SSFNANDCopyB(const SSFNAND_t *nand)
 {
     SSF_REQUIRE(nand != NULL);
 
+    /* Is there one codeword? Then copy B is the last bytes of the page */
     if (nand->geo.codewords == 1u) return (uint32_t)nand->geo.pageSize - SSF_NAND_HDR_SIZE;
     return (uint32_t)nand->geo.pageSize - (nand->geo.pageSize / nand->geo.codewords);
 }
@@ -258,6 +257,7 @@ static uint16_t _SSFNANDLogStart(const SSFNAND_t *nand, uint16_t s)
 {
     SSF_REQUIRE((nand != NULL) && (s < nand->sectorCount));
 
+    /* Does its block have no image? Then the log starts at page 0 */
     if ((nand->sector[s].flags & SSF_NAND_SECTOR_NOIMAGE) != 0) return 0;
     return _SSFNANDPartOf(nand, s)->imagePages;
 }
@@ -277,6 +277,7 @@ static uint32_t _SSFNANDPayloadAt(const SSFNAND_t *nand, uint32_t pos, uint32_t 
     b = _SSFNANDCopyB(nand);
     r1 = b - SSF_NAND_HDR_SIZE;
 
+    /* Is pos before header copy B? Then it lies in the first run */
     if (pos < r1) { *runOut = r1 - pos; return SSF_NAND_HDR_SIZE + pos; }
     *runOut = nand->geo.pageSize - (SSF_NAND_HDR_SIZE + SSF_NAND_HDR_SIZE + pos);
     return SSF_NAND_HDR_SIZE + SSF_NAND_HDR_SIZE + pos;
@@ -432,6 +433,7 @@ static bool _SSFNANDDecodeHdr(const SSFNAND_t *nand, const uint8_t *in, SSFNANDH
 {
     SSF_REQUIRE((nand != NULL) && (in != NULL) && (hdrOut != NULL));
 
+    /* Does the copy's CRC-16 not match? */
     if (_SSFNANDGet16(&in[28]) != SSFCRC16(in, SSF_NAND_HDR_SIZE - 2u, SSF_CRC16_INITIAL))
     { return false; }
     hdrOut->kind = in[0];
@@ -444,8 +446,10 @@ static bool _SSFNANDDecodeHdr(const SSFNAND_t *nand, const uint8_t *in, SSFNANDH
     hdrOut->sequence = _SSFNANDGet32(&in[16]);
     hdrOut->eraseCount = _SSFNANDGet32(&in[20]);
     hdrOut->crc = _SSFNANDGet32(&in[24]);
+    /* Is it a map page? Then its length must be the size of this device's map */
     if (hdrOut->kind == SSF_NAND_KIND_MAP)
     { return hdrOut->len == _SSFNANDMapSize(nand->geo.blockCount, nand->sectorCount); }
+    /* Is it no data page either, or is its sector or its length out of range? */
     if ((hdrOut->kind != SSF_NAND_KIND_IMAGE) && (hdrOut->kind != SSF_NAND_KIND_LOG)) return false;
     if (hdrOut->sector >= nand->sectorCount) return false;
     if ((hdrOut->len == 0) || (hdrOut->len > nand->payloadSize)) return false;
@@ -477,12 +481,15 @@ static uint8_t _SSFNANDClassify(const SSFNAND_t *nand, SSFNANDEcc_t ecc, SSFNAND
 
     size = (uint32_t)nand->geo.pageSize + nand->geo.spareSize;
 
+    /* Did the page read with no uncorrectable error? Then one that is all 0xFF is erased */
     if (ecc != SSF_NAND_ECC_UNCORRECTABLE)
     {
         for (i = 0; (i < size) && (nand->readBuf[i] == 0xffu); i++) { }
         if (i == size) return SSF_NAND_PAGE_CLEAN;
     }
+    /* Does no header copy decode? */
     if (_SSFNANDDecodePage(nand, hdrOut) == false) return SSF_NAND_PAGE_NOHDR;
+    /* Does the payload not read, or not match the header's CRC? */
     if (ecc == SSF_NAND_ECC_UNCORRECTABLE) return SSF_NAND_PAGE_HDR;
     if (_SSFNANDPayloadCRC(nand, nand->readBuf) != hdrOut->crc) return SSF_NAND_PAGE_HDR;
     return SSF_NAND_PAGE_GOOD;
@@ -516,8 +523,10 @@ static bool _SSFNANDReadPage(SSFNAND_t *nand, uint16_t block, uint16_t page, uin
     SSF_REQUIRE((nand != NULL) && (kindOut != NULL) && (hdrOut != NULL));
     SSF_REQUIRE((block < nand->geo.blockCount) && (page < nand->geo.pagesPerBlock));
 
+    /* Is the page the one cached in readBuf? */
     if (nand->isReadValid && (nand->readBlock == block) && (nand->readPage == page))
     {
+        /* Yes, its kind is known; its header is decoded again */
         *kindOut = nand->readKind;
         if (*kindOut >= SSF_NAND_PAGE_HDR) (void)_SSFNANDDecodePage(nand, hdrOut);
         return true;
@@ -529,22 +538,28 @@ static bool _SSFNANDReadPage(SSFNAND_t *nand, uint16_t block, uint16_t page, uin
     {
         ecc = SSF_NAND_ECC_UNCORRECTABLE;
         bits = SSF_NAND_ECC_BITS_UNKNOWN;
+        /* Could the port not read? */
         if (SSF_NAND_PORT_READ(nand->portCtx, block, page, nand->readBuf,
                                &nand->readBuf[nand->geo.pageSize], &ecc, &bits) == false)
         {
+            /* Yes, an outage: remembered for the caller and for upper reads */
             nand->isPortFailed = true;
             nand->isPortDown = true;
             return false;
         }
         nand->isPortDown = false;
         SSF_ENSURE((ecc > SSF_NAND_ECC_MIN) && (ecc < SSF_NAND_ECC_MAX));
+        /* Did the page correct? Then it is not read again */
         if (ecc != SSF_NAND_ECC_UNCORRECTABLE) break;
     }
     nand->readEcc = ecc;
     *kindOut = _SSFNANDClassify(nand, ecc, hdrOut);
+    /* Does its header hold a sequence above the highest seen? */
     if ((*kindOut >= SSF_NAND_PAGE_HDR) && (hdrOut->sequence > nand->sequence))
     { nand->sequence = hdrOut->sequence; }
+    /* Is it uncorrectable? Then it is not cached, so it is read again when next needed */
     if (ecc == SSF_NAND_ECC_UNCORRECTABLE) return true;
+    /* Did it correct bits at the scrub threshold, or a count the port does not report? */
     if ((ecc == SSF_NAND_ECC_CORRECTED) && (nand->geo.scrubBits != 0) &&
         ((bits == SSF_NAND_ECC_BITS_UNKNOWN) || (bits >= nand->geo.scrubBits)))
     { _SSFNANDMarkScrub(nand, block); }
@@ -573,6 +588,7 @@ static bool _SSFNANDWritePage(SSFNAND_t *nand, uint16_t block, uint16_t page, SS
     _SSFNANDEncodeHdr(hdr, nand->writeBuf);
     memcpy(&nand->writeBuf[_SSFNANDCopyB(nand)], nand->writeBuf, SSF_NAND_HDR_SIZE);
 
+    /* Is a page of this block cached? Then the cache is dropped */
     if (nand->readBlock == block) nand->isReadValid = false;
     nand->isPortFailed = false;
     isOK = SSF_NAND_PORT_PROGRAM(nand->portCtx, block, page, nand->writeBuf, NULL);
@@ -593,10 +609,13 @@ static bool _SSFNANDErase(SSFNAND_t *nand, uint16_t block)
 
     SSF_REQUIRE((nand != NULL) && (block < nand->geo.blockCount));
 
+    /* Is a page of this block cached? Then the cache is dropped */
     if (nand->readBlock == block) nand->isReadValid = false;
     nand->isPortFailed = false;
+    /* Did the port's erase fail? */
     if (SSF_NAND_PORT_ERASE(nand->portCtx, block) == false)
     {
+        /* Yes, does the device answer a page read? Then the block failed, not the port */
         if (_SSFNANDReadPage(nand, block, 0, &kind, &hdr))
         { nand->blockState[block] = SSF_NAND_BLOCK_FAILED; }
         return false;
@@ -604,6 +623,7 @@ static bool _SSFNANDErase(SSFNAND_t *nand, uint16_t block)
     for (p = 0; p < nand->geo.pagesPerBlock; p++)
     {
         if (_SSFNANDReadPage(nand, block, p, &kind, &hdr) == false) return false;
+        /* Does the page read erased? If not the block failed */
         if (kind == SSF_NAND_PAGE_CLEAN) continue;
         nand->blockState[block] = SSF_NAND_BLOCK_FAILED;
         return false;
@@ -628,6 +648,7 @@ static uint16_t _SSFNANDLeastWorn(const SSFNAND_t *nand, uint8_t state)
     for (b = 0; b < nand->geo.blockCount; b++)
     {
         if (nand->blockState[b] != state) continue;
+        /* Is it the first in state, or less worn than the best so far? */
         if ((best == SSF_NAND_NONE) || (nand->eraseCount[b] < nand->eraseCount[best])) best = b;
     }
     return best;
@@ -645,11 +666,13 @@ static uint16_t _SSFNANDTake(SSFNAND_t *nand)
 
     b = _SSFNANDLeastWorn(nand, SSF_NAND_BLOCK_ERASED);
 
+    /* Is no block erased ahead? Then the least-worn free one is erased, the next if it fails */
     while (b == SSF_NAND_NONE)
     {
         b = _SSFNANDLeastWorn(nand, SSF_NAND_BLOCK_FREE);
         if (b == SSF_NAND_NONE) return SSF_NAND_NONE;
         if (_SSFNANDErase(nand, b)) break;
+        /* Did the port fail, not the block? Then no other block is tried */
         if (nand->isPortFailed) return SSF_NAND_NONE;
         b = SSF_NAND_NONE;
     }
@@ -704,17 +727,21 @@ static bool _SSFNANDReadImage(SSFNAND_t *nand, uint16_t s, uint32_t within, uint
 
     memset(out, 0xff, n);
     *isHoleOut = (sec->flags & SSF_NAND_SECTOR_LOST) != 0;
+    /* Does its block have no image? Then every byte of it reads erased */
     if ((sec->flags & SSF_NAND_SECTOR_NOIMAGE) != 0) return true;
     if (_SSFNANDReadPage(nand, sec->block, (uint16_t)(within / nand->payloadSize), &kind,
                          &hdr) == false) return false;
+    /* Is the page not the good image page that holds the bytes? */
     if ((kind != SSF_NAND_PAGE_GOOD) || (hdr.kind != SSF_NAND_KIND_IMAGE) || (hdr.sector != s) ||
         (hdr.offset != start) || (((within - start) + n) > hdr.len))
     {
+        /* Yes, the bytes read erased and may be lost data */
         *isHoleOut = true;
         return true;
     }
     _SSFNANDPayloadGet(nand, nand->readBuf,
                        (SSF_NAND_VEC_ENTRY * nand->sectorCount) + (within - start), out, n);
+    /* Does the image page say its 0xFF bytes may be lost data? */
     if ((hdr.flags & SSF_NAND_FLAG_HOLES) != 0) *isHoleOut = true;
     return true;
 }
@@ -739,10 +766,13 @@ static bool _SSFNANDReadBytes(SSFNAND_t *nand, uint16_t s, uint32_t within, uint
 
     sec = &nand->sector[s];
 
+    /* Does the sector have no block? Then it reads erased */
     if (sec->block == SSF_NAND_NONE) { memset(out, 0xff, n); return true; }
     if (_SSFNANDReadImage(nand, s, within, n, out, &isHole) == false) return false;
+    /* May 0xFF bytes of the image be lost data? Then one that no log page covers is lost */
     for (i = 0; isHole && (i < n); i++)
     {
+        /* Is the byte written, in the image or in a log page? */
         if ((out[i] != 0xffu) || _SSFNANDIsLogged(nand, s, within + i, 1u)) continue;
         if (isLostOut == NULL) return false;
         *isLostOut = true;
@@ -752,11 +782,15 @@ static bool _SSFNANDReadBytes(SSFNAND_t *nand, uint16_t s, uint32_t within, uint
     {
         if (_SSFNANDIsInPage(nand, s, p, within, n) == false) continue;
         if (_SSFNANDReadPage(nand, sec->block, p, &kind, &hdr) == false) return false;
+        /* Does the log page not read good? */
         if (kind != SSF_NAND_PAGE_GOOD)
         {
+            /* Yes, its bytes are lost: a failure for a caller that does not take them */
             if (isLostOut == NULL) return false;
+            /* Is it the newest page of the mount, which a cut may have left? */
             if ((s == nand->weakSector) && (p == (sec->ext - 1u)))
             {
+                /* Yes, it cannot be told from a cut program: remount */
                 nand->isRemountNeeded = true;
                 return false;
             }
@@ -789,14 +823,17 @@ static void _SSFNANDBuildMap(SSFNAND_t *nand, const SSFNANDChange_t *change)
 
     pos = ((uint32_t)nand->geo.blockCount + 7u) / 8u;
 
+    /* Does the change move a sector whose block failed? Then the map retires that block */
     if ((change->sector != SSF_NAND_NONE) &&
         ((nand->sector[change->sector].flags & SSF_NAND_SECTOR_FAILED) != 0))
     { retire = nand->sector[change->sector].block; }
     memset(nand->writeBuf, 0xff, nand->geo.pageSize);
     for (b = 0; b < nand->geo.blockCount; b++)
     {
+        /* Is the block failed, or the one to retire? */
         if ((nand->blockState[b] == SSF_NAND_BLOCK_FAILED) || (b == retire))
         { bits |= (uint8_t)(1u << (b % 8u)); }
+        /* Is the byte of failed bits not complete yet? */
         if (((b % 8u) != 7u) && (b != (nand->geo.blockCount - 1u))) continue;
         _SSFNANDPayloadPut(nand, b / 8u, &bits, 1u);
         bits = 0;
@@ -856,8 +893,10 @@ static bool _SSFNANDNewMap(SSFNAND_t *nand, const SSFNANDChange_t *change)
         _SSFNANDBuildMap(nand, change);
         nand->maxEpoch++;
         if (_SSFNANDWriteMap(nand, block, 0, SSF_NAND_MAP_START, nand->maxEpoch, 0)) break;
+        /* Did the port fail, not the page? */
         if (nand->isPortFailed)
         {
+            /* Yes, a mount may take the block for the newest map: held */
             nand->blockState[block] = SSF_NAND_BLOCK_HELD;
             return false;
         }
@@ -865,6 +904,7 @@ static bool _SSFNANDNewMap(SSFNAND_t *nand, const SSFNANDChange_t *change)
     }
     for (b = 0; b < nand->geo.blockCount; b++)
     {
+        /* Is it held, or the old map block? Then it is free now */
         if ((nand->blockState[b] == SSF_NAND_BLOCK_HELD) ||
             (nand->blockState[b] == SSF_NAND_BLOCK_MAP))
         { nand->blockState[b] = SSF_NAND_BLOCK_FREE; }
@@ -897,35 +937,41 @@ static bool _SSFNANDCommit(SSFNAND_t *nand, const SSFNANDChange_t *change)
 
     nand->isPortFailed = false;
 
-    /* After the last commit, if this session made the map block and it has room */
+    /* Did this session make the map block, is no scrub of it due, and has it room for a commit? */
     if (nand->isSettled && (nand->isMapScrub == false) &&
         ((page + SSF_NAND_MAP_NEXT) <= nand->geo.pagesPerBlock))
     {
+        /* Yes, the change is appended to it as the next commit */
         _SSFNANDBuildMap(nand, change);
         isDone = _SSFNANDWriteMap(nand, nand->mapBlock, page, SSF_NAND_MAP_NEXT, nand->epoch,
                                   (uint16_t)(nand->mapCommit + 1u));
         if (isDone) nand->mapCommit++;
-        /* A page of it failed: it is retired, in the next map too, though it has the newest one */
+        /* Did a page of it fail, not the port? Then it is retired, though it has the newest map */
         else if (nand->isPortFailed == false)
         { nand->blockState[nand->mapBlock] = SSF_NAND_BLOCK_FAILED; }
     }
-    /* Else in a new block; with the port gone that waits for the next write */
+    /* Not done, with the port up? Then in a new block; with the port gone the next write does */
     if ((isDone == false) && (nand->isPortFailed == false)) isDone = _SSFNANDNewMap(nand, change);
+    /* Is the change not on NAND for sure? */
     if (isDone == false)
     {
+        /* Yes, unsettled; its block is held, as a mount may see the change */
         nand->isSettled = false;
         if (change->block != SSF_NAND_NONE) nand->blockState[change->block] = SSF_NAND_BLOCK_HELD;
         return false;
     }
+    /* Was the map committed as it is, with no sector to change? */
     if (change->sector == SSF_NAND_NONE) return true;
 
     sec = &nand->sector[change->sector];
+    /* Does the sector leave a block? Then it is free, or retired if a page of it failed */
     if ((sec->block != SSF_NAND_NONE) && (sec->block != change->block))
     {
         nand->blockState[sec->block] = ((sec->flags & SSF_NAND_SECTOR_FAILED) != 0) ?
                                        SSF_NAND_BLOCK_FAILED : SSF_NAND_BLOCK_FREE;
     }
     if (change->block != SSF_NAND_NONE) nand->blockState[change->block] = SSF_NAND_BLOCK_ACTIVE;
+    /* Is it the sector with the mount's newest log page? Then that page counts no more */
     if (nand->weakSector == change->sector) nand->weakSector = SSF_NAND_NONE;
     sec->block = change->block;
     sec->ext = change->ext;
@@ -977,9 +1023,11 @@ static bool _SSFNANDCompactPage(SSFNAND_t *nand, uint16_t s, uint16_t p, uint16_
 
     *isReadOut = _SSFNANDReadBytes(nand, s, start, end - start, nand->writeBuf, &isLost);
     if (*isReadOut == false) return false;
+    /* Do bytes of data lie in this page? */
     if (from < to) memcpy(&nand->writeBuf[from - start], &data[from - within], to - from);
     _SSFNANDPayloadSpread(nand, end - start);
     _SSFNANDDataHdr(nand, &hdr, SSF_NAND_KIND_IMAGE, s, start, end - start);
+    /* Were bytes given up? Then the page says its 0xFF bytes may be lost data */
     if (isLost) hdr.flags = SSF_NAND_FLAG_HOLES;
     return _SSFNANDWritePage(nand, block, p, &hdr);
 }
@@ -1010,11 +1058,12 @@ static bool _SSFNANDCompact(SSFNAND_t *nand, uint16_t s, uint32_t within, const 
             if (_SSFNANDCompactPage(nand, s, p, block, within, data, len, &isRead) == false)
             { break; }
         }
+        /* Are all image pages written? */
         if (p == pages) break;
+        /* Did a read of the sector or the port fail, not a page of the new block? */
         if ((isRead == false) || nand->isPortFailed)
         {
-            /* A mount holds the blocks written for the commit after the last: with a new map */
-            /* next, those that failed attempts leave are not among them                       */
+            /* Yes, a new map comes next: no mount then holds the blocks failed attempts leave */
             nand->isSettled = false;
             return false;
         }
@@ -1053,9 +1102,12 @@ static bool _SSFNANDSettle(SSFNAND_t *nand, uint16_t erased)
     SSF_REQUIRE((nand != NULL) && ((erased == SSF_NAND_NONE) || (erased < nand->sectorCount)));
 
     if (nand->isRemountNeeded) return false;
+    /* Is the life of the sequence or the epoch counter used up? */
     if ((nand->sequence >= SSF_NAND_COUNT_MAX) || (nand->maxEpoch >= SSF_NAND_COUNT_MAX))
     { return false; }
+    /* Is the session's own map already on NAND? */
     if (nand->isSettled) return true;
+    /* Is the mount's newest log page in a sector not being erased? Then its move settles */
     if ((nand->weakSector != SSF_NAND_NONE) && (nand->weakSector != erased))
     { return _SSFNANDCompact(nand, nand->weakSector, 0, NULL, 0); }
     return _SSFNANDCommitErased(nand, erased);
@@ -1091,6 +1143,7 @@ static bool _SSFNANDWriteLog(SSFNAND_t *nand, uint16_t s, uint16_t block, uint16
         }
         _SSFNANDPayloadPut(nand, SSF_NAND_VEC_ENTRY * (uint32_t)nand->sectorCount, data, n);
         _SSFNANDDataHdr(nand, &hdr, SSF_NAND_KIND_LOG, s, within, n);
+        /* Is it the record's last page? */
         if ((k + 1u) == pages) hdr.flags = SSF_NAND_FLAG_LAST;
         if (_SSFNANDWritePage(nand, block, (uint16_t)(page + k), &hdr) == false) return false;
         within += n;
@@ -1138,6 +1191,7 @@ static bool _SSFNANDProgramFirst(SSFNAND_t *nand, uint16_t s, uint32_t within,
         change.block = _SSFNANDTake(nand);
         if (change.block == SSF_NAND_NONE) return false;
         if (_SSFNANDWriteLog(nand, s, change.block, 0, within, data, len)) break;
+        /* Did the port fail, not the page? */
         if (nand->isPortFailed)
         {
             nand->isSettled = false;                   /* As in _SSFNANDCompact */
@@ -1190,23 +1244,26 @@ static bool _SSFNANDProgramBody(SSFNAND_t *nand, uint16_t s, uint32_t within,
 
     if (_SSFNANDSettle(nand, SSF_NAND_NONE) == false) return false;
     if (_SSFNANDIsReadable(nand, s, within, len) == false) return false;
+    /* Has the sector no block, and does the record fit one? Then a first program */
     if ((sec->block == SSF_NAND_NONE) && (pages < nand->geo.pagesPerBlock))
     { return _SSFNANDProgramFirst(nand, s, within, data, len); }
 
+    /* Does the sector take log pages, with no scrub due and room for the record? */
     if (((sec->flags & SSF_NAND_SECTOR_OPEN) != 0) &&
         ((sec->flags & SSF_NAND_SECTOR_SCRUB) == 0) &&
         ((sec->ext + pages) <= nand->geo.pagesPerBlock))
     {
+        /* Yes, is the record on NAND? */
         if (_SSFNANDWriteLog(nand, s, sec->block, sec->ext, within, data, len))
         {
             _SSFNANDIndexLog(nand, s, sec->ext, within, len);
             return true;
         }
 
-        /* The record may be on NAND, and the newest at the next mount. Till a map leaves it out  */
-        /* nothing else may be written: the sector moves now, or a new map is the next write's    */
+        /* No, but it may be: nothing else is written till a map leaves it out; the sector moves */
         sec->flags &= (uint8_t)((~SSF_NAND_SECTOR_OPEN) & 0xFFu);
         nand->isSettled = false;
+        /* Did the port fail? Then a new map is the next write's */
         if (nand->isPortFailed) return false;
         sec->flags |= SSF_NAND_SECTOR_FAILED;
     }
@@ -1268,9 +1325,11 @@ static bool _SSFNANDLook(SSFNAND_t *nand, uint16_t block, SSFNANDLook_t *lookOut
     memset(lookOut, 0, sizeof(*lookOut));
     for (p = 0; p < nand->geo.pagesPerBlock; p++)
     {
+        /* Past the first copies: is it a map, a marked block, or erased from here on? */
         if ((p >= SSF_NAND_MAP_START) &&
             (lookOut->isMap || lookOut->isMarked || (kind == SSF_NAND_PAGE_CLEAN))) break;
         if (_SSFNANDReadPage(nand, block, p, &kind, &hdr) == false) return false;
+        /* Is it page 0? Then it tells an erased block, and its spare holds the bad mark */
         if (p == 0)
         {
             if (kind == SSF_NAND_PAGE_CLEAN) return true;
@@ -1278,30 +1337,41 @@ static bool _SSFNANDLook(SSFNAND_t *nand, uint16_t block, SSFNANDLook_t *lookOut
             for (i = 0; i < 8u; i++) { if (((mark >> i) & 1u) == 0) clear++; }
             lookOut->isMarked = (clear > SSF_NAND_MARK_FLIPS);
         }
+        /* Do all copies before the last first one read, and it not? Then no older map counts */
+        if ((p == (SSF_NAND_MAP_START - 1u)) && (kind == SSF_NAND_PAGE_NOHDR) &&
+            (copies == (SSF_NAND_MAP_START - 1u)))
+        { lookOut->isSure = true; }
+        /* Does no header copy decode? */
         if (kind < SSF_NAND_PAGE_HDR) continue;
+        /* Is it a data page? */
         if (hdr.kind != SSF_NAND_KIND_MAP)
         {
+            /* Yes, it ends the look: a data block, unless map copies came before it */
             if (lookOut->isMap) return true;
             lookOut->isData = true;
             lookOut->hdr = hdr;
             return true;
         }
+        /* Is it a later commit? */
         if (p >= SSF_NAND_MAP_START)
         {
-            /* A later commit: all first copies were verified before it */
+            /* Yes, all first copies were verified before it */
             lookOut->isMap = true;
             lookOut->isWhole = true;
             lookOut->isSure = true;
             lookOut->hdr = hdr;
             return true;
         }
+        /* Does a page of the first copies hold another commit than 0? */
         if (hdr.sector != 0) return true;
 
-        /* An erase that did not take can leave copies of an older map */
+        /* Is it a copy of an older map, which an erase that did not take can leave? */
         if (lookOut->isMap && (hdr.epoch < lookOut->hdr.epoch)) continue;
+        /* Is it a newer map than the copies before it? Then they do not count */
         if (lookOut->isMap && (hdr.epoch > lookOut->hdr.epoch)) copies = 0;
         lookOut->isMap = true;
         lookOut->hdr = hdr;
+        /* Does the copy read whole? */
         if (kind == SSF_NAND_PAGE_GOOD) copies++;
         lookOut->isWhole = (copies >= 2u);
         lookOut->isSure = lookOut->isWhole && (p == (SSF_NAND_MAP_START - 1u));
@@ -1324,6 +1394,7 @@ static bool _SSFNANDFindCommit(SSFNAND_t *nand, uint16_t block, uint32_t epoch, 
     SSF_REQUIRE((nand != NULL) && (isFoundOut != NULL));
     SSF_REQUIRE(block < nand->geo.blockCount);
 
+    /* Is it a later commit? Then its copies follow the first ones */
     if (commit != 0)
     {
         page = SSF_NAND_MAP_START + (SSF_NAND_MAP_NEXT * ((uint32_t)commit - 1u));
@@ -1333,6 +1404,7 @@ static bool _SSFNANDFindCommit(SSFNAND_t *nand, uint16_t block, uint32_t epoch, 
     for (; (page < end) && (end <= nand->geo.pagesPerBlock); page++)
     {
         if (_SSFNANDReadPage(nand, block, (uint16_t)page, &kind, &hdr) == false) return false;
+        /* Is it not a good copy of this commit? */
         if ((kind != SSF_NAND_PAGE_GOOD) || (hdr.kind != SSF_NAND_KIND_MAP) ||
             (hdr.epoch != epoch) || (hdr.sector != commit)) continue;
         memcpy(nand->writeBuf, nand->readBuf, nand->geo.pageSize);
@@ -1363,14 +1435,16 @@ static bool _SSFNANDFindLast(SSFNAND_t *nand, uint16_t block, uint32_t epoch, ui
     for (commit = 0; end <= nand->geo.pagesPerBlock; commit++, end += SSF_NAND_MAP_NEXT)
     {
         if (_SSFNANDFindCommit(nand, block, epoch, commit, &isFound) == false) return false;
+        /* Does a copy of the commit read? */
         if (isFound)
         {
+            /* Yes, it is the newest so far */
             *lastOut = commit;
             *isFoundOut = true;
             continue;
         }
 
-        /* Nothing follows a commit whose last copy was not written */
+        /* Was the commit's last copy never written? Then nothing follows it */
         if (_SSFNANDReadPage(nand, block, (uint16_t)(end - 1u), &kind, &hdr) == false) return false;
         if (kind == SSF_NAND_PAGE_CLEAN) break;
     }
@@ -1396,11 +1470,10 @@ static void _SSFNANDHoldNamed(SSFNAND_t *nand)
         _SSFNANDPayloadGet(nand, nand->writeBuf, pos, entry, sizeof(entry));
         pos += sizeof(entry);
         block = _SSFNANDGet16(entry);
+        /* Does the entry name no block? */
         if (block >= nand->geo.blockCount) continue;
 
-        /* One that starts with a map has no data of this map's, as a block is erased whole       */
-        /* before it takes any; and it may be the newest map: a map cut at its first copy and     */
-        /* seen again only now can name it and have the higher epoch                              */
+        /* Is it free? Then held; one that starts with a map has no data of this map's */
         if (nand->blockState[block] == SSF_NAND_BLOCK_FREE)
         { nand->blockState[block] = SSF_NAND_BLOCK_HELD; }
     }
@@ -1424,11 +1497,14 @@ static void _SSFNANDUseMap(SSFNAND_t *nand)
 
     for (b = 0; b < nand->geo.blockCount; b++)
     {
+        /* Is it the first block of a byte of failed bits? */
         if ((b % 8u) == 0) _SSFNANDPayloadGet(nand, nand->writeBuf, b / 8u, &bits, 1u);
+        /* Is the block not marked failed? */
         if (((bits >> (b % 8u)) & 1u) == 0) continue;
 
-        /* Failed keeps a block as held does, and for good. One with a map is yet to be looked at */
+        /* Does it start with a map not looked at yet? Then it is failed once it was */
         if (nand->blockState[b] == SSF_NAND_BLOCK_OTHER) nand->blockState[b] = SSF_NAND_BLOCK_GONE;
+        /* Is it free or held? Then failed, which keeps a block as held does, and for good */
         if ((nand->blockState[b] == SSF_NAND_BLOCK_FREE) ||
             (nand->blockState[b] == SSF_NAND_BLOCK_HELD))
         { nand->blockState[b] = SSF_NAND_BLOCK_FAILED; }
@@ -1438,11 +1514,12 @@ static void _SSFNANDUseMap(SSFNAND_t *nand)
         _SSFNANDPayloadGet(nand, nand->writeBuf, pos, entry, sizeof(entry));
         pos += sizeof(entry);
         block = _SSFNANDGet16(entry);
+        /* Does the entry name no block? Then the sector is erased */
         if (block >= nand->geo.blockCount) continue;
         nand->sector[s].block = block;
         nand->sector[s].ext = SSF_MIN(_SSFNANDGet16(&entry[2]), nand->geo.pagesPerBlock);
         nand->sector[s].flags = entry[4] & (SSF_NAND_SECTOR_OPEN | SSF_NAND_SECTOR_NOIMAGE);
-        /* Its data reads whatever its mark or the map says; it is not used again */
+        /* Is its block bad or failed? Its data reads all the same; it is not used again */
         if ((nand->blockState[block] == SSF_NAND_BLOCK_BAD) ||
             (nand->blockState[block] == SSF_NAND_BLOCK_FAILED) ||
             (nand->blockState[block] == SSF_NAND_BLOCK_GONE))
@@ -1466,11 +1543,13 @@ static bool _SSFNANDMountBlocks(SSFNAND_t *nand)
     {
         if (_SSFNANDLook(nand, b, &look) == false) return false;
         if (look.isMarked) nand->blockState[b] = SSF_NAND_BLOCK_BAD;
+        /* Does the block hold neither a map nor data? Then it has no epoch and no erase count */
         if ((look.isMap == false) && (look.isData == false)) continue;
         if (look.isMap) nand->blockState[b] = SSF_NAND_BLOCK_OTHER;
         nand->blockStamp[b] = (uint16_t)look.hdr.epoch;
         nand->eraseCount[b] = look.hdr.eraseCount;
         if (look.hdr.epoch > nand->maxEpoch) nand->maxEpoch = look.hdr.epoch;
+        /* Is its erase count the lowest read so far? */
         if ((least == 0) || (look.hdr.eraseCount < least)) least = look.hdr.eraseCount;
     }
 
@@ -1493,10 +1572,12 @@ static bool _SSFNANDNextMap(SSFNAND_t *nand, uint16_t *blockOut, SSFNANDLook_t *
     *blockOut = SSF_NAND_NONE;
     for (b = 0; b < nand->geo.blockCount; b++)
     {
+        /* Is it not a block that starts with a map not looked at? */
         if ((nand->blockState[b] != SSF_NAND_BLOCK_OTHER) &&
             (nand->blockState[b] != SSF_NAND_BLOCK_GONE)) continue;
         if (_SSFNANDLook(nand, b, &look) == false) return false;
         if (look.isMap == false) continue;
+        /* Is a map with the same or a higher epoch already found? */
         if ((*blockOut != SSF_NAND_NONE) && (look.hdr.epoch <= lookOut->hdr.epoch)) continue;
         *blockOut = b;
         *lookOut = look;
@@ -1517,9 +1598,11 @@ static bool _SSFNANDHoldWritten(SSFNAND_t *nand, uint32_t epoch, uint16_t last)
 
     for (b = 0; b < nand->geo.blockCount; b++)
     {
+        /* Is it not a free block stamped with this epoch? */
         if ((nand->blockState[b] != SSF_NAND_BLOCK_FREE) ||
             (nand->blockStamp[b] != (uint16_t)epoch)) continue;
         if (_SSFNANDLook(nand, b, &look) == false) return false;
+        /* Does it hold data written for a commit after last? Then it is held */
         if (look.isData && (look.hdr.epoch == epoch) && (look.hdr.commit > last))
         { nand->blockState[b] = SSF_NAND_BLOCK_HELD; }
     }
@@ -1542,27 +1625,34 @@ static bool _SSFNANDMountMaps(SSFNAND_t *nand)
 
     SSF_REQUIRE(nand != NULL);
 
+    /* Is no sure map seen yet? Then the map with the next highest epoch is looked at */
     while (isSure == false)
     {
         if (_SSFNANDNextMap(nand, &block, &look) == false) return false;
+        /* Is no map left, or only ones older than the floor, which count no more? */
         if ((block == SSF_NAND_NONE) || (look.hdr.epoch < nand->floor)) break;
         nand->floor = SSF_MAX(nand->floor, look.hdr.offset);
         nand->blockState[block] = (nand->blockState[block] == SSF_NAND_BLOCK_GONE) ?
                                   SSF_NAND_BLOCK_FAILED : SSF_NAND_BLOCK_HELD;
         if (_SSFNANDFindLast(nand, block, look.hdr.epoch, &last, &isFound) == false) return false;
+        /* Does no commit of it read? */
         if (isFound == false) continue;
 
-        /* All first copies were verified before a later commit was begun */
+        /* Is there a later commit? Then all first copies were verified before it: whole */
         if (last != 0) look.isWhole = true;
         isSure = look.isSure || (last != 0);
+        /* Is it sure? Then no map older than it counts */
         if (isSure) nand->floor = look.hdr.epoch;
         _SSFNANDHoldNamed(nand);
+        /* Is it whole, and the first such, so the newest? */
         if (look.isWhole && (nand->mapBlock == SSF_NAND_NONE))
         {
+            /* Yes, it is the state of the sectors */
             _SSFNANDUseMap(nand);
             nand->mapBlock = block;
             nand->mapCommit = last;
         }
+        /* Is there a commit before last? The newest that reads has its blocks held too */
         for (isFound = false, prev = last; (prev != 0) && (isFound == false); )
         {
             prev--;
@@ -1574,6 +1664,7 @@ static bool _SSFNANDMountMaps(SSFNAND_t *nand)
     }
     for (b = 0; b < nand->geo.blockCount; b++)
     {
+        /* Does it start with a map no pass looked at? Then free, or failed if a map said so */
         if (nand->blockState[b] == SSF_NAND_BLOCK_OTHER) nand->blockState[b] = SSF_NAND_BLOCK_FREE;
         if (nand->blockState[b] == SSF_NAND_BLOCK_GONE) nand->blockState[b] = SSF_NAND_BLOCK_FAILED;
     }
@@ -1601,21 +1692,27 @@ static bool _SSFNANDMountLog(SSFNAND_t *nand, uint16_t s, uint32_t *newestOut)
 
     /* A page older than the block's first is one that an erase left there */
     if (_SSFNANDReadPage(nand, sec->block, 0, &kind, &hdr) == false) return false;
+    /* Does page 0 have a header? Then its epoch and commit are the block's first */
     if (kind >= SSF_NAND_PAGE_HDR)
     {
         epoch = hdr.epoch;
         commit = hdr.commit;
     }
+    /* Does the sector take log pages? Then pages past the map's count are read too */
     if ((sec->flags & SSF_NAND_SECTOR_OPEN) != 0) end = nand->geo.pagesPerBlock;
     for (p = _SSFNANDLogStart(nand, s); p < end; p++)
     {
         if (_SSFNANDReadPage(nand, sec->block, p, &kind, &hdr) == false) return false;
+        /* Is it erased, past the pages the map counts? Then the log ends */
         if ((kind == SSF_NAND_PAGE_CLEAN) && (p >= sec->ext)) break;
+        /* Is it no log page of this sector with a header? */
         if (kind < SSF_NAND_PAGE_HDR) continue;
         if ((hdr.kind != SSF_NAND_KIND_LOG) || (hdr.sector != s)) continue;
+        /* Is it older than the block's first page? */
         if ((hdr.epoch < epoch) || ((hdr.epoch == epoch) && (hdr.commit < commit))) continue;
         nand->logOffset[s][p] = hdr.offset;
         nand->logLen[s][p] = hdr.len;
+        /* Is it not a good last page of a record past the map's count, the newest so far? */
         if ((kind != SSF_NAND_PAGE_GOOD) || (p < sec->ext) ||
             ((hdr.flags & SSF_NAND_FLAG_LAST) == 0) || (hdr.sequence < *newestOut)) continue;
         *newestOut = hdr.sequence;
@@ -1649,14 +1746,17 @@ static bool _SSFNANDMountLogs(SSFNAND_t *nand)
     {
         sec = &nand->sector[s];
         if (sec->block == SSF_NAND_NONE) continue;
+        /* Is there a newest log page, and did the sector take log pages? */
         if ((nand->weakSector != SSF_NAND_NONE) && ((sec->flags & SSF_NAND_SECTOR_OPEN) != 0))
         {
+            /* Yes, its page count is at least what that page has for it */
             _SSFNANDPayloadGet(nand, nand->writeBuf, SSF_NAND_VEC_ENTRY * (uint32_t)s, entry,
                                sizeof(entry));
             ext = SSF_MIN(_SSFNANDGet16(entry), nand->geo.pagesPerBlock);
             sec->ext = SSF_MAX(sec->ext, ext);
         }
         sec->flags &= (uint8_t)((~SSF_NAND_SECTOR_OPEN) & 0xFFu);
+        /* Did a log page lose both header copies? Then the sector is marked lost */
         for (p = _SSFNANDLogStart(nand, s); p < sec->ext; p++)
         { if (nand->logLen[s][p] == 0) sec->flags |= SSF_NAND_SECTOR_LOST; }
     }
@@ -1691,6 +1791,7 @@ bool SSFNANDFormat(SSFNAND_t *nand, void *portCtx, const SSFNANDGeometry_t *geo,
     }
     isOK = isOK && (good >= needed);
     good = 0;
+    /* Is the block not factory bad, and does it erase? Then it counts as good */
     for (b = 0; isOK && (b < geo->blockCount); b++)
     { if ((nand->blockState[b] != SSF_NAND_BLOCK_BAD) && _SSFNANDErase(nand, b)) good++; }
     memset(nand, 0, sizeof(SSFNAND_t));
@@ -1711,6 +1812,7 @@ bool SSFNANDMount(SSFNAND_t *nand, void *portCtx, const SSFNANDGeometry_t *geo,
     total = _SSFNANDCheckConfig(geo, parts, partCount);
 
     _SSFNANDSetup(nand, portCtx, geo, parts, partCount, total);
+    /* Could a pass of the mount not read the port? */
     if ((_SSFNANDMountBlocks(nand) == false) || (_SSFNANDMountMaps(nand) == false) ||
         (_SSFNANDMountLogs(nand) == false))
     {
@@ -1766,9 +1868,7 @@ bool SSFNANDRead(void *ctx, uint32_t offset, uint8_t *dataOut, size_t len)
 
     SSF_NAND_THREAD_SYNC_ACQUIRE(nand);
 
-    /* Did the last port read fail? Then the device must answer first: a sector with no block */
-    /* or no page for these bytes reads with none, and the upper volume would take a device   */
-    /* that is not answering for one whose other sectors are damaged                          */
+    /* Did the last port read fail? Then no read, even one that needs no page, until one answers */
     if (nand->isPortDown)
     { isOK = _SSFNANDReadPage(nand, nand->readBlock, nand->readPage, &kind, &hdr); }
     while (isOK && (len > 0))
@@ -1806,8 +1906,7 @@ bool SSFNANDProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len)
     SSF_REQUIRE(((uint64_t)within + len) <= part->sectorSize);
     s = (uint16_t)(part->firstSector + (offset / part->sectorSize));
 
-    /* Checked under the lock: the task or another partition's write may compact sector s and */
-    /* rewrite its index entries at any time. Asserted after the release                      */
+    /* Checked under the lock, asserted after the release: the task or a write may move s */
     SSF_NAND_THREAD_SYNC_ACQUIRE(nand);
     isUnwritten = (nand->sector[s].block == SSF_NAND_NONE) ||
                   (_SSFNANDIsLogged(nand, s, within, (uint32_t)len) == false);
@@ -1833,6 +1932,7 @@ bool SSFNANDEraseStart(void *ctx, uint32_t offset)
 
     SSF_NAND_THREAD_SYNC_ACQUIRE(nand);
     isOK = _SSFNANDSettle(nand, s);
+    /* Is it settled, and has the sector a block? Then a map without it is committed */
     if (isOK && (nand->sector[s].block != SSF_NAND_NONE)) isOK = _SSFNANDCommitErased(nand, s);
     SSF_NAND_THREAD_SYNC_RELEASE(nand);
     return isOK;
@@ -1867,21 +1967,27 @@ static bool _SSFNANDPatrol(SSFNAND_t *nand)
 
     for (tries = 0; tries <= ((uint32_t)nand->sectorCount + 1u); tries++)
     {
+        /* Is the patrol past the map, the last it reads? Then it begins again */
         if (nand->patrolSector > nand->sectorCount) nand->patrolSector = 0;
         sec = NULL;
+        /* Is the patrol at a sector? */
         if (nand->patrolSector < nand->sectorCount)
         {
+            /* Yes, its block, up to its page count */
             sec = &nand->sector[nand->patrolSector];
             block = sec->block;
             end = sec->ext;
         }
         else
         {
+            /* No, at the map: its block, up to its last commit */
             block = nand->mapBlock;
             end = SSF_NAND_MAP_START + (SSF_NAND_MAP_NEXT * (uint32_t)nand->mapCommit);
         }
+        /* Is there no block, or are its pages done? */
         if ((block == SSF_NAND_NONE) || (nand->patrolPage >= end))
         {
+            /* Yes, on to the next sector, or the map */
             nand->patrolSector++;
             nand->patrolPage = 0;
             continue;
@@ -1889,7 +1995,7 @@ static bool _SSFNANDPatrol(SSFNAND_t *nand)
         page = nand->patrolPage;
         nand->patrolPage++;
 
-        /* The patrol is back at it: the task may scrub it again */
+        /* Is the patrol back at its first page? Then the task may scrub it again */
         if (page == 0)
         {
             if (sec == NULL) nand->isMapScrubbed = false;
@@ -1897,16 +2003,18 @@ static bool _SSFNANDPatrol(SSFNAND_t *nand)
         }
         isBefore = (sec == NULL) ? nand->isMapScrub :
                    ((sec->flags & SSF_NAND_SECTOR_SCRUB) != 0);
+        /* Is a page of the block cached? Then the cache is dropped, so the page is read */
         if (nand->readBlock == block) nand->isReadValid = false;
         if (_SSFNANDReadPage(nand, block, page, &kind, &hdr) == false) return false;
+        /* Is it a page of the map? */
         if (sec == NULL)
         {
-            /* A copy of the map that is gone is made up for before the others go */
+            /* Yes, a copy that is gone is made up for before the others go */
             if (kind != SSF_NAND_PAGE_GOOD) nand->isMapScrub = true;
             return (isBefore == false) && nand->isMapScrub;
         }
 
-        /* The last page before the mount may be marginal: it scrubs at any correction */
+        /* Is it the last page before the mount, corrected? It may be marginal: any count scrubs */
         if ((nand->patrolSector == nand->weakSector) && (page == (sec->ext - 1u)) &&
             (nand->readEcc == SSF_NAND_ECC_CORRECTED)) sec->flags |= SSF_NAND_SECTOR_SCRUB;
         return (isBefore == false) && ((sec->flags & SSF_NAND_SECTOR_SCRUB) != 0);
@@ -1924,10 +2032,10 @@ static bool _SSFNANDScrub(SSFNAND_t *nand)
 
     SSF_REQUIRE(nand != NULL);
 
+    /* Is the map marked, and not yet scrubbed this round? */
     if (nand->isMapScrub && (nand->isMapScrubbed == false))
     {
-        /* The session's first map is a new one: then it is done. On failure the mark goes: a */
-        /* later read finds the map again                                                     */
+        /* Yes, a new map, if settling did not just write one; on failure the mark goes too */
         if (_SSFNANDSettle(nand, SSF_NAND_NONE) && nand->isMapScrub)
         { (void)_SSFNANDCommitErased(nand, SSF_NAND_NONE); }
         nand->isMapScrub = false;
@@ -1937,8 +2045,10 @@ static bool _SSFNANDScrub(SSFNAND_t *nand)
     for (s = 0; s < nand->sectorCount; s++)
     {
         sec = &nand->sector[s];
+        /* Has it no block or no scrub mark, or was it scrubbed this round? */
         if ((sec->block == SSF_NAND_NONE) || ((sec->flags & SSF_NAND_SECTOR_SCRUB) == 0) ||
             ((sec->flags & SSF_NAND_SECTOR_SCRUBBED) != 0)) continue;
+        /* Is the session settled, and the sector still marked? Then it moves */
         if (_SSFNANDSettle(nand, SSF_NAND_NONE) && ((sec->flags & SSF_NAND_SECTOR_SCRUB) != 0))
         { (void)_SSFNANDCompact(nand, s, 0, NULL, 0); }
         sec->flags &= (uint8_t)((~SSF_NAND_SECTOR_SCRUB) & 0xFFu);
@@ -1980,16 +2090,18 @@ bool SSFNANDTask(SSFNAND_t *nand)
     SSF_NAND_THREAD_SYNC_ACQUIRE(nand);
     for (b = 0; b < nand->geo.blockCount; b++)
     { if (nand->blockState[b] == SSF_NAND_BLOCK_ERASED) erased++; }
-    /* Fewer than SSF_NAND_PRE_ERASED, written so that no type's range decides it at 0 */
+    /* Are fewer than SSF_NAND_PRE_ERASED erased ahead? Written so no type's range decides at 0 */
     if ((erased + 1u) <= SSF_NAND_PRE_ERASED)
     {
         b = _SSFNANDLeastWorn(nand, SSF_NAND_BLOCK_FREE);
+        /* Is there a free block to erase? */
         if (b != SSF_NAND_NONE)
         {
-            /* An outage is no work done: a caller that loops while there is some must end */
+            /* Yes, erase it; an outage is no work done, so a caller that loops on work ends */
             isWork = _SSFNANDErase(nand, b) || (nand->isPortFailed == false);
         }
     }
+    /* Was nothing erased? Then a scrub that is due, else one patrol read */
     if (isWork == false) isWork = _SSFNANDScrub(nand);
     if (isWork == false) isWork = _SSFNANDPatrol(nand);
     SSF_NAND_THREAD_SYNC_RELEASE(nand);

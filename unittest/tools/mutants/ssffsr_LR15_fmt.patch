@@ -4,10 +4,10 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -2460,7 +2460,7 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t
-     /* A first failure is tried again at once; a sector that fails again is bad, and passed      */
-     /* over, but never the old head: until the new header is on flash it holds the old volume. A */
-     /* restart passes none, as an old header there would be the newer one                        */
+@@ -2445,7 +2445,7 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t
+ #endif /* SSF_FSR_ENABLE_ENCRYPTION */
+ 
+     /* A sector that fails twice is passed over, but never the old head; a restart passes none */
 -    tries = scan.isExhausted ? 1u : (scan.isAnyValid ? (sectorCount - 1u) : sectorCount);
 +    tries = true ? 1u : (scan.isAnyValid ? (sectorCount - 1u) : sectorCount);
      i = 0;

@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -825,7 +825,7 @@ static bool _SSFFSMayHeaderReturn(void *
-         /* Is it written, with each 1 of the magic there, and a generation not too low? */
-         if ((_SSFFSIsErased(buf, sizeof(buf)) == false) &&
-             ((SSF_GETU32LE(&buf[0]) & SSF_FS_HEADER_MAGIC) == SSF_FS_HEADER_MAGIC) &&
--            (SSF_GETU32LE(&buf[16]) > gen)) return true;
-+            (SSF_GETU32LE(&buf[16]) >= gen)) return true;
+@@ -847,7 +847,7 @@ static bool _SSFFSMountIsLeftover(void *
+         if ((SSF_FS_PORT_READ(ctx, SSF_FS_SECTOR_OFFSET(i) + done, work, chunk) == false) ||
+             (_SSFFSIsErased(work, chunk) == false)) return true;
      }
-     return false;
+-    return false;
++    return true;
  }
+ 
+ #if SSF_FS_ENABLE_ENCRYPTION == 1

@@ -8031,6 +8031,44 @@ static void _SSFFSUTLeftoverCost(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests a cut erase that left a sector's records and a header that reads bad at one Mount  */
+/* and good later (AR05, AR11): the sector is erased before the first change is acknowledged, so */
+/* nothing of it comes back. With op 1 that change is a Remove of a name the Mount did not see.  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTCutEraseRecords(uint8_t op)
+{
+    SSFFSVol_t vol;
+    SSFFSSimCounters_t c0;
+    SSFFSSimCounters_t c1;
+    uint32_t base;
+    uint16_t i;
+
+    _SSFFSUTFresh(&vol, 3);
+    _SSFFSUTWrite(&vol, "gone", 200, 1, SSF_FS_OUTCOME_OK);
+    for (i = 0; (i < 3u) && (vol.sector[i].slotCount == 0u); i++) { }
+    SSF_ASSERT(i < 3u);
+    SSFFSUnmount(&vol);
+
+    /* The second header copy is erased; one byte of the first, not of its generation, is weak */
+    base = (uint32_t)i * SSF_FS_SECTOR_SIZE;
+    memset(&_ssfFSUTMem[base + SSF_FS_HEADER_PROG_SIZE], 0xff, SSF_FS_HEADER_PROG_SIZE);
+    SSFFSSimSetWeak(&_ssfFSUTSim, base + 20u, 1u);
+
+    _SSFFSUTRemountRaw(&vol, 3);
+    _SSFFSUTCheckAbsent(&vol, "gone");
+    SSFFSSimGetCounters(&_ssfFSUTSim, &c0);
+    if (op == 0u) _SSFFSUTWrite(&vol, "new", 50, 2, SSF_FS_OUTCOME_OK);
+    else SSF_ASSERT(SSFFSRemove(&vol, "gone", NULL));
+    SSFFSSimGetCounters(&_ssfFSUTSim, &c1);
+    SSF_ASSERT(c1.erases > c0.erases);
+    SSF_ASSERT(SSFFSSimSetWeakErased(&_ssfFSUTSim, false) == false);
+    _SSFFSUTRemount(&vol);
+    _SSFFSUTCheckAbsent(&vol, "gone");
+    if (op == 0u) _SSFFSUTCheckRead(&vol, "new", 50, 2, SSF_FS_OUTCOME_OK);
+    SSFFSUnmount(&vol);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests the sectors cut erases and cut Formats leave, with and without a key.              */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSUTCutLeftovers(void)
@@ -8060,6 +8098,8 @@ static void _SSFFSUTCutLeftovers(void)
         _SSFFSUTCutFormatTwice();
         _SSFFSUTShortBoots();
         _SSFFSUTLeftoverCost();
+        _SSFFSUTCutEraseRecords(0);
+        _SSFFSUTCutEraseRecords(1);
     }
     _ssfFSUTKeyOpt = NULL;
 }

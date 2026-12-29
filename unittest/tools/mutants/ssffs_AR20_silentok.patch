@@ -4,10 +4,10 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -4966,7 +4966,6 @@ bool SSFFSMount(SSFFSVol_t *vol, void *c
+@@ -4894,7 +4894,6 @@ bool SSFFSMount(SSFFSVol_t *vol, void *c
+         }
      }
-     /* Did the flash stop answering on the way? What was not read would count as lost, and a */
-     /* later reclaim would erase it                                                          */
+     /* Did the flash stop answering on the way? What was not read must not count as lost */
 -    if (vol->readGuard == SSF_FS_GUARD_SILENT) outcome = SSF_FS_OUTCOME_DEVICE;
      vol->readGuard = SSF_FS_GUARD_OFF;
      SSF_FS_WIPE_STACK(keyOpt != NULL);

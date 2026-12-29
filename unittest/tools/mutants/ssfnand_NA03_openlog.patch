@@ -4,10 +4,10 @@ Caught-by: unit
 
 --- a/_storage/ssfnand.c
 +++ b/_storage/ssfnand.c
-@@ -1486,7 +1486,7 @@ static bool _SSFNANDMountLog(SSFNAND_t *
-         epoch = hdr.epoch;
+@@ -1699,7 +1699,7 @@ static bool _SSFNANDMountLog(SSFNAND_t *
          commit = hdr.commit;
      }
+     /* Does the sector take log pages? Then pages past the map's count are read too */
 -    if ((sec->flags & SSF_NAND_SECTOR_OPEN) != 0) end = nand->geo.pagesPerBlock;
 +    end = nand->geo.pagesPerBlock;
      for (p = _SSFNANDLogStart(nand, s); p < end; p++)

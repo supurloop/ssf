@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -5237,7 +5237,7 @@ static int16_t _SSFFSClaimEntry(SSFFSVol
-         /* A space step may give the release its destination; it erases a sector that      */
-         /* needs it first                                                                  */
+@@ -5159,7 +5159,7 @@ static int16_t _SSFFSClaimEntry(SSFFSVol
+         result = _SSFFSReleaseStep(vol, true);
+         /* Is there no release while a sector needs an erase, or for want of an empty one? */
          if ((result == SSF_FS_OUTCOME_UNCHANGED) &&
 -            (_SSFFSIsAnyNeedsErase(vol) || _SSFFSIsReleaseStuck(vol)))
 +            _SSFFSIsAnyNeedsErase(vol))
          { result = _SSFFSSpaceStep(vol, true); }
-         /* Still none? A deletion record that a cut left with one copy counts as two in its */
-         /* sector, which may then be too full to reclaim: the pair is made again elsewhere  */
+         /* Still none? A deletion record cut to one copy may block reclaim: the pair is remade */
+         if (result == SSF_FS_OUTCOME_UNCHANGED) result = _SSFFSMendStep(vol, true);

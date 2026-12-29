@@ -4,11 +4,11 @@ Caught-by: unit
 
 --- a/_storage/ssfnand.c
 +++ b/_storage/ssfnand.c
-@@ -1493,7 +1493,6 @@ static bool _SSFNANDMountLog(SSFNAND_t *
-         if ((kind == SSF_NAND_PAGE_CLEAN) && (p >= sec->ext)) break;
+@@ -1709,7 +1709,6 @@ static bool _SSFNANDMountLog(SSFNAND_t *
          if (kind < SSF_NAND_PAGE_HDR) continue;
          if ((hdr.kind != SSF_NAND_KIND_LOG) || (hdr.sector != s)) continue;
+         /* Is it older than the block's first page? */
 -        if ((hdr.epoch < epoch) || ((hdr.epoch == epoch) && (hdr.commit < commit))) continue;
          nand->logOffset[s][p] = hdr.offset;
          nand->logLen[s][p] = hdr.len;
-         if ((kind != SSF_NAND_PAGE_GOOD) || (p < sec->ext) ||
+         /* Is it not a good last page of a record past the map's count, the newest so far? */

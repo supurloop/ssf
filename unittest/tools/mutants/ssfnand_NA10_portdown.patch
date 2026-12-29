@@ -4,10 +4,10 @@ Caught-by: unit
 
 --- a/_storage/ssfnand.c
 +++ b/_storage/ssfnand.c
-@@ -1816,7 +1816,7 @@ bool SSFNANDRead(void *ctx, uint32_t off
-     /* Did the last port read fail? Then the device must answer first: a sector with no block */
-     /* or no page for these bytes reads with none, and the upper volume would take a device   */
-     /* that is not answering for one whose other sectors are damaged                          */
+@@ -1869,7 +1869,7 @@ bool SSFNANDRead(void *ctx, uint32_t off
+     SSF_NAND_THREAD_SYNC_ACQUIRE(nand);
+ 
+     /* Did the last port read fail? Then no read, even one that needs no page, until one answers */
 -    if (nand->isPortDown)
 +    if (false)
      { isOK = _SSFNANDReadPage(nand, nand->readBlock, nand->readPage, &kind, &hdr); }

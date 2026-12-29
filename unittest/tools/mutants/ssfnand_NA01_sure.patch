@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssfnand.c
 +++ b/_storage/ssfnand.c
-@@ -1437,7 +1437,7 @@ static bool _SSFNANDMountMaps(SSFNAND_t
+@@ -1640,7 +1640,7 @@ static bool _SSFNANDMountMaps(SSFNAND_t
  
-         /* All first copies were verified before a later commit was begun */
+         /* Is there a later commit? Then all first copies were verified before it: whole */
          if (last != 0) look.isWhole = true;
 -        isSure = look.isSure || (last != 0);
 +        isSure = look.isWhole;
+         /* Is it sure? Then no map older than it counts */
          if (isSure) nand->floor = look.hdr.epoch;
          _SSFNANDHoldNamed(nand);
-         if (look.isWhole && (nand->mapBlock == SSF_NAND_NONE))

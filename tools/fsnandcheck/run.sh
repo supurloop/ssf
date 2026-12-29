@@ -4,6 +4,7 @@
 # every flash operation and every reading of the pages a cut leaves; then random long histories.
 #
 #   all     every history: ends by itself, COMPLETE; NOT COMPLETE if the time limit came first
+#           or a history was left out as a table was full
 #           The jobs named m*: slots of 500 bytes, so a write is a log record of 2 pages and a
 #           sector's image has 3
 #   walks   random histories, at 4, 6, 12 and 24 pages per block: WALKED. Six kinds: plain, -X
@@ -207,6 +208,7 @@ NA02_last 6m -b 10 -S -P -d 2 -i pP
 NA08_remount 6 -b 8 -S -P -d 3 -i pP -c 1
 NA11_hdrcopy 6 -b 8 -S -P -d 2 -i pP -e 1 -m 4
 NA14_tries 6 -b 8 -S -P -d 2 -i pP -e 1 -m 32
+NA01_begunany 12 -b 9 -R -d 400 -i pP -e 1 -m 16
 END
     while read -r name pages opts; do
         patched "$root/unittest/tools/mutants/ssfnand_$name.patch" "$name"

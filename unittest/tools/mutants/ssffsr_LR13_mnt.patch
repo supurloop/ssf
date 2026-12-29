@@ -4,11 +4,11 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -2528,7 +2528,6 @@ bool SSFFSRMount(SSFFSRVol_t *vol, void
+@@ -2514,7 +2514,6 @@ bool SSFFSRMount(SSFFSRVol_t *vol, void
+         vol->readGuard = SSF_FSR_GUARD_ON;
          outcome = _SSFFSRMountScan(vol, keyOpt, &isMisread);
-         /* Did the flash stop answering on the way? What was not read would count as lost, and */
-         /* a later open would erase it                                                         */
+         /* Did the flash stop answering on the way? What was not read must not count as lost */
 -        if (vol->readGuard == SSF_FSR_GUARD_SILENT) outcome = SSF_FSR_OUTCOME_DEVICE;
          vol->readGuard = SSF_FSR_GUARD_OFF;
      }
-     /* Misread twice: a cut left a bit of that header weak. If it reads good later it ends the */
+     /* Was a header misread twice? Then a cut left it weak: nothing more is appended to the head */

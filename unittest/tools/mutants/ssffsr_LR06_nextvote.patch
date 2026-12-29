@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -1281,7 +1281,7 @@ static bool _SSFFSRMountIsMisread(SSFFSR
+@@ -1265,7 +1265,7 @@ static bool _SSFFSRMountIsMisread(SSFFSR
          return false;
      }
      /* No, is sector j written with no header? Two of three reads decide */
 -    if (_SSFFSRIsBlankVoted(vol, SSF_FSR_SECTOR_OFFSET(j), SSF_FSR_HEADER_SIZE) == false)
 +    if (_SSFFSRIsBlank(vol, vol->ctx, SSF_FSR_SECTOR_OFFSET(j), SSF_FSR_HEADER_SIZE) == false)
      {
-         /* Yes, a newer head decayed: the next open skips its sequence and the head is closed */
-         /* so that open comes first                                                           */
+         /* Yes, a newer head decayed: the next open skips its sequence, and comes first */
+         vol->isSkipNext = true;

@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssfnand.c
 +++ b/_storage/ssfnand.c
-@@ -968,6 +968,8 @@ static bool _SSFNANDSettle(SSFNAND_t *na
-     if (nand->isRemountNeeded) return false;
+@@ -1106,6 +1106,8 @@ static bool _SSFNANDSettle(SSFNAND_t *na
      if ((nand->sequence >= SSF_NAND_COUNT_MAX) || (nand->maxEpoch >= SSF_NAND_COUNT_MAX))
      { return false; }
+     /* Is the session's own map already on NAND? */
 +    if ((nand->weakSector == SSF_NAND_NONE) && (nand->mapBlock != SSF_NAND_NONE))
 +    { nand->isSettled = true; }
      if (nand->isSettled) return true;
+     /* Is the mount's newest log page in a sector not being erased? Then its move settles */
      if ((nand->weakSector != SSF_NAND_NONE) && (nand->weakSector != erased))
-     { return _SSFNANDCompact(nand, nand->weakSector, 0, NULL, 0); }

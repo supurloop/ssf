@@ -4,11 +4,11 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -5704,7 +5704,6 @@ static bool _SSFFSRemoveBody(SSFFSVol_t
+@@ -5609,7 +5609,6 @@ static bool _SSFFSRemoveBody(SSFFSVol_t
          _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_DEVICE);
          return false;
      }
 -    (void)_SSFFSFinishIdle(vol);
-     /* Does the pair fit nowhere while a sector erases? Wait for the erase in the port and plan */
-     /* again: its end can release deletion records and give reclaim a destination, and with no  */
-     /* fault before it the pair then fits, so the records are not voided in place               */
+     /* Does the pair fit nowhere while a sector erases? Wait for the erase and plan again */
+     for (steps = 0; ; steps++)
+     {

@@ -641,9 +641,13 @@ LR13 [D] Flash that does not answer is not a blank volume
      Shall: if no sector header can be read at all, Mount and Format return DEVICE and write
        nothing, so the documented recipe does not format over a good log. If the flash stops
        answering during Mount, for any time, Mount gives DEVICE, or the same log as with no outage.
+       If only some headers do not read in Format, it looks again, and unless the same ones fail
+       both times it returns DEVICE and writes nothing: Format never returns OK while a log it did
+       not see is found by the next Mount (amended 2026-12-28, E2-02).
      Under: F03, F06 lasting for many reads or for the whole call.
      Refuted by: NOT_FORMATTED, or an erase, with every read failing; fewer records or a lower
-       cursor after an outage in Mount.
+       cursor after an outage in Mount; Format OK and the old log's records at the next Mount, after
+       an outage that ends inside the Format.
 
 LR14 [D] One bad read is not a loss
      Shall: a failed read is made again, and only the same read failing twice in a row counts as

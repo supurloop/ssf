@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssfnand.c
 +++ b/_storage/ssfnand.c
-@@ -1251,7 +1251,7 @@ static void _SSFNANDUseMap(SSFNAND_t *na
+@@ -1503,7 +1503,7 @@ static void _SSFNANDUseMap(SSFNAND_t *na
          if (((bits >> (b % 8u)) & 1u) == 0) continue;
  
-         /* Failed keeps a block as held does, and for good. One with a map is yet to be looked at */
+         /* Does it start with a map not looked at yet? Then it is failed once it was */
 -        if (nand->blockState[b] == SSF_NAND_BLOCK_OTHER) nand->blockState[b] = SSF_NAND_BLOCK_GONE;
 +
+         /* Is it free or held? Then failed, which keeps a block as held does, and for good */
          if ((nand->blockState[b] == SSF_NAND_BLOCK_FREE) ||
              (nand->blockState[b] == SSF_NAND_BLOCK_HELD))
-         { nand->blockState[b] = SSF_NAND_BLOCK_FAILED; }

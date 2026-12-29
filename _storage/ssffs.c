@@ -480,15 +480,14 @@ static bool _SSFFSEraseVerify(void *ctx, uint16_t i)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Zeroes the dead stack below the caller, where the cipher and hash calls it made ran: the      */
-/* compiler spills key words there that no wipe in the source names. Not inlined, so its         */
-/* buffer takes the place of those calls' frames.                                                */
+/* Zeroes the dead stack below the caller, where its cipher and hash calls spilled key words.    */
 /* --------------------------------------------------------------------------------------------- */
 #if (SSF_FS_ENABLE_ENCRYPTION == 1) && (SSF_FS_STACK_WIPE_SIZE > 0u)
 static SSF_NOINLINE void _SSFFSWipeStack(void)
 {
     uint8_t buf[SSF_FS_STACK_WIPE_SIZE];
 
+    /* Not inlined, so buf takes the place of the frames of the calls the caller made */
     SSFCryptSecureZero(buf, sizeof(buf));
 }
 #define SSF_FS_WIPE_STACK(isKeyed) do { if (isKeyed) _SSFFSWipeStack(); } while (0)
@@ -796,9 +795,9 @@ static bool _SSFFSSectorHasFiles(void *ctx, uint16_t i, uint32_t oldGen)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if a bad header copy of sector i may read good later, newer than gen.            */
+/* Returns true if a bad header copy of sector i may read good later, of minGen or newer.        */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSMayHeaderReturn(void *ctx, uint16_t i, uint32_t gen, bool isUnread)
+static bool _SSFFSMayHeaderReturn(void *ctx, uint16_t i, uint32_t minGen, bool isUnread)
 {
     /* The program of a cut one lacks only bits that read erased now */
     uint8_t buf[SSF_FS_HEADER_SIZE];
@@ -818,7 +817,34 @@ static bool _SSFFSMayHeaderReturn(void *ctx, uint16_t i, uint32_t gen, bool isUn
         /* Is it written, with each 1 of the magic there, and a generation not too low? */
         if ((_SSFFSIsErased(buf, sizeof(buf)) == false) &&
             ((SSF_GETU32LE(&buf[0]) & SSF_FS_HEADER_MAGIC) == SSF_FS_HEADER_MAGIC) &&
-            (SSF_GETU32LE(&buf[16]) > gen)) return true;
+            (SSF_GETU32LE(&buf[16]) >= minGen)) return true;
+    }
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if sector i, with no header, may be back later with what Mount must not miss.    */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSMountIsLeftover(void *ctx, uint16_t i, uint32_t gen)
+{
+    /* A newer header a Format was cut in, or this volume's own over records a cut erase left */
+    uint8_t work[SSF_FS_WORK_BUF_SIZE];
+    uint32_t done;
+    size_t chunk;
+
+    SSF_REQUIRE(i < SSF_FS_MAX_SECTORS);
+
+    /* May a header newer than the volume's return? */
+    if ((gen != 0xfffffffful) && _SSFFSMayHeaderReturn(ctx, i, gen + 1u, true)) return true;
+    /* May no header of the volume return either? */
+    if (_SSFFSMayHeaderReturn(ctx, i, gen, true) == false) return false;
+
+    /* The volume's own may. Does anything after it not read erased? Its records would count */
+    for (done = SSF_FS_HEADER_REGION; done < SSF_FS_SECTOR_SIZE; done += (uint32_t)chunk)
+    {
+        chunk = SSF_MIN((size_t)(SSF_FS_SECTOR_SIZE - done), sizeof(work));
+        if ((SSF_FS_PORT_READ(ctx, SSF_FS_SECTOR_OFFSET(i) + done, work, chunk) == false) ||
+            (_SSFFSIsErased(work, chunk) == false)) return true;
     }
     return false;
 }
@@ -995,16 +1021,14 @@ static SSFFSOutcome_t _SSFFSFormatSectors(void *ctxOpt, uint16_t sectorCount,
     }
     newGen = maxGen + 1u;
 
-    /* A header an earlier Format was cut in may read good later and count beside the new ones: */
-    /* its sector, which holds no files, is erased. If that fails, Format goes on without it    */
+    /* Erase sectors whose header, cut by an earlier Format, may read good later; failure ignored */
     for (i = 0; i < sectorCount; i++)
     {
         if ((_SSFFSReadAnyHeader(ctxOpt, NULL, i, &hdr, NULL) == false) &&
-            _SSFFSMayHeaderReturn(ctxOpt, i, maxGen, false)) (void)_SSFFSEraseVerify(ctxOpt, i);
+            _SSFFSMayHeaderReturn(ctxOpt, i, newGen, false)) (void)_SSFFSEraseVerify(ctxOpt, i);
     }
 
-    /* Pass 2: blank sectors get a header, no erase; the first new header ends the old volume. */
-    /* A sector must read blank twice: one wrong read could hide a cut erase's last bit        */
+    /* Pass 2: sectors that read blank twice get a header, no erase; the first ends the old one */
     for (i = 0; i < sectorCount; i++)
     {
         isBlank[i] = (_SSFFSReadAnyHeader(ctxOpt, NULL, i, &hdr, NULL) == false) &&
@@ -1019,9 +1043,7 @@ static SSFFSOutcome_t _SSFFSFormatSectors(void *ctxOpt, uint16_t sectorCount,
         empties++;
     }
 
-    /* Pass 3: erase until two sectors are empty, in the order of their ranks; reclaim erases */
-    /* the rest. A sector that holds the only header waits for another to have one, whatever  */
-    /* their ranks: a cut in its erase would leave NOT_FORMATTED                              */
+    /* Pass 3: erase by rank until two sectors are empty; the only header waits for another one */
     for (i = 0; i < sectorCount; i++)
     { if (_SSFFSReadAnyHeader(ctxOpt, NULL, i, &hdr, NULL)) headers++; }
     for (pass = 0; (pass < 5u) && (empties < 2u); pass++)
@@ -1049,7 +1071,7 @@ static SSFFSOutcome_t _SSFFSFormatSectors(void *ctxOpt, uint16_t sectorCount,
     for (i = 0; i < sectorCount; i++)
     {
         if ((_SSFFSReadAnyHeader(ctxOpt, NULL, i, &hdr, NULL) == false) &&
-            _SSFFSMayHeaderReturn(ctxOpt, i, maxGen, true)) (void)_SSFFSEraseVerify(ctxOpt, i);
+            _SSFFSMayHeaderReturn(ctxOpt, i, newGen, true)) (void)_SSFFSEraseVerify(ctxOpt, i);
     }
     return SSF_FS_OUTCOME_OK;
 }
@@ -1153,8 +1175,7 @@ static bool _SSFFSReadSlot(SSFFSVol_t *vol, uint16_t i, uint16_t k, SSFFSSlot_t 
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(slotOut != NULL);
 
-    /* A read that fails or does not decode is read again: one wrong read must not hide a */
-    /* file from Mount                                                                    */
+    /* Does the slot read good? If not it is read once more: one wrong read must not hide a file */
     if (_SSFFSRead(vol, SSF_FS_SLOT_OFFSET(i, k), buf, sizeof(buf)) &&
         _SSFFSIsSlotGood(vol, i, k, buf, slotOut))
     { return _SSFFSIsDataPlaced(slotOut, k) && (_SSFFSIsSlotVoid(vol, i, k) == false); }
@@ -1475,8 +1496,7 @@ static SSF_NOINLINE SSFFSOutcome_t _SSFFSMountFindHead(SSFFSVol_t *vol, const ui
         if (hdr.eraseCount > *maxEraseOut) *maxEraseOut = hdr.eraseCount;
     }
     if (isSeen[SSF_FS_HDR_VERSION]) return SSF_FS_OUTCOME_MISMATCH;
-    /* Is another key's or an unencrypted volume newer? Mounting an older one would erase it; a   */
-    /* header of this key's with a bad tag is only passed over                                    */
+    /* Is another key's or an unencrypted volume newer? Mounting an older one would erase it */
     if (isSeen[SSF_FS_HDR_OTHER] &&
         ((isSeen[SSF_FS_HDR_OURS] == false) ||
          (newest[SSF_FS_HDR_OTHER] > newest[SSF_FS_HDR_OURS])) &&
@@ -1547,11 +1567,9 @@ static SSF_NOINLINE SSFFSOutcome_t _SSFFSMountSectors(SSFFSVol_t *vol, const uin
         /* Does no header copy decode? */
         if (_SSFFSMountReadHeader(vol, i, &hdr) == false)
         {
-            /* Yes, a cut left it, or its header decayed. Blank or not, it is erased before it is */
-            /* used: a bit of a cut erase may be weak. A header a cut Format may have left goes   */
-            /* before a change is acknowledged                                                    */
+            /* Yes, a cut or decay left it: erased before use, before a change if it may return */
             sec->marks = SSF_FS_MARK_NO_HEADER;
-            if (_SSFFSMayHeaderReturn(vol->ctx, i, gen, true)) sec->marks |= SSF_FS_MARK_LEFTOVER;
+            if (_SSFFSMountIsLeftover(vol->ctx, i, gen)) sec->marks |= SSF_FS_MARK_LEFTOVER;
             continue;
         }
         sec->eraseCount = hdr.eraseCount;
@@ -1606,8 +1624,7 @@ static bool _SSFFSPlaceLost(SSFFSVol_t *vol, uint16_t i, uint16_t k, uint8_t *bo
     /* Is it a tombstone or an empty file? */
     if ((slot.offset == 0u) && (slot.length == 0u)) return true;
 
-    /* Does the data not end where the data before it starts, so a field is wrong or erased? A  */
-    /* cut slot has no data, but it may read whole at a later Mount and end the slot walk there  */
+    /* Does the data not end where the data before it starts, so a field is wrong or erased? */
     if (((slot.offset + SSF_FS_ROUND_UP_PU((uint32_t)slot.length)) != vol->sector[i].dataBottom) ||
         (slot.offset < (SSF_FS_HEADER_REGION + (((uint32_t)k + 1u) * SSF_FS_SLOT_REGION))))
     { return false; }
@@ -1630,8 +1647,7 @@ static bool _SSFFSMountIsSlotAreaEnd(SSFFSVol_t *vol, uint16_t i, uint32_t pos,
 
     /* Would the next slot reach the data? */
     if ((pos + SSF_FS_SLOT_REGION) > dataBottom) return true;
-    /* A cut slot whose few cleared bits came back reads erased: a written slot after it, or */
-    /* one that does not read, shows the slot area goes on                                  */
+    /* A cut slot may read erased: a slot after it, written or unreadable, continues the area */
     if (_SSFFSRead(vol, SSF_FS_SECTOR_OFFSET(i) + pos, buf, sizeof(buf)) == false) return false;
     if (_SSFFSIsErased(buf, sizeof(buf)) == false) return false;
     if (_SSFFSRead(vol, SSF_FS_SECTOR_OFFSET(i) + pos + SSF_FS_SLOT_PROG_SIZE, buf,
@@ -1678,8 +1694,7 @@ static void _SSFFSMountGap(SSFFSVol_t *vol, uint16_t i, uint16_t k, bool isPlace
         return;
     }
 
-    /* May a lost slot's data lie anywhere in the gap, looking erased if it starts with 0xFF, */
-    /* or may a later Mount find the sector retired and ignore a new record?                  */
+    /* May a lost slot's data lie in the gap, or may a later Mount find the sector retired? */
     if ((isPlaced == false) || isRetiring)
     {
         /* Yes, leave no room, so nothing is programmed over it; reclaim frees the sector */
@@ -1842,8 +1857,7 @@ static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
             continue;
         }
 
-        /* Mount looks one slot past an erased one, so it would not find a slot written after two */
-        /* lost ones that later read erased: two or more at the end leave no room                 */
+        /* Mount looks one slot past an erased one: two or more lost at the end leave no room */
         _SSFFSMountGap(vol, i, k, isPlaced && (lostRun < 2u), isLost);
     }
     /* A lost slot may decode at a later Mount: each may hold a sequence above the newest */
@@ -1927,8 +1941,7 @@ static bool _SSFFSIsPreferred(SSFFSVol_t *vol, uint16_t i, const SSFFSSlot_t *sl
 {
     SSF_REQUIRE((vol != NULL) && (slot != NULL) && (loc != NULL));
 
-    /* Is just one of them in a sector whose retirement was cut? The other copy is used: a later */
-    /* Mount may find that sector retired                                                        */
+    /* Is just one of them in a sector whose retirement was cut? Then the other copy is used */
     if (((vol->sector[i].marks ^ vol->sector[loc->sector].marks) & SSF_FS_MARK_RETIRING) != 0)
     { return ((vol->sector[loc->sector].marks & SSF_FS_MARK_RETIRING) != 0); }
     return _SSFFSIsSourceOf(vol, slot, loc);
@@ -2012,8 +2025,7 @@ static void _SSFFSResolveObsolete(SSFFSVol_t *vol, SSFFSMountScratch_t *scr)
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(scr != NULL);
 
-    /* A record in a sector marked obsolete keeps its name's newer tombstone needed until that */
-    /* sector is erased: if an obsolete unit later reads erased, the record comes back         */
+    /* A record in an obsolete sector keeps its name's newer tombstone needed until the erase */
     for (i = 0; i < vol->sectorCount; i++)
     {
         if (vol->sector[i].state != SSF_FS_SECTOR_NEEDS_ERASE) continue;
@@ -2311,12 +2323,10 @@ static SSFFSOutcome_t _SSFFSMountIndex(SSFFSVol_t *vol)
                 /* Is no name pending this round? */
                 if (largest < 0)
                 {
-                    /* Yes, a name with nothing to keep is left out; one to keep takes a */
-                    /* suspect's entry, else fails                                       */
+                    /* Yes, is there nothing to keep? If there is, it takes a suspect's entry */
                     if (_SSFFSMountHasKeep(vol, scr, slot.name) == false)
                     {
-                        /* A file's record that fails its check may read right later, with no */
-                        /* entry for its name: the first change voids it                      */
+                        /* Is it a file's record? It may read right later: a change voids it */
                         if ((slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) == 0)
                         { vol->isLostOwed = true; }
                         continue;
@@ -3151,16 +3161,14 @@ static bool _SSFFSWriteExtent(SSFFSVol_t *vol, uint16_t i, SSFFSSlot_t *slotInOu
 
     /* Does the record not fit? A relocation sized from understated liveBytes may not fit */
     if (_SSFFSRoom(sec) < (int32_t)(SSF_FS_SLOT_REGION + padded)) return false;
-    /* Is the next slot not blank, as decay or a forger may leave it past where Mount looks? A */
-    /* record there would be void, or a forged one would count as proven                       */
+    /* Is the next slot not blank, as decay or a forger may leave it past where Mount looks? */
     if ((_SSFFSIsSlotErased(vol, i, sec->slotCount) == false) &&
         (_SSFFSIsSlotErased(vol, i, sec->slotCount) == false))
     {
         /* Yes, or it does not read. Nothing goes there. Does the flash answer? */
         if (_SSFFSIsAnswering(vol))
         {
-            /* Yes, it counts as a lost slot, as at Mount, so the sector is not empty and reclaim */
-            /* erases it; with no room left the next try goes elsewhere                           */
+            /* Yes, a lost slot, as at Mount: no room is left, and reclaim erases the sector */
             sec->marks &= (uint8_t)((~SSF_FS_MARK_PROVEN) & 0xFFu);
             sec->slotCount++;
             sec->dataBottom = SSF_FS_HEADER_REGION +
@@ -3603,8 +3611,7 @@ static bool _SSFFSMayHoldRecords(const SSFFSVol_t *vol, uint16_t i)
     if (sec->slotCount == 0) return false;
     /* Is it a data sector? */
     if (sec->state == SSF_FS_SECTOR_DATA) return true;
-    /* Is it a needs-erase, erasing or excluded sector, the ones not yet blank? Marked   */
-    /* obsolete or not: a cut obsolete unit may read erased later, bringing records back */
+    /* Is it a needs-erase, erasing or excluded sector, the ones not yet blank, obsolete or not? */
     return (sec->state == SSF_FS_SECTOR_NEEDS_ERASE) || (sec->state == SSF_FS_SECTOR_ERASING) ||
            (sec->state == SSF_FS_SECTOR_EXCLUDED);
 }
@@ -3668,8 +3675,7 @@ static int16_t _SSFFSTakeEntry(SSFFSVol_t *vol)
         memset(ent, 0, sizeof(SSFFSEntry_t));
         return (int16_t)e;
     }
-    /* No suspect could go. An erase finished on the way may have freed a deletion record's */
-    /* entry: it is taken, or the call would answer TOO_MANY_FILES with an entry free       */
+    /* No suspect could go; an erase finished on the way may have freed a deletion record's entry */
     f = _SSFFSFreeEntry(vol);
     return ((f >= 0) && ((vol->entry[f].flags & SSF_FS_ENTRY_SUSPECT) == 0)) ? f : -1;
 }
@@ -3877,9 +3883,7 @@ static bool _SSFFSVoidLost(SSFFSVol_t *vol, uint16_t v)
             ((state != SSF_FS_SECTOR_DATA) && (state != SSF_FS_SECTOR_NEEDS_ERASE))) continue;
         for (k = 0; k < vol->sector[i].slotCount; k++)
         {
-            /* Is the slot valid, at Mount too, and not a file's record that Mount left with */
-            /* no index entry, suspect or not? Looked for in the first change only: a        */
-            /* write under way has records before its entry has a version                    */
+            /* Is the slot valid, at Mount too, and not, in the first change, without an entry? */
             if (_SSFFSReadSlot(vol, i, k, &slot) &&
                 (_SSFFSWasLost(vol, i, k, &slot) == false) &&
                 ((v != SSF_FS_NO_SECTOR) || (slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) ||
@@ -3918,9 +3922,7 @@ static SSFFSOutcome_t _SSFFSEraseStart(SSFFSVol_t *vol, uint16_t v)
     sec->dataBottom = SSF_FS_SECTOR_SIZE;
     sec->liveBytes = 0;
 
-    /* Did it have a header at Mount, and is the device still busy (never with a blocking-erase */
-    /* port)? Without one an erase was not finished before: if each boot ended during the next  */
-    /* one too, the sector would be erased at every boot and never used                         */
+    /* Did it have a header at Mount, and is the device busy? Without one the erase ends now */
     if (((sec->marks & SSF_FS_MARK_NO_HEADER) == 0) && SSF_FS_PORT_IS_BUSY(vol->ctx))
     { return SSF_FS_OUTCOME_OK; }
     /* No, finish the erase now */
@@ -3975,8 +3977,7 @@ static SSFFSOutcome_t _SSFFSReadLiveSlot(const SSFFSVol_t *vol, uint16_t i, uint
 
     SSF_REQUIRE((vol != NULL) && (slotOut != NULL));
 
-    /* One wrong read is not decay, and one failed read excludes no sector: a slot that does */
-    /* not read or does not decode is read again                                             */
+    /* A slot that does not read or decode is read again: one wrong read is not decay */
     for (c = 0; c < 2u; c++)
     {
         if (SSF_FS_PORT_READ(vol->ctx, SSF_FS_SLOT_OFFSET(i, k), buf, sizeof(buf)) == false)
@@ -4007,9 +4008,7 @@ static SSFFSOutcome_t _SSFFSCopyRecord(SSFFSVol_t *vol, uint16_t v, uint16_t k, 
     /* Is the source unreadable or decayed? Checked first, so nothing is written for it */
     result = _SSFFSReadLiveSlot(vol, v, k, &slot);
     if (result != SSF_FS_OUTCOME_OK) return result;
-    /* Does the source's data read and pass its CRC? A copy of data that fails would fail its    */
-    /* own check. One wrong read is not decay and one failed read excludes no sector: it is read */
-    /* once more                                                                                 */
+    /* Does the source's data read and pass its CRC? Read once more: one wrong read is not decay */
     result = SSF_FS_OUTCOME_OLDER_VERSION;
     for (c = 0; (slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) == 0; c++)
     {
@@ -4138,15 +4137,13 @@ static SSF_NOINLINE bool _SSFFSUseOtherCopy(SSFFSVol_t *vol, SSFFSEntry_t *ent, 
 
     for (i = 0; i < vol->sectorCount; i++)
     {
-        /* Is it v, or no data sector? One excluded as an unreadable source still counts, one */
-        /* whose erase failed does not                                                        */
+        /* Is it v, or no data sector? One excluded as an unreadable source still counts */
         if ((i == v) || ((vol->sector[i].state != SSF_FS_SECTOR_DATA) &&
                          ((vol->sector[i].state != SSF_FS_SECTOR_EXCLUDED) ||
                           ((vol->sector[i].marks & SSF_FS_MARK_SOURCE) == 0)))) continue;
         for (k = 0; k < vol->sector[i].slotCount; k++)
         {
-            /* Is it a copy of the same extent (name and sequence name the version, so the       */
-            /* decayed slot need not be read), its data intact?                                  */
+            /* Is it a copy of the same extent, by name and sequence, with its data intact? */
             if ((_SSFFSReadSlot(vol, i, k, &slot) == false) ||
                 (slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) ||
                 (slot.sequence != ent->current.sequence) || (slot.extIndex != x) ||
@@ -4201,8 +4198,7 @@ static bool _SSFFSDropDecayed(SSFFSVol_t *vol, SSFFSEntry_t *ent, uint16_t v, ui
     }
     else
     {
-        /* No, the file is gone; the entry stays for a needed tombstone, else as a suspect: */
-        /* flash may still hold a version Mount finds                                       */
+        /* No, the file is gone; the entry stays for a needed tombstone, else as a suspect */
         isInV = false;
         if ((ent->flags & SSF_FS_ENTRY_TOMB_NEEDED) == 0)
         {
@@ -4318,9 +4314,7 @@ static bool _SSFFSReclaimPlan(SSFFSVol_t *vol, uint16_t v, SSFFSStep_t *stepOut)
     /* Can no step take its live records? */
     if (_SSFFSStepPlan(vol->sector, vol->sectorCount, vol->activeSector, v, stepOut, &after) ==
         false) return false;
-    /* Is v planned as holding nothing live, though records are in it? A slot read that */
-    /* failed brought its live bytes to 0: count them again, which counts at least      */
-    /* the slot of each record, so the plan gets a destination                          */
+    /* Is v planned as holding nothing live, though records are in it? Then count again */
     if ((stepOut->dest == SSF_FS_NO_SECTOR) && _SSFFSHasRecordsIn(vol, v))
     {
         _SSFFSCountLive(vol);
@@ -4355,8 +4349,7 @@ static bool _SSFFSReclaimCurrent(SSFFSVol_t *vol, uint16_t v, SSFFSEntry_t *ent,
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE((v < vol->sectorCount) && (ent != NULL));
 
-    /* Copy the extents in v of its current version, if any; again for a previous */
-    /* version in v that takes the place of a decayed one                         */
+    /* Copy v's extents of the current version; again for a previous one that replaces a decayed */
     do
     {
         isAgain = false;
@@ -4829,8 +4822,7 @@ static SSFFSOutcome_t _SSFFSMakeRoom(SSFFSVol_t *vol, uint32_t len, bool isTomb,
         if (*nOut > 0) return SSF_FS_OUTCOME_OK;
         if (steps >= SSF_FS_RECLAIM_MAX_STEPS(vol->sectorCount)) break;
         result = _SSFFSSpaceStep(vol, true);
-        /* Does no space step help a file? A release step can make needed tombstones dead; a */
-        /* tombstone has its own steps below                                                 */
+        /* Does no space step help a file? A release step can make needed tombstones dead */
         if ((result == SSF_FS_OUTCOME_UNCHANGED) && (isTomb == false))
         { result = _SSFFSReleaseStep(vol, true); }
         /* Is no step possible? */
@@ -4841,8 +4833,7 @@ static SSFFSOutcome_t _SSFFSMakeRoom(SSFFSVol_t *vol, uint32_t len, bool isTomb,
     /* Is it a tombstone, which may use the reserve so that Remove never fails FULL? */
     if (isTomb)
     {
-        /* Yes, but first reclaim into the empty reserve until the pair fits elsewhere: a cut */
-        /* copy into a reserve that holds the pair can leave no step that fits                */
+        /* Yes, but first reclaim into the empty reserve until the pair fits elsewhere */
         for (steps = 0; steps < SSF_FS_RECLAIM_MAX_STEPS(vol->sectorCount); steps++)
         {
             result = _SSFFSTombRoomStep(vol);
@@ -4902,8 +4893,7 @@ bool SSFFSMount(SSFFSVol_t *vol, void *ctxOpt, uint16_t sectorCount, const uint8
             _SSFFSCountLive(vol);
         }
     }
-    /* Did the flash stop answering on the way? What was not read would count as lost, and a */
-    /* later reclaim would erase it                                                          */
+    /* Did the flash stop answering on the way? What was not read must not count as lost */
     if (vol->readGuard == SSF_FS_GUARD_SILENT) outcome = SSF_FS_OUTCOME_DEVICE;
     vol->readGuard = SSF_FS_GUARD_OFF;
     SSF_FS_WIPE_STACK(keyOpt != NULL);
@@ -4997,9 +4987,7 @@ static void _SSFFSStatBody(SSFFSVol_t *vol, SSFFSStat_t *statOut)
                           (statOut->freeBytes - SSF_FS_TAG_SIZE) : 0;
     }
 
-    /* Largest file after the lazy reclaim a write would run: same choices on a RAM model. The */
-    /* write plans in each state with an empty sector and stops at the first it fits in; with  */
-    /* none it steps on, or plans there when no step is possible                               */
+    /* Largest file after the lazy reclaim a write would run: the same choices on a RAM model */
     active = vol->activeSector;
     room = 0;
     for (steps = 0; ; steps++)
@@ -5170,13 +5158,10 @@ static int16_t _SSFFSClaimEntry(SSFFSVol_t *vol, SSFFSOutcome_t *outcomeOut)
         }
         result = _SSFFSReleaseStep(vol, true);
         /* Is there no release while a sector needs an erase, or for want of an empty one? */
-        /* A space step may give the release its destination; it erases a sector that      */
-        /* needs it first                                                                  */
         if ((result == SSF_FS_OUTCOME_UNCHANGED) &&
             (_SSFFSIsAnyNeedsErase(vol) || _SSFFSIsReleaseStuck(vol)))
         { result = _SSFFSSpaceStep(vol, true); }
-        /* Still none? A deletion record that a cut left with one copy counts as two in its */
-        /* sector, which may then be too full to reclaim: the pair is made again elsewhere  */
+        /* Still none? A deletion record cut to one copy may block reclaim: the pair is remade */
         if (result == SSF_FS_OUTCOME_UNCHANGED) result = _SSFFSMendStep(vol, true);
         if (result == SSF_FS_OUTCOME_UNCHANGED) break;
         if (result != SSF_FS_OUTCOME_OK)
@@ -5286,8 +5271,7 @@ static bool _SSFFSWriteFileBody(SSFFSVol_t *vol, const char *nameStr, const uint
     /* Finish erases the device completed; a failure excludes that sector, not this write */
     (void)_SSFFSFinishIdle(vol);
 
-    /* Is the name not in use? A suspect entry of the name is its own: the new version is */
-    /* newer than its records                                                             */
+    /* Is the name not in use? A suspect entry of the name is its own: the new version is newer */
     if (f < 0)
     {
         f = _SSFFSFindSuspect(vol, nameStr);
@@ -5504,14 +5488,12 @@ static SSFFSOutcome_t _SSFFSVoidName(SSFFSVol_t *vol, int16_t f)
 
     SSF_REQUIRE(vol != NULL);
 
-    /* Mount reads a sector whose erase failed again, and a record there not voided could come */
-    /* back: erases in flight are finished first, and a sector excluded refuses the void        */
+    /* Finish erases first, and refuse with a sector excluded: Mount could bring a record back */
     if (_SSFFSFinishErases(vol, true) != SSF_FS_OUTCOME_OK) return SSF_FS_OUTCOME_DEVICE;
     for (i = 0; i < vol->sectorCount; i++)
     { if (vol->sector[i].state == SSF_FS_SECTOR_EXCLUDED) return SSF_FS_OUTCOME_DEVICE; }
 
-    /* Pass 0 checks every target: a status unit is programmed at most once between erases. Then */
-    /* passes 1 to 3 void. Flash that stops answering must not hide a record in any              */
+    /* Pass 0 checks every target, passes 1 to 3 void; a silent flash must not hide a record */
     vol->readGuard = SSF_FS_GUARD_ON;
     for (pass = 0; (pass < 4u) && (result == SSF_FS_OUTCOME_OK); pass++)
     {
@@ -5525,8 +5507,7 @@ static SSFFSOutcome_t _SSFFSVoidName(SSFFSVol_t *vol, int16_t f)
                 /* Is it the check? */
                 if (pass == 0u)
                 {
-                    /* Yes, did a cut leave the status unit unreadable, or not erased? No room */
-                    /* until reclaim moves the record                                          */
+                    /* Yes, is the status unit unreadable or not erased? Then no room */
                     if ((_SSFFSRead(vol, SSF_FS_STATUS_OFFSET(i, k), status, sizeof(status)) ==
                          false) || (_SSFFSIsErased(status, sizeof(status)) == false))
                     { result = SSF_FS_OUTCOME_FULL; }
@@ -5629,9 +5610,7 @@ static bool _SSFFSRemoveBody(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_
         return false;
     }
     (void)_SSFFSFinishIdle(vol);
-    /* Does the pair fit nowhere while a sector erases? Wait for the erase in the port and plan */
-    /* again: its end can release deletion records and give reclaim a destination, and with no  */
-    /* fault before it the pair then fits, so the records are not voided in place               */
+    /* Does the pair fit nowhere while a sector erases? Wait for the erase and plan again */
     for (steps = 0; ; steps++)
     {
         result = _SSFFSMakeRoom(vol, 0, true, pieces, &n);
@@ -5640,22 +5619,19 @@ static bool _SSFFSRemoveBody(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_
         result = _SSFFSFinishErases(vol, true);
         if (result != SSF_FS_OUTCOME_OK) break;
     }
-    /* Did reclaim find the file's record decayed and free the entry? It is still the name's: its */
-    /* tombstone is written from the entry later                                                  */
+    /* Did reclaim find the file's record decayed and free the entry? It is still the name's */
     if ((ent->flags & SSF_FS_ENTRY_IN_USE) == 0)
     {
         memset(ent, 0, sizeof(SSFFSEntry_t));
         memcpy(ent->name, nameStr, strlen(nameStr));
     }
-    /* Does the pair fit only in the reserve? The records are voided in place. No deletion */
-    /* record then keeps the file removed                                                  */
+    /* Does the pair fit only in the reserve? Then the records are voided in place, no tombstone */
     if (result == SSF_FS_OUTCOME_FULL)
     {
         result = _SSFFSVoidName(vol, f);
         if (result == SSF_FS_OUTCOME_OK)
         {
-            /* Commit in RAM: the entry goes, an older deletion record no longer needed. A void   */
-            /* slot does not tell its length, so the live bytes are counted again                */
+            /* Commit in RAM: the entry goes; live bytes counted again, a void slot has no length */
             memset(ent, 0, sizeof(SSFFSEntry_t));
             _SSFFSCountLive(vol);
             _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_OK);
@@ -5838,7 +5814,7 @@ bool SSFFSReclaim(SSFFSVol_t *vol, bool *moreWorkOutOpt, SSFFSOutcome_t *outcome
 
 #if SSF_CONFIG_FS_UNIT_TEST == 1
 /* --------------------------------------------------------------------------------------------- */
-/* Test hooks for the on-flash record codecs.                                                    */
+/* Encodes a sector header as on flash; test hook.                                               */
 /* --------------------------------------------------------------------------------------------- */
 void _SSFFSHeaderEncodeForTest(const SSFFSHeader_t *hdr, uint8_t *bufOut, size_t bufSize)
 {
@@ -5848,6 +5824,9 @@ void _SSFFSHeaderEncodeForTest(const SSFFSHeader_t *hdr, uint8_t *bufOut, size_t
     _SSFFSHeaderEncode(hdr, bufOut, bufSize);
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if buf decodes as a sector header; test hook.                                    */
+/* --------------------------------------------------------------------------------------------- */
 bool _SSFFSHeaderDecodeForTest(const uint8_t *buf, size_t bufLen, SSFFSHeader_t *hdrOut)
 {
     SSF_REQUIRE(buf != NULL);
@@ -5856,6 +5835,9 @@ bool _SSFFSHeaderDecodeForTest(const uint8_t *buf, size_t bufLen, SSFFSHeader_t 
     return _SSFFSHeaderDecode(buf, bufLen, hdrOut);
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* Encodes a slot as on flash; test hook.                                                        */
+/* --------------------------------------------------------------------------------------------- */
 void _SSFFSSlotEncodeForTest(const SSFFSSlot_t *slot, uint8_t *bufOut, size_t bufSize)
 {
     SSF_REQUIRE(slot != NULL);
@@ -5864,6 +5846,9 @@ void _SSFFSSlotEncodeForTest(const SSFFSSlot_t *slot, uint8_t *bufOut, size_t bu
     _SSFFSSlotEncode(slot, bufOut, bufSize);
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if buf decodes as a slot; test hook.                                             */
+/* --------------------------------------------------------------------------------------------- */
 bool _SSFFSSlotDecodeForTest(const uint8_t *buf, size_t bufLen, SSFFSSlot_t *slotOut)
 {
     SSF_REQUIRE(buf != NULL);
@@ -5873,7 +5858,7 @@ bool _SSFFSSlotDecodeForTest(const uint8_t *buf, size_t bufLen, SSFFSSlot_t *slo
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Test hooks for the reclaim step planner and chooser.                                          */
+/* Returns true if a reclaim step of victim is planned, its plan in the outputs; test hook.      */
 /* --------------------------------------------------------------------------------------------- */
 bool _SSFFSStepPlanForTest(const SSFFSSector_t *sector, uint16_t count, uint16_t active,
                            uint16_t victim, uint16_t *destOut, uint16_t *newActiveOut)
@@ -5889,6 +5874,9 @@ bool _SSFFSStepPlanForTest(const SSFFSSector_t *sector, uint16_t count, uint16_t
     return true;
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if a reclaim step is chosen, its victim in victimOut; test hook.                 */
+/* --------------------------------------------------------------------------------------------- */
 bool _SSFFSChooseStepForTest(const SSFFSSector_t *sector, uint16_t count, uint16_t active,
                              uint16_t *victimOut)
 {
@@ -5973,8 +5961,7 @@ bool _SSFFSCheckForTest(SSFFSVol_t *vol)
         }
         if (sec->state != SSF_FS_SECTOR_DATA) continue;
 
-        /* Header of this volume in both copies; obsolete unit 1 unused (reclaim may use unit 0), */
-        /* unless Mount saw a cut retirement                                                      */
+        /* This volume's header in both copies; obsolete unit 1 unused unless a retirement is cut */
         if ((_SSFFSReadAnyHeader(vol->ctx, vol, i, &hdr, NULL) == false) ||
             (hdr.version != SSF_FS_FORMAT_VERSION) ||
             (hdr.generation != vol->generation) || (hdr.sectorIndex != i) ||

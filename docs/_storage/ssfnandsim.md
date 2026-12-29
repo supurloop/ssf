@@ -30,6 +30,10 @@ factory bad blocks and worn blocks.
   - A program writes one whole page (data, and spare or `NULL` for all `0xFF`).
   - A page is programmed once between erases, and pages of a block go in ascending order;
     skipping pages is allowed.
+  - One exception, after an erase that failed `PART` ([`SSFNANDSimFail_t`](#definitions)): a
+    used page that it left, and that reads erased, may be programmed, once. The layer above
+    cannot tell such a page from an erased one. See
+    [`SSFNANDSimPageProgram()`](#ssfnandsimpageprogram).
   - No program of a free page that a read showed with a bit error
     ([`SSFNANDSimFlipBit()`](#ssfnandsimflipbit)): it read `CORRECTED` or `UNCORRECTABLE`, not
     clean erased. A page with bit errors that no read showed programs, and keeps them.
@@ -51,7 +55,8 @@ factory bad blocks and worn blocks.
   | `SSF_NAND_SIM_CUT_MARGINAL` | Lands and reads good until [`SSFNANDSimAge()`](#ssfnandsimage), then torn: part of its bits back to 1, uncorrectable | As `NEARLY_ERASED` |
 
   Every kind but `CLEAN` uses the page: it may not be programmed again until its block is
-  erased. Every erase kind but `CLEAN` leaves the erase incomplete: the block must be erased
+  erased, or until an erase of the block fails `PART` and leaves the page reading erased. Every
+  erase kind but `CLEAN` leaves the erase incomplete: the block must be erased
   again before any program. A page or block that reads erased can therefore still be unusable,
   as on a real device.
 
@@ -175,7 +180,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 3.9 KB | — | 630–650 B | — |
+| 4.0 KB | — | 630–650 B | — |
 
 - `SSFNANDSim_t` is caller-owned: 312 bytes at the defaults, plus the device memory
   ([`SSFNANDSimMemSize()`](#ssfnandsimmemsize)) and the optional erase-count array (4 bytes per
@@ -223,7 +228,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | `SSFNANDSimGeometry_t` | Struct | `blockCount` (≥ 1), `pagesPerBlock` (≥ 1), `pageSize` (512 to 16384, a multiple of `codewords`), `spareSize` (a multiple of `codewords`, ≥ `codewords`), `codewords` (1 to `SSF_NAND_SIM_MAX_CODEWORDS`), `eccBits` (≥ 1), `bbmOffset` (spare byte of the bad-block mark, < `spareSize`), `isBitCountReported` (`false`: reads report `SSF_NAND_ECC_BITS_UNKNOWN`) |
 | `SSFNANDSim_t` | Struct | One simulated device; caller-owned, fields private |
 | `SSFNANDSimCut_t` | Enum | Power-cut kind; see the [table](#cuts) |
-| `SSFNANDSimFail_t` | Enum | `SSF_NAND_SIM_FAIL_STATUS` (returns `false`; as a `TORN` cut of the op), `SSF_NAND_SIM_FAIL_LATE` (the op completes, then returns `false`; a block erased so must be erased again before a program), `SSF_NAND_SIM_FAIL_SILENT` (returns `true`; a program lands torn, an erase completes but later programs into the block land torn until it is erased again), `SSF_NAND_SIM_FAIL_PART` (returns `true`; a program has no effect but uses the page, an erase erases page 0 only: the other pages keep what they hold, and a program of a used one asserts) |
+| `SSFNANDSimFail_t` | Enum | `SSF_NAND_SIM_FAIL_STATUS` (returns `false`; as a `TORN` cut of the op), `SSF_NAND_SIM_FAIL_LATE` (the op completes, then returns `false`; a block erased so must be erased again before a program), `SSF_NAND_SIM_FAIL_SILENT` (returns `true`; a program lands torn, an erase completes but later programs into the block land torn until it is erased again), `SSF_NAND_SIM_FAIL_PART` (returns `true`; a program has no effect but uses the page, an erase erases page 0 only and ends an incomplete erase: the other pages keep what they hold and stay used, and a program of a used one asserts unless the page reads erased, see [`SSFNANDSimPageProgram()`](#ssfnandsimpageprogram)) |
 | `SSFNANDSimReadFault_t` | Enum | What a faulted read returns: `SSF_NAND_SIM_READ_FAULT_ECC` (`UNCORRECTABLE`, the data with the page's bit errors), `SSF_NAND_SIM_READ_FAULT_ERASED` (all `0xFF` with `OK`, as a clean erased page) |
 | `SSFNANDSimCounters_t` | Struct | `reads`, `programs`, `erases`, `corrected` (reads that reported `CORRECTED`), `uncorrectable` (reads that reported `UNCORRECTABLE`), `sparePrograms` (programs given spare bytes) |
 
@@ -326,11 +331,28 @@ not clean erased. A page whose bit errors no read showed programs, returns `true
 them: it then reads `CORRECTED` or `UNCORRECTABLE` by their count, so the layer above must read
 back what it programs.
 
+A used page is reached only after an erase of its block that failed `PART`: every other erase
+frees the pages, and before an erase the page is below the last one used. Such a page traps
+unless it reads erased, in one of two ways:
+
+- **Nearly erased**: left so by a program cut of kind `NEARLY_ERASED`, or by an erase cut of
+  kind `NEARLY_ERASED` or `MARGINAL`. It reads all `0xFF` with 1 bit corrected and holds
+  nothing. The program is as one of an erased page: with nothing armed it lands whole and the
+  page then reads `OK`.
+- **Hidden**: a page that holds something, whose last read was an `ERASED` read fault
+  ([`SSFNANDSimReadFaultAt()`](#ssfnandsimreadfaultat)). The program lands torn over what the
+  page holds and the page then reads `UNCORRECTABLE`, whatever is armed but a `CLEAN` cut or a
+  `PART` failure, which have no effect. The call returns what it would for an erased page:
+  `true` with nothing armed. A read that shows what the page holds ends this: the program
+  traps again.
+
+Either way the page is used again and a second program of it traps.
+
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `ctx` | in | `void *` | The `SSFNANDSim_t *` |
 | `block` | in | `uint16_t` | Less than `blockCount`; not factory bad; last erase complete |
-| `page` | in | `uint16_t` | Less than `pagesPerBlock`; above every used page of the block; not read with a bit error since the block's erase |
+| `page` | in | `uint16_t` | Less than `pagesPerBlock`; above every used page of the block, or after an erase that failed `PART` not used unless it reads erased; not read with an injected bit error since the block's erase |
 | `data` | in | `const uint8_t *` | `pageSize` bytes. Non-`NULL`. |
 | `spare` | in | `const uint8_t *` | `spareSize` bytes with `0xFF` at `bbmOffset`, or `NULL` for all `0xFF` |
 
@@ -463,7 +485,8 @@ holds. An `ECC` read reports `SSF_NAND_ECC_UNCORRECTABLE` and returns the page w
 errors ([`SSFNANDSimFlipBit()`](#ssfnandsimflipbit)), or as stored if it has none; it counts
 as `reads` and as `uncorrectable`. An `ERASED` read returns all `0xFF` with `SSF_NAND_ECC_OK`
 and 0 bits, whatever the page holds and whatever else is armed; it counts as `reads` only, and
-the page stays used. When the fault ends the page's bit errors are forgotten. Only reads that
+the page stays used: after an erase that failed `PART`, a program of it while its last read
+was such a read lands torn ([`SSFNANDSimPageProgram()`](#ssfnandsimpageprogram)). When the fault ends the page's bit errors are forgotten. Only reads that
 return `true` count. A program of the page or an erase of its block does not end the fault.
 One fault at a time: arming ends the fault already armed, on whatever page. Tests a page that
 reads bad, or erased, at one mount and good at the next.

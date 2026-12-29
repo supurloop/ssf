@@ -4,10 +4,10 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1952,7 +1952,7 @@ static bool _SSFFSIsPreferred(SSFFSVol_t
+@@ -1942,7 +1942,7 @@ static bool _SSFFSIsPreferred(SSFFSVol_t
+     SSF_REQUIRE((vol != NULL) && (slot != NULL) && (loc != NULL));
  
-     /* Is just one of them in a sector whose retirement was cut? The other copy is used: a later */
-     /* Mount may find that sector retired                                                        */
+     /* Is just one of them in a sector whose retirement was cut? Then the other copy is used */
 -    if (((vol->sector[i].marks ^ vol->sector[loc->sector].marks) & SSF_FS_MARK_RETIRING) != 0)
 +    if (false)
      { return ((vol->sector[loc->sector].marks & SSF_FS_MARK_RETIRING) != 0); }

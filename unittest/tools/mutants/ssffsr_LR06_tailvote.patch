@@ -4,9 +4,9 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -993,7 +993,7 @@ static void _SSFFSRScanHead(SSFFSRVol_t
-     /* head and program its units again, and one of a blank tail would close the head,          */
-     /* which in a full ring drops the oldest sector at the next Append                          */
+@@ -983,7 +983,7 @@ static void _SSFFSRScanHead(SSFFSRVol_t
+ 
+     /* Is anything after the last record not blank? A torn header can read erased: 2 of 3 reads */
      if ((isTorn == false) &&
 -        (_SSFFSRIsBlankVoted(vol, base + pos, SSF_FSR_SECTOR_SIZE - pos) == false))
 +        (_SSFFSRIsBlank(vol, vol->ctx, base + pos, SSF_FSR_SECTOR_SIZE - pos) == false))

@@ -4,10 +4,10 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -3072,10 +3072,6 @@
+@@ -3169,10 +3169,6 @@ static bool _SSFFSWriteExtent(SSFFSVol_t
+         if (_SSFFSIsAnswering(vol))
          {
-             /* Yes, it counts as a lost slot, as at Mount, so the sector is not empty and reclaim */
-             /* erases it; with no room left the next try goes elsewhere                           */
+             /* Yes, a lost slot, as at Mount: no room is left, and reclaim erases the sector */
 -            sec->marks &= (uint8_t)((~SSF_FS_MARK_PROVEN) & 0xFFu);
 -            sec->slotCount++;
 -            sec->dataBottom = SSF_FS_HEADER_REGION +

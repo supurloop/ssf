@@ -130,7 +130,8 @@ encryption. No heap.
   flash is not answering: Mount returns `DEVICE` and writes nothing. A call that opens a sector does
   the same before its erase: it returns `DEVICE` with nothing changed, so an outage does not drop
   older records. `Format` does the same if no
-  sector header reads back. `ReadRecord` returns `DEVICE` with the record not passed; the same read
+  sector header reads back, or if the headers that do not read are not the same at a second
+  look: an outage that ends inside the call would hide a log that is back at the next Mount. `ReadRecord` returns `DEVICE` with the record not passed; the same read
   failing again on that reader (a length query in between does not count) is `CORRUPT`, moved on.
   While no sector header reads, the flash is not answering: `ReadRecord` returns `DEVICE` each time
   and passes nothing, so limit the retries.
@@ -143,8 +144,11 @@ encryption. No heap.
   next sector is the one Mount finds from the newest sector back. Past a bad sector, a sector
   header whose read fails is read again at once, with no `DEVICE`.
   With several bad sectors in a row, each call passes one more: `Append` then
-  gives `DEVICE` until it is past them (try again). A cut while an open passes a bad sector can
-  leave the oldest sector partly erased: its records read `CORRUPT` until the next open drops it.
+  gives `DEVICE` until it is past them (try again). A cut, or a `DEVICE` return, while an open
+  passes a bad sector can leave the oldest sector partly erased: its records read `CORRUPT`
+  (`AUTH_FAIL` encrypted), and those the erase took whole are passed with one `CORRUPT`, until
+  the next open drops it. Only if the erase took a run of whole records and left bytes after
+  them are those records passed with no outcome, as the unwritten rest of a torn record is.
   Two good sectors keep the log going but hold only the newest sector's records, so give a volume at
   least one sector more than it needs. `Format` passes bad sectors over too. Only a volume whose
   counters cannot rise (crafted flash) needs every sector to erase for `Format`.
@@ -765,8 +769,8 @@ exists today.
 | `saltOpt` | in | `const uint8_t *` | `NULL` with no key, else `SSF_FSR_SALT_SIZE` [random bytes](#encryption) |
 | `outcomeOutOpt` | out | `SSFFSROutcome_t *` | Outcome. May be `NULL`. |
 
-**Returns:** `true` with `OK`; `false` with `DEVICE` (format again: no sector header read back and
-nothing was erased, or no sector took the new header) or `MISMATCH` (keyed, counters exhausted, salt already on flash: format with a new
+**Returns:** `true` with `OK`; `false` with `DEVICE` (format again: no sector header read back, or not the same ones twice, and
+nothing was erased; or no sector took the new header) or `MISMATCH` (keyed, counters exhausted, salt already on flash: format with a new
 salt; a header that does not read back cannot be checked for it).
 
 <a id="ssffsrmount"></a>

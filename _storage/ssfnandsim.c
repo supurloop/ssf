@@ -50,6 +50,7 @@
 #define SSF_NAND_SIM_PAGE_NEARLY   (0x04u) /* Reads erased, 1 bit corrected */
 #define SSF_NAND_SIM_PAGE_MARGINAL (0x08u) /* Reads good until SSFNANDSimAge() */
 #define SSF_NAND_SIM_PAGE_SEEN     (0x10u) /* Not used, and a read showed its bit errors */
+#define SSF_NAND_SIM_PAGE_HIDDEN   (0x20u) /* Used, and its last read was faulted to erased */
 
 /* Block state flags */
 #define SSF_NAND_SIM_BLOCK_FACTORY_BAD (0x01u) /* Never programmed or erased (DR08) */
@@ -127,7 +128,7 @@ static uint8_t *_SSFNANDSimRaw(const SSFNANDSim_t *sim, uint32_t index)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns or sets the lowest programmable page of block.                                        */
+/* Returns the lowest programmable page of block.                                                */
 /* --------------------------------------------------------------------------------------------- */
 static uint16_t _SSFNANDSimGetNext(const SSFNANDSim_t *sim, uint16_t block)
 {
@@ -137,6 +138,9 @@ static uint16_t _SSFNANDSimGetNext(const SSFNANDSim_t *sim, uint16_t block)
                       ((uint16_t)sim->nextPage[(block * 2u) + 1u] << 8));
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* Sets the lowest programmable page of block.                                                   */
+/* --------------------------------------------------------------------------------------------- */
 static void _SSFNANDSimSetNext(SSFNANDSim_t *sim, uint16_t block, uint16_t page)
 {
     SSF_REQUIRE((sim != NULL) && (block < sim->geo.blockCount));
@@ -574,10 +578,21 @@ bool SSFNANDSimPageRead(void *ctx, uint16_t block, uint16_t page, uint8_t *dataO
     else *eccOut = SSF_NAND_ECC_OK;
     if (bitsOut != NULL) *bitsOut = worst;
 
-    /* A free page whose bit errors this read showed is not clean erased to the layer above: */
-    /* a program of it traps (DR01)                                                          */
+    /* Did this read show bit errors in a free page? Then a program of it traps (DR01) */
     if ((isErased == false) && ((state & SSF_NAND_SIM_PAGE_USED) == 0) &&
         _SSFNANDSimHasErrors(sim, index)) sim->pageState[index] |= SSF_NAND_SIM_PAGE_SEEN;
+
+    /* Did this read show a used page as clean erased? */
+    if (isErased && ((state & SSF_NAND_SIM_PAGE_USED) != 0))
+    {
+        /* Yes, the layer above takes it for erased until a read shows what it holds */
+        sim->pageState[index] |= SSF_NAND_SIM_PAGE_HIDDEN;
+    }
+    else
+    {
+        /* No, it read as what it is */
+        sim->pageState[index] &= (uint8_t)((~SSF_NAND_SIM_PAGE_HIDDEN) & 0xFFu);
+    }
 
     /* The last read of a read fault: the page's bit errors end with it */
     if (isFaulted && (sim->readFaultCount == 0)) _SSFNANDSimForgetErrors(sim, index, 1);
@@ -595,19 +610,23 @@ bool SSFNANDSimPageProgram(void *ctx, uint16_t block, uint16_t page, const uint8
     uint32_t index;
     SSFNANDSimOp_t op;
     SSFNANDSimCut_t kind;
+    uint8_t state;
+    bool isOver;
 
     index = _SSFNANDSimIndex(sim, block, page);
+    state = sim->pageState[index];
     SSF_REQUIRE(data != NULL);
     SSF_REQUIRE((spare == NULL) || (spare[sim->geo.bbmOffset] == 0xffu));
     SSF_REQUIRE((sim->blockState[block] &
                  (SSF_NAND_SIM_BLOCK_FACTORY_BAD | SSF_NAND_SIM_BLOCK_INCOMPLETE)) == 0);
     SSF_REQUIRE(page >= _SSFNANDSimGetNext(sim, block));
-    /* Above, but not erased: an erase that failed PART left it */
-    SSF_REQUIRE((sim->pageState[index] & SSF_NAND_SIM_PAGE_USED) == 0);
-    /* A page a read showed with bit errors read CORRECTED or UNCORRECTABLE, not clean erased. */
-    /* The rules above already cover a page that reads nearly erased: it is a used page or in  */
-    /* a block whose erase did not finish                                                      */
-    SSF_REQUIRE((sim->pageState[index] & SSF_NAND_SIM_PAGE_SEEN) == 0);
+    /* Above, but used: an erase that failed PART left it. It may read erased to the layer above */
+    SSF_REQUIRE(((state & SSF_NAND_SIM_PAGE_USED) == 0) ||
+                ((state & (SSF_NAND_SIM_PAGE_NEARLY | SSF_NAND_SIM_PAGE_HIDDEN)) != 0));
+    /* A page a read showed with injected bit errors is not clean erased to the layer above */
+    SSF_REQUIRE((state & SSF_NAND_SIM_PAGE_SEEN) == 0);
+    /* A program over what a used page holds lands torn; a nearly erased page holds nothing */
+    isOver = ((state & SSF_NAND_SIM_PAGE_USED) != 0) && ((state & SSF_NAND_SIM_PAGE_NEARLY) == 0);
     /* Counted for every call, also one cut clean or made while off: the layer gives none */
     if (spare != NULL) sim->counters.sparePrograms++;
 
@@ -618,7 +637,13 @@ bool SSFNANDSimPageProgram(void *ctx, uint16_t block, uint16_t page, const uint8
         sim->isPoweredOff = true;
         kind = sim->cutKind;
         if (kind == SSF_NAND_SIM_CUT_CLEAN) return false;
-        if (kind == SSF_NAND_SIM_CUT_NEARLY_ERASED)
+        /* Is this a program over what a used page holds? */
+        if (isOver)
+        {
+            /* Yes, it lands torn whatever the kind */
+            _SSFNANDSimProgramApply(sim, index, data, spare, true);
+        }
+        else if (kind == SSF_NAND_SIM_CUT_NEARLY_ERASED)
         {
             sim->pageState[index] = SSF_NAND_SIM_PAGE_USED | SSF_NAND_SIM_PAGE_NEARLY;
             sim->counters.programs++;
@@ -633,9 +658,10 @@ bool SSFNANDSimPageProgram(void *ctx, uint16_t block, uint16_t page, const uint8
         return false;
     }
 
-    /* The page is used whatever the outcome. A worn block tears the program; a failure armed */
-    /* for this op wins                                                                       */
+    /* The page is used whatever the outcome */
     _SSFNANDSimSetNext(sim, block, (uint16_t)(page + 1u));
+
+    /* Does a worn block tear the program? A failure armed for this op wins */
     if (((sim->blockState[block] & SSF_NAND_SIM_BLOCK_WORN) != 0) && (op == SSF_NAND_SIM_OP_NORMAL))
     {
         _SSFNANDSimProgramApply(sim, index, data, spare, true);
@@ -647,7 +673,7 @@ bool SSFNANDSimPageProgram(void *ctx, uint16_t block, uint16_t page, const uint8
         _SSFNANDSimProgramApply(sim, index, data, spare, true);
         return false;
     case SSF_NAND_SIM_OP_FAIL_LATE:
-        _SSFNANDSimProgramApply(sim, index, data, spare, false);
+        _SSFNANDSimProgramApply(sim, index, data, spare, isOver);
         return false;
     case SSF_NAND_SIM_OP_FAIL_SILENT:
         _SSFNANDSimProgramApply(sim, index, data, spare, true);
@@ -655,8 +681,8 @@ bool SSFNANDSimPageProgram(void *ctx, uint16_t block, uint16_t page, const uint8
     case SSF_NAND_SIM_OP_FAIL_PART:
         return true;
     default:
-        _SSFNANDSimProgramApply(sim, index, data, spare,
-                                (sim->blockState[block] & SSF_NAND_SIM_BLOCK_WEAK) != 0);
+        _SSFNANDSimProgramApply(sim, index, data, spare, isOver ||
+                                ((sim->blockState[block] & SSF_NAND_SIM_BLOCK_WEAK) != 0));
         return true;
     }
 }

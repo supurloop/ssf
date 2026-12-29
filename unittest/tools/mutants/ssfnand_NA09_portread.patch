@@ -4,9 +4,9 @@ Caught-by: unit
 
 --- a/_storage/ssfnand.c
 +++ b/_storage/ssfnand.c
-@@ -1594,7 +1594,7 @@ bool SSFNANDMount(SSFNAND_t *nand, void
- 
+@@ -1814,7 +1814,7 @@ bool SSFNANDMount(SSFNAND_t *nand, void
      _SSFNANDSetup(nand, portCtx, geo, parts, partCount, total);
+     /* Could a pass of the mount not read the port? */
      if ((_SSFNANDMountBlocks(nand) == false) || (_SSFNANDMountMaps(nand) == false) ||
 -        (_SSFNANDMountLogs(nand) == false))
 +        ((_SSFNANDMountLogs(nand) == false) && false))

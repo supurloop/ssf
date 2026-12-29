@@ -4,9 +4,9 @@ Caught-by: unit
 
 --- a/_storage/ssfnand.c
 +++ b/_storage/ssfnand.c
-@@ -1263,7 +1263,7 @@ static bool _SSFNANDFindLast(SSFNAND_t *
+@@ -1446,7 +1446,7 @@ static bool _SSFNANDFindLast(SSFNAND_t *
  
-         /* Nothing follows a commit whose last copy was not written */
+         /* Was the commit's last copy never written? Then nothing follows it */
          if (_SSFNANDReadPage(nand, block, (uint16_t)(end - 1u), &kind, &hdr) == false) return false;
 -        if (kind == SSF_NAND_PAGE_CLEAN) break;
 +        break;

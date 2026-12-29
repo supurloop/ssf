@@ -4,10 +4,10 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -2342,8 +2342,6 @@ static SSFFSOutcome_t _SSFFSMountIndex(S
+@@ -2327,8 +2327,6 @@ static SSFFSOutcome_t _SSFFSMountIndex(S
+                     if (_SSFFSMountHasKeep(vol, scr, slot.name) == false)
                      {
-                         /* A file's record that fails its check may read right later, with no */
-                         /* entry for its name: the first change voids it                      */
+                         /* Is it a file's record? It may read right later: a change voids it */
 -                        if ((slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) == 0)
 -                        { vol->isLostOwed = true; }
                          continue;

@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssfnand.c
 +++ b/_storage/ssfnand.c
-@@ -1694,7 +1694,7 @@ static bool _SSFNANDPatrol(SSFNAND_t *na
-         else
+@@ -1982,7 +1982,7 @@ static bool _SSFNANDPatrol(SSFNAND_t *na
          {
+             /* No, at the map: its block, up to its last commit */
              block = nand->mapBlock;
 -            end = SSF_NAND_MAP_START + (SSF_NAND_MAP_NEXT * (uint32_t)nand->mapCommit);
 +            end = SSF_NAND_MAP_START;
          }
+         /* Is there no block, or are its pages done? */
          if ((block == SSF_NAND_NONE) || (nand->patrolPage >= end))
-         {

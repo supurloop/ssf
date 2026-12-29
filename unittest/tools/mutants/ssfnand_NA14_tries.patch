@@ -1,5 +1,5 @@
 Control: A page that does not correct is not read again.
-Entry: NA05, NA14
+Entry: NA14, NA05
 Caught-by: unit
 
 --- a/_storage/ssfnand.c

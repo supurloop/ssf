@@ -4,10 +4,10 @@ Caught-by: unit
 
 --- a/_storage/ssfnand.c
 +++ b/_storage/ssfnand.c
-@@ -1822,8 +1822,7 @@ static bool _SSFNANDScrub(SSFNAND_t *nan
-         sec = &nand->sector[s];
+@@ -2049,8 +2049,7 @@ static bool _SSFNANDScrub(SSFNAND_t *nan
          if ((sec->block == SSF_NAND_NONE) || ((sec->flags & SSF_NAND_SECTOR_SCRUB) == 0) ||
              ((sec->flags & SSF_NAND_SECTOR_SCRUBBED) != 0)) continue;
+         /* Is the session settled, and the sector still marked? Then it moves */
 -        if (_SSFNANDSettle(nand, SSF_NAND_NONE) && ((sec->flags & SSF_NAND_SECTOR_SCRUB) != 0))
 -        { (void)_SSFNANDCompact(nand, s, 0, NULL, 0); }
 +        (void)_SSFNANDErase(nand, sec->block);

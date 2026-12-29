@@ -4,10 +4,10 @@ Caught-by: unit
 
 --- a/_storage/ssfnand.c
 +++ b/_storage/ssfnand.c
-@@ -832,7 +832,6 @@ static bool _SSFNANDCommit(SSFNAND_t *na
-     if ((isDone == false) && (nand->isPortFailed == false)) isDone = _SSFNANDNewMap(nand, change);
+@@ -956,7 +956,6 @@ static bool _SSFNANDCommit(SSFNAND_t *na
      if (isDone == false)
      {
+         /* Yes, unsettled; its block is held, as a mount may see the change */
 -        nand->isSettled = false;
          if (change->block != SSF_NAND_NONE) nand->blockState[change->block] = SSF_NAND_BLOCK_HELD;
          return false;

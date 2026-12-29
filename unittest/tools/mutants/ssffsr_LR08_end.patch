@@ -4,11 +4,11 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -2146,7 +2146,7 @@ static uint64_t _SSFFSRBoundaryAtOrBefor
+@@ -2171,7 +2171,7 @@ static uint64_t _SSFFSRBoundaryAtOrBefor
      for (cur = start; cur < offset; cur = next)
      {
-         /* Does no header fit before the sector end? Then offset is in the sector's unused end */
--        if (pos > (SSF_FSR_SECTOR_SIZE - SSF_FSR_REC_HDR_SIZE)) return cur;
+         /* Does no header fit here? Then offset is in the unused end; encrypted: the sector start */
+-        if (pos > (SSF_FSR_SECTOR_SIZE - SSF_FSR_REC_HDR_SIZE)) return vol->encrypted ? start : cur;
 +        if (pos > (SSF_FSR_SECTOR_SIZE - SSF_FSR_REC_HDR_SIZE)) return offset;
          if ((_SSFFSRReadAgain(vol, vol->ctx, SSF_FSR_SECTOR_OFFSET(i) + pos, buf, sizeof(buf)) ==
               false) || (_SSFFSRRecHdrDecode(buf, sizeof(buf), &rec) == false)) return offset;

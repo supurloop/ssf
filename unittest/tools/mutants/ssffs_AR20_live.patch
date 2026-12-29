@@ -4,15 +4,15 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -4847,7 +4847,6 @@ bool SSFFSMount(SSFFSVol_t *vol, void *c
+@@ -4890,7 +4890,6 @@ bool SSFFSMount(SSFFSVol_t *vol, void *c
          if (outcome == SSF_FS_OUTCOME_OK)
          {
              _SSFFSMountFlagLost(vol);
 -            _SSFFSCountLive(vol);
          }
      }
-     /* Did the flash stop answering on the way? What was not read would count as lost, and a */
-@@ -4863,6 +4862,7 @@ bool SSFFSMount(SSFFSVol_t *vol, void *c
+     /* Did the flash stop answering on the way? What was not read must not count as lost */
+@@ -4905,6 +4904,7 @@ bool SSFFSMount(SSFFSVol_t *vol, void *c
          _SSFFSSetOutcome(outcomeOutOpt, outcome);
          return false;
      }

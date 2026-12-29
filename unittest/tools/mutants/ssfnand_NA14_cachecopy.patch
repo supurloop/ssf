@@ -4,11 +4,11 @@ Caught-by: unit
 
 --- a/_storage/ssfnand.c
 +++ b/_storage/ssfnand.c
-@@ -1782,7 +1782,6 @@ static bool _SSFNANDPatrol(SSFNAND_t *na
-         }
+@@ -2004,7 +2004,6 @@ static bool _SSFNANDPatrol(SSFNAND_t *na
          isBefore = (sec == NULL) ? nand->isMapScrub :
                     ((sec->flags & SSF_NAND_SECTOR_SCRUB) != 0);
+         /* Is a page of the block cached? Then the cache is dropped, so the page is read */
 -        if (nand->readBlock == block) nand->isReadValid = false;
          if (_SSFNANDReadPage(nand, block, page, &kind, &hdr) == false) return false;
+         /* Is it a page of the map? */
          if (sec == NULL)
-         {

@@ -4,9 +4,9 @@ Caught-by: unit
 
 --- a/_storage/ssfnand.c
 +++ b/_storage/ssfnand.c
-@@ -1504,7 +1504,7 @@ bool SSFNANDFormat(SSFNAND_t *nand, void
-     isOK = isOK && (good >= needed);
+@@ -1793,7 +1793,7 @@ bool SSFNANDFormat(SSFNAND_t *nand, void
      good = 0;
+     /* Is the block not factory bad, and does it erase? Then it counts as good */
      for (b = 0; isOK && (b < geo->blockCount); b++)
 -    { if ((nand->blockState[b] != SSF_NAND_BLOCK_BAD) && _SSFNANDErase(nand, b)) good++; }
 +    { if (nand->blockState[b] != SSF_NAND_BLOCK_BAD) { (void)_SSFNANDErase(nand, b); good++; } }

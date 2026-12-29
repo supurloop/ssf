@@ -4,15 +4,15 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -2420,6 +2420,11 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t
+@@ -2407,6 +2407,11 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t
+             _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_MISMATCH);
              return false;
          }
- 
 +        if (scan.fails > 0)
 +        {
 +            _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_DEVICE);
 +            return false;
 +        }
-         /* Every sector but the new head first, so no old header outlives the new one. One that */
-         /* does not read back goes too: a cut restart may leave it so for good                  */
+ 
+         /* Erase every sector but the new head first, so that no old header outlives the new one */
          for (i = 1; i < sectorCount; i++)

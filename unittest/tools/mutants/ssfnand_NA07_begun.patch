@@ -1,0 +1,15 @@
+Control: A map whose last first copy was begun but does not read is not taken as written whole.
+Entry: NA07
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -1340,7 +1340,7 @@ static bool _SSFNANDLook(SSFNAND_t *nand
+         /* Do all copies before the last first one read, and it not? Then no older map counts */
+         if ((p == (SSF_NAND_MAP_START - 1u)) && (kind == SSF_NAND_PAGE_NOHDR) &&
+             (copies == (SSF_NAND_MAP_START - 1u)))
+-        { lookOut->isSure = true; }
++        { lookOut->isSure = false; }
+         /* Does no header copy decode? */
+         if (kind < SSF_NAND_PAGE_HDR) continue;
+         /* Is it a data page? */

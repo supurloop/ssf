@@ -78,8 +78,7 @@ uint8_t _ssfCfgStorageRAM[SSF_CFG_MAX_SECTORS][SSF_CFG_MAX_STORAGE_SIZE];
 #define SSF_CFG_READ_TRIES (2u) /* Reads of a block before it counts as not valid */
 
 #if SSF_CONFIG_CFG_UNIT_TEST == 1
-/* Test hook: the n-th storage read from now (1 = the next) returns its first byte with bit 0    */
-/* inverted, once; 0 = none. The storage is not changed: one wrong read.                         */
+/* Test hook: the n-th storage read from now (1 = next, 0 = none) has bit 0 of byte 0 inverted */
 uint32_t _ssfCfgReadFaultForTest;
 #define SSF_CFG_READ(data, dataSize, dataId, dataOffset) do { \
     SSF_CFG_READ_STORAGE(data, dataSize, dataId, dataOffset); \
@@ -168,8 +167,7 @@ static bool _SSFCfgWrite(uint8_t *data, uint16_t dataLen, dataId_t dataId,
     header.magic = SSF_CFG_MAGIC;
     header.crc = _SSFCfgCRC(&header, data);
 
-    /* Is the same block already stored? Checked once more if not: one wrong read would erase */
-    /* and rewrite a good block, with the window in which a power cut loses it                */
+    /* Is the same block already stored? Checked twice: one wrong read must not cause a rewrite */
     for (tries = 0; (isAlways == false) && (tries < SSF_CFG_READ_TRIES); tries++)
     {
         /* Is the same header, and so length, version and CRC, stored? */
@@ -255,8 +253,7 @@ dataVersion_t SSFCfgRead(uint8_t *dataOut, uint16_t *dataLenOut, size_t dataSize
     for (tries = 0; (tries < SSF_CFG_READ_TRIES) && (dataVersion == SSF_CFG_DATA_VERSION_INVALID);
          tries++)
     {
-        /* Read Header. A port read that fails may deliver nothing: what the buffer held, maybe */
-        /* the header of the read before, must not pass for it, so it reads as erased           */
+        /* Read Header; preset to erased so a port read that delivers nothing cannot pass as one */
         memset(&header, 0xff, sizeof(header));
         SSF_CFG_READ((uint8_t *)&header, sizeof(header), dataId, 0);
 

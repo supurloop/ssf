@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssfnand.c
 +++ b/_storage/ssfnand.c
-@@ -1214,7 +1214,7 @@ static bool _SSFNANDProgramBody(SSFNAND_
+@@ -1243,7 +1243,7 @@ static bool _SSFNANDProgramBody(SSFNAND_
      pages = (len + nand->payloadSize - 1u) / nand->payloadSize;
  
      if (_SSFNANDSettle(nand, SSF_NAND_NONE) == false) return false;
 -    if (_SSFNANDIsReadable(nand, s, within, len) == false) return false;
 +
+     /* Has the sector no block, and does the record fit one? Then a first program */
      if ((sec->block == SSF_NAND_NONE) && (pages < nand->geo.pagesPerBlock))
      { return _SSFNANDProgramFirst(nand, s, within, data, len); }
- 

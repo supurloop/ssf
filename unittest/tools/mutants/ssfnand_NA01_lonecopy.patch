@@ -4,9 +4,9 @@ Caught-by: unit
 
 --- a/_storage/ssfnand.c
 +++ b/_storage/ssfnand.c
-@@ -1197,7 +1197,7 @@ static bool _SSFNANDLook(SSFNAND_t *nand
-         lookOut->isMap = true;
+@@ -1373,7 +1373,7 @@ static bool _SSFNANDLook(SSFNAND_t *nand
          lookOut->hdr = hdr;
+         /* Does the copy read whole? */
          if (kind == SSF_NAND_PAGE_GOOD) copies++;
 -        lookOut->isWhole = (copies >= 2u);
 +        lookOut->isWhole = (p >= 1u);

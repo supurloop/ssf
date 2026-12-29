@@ -3,6 +3,33 @@ SLOW RUNS OF THE STORAGE TESTS (T12 of wip/fs_fsr_assurance_spec.txt)
 The parts of the evidence for ssffs, ssffsr and ssfnand that no quick run covers. Run them again
 after a change to one of the modules or to a simulator, and replace the entry below.
 
+2026-12-29, the fixes of audit 5 (wip/fs_audit_5.txt), run before they were committed (git
+            hash-object: ssffs.c 132f305e, ssffsr.c 9d468eba, ssfnand.c bc3d2b42, ssffssim.c
+            0d9ba811, ssfnandsim.c 406613c4, ssfcfg.c 33ef8756). x86-64, Fedora 45, gcc 16.2.1,
+            clang 23.1.8. All pass. This entry replaces every row below.
+
+  Host, one command, 33 min:
+  unittest/tools/config-matrix/features.sh fsexhaust fsendure fsrexhaust fsrexhaustp1 fsrendure \
+      nandupperall
+  (the rows as in the entry of 2026-12-27, 160e6913; the same is not covered: every bit of ssffsr
+  in 64 KB sectors).
+  Hostile images, on the host with clang, 60 s each, no abort and no time-out:
+  FUZZ_NATIVE=1 [FUZZ_FS_DEFS="-DSSF_FS_PROGRAM_UNIT=16u -DSSF_FSR_PROGRAM_UNIT=16u"] \
+      unittest/tools/fuzz/run.sh ssffs 60     (then ssffsr 60)
+  ssffs 32,862 inputs at program unit 1 and 33,409 at 16; ssffsr 59,638 and 65,173.
+  FUZZ_NATIVE=1 unittest/tools/fuzz/run.sh controls: 9 of 9 caught.
+  tools/fsnandcheck/run.sh all, then faults, JOBS=8; walks, JOBS=20; SECS and LIMIT at their
+  defaults: 28 complete searches with no history left out (the checker's tables were raised and a
+  search that leaves one out is now NOT COMPLETE), 42 walks, 25 faults found; 7, 4 and 6 min.
+  Cross targets, image localhost/ssf-cross (dadcc034), no network, all 12 at once, two modes at a
+  time, each in its own copy of the tree:
+  unittest/tools/cross-test/run.sh --nand all, --ssffs all and --ssffsr all: 12 pass each, program
+  units 16 and 1; 100 s, 406 s and 593 s.
+  unittest/tools/cross-test/run.sh --tests "SSFNANDSimUnitTest SSFNANDUnitTest SSFCfgUnitTest" all:
+  12 pass; 150 s.
+  Not run again: ssfnand-upper with NUP_FAULT_FIRST 0 and the three fault strides 1 (the entry of
+  2026-12-28, later, has the last run, on an older ssfnand.c).
+
 2026-12-28, last: the cross targets, after ssfnandsim.c began to trap a program into a block whose
             erase returned false (git hash-object: ssffs.c 228ab590, ssffsr.c 78d3f1cc, ssfnand.c
             0e888a86, ssffssim.c 51b61657, ssfnandsim.c 9c204718, ssfcfg.c ad185061).

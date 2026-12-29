@@ -1,0 +1,15 @@
+Control: Mount lowers a cursor of an encrypted volume to a boundary that unauthenticated record headers give.
+Entry: LS03
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2200,7 +2200,7 @@ static uint64_t _SSFFSRBoundaryAtOrBefor
+         pos += SSF_FSR_RECORD_SIZE((uint32_t)rec.length, _SSFFSRCheckSize(vol));
+         next = start + (pos - SSF_FSR_RECORD_AREA);
+         /* Is offset inside this record? Encrypted, the headers were changed: as above */
+-        if (next > offset) return vol->encrypted ? start : cur;
++        if (next > offset) return cur;
+     }
+     return cur;
+ }

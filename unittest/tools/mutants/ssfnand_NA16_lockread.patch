@@ -4,15 +4,15 @@ Caught-by: fsrace
 
 --- a/_storage/ssfnand.c
 +++ b/_storage/ssfnand.c
-@@ -1580,7 +1580,6 @@ bool SSFNANDRead(void *ctx, uint32_t off
+@@ -1866,7 +1866,6 @@ bool SSFNANDRead(void *ctx, uint32_t off
      SSF_REQUIRE(len > 0);
      SSF_REQUIRE(((uint64_t)offset + len) <= ((uint64_t)part->sectorCount * part->sectorSize));
  
 -    SSF_NAND_THREAD_SYNC_ACQUIRE(nand);
  
-     /* Did the last port read fail? Then the device must answer first: a sector with no block */
-     /* or no page for these bytes reads with none, and the upper volume would take a device   */
-@@ -1599,7 +1598,6 @@ bool SSFNANDRead(void *ctx, uint32_t off
+     /* Did the last port read fail? Then no read, even one that needs no page, until one answers */
+     if (nand->isPortDown)
+@@ -1883,7 +1882,6 @@ bool SSFNANDRead(void *ctx, uint32_t off
          dataOut += n;
          len -= n;
      }

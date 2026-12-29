@@ -4,8 +4,8 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1035,7 +1035,7 @@ static SSFFSOutcome_t _SSFFSFormatSector
-     /* their ranks: a cut in its erase would leave NOT_FORMATTED                              */
+@@ -1046,7 +1046,7 @@ static SSFFSOutcome_t _SSFFSFormatSector
+     /* Pass 3: erase by rank until two sectors are empty; the only header waits for another one */
      for (i = 0; i < sectorCount; i++)
      { if (_SSFFSReadAnyHeader(ctxOpt, NULL, i, &hdr, NULL)) headers++; }
 -    for (pass = 0; (pass < 5u) && (empties < 2u); pass++)

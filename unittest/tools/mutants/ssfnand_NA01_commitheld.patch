@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssfnand.c
 +++ b/_storage/ssfnand.c
-@@ -833,7 +833,7 @@ static bool _SSFNANDCommit(SSFNAND_t *na
-     if (isDone == false)
+@@ -957,7 +957,7 @@ static bool _SSFNANDCommit(SSFNAND_t *na
      {
+         /* Yes, unsettled; its block is held, as a mount may see the change */
          nand->isSettled = false;
 -        if (change->block != SSF_NAND_NONE) nand->blockState[change->block] = SSF_NAND_BLOCK_HELD;
 +        if (change->block != SSF_NAND_NONE) nand->blockState[change->block] = SSF_NAND_BLOCK_FREE;
          return false;
      }
-     if (change->sector == SSF_NAND_NONE) return true;
+     /* Was the map committed as it is, with no sector to change? */

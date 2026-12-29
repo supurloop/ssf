@@ -4,10 +4,10 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -1888,7 +1888,7 @@
+@@ -1920,7 +1920,7 @@ static bool _SSFFSRFindNext(SSFFSRVol_t
+     }
  
-     /* The next one passed over no more sectors than the window holds that are not its own. */
-     /* From the farthest back to the sector next to i, whose header is then the one left    */
+     /* Walk from the farthest sector the next one may have passed over back to the one next to i */
 -    k = SSF_MIN(k - 1u, ((uint32_t)_SSFFSRWindowBack(vol) + 2u) - vol->windowCount);
 +    k = 1u;
      for (; k > 0; k--)

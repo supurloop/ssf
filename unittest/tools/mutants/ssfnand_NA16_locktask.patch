@@ -4,16 +4,16 @@ Caught-by: fsrace
 
 --- a/_storage/ssfnand.c
 +++ b/_storage/ssfnand.c
-@@ -2032,7 +2032,6 @@ bool SSFNANDTask(SSFNAND_t *nand)
+@@ -2087,7 +2087,6 @@ bool SSFNANDTask(SSFNAND_t *nand)
      SSF_REQUIRE(nand != NULL);
      SSF_REQUIRE(nand->magic == SSF_NAND_MAGIC);
  
 -    SSF_NAND_THREAD_SYNC_ACQUIRE(nand);
      for (b = 0; b < nand->geo.blockCount; b++)
      { if (nand->blockState[b] == SSF_NAND_BLOCK_ERASED) erased++; }
-     /* Fewer than SSF_NAND_PRE_ERASED, written so that no type's range decides it at 0 */
-@@ -2047,6 +2046,5 @@ bool SSFNANDTask(SSFNAND_t *nand)
-     }
+     /* Are fewer than SSF_NAND_PRE_ERASED erased ahead? Written so no type's range decides at 0 */
+@@ -2104,6 +2103,5 @@ bool SSFNANDTask(SSFNAND_t *nand)
+     /* Was nothing erased? Then a scrub that is due, else one patrol read */
      if (isWork == false) isWork = _SSFNANDScrub(nand);
      if (isWork == false) isWork = _SSFNANDPatrol(nand);
 -    SSF_NAND_THREAD_SYNC_RELEASE(nand);

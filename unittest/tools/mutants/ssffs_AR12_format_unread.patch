@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1057,7 +1057,7 @@ static SSFFSOutcome_t _SSFFSFormatSector
+@@ -1076,7 +1076,7 @@ static SSFFSOutcome_t _SSFFSFormatSector
      for (i = 0; i < sectorCount; i++)
      {
          if ((_SSFFSReadAnyHeader(ctxOpt, NULL, i, &hdr, NULL) == false) &&
--            _SSFFSMayHeaderReturn(ctxOpt, i, maxGen, true)) (void)_SSFFSEraseVerify(ctxOpt, i);
-+            _SSFFSMayHeaderReturn(ctxOpt, i, maxGen, false)) (void)_SSFFSEraseVerify(ctxOpt, i);
+-            _SSFFSMayHeaderReturn(ctxOpt, i, newGen, true)) (void)_SSFFSEraseVerify(ctxOpt, i);
++            _SSFFSMayHeaderReturn(ctxOpt, i, newGen, false)) (void)_SSFFSEraseVerify(ctxOpt, i);
      }
      return SSF_FS_OUTCOME_OK;
  }

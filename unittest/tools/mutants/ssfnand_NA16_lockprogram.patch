@@ -4,10 +4,10 @@ Caught-by: fsrace
 
 --- a/_storage/ssfnand.c
 +++ b/_storage/ssfnand.c
-@@ -1856,11 +1856,9 @@ bool SSFNANDProgram(void *ctx, uint32_t
+@@ -1907,11 +1907,9 @@ bool SSFNANDProgram(void *ctx, uint32_t
+     s = (uint16_t)(part->firstSector + (offset / part->sectorSize));
  
-     /* Checked under the lock: the task or another partition's write may compact sector s and */
-     /* rewrite its index entries at any time. Asserted after the release                      */
+     /* Checked under the lock, asserted after the release: the task or a write may move s */
 -    SSF_NAND_THREAD_SYNC_ACQUIRE(nand);
      isUnwritten = (nand->sector[s].block == SSF_NAND_NONE) ||
                    (_SSFNANDIsLogged(nand, s, within, (uint32_t)len) == false);

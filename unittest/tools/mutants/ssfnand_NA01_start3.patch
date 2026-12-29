@@ -4,10 +4,10 @@ Caught-by: unit
 
 --- a/_storage/ssfnand.c
 +++ b/_storage/ssfnand.c
-@@ -68,7 +68,7 @@
- /* Each copy is verified before the next is written. A map with two copies that read is whole:   */
- /* one alone may be a page that a cut left, whose firm copy before it decayed. With its last     */
- /* seen, at least three are sound: neither a cut nor a page lost to decay takes it back          */
+@@ -65,7 +65,7 @@
+ #define SSF_NAND_MAX_CODEWORDS (16u)
+ 
+ /* A map block: MAP_START verified copies of commit 0, then MAP_NEXT of each later commit */
 -#define SSF_NAND_MAP_START     (4u)
 +#define SSF_NAND_MAP_START     (3u)
  #define SSF_NAND_MAP_NEXT      (2u)

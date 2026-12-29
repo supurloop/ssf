@@ -4,10 +4,10 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -2497,7 +2497,7 @@ bool SSFFSRMount(SSFFSRVol_t *vol, void
+@@ -2505,7 +2505,7 @@ bool SSFFSRMount(SSFFSRVol_t *vol, void
      _SSFFSRRequirePortGeometry(ctxOpt, sectorCount);
  
-     /* Was a header misread? Scan once more; a second misread mounts as found (FSR-6), closed */
+     /* Was a header misread? Scan once more; a second misread mounts as found, closed */
 -    for (pass = 0; (pass == 0) || ((pass == 1u) && (outcome == SSF_FSR_OUTCOME_OK) && isMisread);
 +    for (pass = 0; (pass == 0) || (false && (pass == 1u) && (outcome == SSF_FSR_OUTCOME_OK) && isMisread);
           pass++)

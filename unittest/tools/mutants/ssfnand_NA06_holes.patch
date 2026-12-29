@@ -4,10 +4,10 @@ Caught-by: unit
 
 --- a/_storage/ssfnand.c
 +++ b/_storage/ssfnand.c
-@@ -889,7 +889,7 @@ static bool _SSFNANDCompactPage(SSFNAND_
-     if (from < to) memcpy(&nand->writeBuf[from - start], &data[from - within], to - from);
+@@ -1028,7 +1028,7 @@ static bool _SSFNANDCompactPage(SSFNAND_
      _SSFNANDPayloadSpread(nand, end - start);
      _SSFNANDDataHdr(nand, &hdr, SSF_NAND_KIND_IMAGE, s, start, end - start);
+     /* Were bytes given up? Then the page says its 0xFF bytes may be lost data */
 -    if (isLost) hdr.flags = SSF_NAND_FLAG_HOLES;
 +
      return _SSFNANDWritePage(nand, block, p, &hdr);

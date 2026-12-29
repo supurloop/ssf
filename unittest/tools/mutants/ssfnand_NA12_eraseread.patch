@@ -4,9 +4,9 @@ Caught-by: unit
 
 --- a/_storage/ssfnand.c
 +++ b/_storage/ssfnand.c
-@@ -564,8 +564,7 @@ static bool _SSFNANDErase(SSFNAND_t *nan
-     {
+@@ -625,8 +625,7 @@ static bool _SSFNANDErase(SSFNAND_t *nan
          if (_SSFNANDReadPage(nand, block, p, &kind, &hdr) == false) return false;
+         /* Does the page read erased? If not the block failed */
          if (kind == SSF_NAND_PAGE_CLEAN) continue;
 -        nand->blockState[block] = SSF_NAND_BLOCK_FAILED;
 -        return false;

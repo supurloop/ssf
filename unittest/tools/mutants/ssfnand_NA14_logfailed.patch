@@ -4,9 +4,9 @@ Caught-by: unit
 
 --- a/_storage/ssfnand.c
 +++ b/_storage/ssfnand.c
-@@ -1095,7 +1095,6 @@ static bool _SSFNANDProgramBody(SSFNAND_
-         sec->flags &= (uint8_t)((~SSF_NAND_SECTOR_OPEN) & 0xFFu);
+@@ -1265,7 +1265,6 @@ static bool _SSFNANDProgramBody(SSFNAND_
          nand->isSettled = false;
+         /* Did the port fail? Then a new map is the next write's */
          if (nand->isPortFailed) return false;
 -        sec->flags |= SSF_NAND_SECTOR_FAILED;
      }

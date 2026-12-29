@@ -4,10 +4,10 @@ Caught-by: unit
 
 --- a/_storage/ssfnand.c
 +++ b/_storage/ssfnand.c
-@@ -553,7 +553,7 @@ static bool _SSFNANDErase(SSFNAND_t *nan
-     nand->isPortFailed = false;
+@@ -616,7 +616,7 @@ static bool _SSFNANDErase(SSFNAND_t *nan
      if (SSF_NAND_PORT_ERASE(nand->portCtx, block) == false)
      {
+         /* Yes, does the device answer a page read? Then the block failed, not the port */
 -        if (_SSFNANDReadPage(nand, block, 0, &kind, &hdr))
 +        (void)_SSFNANDReadPage(nand, block, 0, &kind, &hdr);
          { nand->blockState[block] = SSF_NAND_BLOCK_FAILED; }

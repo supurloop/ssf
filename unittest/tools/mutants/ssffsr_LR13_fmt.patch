@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -1942,7 +1942,7 @@ bool SSFFSRFormat(void *ctxOpt, uint
-     _SSFFSRFormatScan(ctxOpt, sectorCount, saltOpt, &hdr, &scan);
+@@ -2370,7 +2370,7 @@ static bool _SSFFSRFormatLook(void *ctxO
  
+     _SSFFSRFormatScan(ctxOpt, sectorCount, saltOpt, hdr, scanOut);
      /* Does no header read back? */
--    if (scan.fails == sectorCount)
-+    if (0)
-     {
-         /* Yes, a device that does not answer: an erase now could land on a volume */
-         _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_DEVICE);
+-    if (scanOut->fails == sectorCount) return false;
++    if (0) return false;
+     /* Did every header read? */
+     if (scanOut->fails == 0) return true;
+ 

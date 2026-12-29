@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssfnand.c
 +++ b/_storage/ssfnand.c
-@@ -723,7 +723,7 @@ static void _SSFNANDBuildMap(SSFNAND_t *
-     memset(nand->writeBuf, 0xff, nand->geo.pageSize);
+@@ -831,7 +831,7 @@ static void _SSFNANDBuildMap(SSFNAND_t *
      for (b = 0; b < nand->geo.blockCount; b++)
      {
+         /* Is the block failed, or the one to retire? */
 -        if ((nand->blockState[b] == SSF_NAND_BLOCK_FAILED) || (b == retire))
 +        if ((nand->blockState[b] == SSF_NAND_BLOCK_FAILED) || (b == SSF_NAND_NONE))
          { bits |= (uint8_t)(1u << (b % 8u)); }
+         /* Is the byte of failed bits not complete yet? */
          if (((b % 8u) != 7u) && (b != (nand->geo.blockCount - 1u))) continue;
-         _SSFNANDPayloadPut(nand, b / 8u, &bits, 1u);

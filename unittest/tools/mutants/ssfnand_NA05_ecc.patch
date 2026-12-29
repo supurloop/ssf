@@ -4,10 +4,10 @@ Caught-by: unit
 
 --- a/_storage/ssfnand.c
 +++ b/_storage/ssfnand.c
-@@ -447,7 +447,6 @@ static uint8_t _SSFNANDClassify(const SS
-         if (i == size) return SSF_NAND_PAGE_CLEAN;
-     }
+@@ -490,7 +490,6 @@ static uint8_t _SSFNANDClassify(const SS
+     /* Does no header copy decode? */
      if (_SSFNANDDecodePage(nand, hdrOut) == false) return SSF_NAND_PAGE_NOHDR;
+     /* Does the payload not read, or not match the header's CRC? */
 -    if (ecc == SSF_NAND_ECC_UNCORRECTABLE) return SSF_NAND_PAGE_HDR;
      if (_SSFNANDPayloadCRC(nand, nand->readBuf) != hdrOut->crc) return SSF_NAND_PAGE_HDR;
      return SSF_NAND_PAGE_GOOD;

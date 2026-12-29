@@ -17,7 +17,7 @@ C04).
 ## Running
 
 ```sh
-unittest/tools/mutants/run.sh                 # all 463, about 4 minutes on 24 CPUs
+unittest/tools/mutants/run.sh                 # all 470, about 4 minutes on 24 CPUs
 unittest/tools/mutants/run.sh 'ssffsr_LR14'   # those whose name matches a regex
 ```
 
@@ -80,7 +80,7 @@ survives is a missing test: write the test, show it failing on the mutant, then 
 
 ## By entry
 
-381 mutants of ssffs and ssffsr cover 74 of the 76 entries. The unit tests catch 357; the
+386 mutants of ssffs and ssffsr cover 74 of the 76 entries. The unit tests catch 362; the
 tools catch 19 more. The last column names the mutants that survive the unit tests; the
 sections after the table say why.
 
@@ -105,13 +105,13 @@ sections after the table say why.
 | AR02 | Atomic replace | 2 | 2 |  |
 | AR03 | A failed change is not made | 3 | 3 |  |
 | AR04 | Isolation between files | 1 | 1 |  |
-| AR05 | Marginal records never win | 24 | 23 | `ssffs_AR05_AR11_noretired` |
+| AR05 | Marginal records never win | 25 | 24 | `ssffs_AR05_AR11_noretired` |
 | AR06 | Damaged content is detected | 9 | 9 |  |
 | AR07 | Fallback to the previous version | 7 | 7 |  |
 | AR08 | One decay event damages at most one file | 11 | 11 |  |
 | AR09 | The volume stays mountable | 2 | 2 |  |
 | AR10 | Reclaim loses nothing | 7 | 7 |  |
-| AR11 | Deletion lasts | 23 | 22 | `ssffs_AR05_AR11_noretired` |
+| AR11 | Deletion lasts | 24 | 23 | `ssffs_AR05_AR11_noretired` |
 | AR12 | Format is all or nothing | 12 | 12 |  |
 | AR13 | Too large, too many, too full are refused whole | 2 | 2 |  |
 | AR14 | Space promises hold | 12 | 12 |  |
@@ -133,17 +133,17 @@ sections after the table say why.
 | AS10 | Records and headers are authentic | 20 | 19 | `ssffs_AS10_k_live_unchecked` |
 | LR01 | Durability | 7 | 7 |  |
 | LR02 | Atomic append | 6 | 6 |  |
-| LR03 | Records read back exactly, in order | 10 | 10 |  |
+| LR03 | Records read back exactly, in order | 11 | 11 |  |
 | LR04 | Failed append | 3 | 3 |  |
 | LR05 | Offsets only increase | 4 | 4 |  |
 | LR06 | Bounded, oldest-first loss in the ring | 6 | 6 |  |
-| LR07 | At-least-once service | 3 | 3 |  |
+| LR07 | At-least-once service | 4 | 4 |  |
 | LR08 | A cursor is always a record boundary | 3 | 3 |  |
 | LR09 | Damaged data is detected | 2 | 2 |  |
 | LR10 | Decay has a bounded reach | 2 | 2 |  |
 | LR11 | Format is all or nothing | 3 | 3 |  |
 | LR12 | Reset is all or nothing | 3 | 3 |  |
-| LR13 | Flash that does not answer is not a blank volume | 9 | 8 | `ssffsr_LR13_noreread` |
+| LR13 | Flash that does not answer is not a blank volume | 10 | 9 | `ssffsr_LR13_noreread` |
 | LR14 | One bad read is not a loss | 19 | 19 |  |
 | LR15 | A lasting bad unit or sector never stops the log | 13 | 13 |  |
 | LR16 | The spare is known blank before use | 3 | 3 |  |
@@ -154,32 +154,32 @@ sections after the table say why.
 | LR21 | Counter exhaustion is safe | 3 | 3 |  |
 | LS01 | Record confidentiality | 1 | 1 |  |
 | LS02 | Record authenticity, bound to its place | 3 | 3 |  |
-| LS03 | Headers, window and cursors are authentic | 3 | 3 |  |
+| LS03 | Headers, window and cursors are authentic | 4 | 4 |  |
 | LS04 | Authentication failure is closed | 1 | 1 |  |
 | LS05 | The keystream never repeats | 2 | 2 |  |
 | LS06 | Key check | 1 | 1 |  |
 | LS07 | Separate keys | 2 | 2 |  |
-| LS08 | Keys leave RAM | 4 | 1 | `ssffsr_LS08_ctr`, `ssffsr_LS08_fmt`, `ssffsr_LS08_wipe` |
+| LS08 | Keys leave RAM | 5 | 2 | `ssffsr_LS08_ctr`, `ssffsr_LS08_fmt`, `ssffsr_LS08_wipe` |
 | LS09 | No timing leak of secrets through branches | 4 | 0 | `ssffsr_LS09_ct`, `ssffsr_LS09_hdr`, `ssffsr_LS09_head`, `ssffsr_LS09_rec` |
 | LS10 | Standard constructions | 0 | 0 | No mutant: see below |
 
 ## ssfnand
 
-82 mutants, each named after the first entry of the NAND standard it breaks. The unit tests catch
-77, each in every build but `ssfnand_NA12_aheadused`, which needs a pre-erased block, and
+84 mutants, each named after the first entry of the NAND standard it breaks. The unit tests catch
+79, each in every build but `ssfnand_NA12_aheadused`, which needs a pre-erased block, and
 `tools/fsrace` the 5 without the lock. The table is of first entries.
 Every NA entry has one. For NA17 `unittest/_storage/ssfnand_upper_main.c`, ssffs and ssffsr on the
-layer, fails too with `ssfnand_NA17_append`, and with 26 of the other 76 without `lock` in the name.
+layer, fails too with `ssfnand_NA17_append`, and with 26 of the other 78 without `lock` in the name.
 
 | Entry | Promise | Mutants | Caught | Survive |
 |---|---|---|---|---|
-| NA01 | Durability | 16 | 16 |  |
+| NA01 | Durability | 17 | 17 |  |
 | NA02 | A cut op is done or not done | 1 | 1 |  |
 | NA03 | A cut op is settled before anything is built on it | 7 | 7 |  |
 | NA04 | A failed call changes nothing | 2 | 2 |  |
 | NA05 | No wrong data as success | 3 | 3 |  |
 | NA06 | Programmed data does not turn into erased | 4 | 4 |  |
-| NA07 | Writes come back | 5 | 5 |  |
+| NA07 | Writes come back | 6 | 6 |  |
 | NA08 | A new mount is asked for only when it helps | 1 | 1 |  |
 | NA09 | Mount succeeds | 2 | 2 |  |
 | NA10 | An outage looks like an outage | 3 | 3 |  |
@@ -195,7 +195,7 @@ layer, fails too with `ssfnand_NA17_append`, and with 26 of the other 76 without
 - `ssfnand_NA16_lock*`: a call without the lock. The unit test has one thread. `tools/fsrace` runs
   two partitions on two threads with the task on a third, and reports each of the five.
 - `tools/fsnandcheck/run.sh faults` checks that the exhaustive and the random searches of
-  `tools/fsnandcheck` find 24 of the mutants too, among them
+  `tools/fsnandcheck` find 25 of the mutants too, among them
   the faults C3-01 to C3-05, C3-09 and C3-20 of `wip/fs_audit_3.txt` put back.
 
 Changing every comparison, constant, flag and statement of `ssfnand.c`, one at a time, gave 1251

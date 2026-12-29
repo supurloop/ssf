@@ -110,6 +110,7 @@
 
 /* ssfnand.c's SSF_NAND_COUNT_MAX */
 #define SSF_NAND_UT_COUNT_MAX      (0xfff00000ul)
+#define SSF_NAND_UT_MAP_START      (4u)             /* First copies of a map, as ssfnand.c */
 
 /* ssfnand.c's SSF_NAND_READ_TRIES */
 #define SSF_NAND_UT_READ_TRIES     (2u)
@@ -3604,6 +3605,65 @@ static void _SSFNANDUTLeftMaps(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests which older maps a mount holds (NA07). A map whose last first copy decayed was     */
+/* written whole: the map before it is not held. One whose last first copy reads erased, as a    */
+/* cut page can, may be a cut one: the map before it is held, and if that one has lost copies    */
+/* too, still none from before the epoch the newest names, which a mount once saw whole.         */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTSureMaps(void)
+{
+    uint16_t m0;
+    uint16_t m1;
+    uint16_t m2;
+    uint16_t pg;
+    uint8_t i;
+
+    for (i = 0; i < 3u; i++)
+    {
+        _SSFNANDUTFresh();
+        SSF_ASSERT(_SSFNANDUTProgram(0, 0, 10, 1));
+        m0 = _ssfNANDUTNand.mapBlock;
+        SSF_ASSERT(_SSFNANDUTMount());
+        SSF_ASSERT(_SSFNANDUTErase(1));
+        m1 = _ssfNANDUTNand.mapBlock;
+        SSF_ASSERT(_SSFNANDUTMount());
+        _ssfNANDUTNand.eraseCount[m0] += 100u;
+        SSF_ASSERT(_SSFNANDUTErase(1));
+        m2 = _ssfNANDUTNand.mapBlock;
+        SSF_ASSERT((m0 != m1) && (m0 != m2) && (m1 != m2));
+        if (i == 0)
+        {
+            /* The newest map's last first copy decays, header and all */
+            _SSFNANDUTDecay(m2, SSF_NAND_UT_MAP_START - 1u, true);
+        }
+        else if (i == 2u)
+        {
+            /* It decays and the copy before it reads erased: what an erase that did not take */
+            /* and a cut copy can leave too, with the copies before that not all verified     */
+            _SSFNANDUTDecay(m2, SSF_NAND_UT_MAP_START - 1u, true);
+            SSFNANDSimReadFaultAt(&_ssfNANDUTSim, m2, SSF_NAND_UT_MAP_START - 2u,
+                                  SSF_NAND_SIM_READ_FAULT_ERASED, UINT32_MAX);
+        }
+        else
+        {
+            /* It reads erased, and the map before has only its last first copy left */
+            for (pg = 0; pg < (SSF_NAND_UT_MAP_START - 1u); pg++) _SSFNANDUTDecay(m1, pg, true);
+            SSFNANDSimReadFaultAt(&_ssfNANDUTSim, m2, SSF_NAND_UT_MAP_START - 1u,
+                                  SSF_NAND_SIM_READ_FAULT_ERASED, UINT32_MAX);
+        }
+        SSF_ASSERT(_SSFNANDUTMount());
+        SSFNANDSimDisarm(&_ssfNANDUTSim);
+        SSF_ASSERT(_ssfNANDUTNand.mapBlock == m2);
+        SSF_ASSERT(_ssfNANDUTNand.blockState[m1] ==
+                   ((i == 0) ? SSF_NAND_UT_STATE_FREE : SSF_NAND_UT_STATE_HELD));
+        SSF_ASSERT(_ssfNANDUTNand.blockState[m0] == SSF_NAND_UT_STATE_FREE);
+        _SSFNANDUTCheck();
+        SSF_ASSERT(_SSFNANDUTProgram(3, 0, 10, 3));
+        _SSFNANDUTCheck();
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests a map cut at its second copy whose first then decays (NA01): one mount sees none   */
 /* of it, and a write is acknowledged; then the second copy reads good. Alone it is no map, or   */
 /* what the write did would be undone.                                                           */
@@ -4220,6 +4280,7 @@ void SSFNANDUnitTest(void)
     _SSFNANDUTMarks();
     _SSFNANDUTRetired();
     _SSFNANDUTLeftMaps();
+    _SSFNANDUTSureMaps();
     _SSFNANDUTHeldBlocks();
     _SSFNANDUTFailedMoves(true);
     _SSFNANDUTFailedMoves(false);

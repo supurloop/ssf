@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssfnand.c
 +++ b/_storage/ssfnand.c
-@@ -688,7 +688,7 @@ static bool _SSFNANDReadBytes(SSFNAND_t
-         if (kind != SSF_NAND_PAGE_GOOD)
-         {
+@@ -788,7 +788,7 @@ static bool _SSFNANDReadBytes(SSFNAND_t
+             /* Yes, its bytes are lost: a failure for a caller that does not take them */
              if (isLostOut == NULL) return false;
+             /* Is it the newest page of the mount, which a cut may have left? */
 -            if ((s == nand->weakSector) && (p == (sec->ext - 1u)))
 +            if (false)
              {
+                 /* Yes, it cannot be told from a cut program: remount */
                  nand->isRemountNeeded = true;
-                 return false;

@@ -4,8 +4,8 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -4907,7 +4907,7 @@ static SSFFSOutcome_t _SSFFSMakeRoom(SSF
-         /* copy into a reserve that holds the pair can leave no step that fits                */
+@@ -4836,7 +4836,7 @@ static SSFFSOutcome_t _SSFFSMakeRoom(SSF
+         /* Yes, but first reclaim into the empty reserve until the pair fits elsewhere */
          for (steps = 0; steps < SSF_FS_RECLAIM_MAX_STEPS(vol->sectorCount); steps++)
          {
 -            result = _SSFFSTombRoomStep(vol);

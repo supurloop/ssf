@@ -4,10 +4,10 @@ Caught-by: unit
 
 --- a/_storage/ssfnand.c
 +++ b/_storage/ssfnand.c
-@@ -592,7 +592,6 @@ static uint16_t _SSFNANDTake(SSFNAND_t *
-         b = _SSFNANDLeastWorn(nand, SSF_NAND_BLOCK_FREE);
+@@ -673,7 +673,6 @@ static uint16_t _SSFNANDTake(SSFNAND_t *
          if (b == SSF_NAND_NONE) return SSF_NAND_NONE;
          if (_SSFNANDErase(nand, b)) break;
+         /* Did the port fail, not the block? Then no other block is tried */
 -        if (nand->isPortFailed) return SSF_NAND_NONE;
          b = SSF_NAND_NONE;
      }

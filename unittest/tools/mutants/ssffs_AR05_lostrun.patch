@@ -4,10 +4,10 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1867,7 +1867,7 @@ static SSF_NOINLINE void _SSFFSMountLayo
+@@ -1858,7 +1858,7 @@ static SSF_NOINLINE void _SSFFSMountLayo
+         }
  
-         /* Mount looks one slot past an erased one, so it would not find a slot written after two */
-         /* lost ones that later read erased: two or more at the end leave no room                 */
+         /* Mount looks one slot past an erased one: two or more lost at the end leave no room */
 -        _SSFFSMountGap(vol, i, k, isPlaced && (lostRun < 2u), isLost);
 +        _SSFFSMountGap(vol, i, k, isPlaced, isLost);
      }

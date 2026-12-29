@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssfnand.c
 +++ b/_storage/ssfnand.c
-@@ -1170,7 +1170,7 @@ static bool _SSFNANDLook(SSFNAND_t *nand
+@@ -1335,7 +1335,7 @@ static bool _SSFNANDLook(SSFNAND_t *nand
              if (kind == SSF_NAND_PAGE_CLEAN) return true;
              mark = nand->readBuf[(uint32_t)nand->geo.pageSize + nand->geo.bbmOffset];
              for (i = 0; i < 8u; i++) { if (((mark >> i) & 1u) == 0) clear++; }
 -            lookOut->isMarked = (clear > SSF_NAND_MARK_FLIPS);
 +            lookOut->isMarked = (clear > 0);
          }
-         if (kind < SSF_NAND_PAGE_HDR) continue;
-         if (hdr.kind != SSF_NAND_KIND_MAP)
+         /* Do all copies before the last first one read, and it not? Then no older map counts */
+         if ((p == (SSF_NAND_MAP_START - 1u)) && (kind == SSF_NAND_PAGE_NOHDR) &&

@@ -1,0 +1,15 @@
+Control: A reader passes the erased rest of an older sector with no outcome, also where an erase took records.
+Entry: LR03, LR07
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -3045,7 +3045,7 @@ static SSFFSRStep_t _SSFFSRReaderRecHdr(
+         }
+         /* No, skip the sector; is it the unwritten rest of a torn one? If not, records are lost */
+         isGood = isGood && _SSFFSRIsErased(work, SSF_FSR_REC_HDR_SIZE) &&
+-                 _SSFFSRIsRestOfTear(vol, reader);
++                 (_SSFFSRIsRestOfTear(vol, reader) || true);
+         /* A rest too short for a header never held a record */
+         if ((reader->pos > (SSF_FSR_SECTOR_SIZE - SSF_FSR_REC_HDR_SIZE)) &&
+             (reader->pos < SSF_FSR_SECTOR_SIZE)) isGood = true;

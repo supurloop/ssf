@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1564,6 +1564,8 @@ static SSF_NOINLINE SSFFSOutcome_t _SSFF
-             /* used: a bit of a cut erase may be weak. A header a cut Format may have left goes   */
-             /* before a change is acknowledged                                                    */
+@@ -1569,6 +1569,8 @@ static SSF_NOINLINE SSFFSOutcome_t _SSFF
+         {
+             /* Yes, a cut or decay left it: erased before use, before a change if it may return */
              sec->marks = SSF_FS_MARK_NO_HEADER;
 +            if (_SSFFSCheckErased(vol, SSF_FS_SECTOR_OFFSET(i), SSF_FS_SECTOR_SIZE))
 +            { sec->state = SSF_FS_SECTOR_ERASING; }
-             if (_SSFFSMayHeaderReturn(vol->ctx, i, gen, true)) sec->marks |= SSF_FS_MARK_LEFTOVER;
+             if (_SSFFSMountIsLeftover(vol->ctx, i, gen)) sec->marks |= SSF_FS_MARK_LEFTOVER;
              continue;
          }

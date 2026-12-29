@@ -1,0 +1,168 @@
+AUDIT 5 OF THE _storage MODULES: SECURITY, CORRECTNESS, RELIABILITY, COMPLIANCE
+====================================================================================================
+Date:     2026-12-28
+Code:     c99fc124 (branch mqtt), frozen copy in /var/tmp/ssf-audit5/src. The reviewers changed no code.
+Modules:  ssfcfg, ssffs, ssffsr, ssfnand, ssffssim, ssfnandsim, their tests, tools and documents.
+Standard: wip/fs_fsr_assurance_spec.txt, wip/fs_nand_assurance_spec.txt, claude.ssf, docs/_storage/.
+
+HOW IT WAS DONE
+  Six reviewers at the same time, one slice each, on a copy without the earlier audits. A finding had to
+  be a deviation from a standard or document, a fault nothing covers, a likely field problem, or evidence
+  that does not show what the standard says it shows. Wishes for another standard were left out.
+  Slices: 1 ssffs, 2 ssffsr, 3 ssfnand, 4 ssfcfg and simulators, 5 security, 6 evidence, tools, documents.
+  Reports and programs: /var/tmp/ssf-audit5/sN/report.txt; brief: /var/tmp/ssf-audit5/brief.txt.
+  Rechecked by the lead: the reproductions of E3-01, E1-01, E2-01, E2-02, E4-01 and E5-01 were run again and
+  gave the reported output. The Notes and Infos were not rechecked before their fixes.
+
+COUNTS    High 1   Medium 0 (E3-02 is Medium by the letter of ssfnand's CHANGE CONTROL, a document sentence)
+          Low 7   Note 3 (ssfnand)   Info 6
+  Severity scale as in audit 4; ssfnand by its CHANGE CONTROL.
+
+VERDICT
+  Converged: ssfcfg, ssffssim, security (nothing forged returned, no memory error in 5.8 million hostile images,
+  no keystream repeat, no secret left behind), the evidence (all 463 mutants as expected, every tool passes).
+  Not converged at the audit: ssfnand has one lock path (E3-01: one cut and one decayed map copy leave the
+  device read-only for good). ssffs and ssffsr have one narrow path each (E1-01, E2-01, E2-02), all Low.
+
+STATUS    Each entry is marked in place when fixed. 2026-12-29: all fixed but four wordings of the frozen
+          standards that wait for the user's approval (E6-04, E6-05 T03, E2-03 LR15, E2-01 LR03/LR07 limit).
+
+====================================================================================================
+HIGH
+====================================================================================================
+E3-01  High (NA07 refuted inside NF), P2  ssfnand: read-only for good after one cut and one decayed map copy
+       [reproduced, rechecked]
+  Where:  ssfnand.c _SSFNANDLook (isSure wants a header in the map's fourth first copy), _SSFNANDMountMaps,
+          _SSFNANDHoldWritten.
+  Rule:   NA07, NP13 (K = 4 + 2 x n spare blocks); ssfnand.md "any one page of the map may be lost with no
+          effect".
+  What:   A map block is full of commits, so every free block starts with a page of that epoch and a commit
+          above 0. The next commit starts a new map block (4 copies, acknowledged). The erase of the old map
+          block is cut and leaves its first pages reading. Then the fourth copy of the new map decays. Mount
+          takes the new map as whole but not sure, goes on to the old one, finds only its commit 0 and holds
+          every free block. No program or erase succeeds at any later mount; data still reads.
+  Evidence: s3/e301/e301 at 12 to 20 blocks, e301m at the default 24 spares; three controls write normally.
+          Not reached by nandfuzz, by nandcheck's complete searches (4 and 6 pages a block) or by random walks.
+  Standard change: no.
+  FIXED 2026-12-29: a map whose first three copies all read and whose fourth holds something that does not
+          read is sure (_SSFNANDLook). The reviewer's rule (two good copies) was refuted by the checker's
+          walks with a silent erase (residue in the fourth page, a cut second copy: data lost) and is now the
+          mutant ssfnand_NA01_begunany, found by the unit test and by run.sh faults. Unit test
+          _SSFNANDUTSureMaps, mutant ssfnand_NA07_begun; e301 at 12 to 20 blocks writes again.
+
+====================================================================================================
+LOW
+====================================================================================================
+E1-01  Low, P1  ssffs: a removed file is back, or Mount fails TOO_MANY_FILES, after one cut erase
+       [reproduced, rechecked]
+  Where:  ssffs.c _SSFFSMayHeaderReturn (only a generation above the volume's counted), _SSFFSMayHoldRecords.
+  Rule:   AR11, AR05, C10.
+  What:   A cut erase leaves both retirement units erased, an old record whole and a header that reads bad at
+          one Mount and good at a later one (F02 with F07). The sector is not erased before the first change;
+          a Remove's deletion record is released before the sector is erased; the old record then returns.
+  Evidence: s1/h/repro1.c at program units 1 and 16, and with the index full.
+  Standard change: no.
+  FIXED 2026-12-29: a sector with no header whose body is not blank, and one with a header of the volume's
+          own generation that may return, is erased before the first change (_SSFFSMountIsLeftover). Unit
+          test _SSFFSUTCutEraseRecords, mutant ssffs_AR05_cuterase. ssffs.md says so (E1-02).
+
+E2-01  Low, P2  ssffsr: readers pass acknowledged records in a partly erased oldest sector with no outcome
+       [reproduced, rechecked]
+  Where:  ssffsr.c _SSFFSRReaderRecHdr (an erased record header in a sector that is not the head).
+  Rule:   ssffsr.md "its records read CORRUPT until the next open drops it"; LR03, LR07.
+  What:   One lasting bad sector; the open that passes it erases the oldest window sector; the erase is cut and
+          leaves the header and first records, the rest erased, with the erased part starting at a record
+          header (program unit 16). A reader goes on to the next sector with OK.
+  Evidence: s2/repro/e2_01.c at 16/512 and 16/4096.
+  Standard change: no for a code fix; a limit in LR03 and LR07 otherwise.
+  FIXED 2026-12-29: an erased record header in an older sector passes with no outcome only as the rest of a
+          tear (bytes after it, or a bad record right before it); else CORRUPT (_SSFFSRIsRestOfTear). Unit
+          test _SSFFSRUTErasedRest, mutant ssffsr_LR03_erasedrest. Left: an erase that took whole records and
+          left bytes after them is still passed silently; ssffsr.md says so. A limit in LR03 and LR07 for
+          it waits for the user's approval.
+
+E2-02  Low, P2  ssffsr: Format returns OK while the old log survives, after a read outage that ends in the call
+       [reproduced, rechecked]
+  Where:  ssffsr.c _SSFFSRFormatScan, SSFFSRFormat.
+  Rule:   ssffsr.md Format ("Creates an empty volume"); LR13 covers only "no header reads at all".
+  What:   The outage hides the newest header and ends before Format's erases. Format numbers its header below
+          the hidden one and returns OK. The next Mount finds the old log (or KEY with a new key, or offsets
+          used again).
+  Evidence: s2/repro/e2_02.c (12 of 1792 outages), e2_02k.c.
+  Standard change: yes, LR13 gets the partial outage (approved by the user 2026-12-28).
+  FIXED 2026-12-29: Format looks twice when some headers do not read and returns DEVICE, nothing written,
+          unless the same ones fail both times (_SSFFSRFormatLook). Unit test _SSFFSRUTFormatOutage, mutant
+          ssffsr_LR13_formatoutage; LR13 amended; ssffsr.md. e2_02.c and e2_02k.c: 0 of 1792.
+
+E4-01  Low, P2  ssfnandsim: traps the unmodified ssfnand inside the fault bounds  [reproduced, rechecked]
+  Where:  ssfnandsim.c SSFNANDSimPageProgram (used page), _SSFNANDSimErasePart; ssfnandsim.md.
+  Rule:   NA12 as tools/fsnandcheck applies it; NF03, NF04, D4.
+  What:   A program cut NEARLY_ERASED leaves a used page that reads erased with CORRECTED. An erase of the
+          block that fails PART leaves it so. ssfnand takes the page as erased and programs it: the simulator
+          asserts. After an erase cut NEARLY_ERASED and a PART erase the same program is accepted.
+  Evidence: s4/nand_t4.c on three seeds; nand_t1.c lines 1a to 1e.
+  Standard change: no.
+  FIXED 2026-12-29: a used page that is nearly erased, or whose last read was faulted to erased, may be
+          programmed (the second lands torn); test _SSFNANDSimUTPartEraseReadsErased; ssfnandsim.md.
+
+E5-01  Low, P3  ssffsr: a service cursor of a keyed volume can be lowered without the key
+       [reproduced, rechecked]
+  Where:  ssffsr.c SSFFSRMount ("lower it to a boundary"), _SSFFSRBoundaryAtOrBefore.
+  Rule:   LS03 "Refuted by: a ... cursor ... that comes from bytes ssffsr did not write"; ssffsr.md "cannot forge
+          records, cursors or window starts".
+  What:   Mount lowers each cursor to the record boundary at or before it by the record headers, which carry
+          a CRC-32 only. Two forged headers moved ServiceTell(0) from 574 to 37. Only lowered, inside its
+          sector; nothing forged is returned.
+  Evidence: s5/h/t_ls03.c.
+  Standard change: no for a code fix; a limit in LS03 otherwise.
+  FIXED 2026-12-29: on an encrypted volume a cursor inside a record, or in a sector's unused end, is lowered
+          to the sector's start, which the authenticated header gives. Unit test _SSFFSRUTForgedCursor,
+          mutant ssffsr_LS03_cursorforged.
+
+E6-02  Low  FIXED 2026-12-29 (all rerun on the fixed files and recorded).
+       slow_runs.txt has no run of the exhaustive, endurance and hostile-image rows on today's ssffs.c,
+       ssffsr.c and ssffssim.c (T12). The reviewer ran them: all pass.
+E6-03  Low  FIXED 2026-12-29 (comments only; token streams unchanged; ssfnand.c 118 questions).
+       claude.ssf: (a) ssfnand.c has one question comment for 176 ifs; (b) five "(FSR-n)" tags in ssffsr.c
+       comments; (c) the two stack wipes have 3-line headers; (d) about 105 inline comments of 2 or 3 lines;
+       (e) eight functions share a header or have none.
+
+====================================================================================================
+NOTES (ssfnand: no NA entry refuted) AND THE DOCUMENT FIGURE
+====================================================================================================
+E3-02  FIXED 2026-12-29 (the condition and the cold-sector ratio are in the sentence).
+       ssfnand.md's wear figure ("within 60 erases of the mean ... at most 1.4") holds only if every sector is
+       rewritten; with cold sectors max - mean 93 and 121, ratio 1.60 (s3/wear). Medium by the letter of NA15.
+E3-03  FIXED 2026-12-29.
+       ssfnand.md: only a program or erase is said to set IsRemountNeeded; SSFNANDTask's scrub sets it too.
+E6-01  FIXED 2026-12-29 (MAX_FAILS 12, MAX_SETS 24, TRAIL 6000; a history left out makes NOT COMPLETE, exit 2;
+       28 searches, none left out).
+       fsnandcheck prints COMPLETE while it drops histories when its table of failed contents (MAX_FAILS 3) is
+       full, in 10 of 28 searches. With 12 nothing is dropped and nothing is found.
+E6-04  OPEN: the sentence of NT01 waits for the user's approval.
+       NT01 says the checker carries NA01 to NA08; it cannot find an NA05 mutant (NT03 and the unit tests do).
+       Needs one sentence of NT01.
+
+====================================================================================================
+INFO
+====================================================================================================
+E1-02  FIXED 2026-12-29.
+       ssffs.md: the first WriteFile or Remove after a Mount can cost an erase after any cut erase, not only a
+       cut Format (lines 35, 150, 183).
+E1-03  FIXED 2026-12-29 (figures as seen: 3, 5 and 6).
+       ssffs.md's IS_BUSY polls per call (3 and 5) are low: 6 in a WriteFile and 5 in a Remove without faults.
+E2-03  ssffsr.md FIXED 2026-12-29; the LR15 limit's wording waits for the user's approval.
+       ssffsr.md and the LR15 limit name only a cut; a DEVICE return while an open passes bad sectors leaves the
+       oldest sector partly erased too.
+E4-02  FIXED 2026-12-29 with E6-03 d.
+       Two-line reason comments in function bodies (ssfcfg.c and both simulators); see E6-03 d.
+E5-02  FIXED 2026-12-29 (Mount draws once and drops it; unit check in every keyed Mount, mutant
+       ssffsr_LS08_seedkept; the dead-stack control hit moved from Append to Mount).
+       After a keyed SSFFSRMount the caller's seed is in vol->prng.entropy until the first nonce (LS08).
+E6-05  The patch's Entry line FIXED 2026-12-29; T03's mutant name waits for the user's approval.
+       T03 names a mutant ssfnand_U5_badread (it is ssfnand_NA10_badread); ssfnand_NA14_tries lists its entries
+       in an order the README table contradicts.
+
+NOT COVERED BY THE REVIEWERS
+  Threads (C12, C15) beyond fsrace; F05; stack on targets; T01's trace; the full unit suite; 32-bit hosts; the
+  NUP fault-stride split runs; ssffsr every-bit at 64 KB.

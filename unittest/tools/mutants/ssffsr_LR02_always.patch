@@ -4,12 +4,13 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -2517,7 +2517,7 @@ static SSFFSRStep_t _SSFFSRReaderRecHdr(
+@@ -3044,8 +3044,7 @@ static SSFFSRStep_t _SSFFSRReaderRecHdr(
+             return SSF_FSR_STEP_STOP;
          }
-         /* No, skip the sector; an erased header is the unwritten rest of a torn sector, */
-         /* and a rest too short for a header never held a record (FSR-10)                */
--        isGood = (isGood && _SSFFSRIsErased(work, SSF_FSR_REC_HDR_SIZE)) ||
-+        isGood = true ||
-                  ((reader->pos > (SSF_FSR_SECTOR_SIZE - SSF_FSR_REC_HDR_SIZE)) &&
-                   (reader->pos < SSF_FSR_SECTOR_SIZE));
-         /* Was nothing lost: the next sector reached past such a rest? */
+         /* No, skip the sector; is it the unwritten rest of a torn one? If not, records are lost */
+-        isGood = isGood && _SSFFSRIsErased(work, SSF_FSR_REC_HDR_SIZE) &&
+-                 _SSFFSRIsRestOfTear(vol, reader);
++        isGood = true;
+         /* A rest too short for a header never held a record */
+         if ((reader->pos > (SSF_FSR_SECTOR_SIZE - SSF_FSR_REC_HDR_SIZE)) &&
+             (reader->pos < SSF_FSR_SECTOR_SIZE)) isGood = true;

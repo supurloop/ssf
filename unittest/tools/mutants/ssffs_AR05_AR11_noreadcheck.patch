@@ -4,8 +4,8 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1169,7 +1169,7 @@ static bool _SSFFSReadSlot(SSFFSVol_t *v
-     /* file from Mount                                                                    */
+@@ -1178,7 +1178,7 @@ static bool _SSFFSReadSlot(SSFFSVol_t *v
+     /* Does the slot read good? If not it is read once more: one wrong read must not hide a file */
      if (_SSFFSRead(vol, SSF_FS_SLOT_OFFSET(i, k), buf, sizeof(buf)) &&
          _SSFFSIsSlotGood(vol, i, k, buf, slotOut))
 -    { return _SSFFSIsDataPlaced(slotOut, k) && (_SSFFSIsSlotVoid(vol, i, k) == false); }

@@ -924,14 +924,25 @@ static bool _SSFFSRUTIsVolZero(const SSFFSRVol_t *vol)
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSRUTMountKeyed(SSFFSRVol_t *vol, SSFFSROutcome_t *outcomeOpt)
 {
+    bool isMounted;
+
     /* Mount requires an unmounted volume: a stack volume may hold a mounted one's bytes */
     memset(vol, 0, sizeof(SSFFSRVol_t));
 
     /* A fresh seed per keyed Mount, as from a hardware RNG at each boot */
     if (_ssfFSRUTKeyOpt != NULL) _SSFFSRUTNextSeed();
-    return SSFFSRMount(vol, &_ssfFSRUTSim, SSF_FSR_UT_SECTORS, _ssfFSRUTKeyOpt,
-                       (_ssfFSRUTKeyOpt == NULL) ? 0 : SSF_FSR_KEY_SIZE,
-                       (_ssfFSRUTKeyOpt == NULL) ? NULL : _ssfFSRUTSeed, outcomeOpt);
+    isMounted = SSFFSRMount(vol, &_ssfFSRUTSim, SSF_FSR_UT_SECTORS, _ssfFSRUTKeyOpt,
+                            (_ssfFSRUTKeyOpt == NULL) ? 0 : SSF_FSR_KEY_SIZE,
+                            (_ssfFSRUTKeyOpt == NULL) ? NULL : _ssfFSRUTSeed, outcomeOpt);
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+    /* The seed itself is not kept in the nonce generator (LS08) */
+    if (isMounted && (_ssfFSRUTKeyOpt != NULL))
+    {
+        SSF_ASSERT(memcmp(vol->prng.entropy, _ssfFSRUTSeed,
+                          SSF_MIN(sizeof(vol->prng.entropy), sizeof(_ssfFSRUTSeed))) != 0);
+    }
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
+    return isMounted;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3713,6 +3724,102 @@ static void _SSFFSRUTBreakRecHdr(uint16_t i, uint64_t start, uint64_t offset)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests an older sector whose records from the third on read erased, as a cut erase can    */
+/* leave it (LR03, LR07): a reader gets CORRUPT there, once, then the next sector's records.     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTErasedRest(void)
+{
+    SSFFSRVol_t vol;
+    SSFFSRReader_t reader;
+    uint64_t start;
+    uint64_t cut = 0;
+    uint32_t pos;
+    uint16_t b;
+    uint16_t n = 0;
+    uint8_t key;
+
+    for (key = 0; key < (1u + SSF_FSR_ENABLE_ENCRYPTION); key++)
+    {
+        _ssfFSRUTKeyOpt = (key != 0u) ? _ssfFSRUTKey : NULL;
+        _SSFFSRUTFreshVolume(&vol);
+        b = vol.head;
+        start = vol.headStart;
+        for (n = 0; vol.head == b; n++)
+        {
+            if (n == 2u) cut = vol.endOffset;
+            _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(12u), true);
+        }
+        SSF_ASSERT(n > 3u);
+        pos = SSF_FSR_RECORD_AREA + (uint32_t)(cut - start);
+        memset(&_ssfFSRUTMem[((size_t)b * SSF_FSR_SECTOR_SIZE) + pos], 0xff,
+               SSF_FSR_SECTOR_SIZE - pos);
+        SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+        _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, SSF_FSR_UT_LEN(12u));
+        _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, SSF_FSR_UT_LEN(12u));
+        _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_CORRUPT, 0);
+        _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_OK, SSF_FSR_UT_LEN(12u));
+        _SSFFSRUTRead(&vol, &reader, SSF_FSR_OUTCOME_END, 0);
+        SSFFSRUnmount(&vol);
+        _SSFFSRUTSimDeInit();
+    }
+    _ssfFSRUTKeyOpt = NULL;
+}
+
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests record headers forged without the key in a service cursor's sector (LS03): the     */
+/* first shorter than the record there, a second at its end that reaches past the cursor. Mount  */
+/* lowers the cursor to the sector's start, which its header gives, not to the forged boundary.  */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTForgedCursor(void)
+{
+    SSFFSRVol_t vol;
+    SSFFSRRecHdr_t hdr;
+    const uint8_t *keyOpt = _ssfFSRUTKeyOpt;
+    const uint16_t len = (uint16_t)SSF_FSR_UT_LEN(40u);
+    uint64_t start;
+    uint64_t through = 0;
+    uint32_t base;
+    uint32_t shortSize;
+    uint16_t b;
+    uint16_t n;
+
+    _ssfFSRUTKeyOpt = _ssfFSRUTKey;
+    shortSize = SSF_FSR_RECORD_SIZE(1u, _SSFFSRUTCheckSize());
+    /* Is a record of one byte as long as the test's? Then no boundary can be forged */
+    if (shortSize != SSF_FSR_RECORD_SIZE((uint32_t)len, _SSFFSRUTCheckSize()))
+    {
+        _SSFFSRUTFreshVolume(&vol);
+        b = vol.head;
+        start = vol.headStart;
+        for (n = 0; vol.head == b; n++)
+        {
+            _SSFFSRUTAppendRec(&vol, len, true);
+            if (n == 0u) through = vol.endOffset;
+        }
+        SSF_ASSERT(n > 2u);
+        SSF_ASSERT(SSFFSRService(&vol, 0, through, NULL));
+        SSFFSRUnmount(&vol);
+
+        base = ((uint32_t)b * SSF_FSR_SECTOR_SIZE) + SSF_FSR_RECORD_AREA;
+        hdr.type = SSF_FSR_REC_TYPE_DATA;
+        hdr.consumer = 0;
+        hdr.length = 1u;
+        _SSFFSRRecHdrEncodeForTest(&hdr, &_ssfFSRUTMem[base], SSF_FSR_REC_HDR_SIZE);
+        hdr.length = len;
+        _SSFFSRRecHdrEncodeForTest(&hdr, &_ssfFSRUTMem[base + shortSize], SSF_FSR_REC_HDR_SIZE);
+
+        SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+        SSF_ASSERT(SSFFSRServiceTell(&vol, 0) == start);
+        SSF_ASSERT(SSFFSRService(&vol, 0, SSFFSRServiceTell(&vol, 0), NULL));
+        SSFFSRUnmount(&vol);
+        _SSFFSRUTSimDeInit();
+    }
+    _ssfFSRUTKeyOpt = keyOpt;
+}
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests FROM_LAST after Mount: a newest data record that fails its check (fsr_from_last    */
 /* L05, LD04 a); with no data record in the head, the walk back through older window sectors     */
 /* (L04, LD01 a, LD02 a).                                                                        */
@@ -5366,6 +5473,63 @@ static void _SSFFSRUTNoAnswerOnce(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests a flash that stops answering for a few reads of a Format over a log (LR13), from   */
+/* each read in turn, with the helpers' key: DEVICE, or a new empty volume beyond the old log;   */
+/* never OK with the old log back at the next Mount.                                             */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTFormatOutage(void)
+{
+    static const uint32_t counts[] = { 2u, 4u, 8u, 2u * SSF_FSR_UT_SECTORS };
+    SSFFSRVol_t vol;
+    SSFFSROutcome_t outcome;
+    uint64_t oldEnd;
+    uint8_t salt[SSF_FSR_SALT_SIZE];
+    uint32_t r;
+    uint32_t oks = 0;
+    uint32_t refused = 0;
+    uint16_t b;
+    uint8_t w;
+    uint8_t moves;
+
+    memcpy(salt, _ssfFSRUTSalt, sizeof(salt));
+    salt[7] ^= 0x5au;
+    for (w = 0; w < (sizeof(counts) / sizeof(counts[0])); w++)
+    {
+        for (r = 0; r < (6u * SSF_FSR_UT_SECTORS); r++)
+        {
+            _SSFFSRUTFreshVolume(&vol);
+            for (moves = 0; moves < 2u; moves++)
+            {
+                b = vol.head;
+                while (vol.head == b) _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(40u), true);
+            }
+            oldEnd = vol.endOffset;
+            SSFFSRUnmount(&vol);
+            SSFFSSimReadOutageAt(&_ssfFSRUTSim, r, counts[w]);
+            outcome = SSF_FSR_OUTCOME_MAX;
+            if (SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, _ssfFSRUTKeyOpt,
+                             (_ssfFSRUTKeyOpt == NULL) ? 0 : SSF_FSR_KEY_SIZE,
+                             (_ssfFSRUTKeyOpt == NULL) ? NULL : salt, &outcome))
+            {
+                SSF_ASSERT(outcome == SSF_FSR_OUTCOME_OK);
+                SSFFSSimReadOutageAt(&_ssfFSRUTSim, 0, 0);
+                SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+                SSF_ASSERT((vol.startOffset == vol.endOffset) && (vol.startOffset >= oldEnd));
+                SSFFSRUnmount(&vol);
+                oks++;
+            }
+            else
+            {
+                SSF_ASSERT(outcome == SSF_FSR_OUTCOME_DEVICE);
+                refused++;
+            }
+            _SSFFSRUTSimDeInit();
+        }
+    }
+    SSF_ASSERT((oks > 0u) && (refused > 0u));
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests a flash that does not answer, plain and encrypted.                                 */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRUTNoAnswer(void)
@@ -5374,9 +5538,11 @@ static void _SSFFSRUTNoAnswer(void)
 
     _ssfFSRUTKeyOpt = NULL;
     _SSFFSRUTNoAnswerOnce();
+    _SSFFSRUTFormatOutage();
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
     _ssfFSRUTKeyOpt = _ssfFSRUTKey;
     _SSFFSRUTNoAnswerOnce();
+    _SSFFSRUTFormatOutage();
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
     _ssfFSRUTKeyOpt = keyOpt;
 }
@@ -10900,6 +11066,10 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTReadEdges();
     _SSFFSRUTFromLast();
     _SSFFSRUTFromLastWalk();
+    _SSFFSRUTErasedRest();
+#if SSF_FSR_ENABLE_ENCRYPTION == 1
+    _SSFFSRUTForgedCursor();
+#endif /* SSF_FSR_ENABLE_ENCRYPTION */
     _SSFFSRUTService();
     _SSFFSRUTServiceCrafted();
     _SSFFSRUTCraftedCursor();

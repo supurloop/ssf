@@ -4,10 +4,10 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -4376,7 +4376,7 @@ static bool _SSFFSReclaimPlan(SSFFSVol_t
-     /* Is v planned as holding nothing live, though records are in it? A slot read that */
-     /* failed brought its live bytes to 0: count them again, which counts at least      */
-     /* the slot of each record, so the plan gets a destination                          */
+@@ -4315,7 +4315,7 @@ static bool _SSFFSReclaimPlan(SSFFSVol_t
+     if (_SSFFSStepPlan(vol->sector, vol->sectorCount, vol->activeSector, v, stepOut, &after) ==
+         false) return false;
+     /* Is v planned as holding nothing live, though records are in it? Then count again */
 -    if ((stepOut->dest == SSF_FS_NO_SECTOR) && _SSFFSHasRecordsIn(vol, v))
 +    if (0)
      {

@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -4192,7 +4192,7 @@ static SSF_NOINLINE bool _SSFFSUseOtherC
-         /* whose erase failed does not                                                        */
+@@ -4140,7 +4140,7 @@ static SSF_NOINLINE bool _SSFFSUseOtherC
+         /* Is it v, or no data sector? One excluded as an unreadable source still counts */
          if ((i == v) || ((vol->sector[i].state != SSF_FS_SECTOR_DATA) &&
                           ((vol->sector[i].state != SSF_FS_SECTOR_EXCLUDED) ||
 -                          ((vol->sector[i].marks & SSF_FS_MARK_SOURCE) == 0)))) continue;
 +                          true))) continue;
          for (k = 0; k < vol->sector[i].slotCount; k++)
          {
-             /* Is it a copy of the same extent (name and sequence name the version, so the       */
+             /* Is it a copy of the same extent, by name and sequence, with its data intact? */

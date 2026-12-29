@@ -4,9 +4,9 @@ Caught-by: unit
 
 --- a/_storage/ssfnand.c
 +++ b/_storage/ssfnand.c
-@@ -532,7 +532,6 @@ static bool _SSFNANDWritePage(SSFNAND_t
-     memcpy(&nand->writeBuf[_SSFNANDCopyB(nand)], nand->writeBuf, SSF_NAND_HDR_SIZE);
+@@ -590,7 +590,6 @@ static bool _SSFNANDWritePage(SSFNAND_t
  
+     /* Is a page of this block cached? Then the cache is dropped */
      if (nand->readBlock == block) nand->isReadValid = false;
 -    nand->isPortFailed = false;
      isOK = SSF_NAND_PORT_PROGRAM(nand->portCtx, block, page, nand->writeBuf, NULL);

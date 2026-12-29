@@ -56,8 +56,8 @@ no heap.
   on, and [`SSFNANDIsRemountNeeded()`](#ssfnandisremountneeded) returns `true`: unmount the volumes
   and the layer and mount them again ([Usage](#usage)). The page is then gone or reads again, and
   what was there before it stands. The upper volumes report this only as `DEVICE` on every write.
-  Only a program or an erase sets it: between the mount and the first of them, an upper read of
-  that page can return `DEVICE` first.
+  Only a program, an erase or the scrub of [`SSFNANDTask()`](#ssfnandtask) sets it: between the
+  mount and the first of them, an upper read of that page can return `DEVICE` first.
 - **Spare blocks:** a cut or a port outage while the map or a sector is being written can keep 2
   more blocks until a later write completes, and a page that no longer corrects 2 more until its
   block is erased. So writes work as long as the device has `sectors + 4 + 2 x n` good blocks, with
@@ -104,8 +104,10 @@ no heap.
   the whole device that is not kept. A block erased ahead and not used before a reboot loses its
   count: it takes the lowest one read, and is erased again before use. Measured on 40 to 128
   blocks and 8 to 32 sectors, with a boot every 1 to 300 programs:
-  - `SSF_NAND_PRE_ERASED` `0`: the most worn block stays within 60 erases of the mean at any
-    reboot rate, so the ratio nears 1 as the device ages (at most 1.4 at a mean of 100 or more).
+  - `SSF_NAND_PRE_ERASED` `0`, every sector rewritten: the most worn block stays within 60
+    erases of the mean at any reboot rate, so the ratio nears 1 as the device ages (at most 1.4
+    at a mean of 100 or more). A sector that is never rewritten keeps its block, which takes no
+    more erases: the other blocks then take blocks / (blocks - such sectors) times the mean.
   - `1` and up: each boot can cost the same block one more erase, so the most worn block has up to
     one erase per boot more than the mean, plus 60. The ratio has no useful bound: 1.1 to 6 times
     the mean at `2` with a boot every 20 to 100 programs, highest on many blocks with few sectors;
@@ -633,8 +635,8 @@ bool SSFNANDIsRemountNeeded(SSFNAND_t *nand);
 
 Tells why programs and erases fail: a page a power cut left marginal read at Mount and has failed
 since ([Notes](#notes)). Check it when an upper module returns `DEVICE`. Rare: it takes a cut and a
-page that fails between the mount and the first write. A program or an erase sets it, a read
-does not: after `DEVICE` from an upper read with this still `false`, try a write or mount again.
+page that fails between the mount and the first write. A program, an erase or the task's scrub
+sets it, a read does not: after `DEVICE` from an upper read with this still `false`, try a write or mount again.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

@@ -4,9 +4,9 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -2039,7 +2039,7 @@ bool SSFFSRMount(SSFFSRVol_t *vol, void
-     /* A new id per mount, never 0, so readers of an earlier mount are rejected. It is counted in */
-     /* the volume: Mounts of different volumes may overlap (FSR-8)                                */
+@@ -2540,7 +2540,7 @@ bool SSFFSRMount(SSFFSRVol_t *vol, void
+ 
+     /* A new id per mount, never 0, counted in the volume: readers of earlier mounts are rejected */
      vol->mountId++;
 -    if (vol->mountId == 0) vol->mountId++;
 +

@@ -34,7 +34,8 @@ encryption; no heap.
   ([Encryption](#encryption)).
 - **Unchanged writes:** writing identical data does no program or erase (`UNCHANGED`), so
   settings can be written unconditionally. One exception: the first write or remove after a cut
-  may mark the cut records void (Weak bits, below).
+  may mark the cut records void, or erase a sector an erase or Format was cut in (Weak bits,
+  below).
 - **Mount reads only**, so mounting after a cut is safe. Damaged files never fail Mount; they
   show up when read.
 - **Bit decay** damages at most one file. Headers and deletion records are stored twice, so one
@@ -148,9 +149,11 @@ encryption; no heap.
   `true`, but if the bit reads 0 later that change is lost, and the file reads its older version,
   or a removed one is back (`OK` or `OLDER_VERSION`).
 - **Cut erase or Format:** a sector that has no header at Mount may hold weak bits even if it
-  reads blank, and a header a Format was cut in may read good later and end the volume that went
-  on. So the first is erased before it is used, and the second before a change is acknowledged,
-  `UNCHANGED` and `NOT_FOUND` included. If that erase fails, the call returns `DEVICE` and the
+  reads blank. A header an erase or a Format was cut in may read good later, and end the volume
+  that went on or bring back the records under it; so may one that is gone while bytes after
+  it are not blank. So the first is erased before it is used, and the others before a change is
+  acknowledged, `UNCHANGED` and `NOT_FOUND` included: the first `WriteFile` or `Remove` after such
+  a cut costs an erase. If that erase fails, the call returns `DEVICE` and the
   sector is out of use until the next Mount; the next call goes on without it, and until an erase
   succeeds the header may still come back. `SSFFSFormat()` erases such headers too.
 - **Cut retirement:** reclaim retires a sector with two marks before it erases it. If just one
@@ -180,7 +183,7 @@ encryption; no heap.
   | Outcome | Returned by | Meaning |
   |---------|-------------|---------|
   | `OK` | all | Done |
-  | `UNCHANGED` | `WriteFile`, `Reclaim` (true) | Data already stored / nothing reclaimed; no flash activity, except that a `WriteFile` may void cut records |
+  | `UNCHANGED` | `WriteFile`, `Reclaim` (true) | Data already stored / nothing reclaimed; no flash activity, except that the first `WriteFile` after a cut may void cut records or erase a sector an erase was cut in |
   | `OLDER_VERSION` | `ReadFile`, `Size` (true) | Newest version unreadable; an earlier one used: the one just before it, or an older one if reclaim has erased that. `Size` reports it once a `ReadFile` or Mount has found the damage. Mount finds it in the newest record's data, and in its slot when one bit of the slot is wrong; with more of the slot wrong or unreadable Mount cannot tell whose record it was, and the earlier version reads `OK`. Until the file is written or removed; a later Mount reports `OK` once reclaim has erased the lost version's records, or once the first write or remove after a Mount has marked a damaged slot void. |
   | `NOT_FOUND` | `ReadFile`, `Size`, `ListNext` (false); `Remove` (true) | No such file (`ListNext`: no more files) |
   | `FULL` | `WriteFile`, `Remove` (false) | No space even after reclaim. A failed `WriteFile` can leave the file reading `OLDER_VERSION`, as Mount would. `Remove` only when a cut, device failure or decay left a record of the file partly marked void (one bit cleared, or its mark unreadable), until reclaim moves that record; Mount does not clear it, and with no erased sector to spare reclaim may not move it until other files are removed or rewritten. Other files' removes are not affected. After an erase failure or a bad read that repeats, until the next Mount: see `DEVICE`. |
@@ -471,8 +474,8 @@ example in `_opt/ssffs_opt.h`):
   returning; `READ` and `PROGRAM` must wait while the device is still erasing. A port with
   only a blocking erase erases in `ERASE_START` and returns `false` from `IS_BUSY`.
 - **What waits where:** ssffs never polls `IS_BUSY` in a loop. One call can poll it a few times, as
-  it finishes one erase and starts the next: in the unit tests at most 3 times in a Reclaim or
-  Remove and 5 in a WriteFile. A Reclaim that finds an erase still running polls once and returns
+  it finishes one erase and starts the next: without faults up to 3 times in a Reclaim, 5 in a
+  Remove and 6 in a WriteFile were seen, and a few more with failing erases. A Reclaim that finds an erase still running polls once and returns
   ([Timing](#notes)). With a
   non-blocking `ERASE_START`, a call that reads or programs while an erase runs waits in the port's
   `READ` or `PROGRAM`; pump `SSFFSReclaim()` until `moreWork` is `false` to keep that rare. Kick the

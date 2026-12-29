@@ -39,10 +39,10 @@
 #define RUN       1                    /* Bytes of a slot, all with one value. More than a page */
 #endif                                 /* holds, and a log record and an image have several     */
 #define SECTOR_SIZE (BYTES * RUN)
-#define MAX_SETS  8                    /* Contents a sector may have at once */
-#define MAX_FAILS 3                    /* Of those, by failed calls of one session */
+#define MAX_SETS  24                   /* Contents a sector may have at once */
+#define MAX_FAILS 12                   /* Of those, by failed calls of one session */
 #ifndef TRAIL
-#define TRAIL     1200                 /* Bytes of a history kept, to repeat it */
+#define TRAIL     6000                 /* Bytes of a history kept, to repeat it */
 #endif
 #define MAX_OPS   100000               /* Of the device in one step: more, and a call never ends */
 #define UNKNOWN   0xEEu                /* A byte not read yet at this mount */
@@ -1869,7 +1869,8 @@ static int Run(void)
     else
     {
         printf("%s %d writes deep: %llu states, %llu runs, %llu left out as a table was full, "
-               "%.0f s\n", sh->isStop ? "NOT COMPLETE" : "COMPLETE", maxDepth,
+               "%.0f s\n", (sh->isStop || (sh->capped != 0)) ? "NOT COMPLETE" : "COMPLETE",
+               maxDepth,
                (unsigned long long)sh->states, (unsigned long long)sh->runs,
                (unsigned long long)sh->capped, Now() - startTime);
     }
@@ -1880,7 +1881,8 @@ static int Run(void)
         printf("  %llu x %s, first %d writes deep with %d cuts in a row\n",
                (unsigned long long)sh->found[i], vioName[i], sh->minDepth[i], sh->minRow[i]);
     }
-    return isFound ? 1 : ((isRandom == 0) && sh->isStop) ? 2 : 0;
+    /* A history left out was not checked: the search is not complete */
+    return isFound ? 1 : ((isRandom == 0) && (sh->isStop || (sh->capped != 0))) ? 2 : 0;
 }
 
 int main(int argc, char **argv)

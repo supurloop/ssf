@@ -4,10 +4,10 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -3705,8 +3705,7 @@ static int16_t _SSFFSTakeEntry(SSFFSVol_
+@@ -3676,8 +3676,7 @@ static int16_t _SSFFSTakeEntry(SSFFSVol_
+         return (int16_t)e;
      }
-     /* No suspect could go. An erase finished on the way may have freed a deletion record's */
-     /* entry: it is taken, or the call would answer TOO_MANY_FILES with an entry free       */
+     /* No suspect could go; an erase finished on the way may have freed a deletion record's entry */
 -    f = _SSFFSFreeEntry(vol);
 -    return ((f >= 0) && ((vol->entry[f].flags & SSF_FS_ENTRY_SUSPECT) == 0)) ? f : -1;
 +    return -1;

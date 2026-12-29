@@ -4,10 +4,10 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1701,7 +1701,7 @@ static void _SSFFSMountGap(SSFFSVol_t *v
+@@ -1695,7 +1695,7 @@ static void _SSFFSMountGap(SSFFSVol_t *v
+     }
  
-     /* May a lost slot's data lie anywhere in the gap, looking erased if it starts with 0xFF, */
-     /* or may a later Mount find the sector retired and ignore a new record?                  */
+     /* May a lost slot's data lie in the gap, or may a later Mount find the sector retired? */
 -    if ((isPlaced == false) || isRetiring)
 +    if (isPlaced == false)
      {

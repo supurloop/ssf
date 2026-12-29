@@ -4216,6 +4216,7 @@ static void _SSFNANDUTMapPatrol(void)
 static void _SSFNANDUTTaskOutage(void)
 {
     uint16_t block;
+    uint16_t ahead;
     uint16_t i;
 
     /* An erase ahead */
@@ -4232,6 +4233,24 @@ static void _SSFNANDUTTaskOutage(void)
         SSF_ASSERT(SSFNANDTask(&_ssfNANDUTNand));
         SSF_ASSERT(_SSFNANDUTFailedBlocks() == 1u);
     }
+
+    /* Writes in a read outage take no block erased ahead: each would keep a page (NA07, NP13) */
+    _SSFNANDUTFresh();
+    SSF_ASSERT(_SSFNANDUTProgram(0, 0, 10, 1));
+    while (SSFNANDTask(&_ssfNANDUTNand)) { }
+    ahead = 0;
+    for (block = 0; block < SSF_NAND_UT_BLOCKS; block++)
+    { if (_ssfNANDUTNand.blockState[block] == SSF_NAND_UT_STATE_ERASED) ahead++; }
+    SSF_ASSERT(ahead == SSF_NAND_UT_AHEAD);
+    SSFNANDSimReadFailAt(&_ssfNANDUTSim, 0, UINT32_MAX);
+    for (i = 0; i < 6u; i++) SSF_ASSERT(_SSFNANDUTErase(0) == false);
+    SSFNANDSimReadFailAt(&_ssfNANDUTSim, 0, 0);
+    for (block = 0; block < SSF_NAND_UT_BLOCKS; block++)
+    { if (_ssfNANDUTNand.blockState[block] == SSF_NAND_UT_STATE_ERASED) ahead--; }
+    SSF_ASSERT(ahead == 0);
+    SSF_ASSERT(_SSFNANDUTMount());
+    SSF_ASSERT(_SSFNANDUTErase(0));
+    _SSFNANDUTCheck();
 
     /* The patrol */
     while (SSFNANDTask(&_ssfNANDUTNand)) { }

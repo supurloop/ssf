@@ -1,0 +1,109 @@
+AUDIT 6 OF THE _storage MODULES: RE-AUDIT AFTER THE FIXES OF AUDIT 5
+====================================================================================================
+Date:     2026-12-29
+Code:     42a77c51 (branch mqtt), frozen copy in /var/tmp/ssf-audit6/src. The reviewers changed no code.
+Standard: wip/fs_fsr_assurance_spec.txt, wip/fs_nand_assurance_spec.txt, claude.ssf, docs/_storage/.
+How:      Six fresh reviewers at once, one slice each, on a copy without the earlier audits, with the same brief
+          as audit 5 (/var/tmp/ssf-audit6/brief.txt) and the four open standard wordings of audit 5 named as
+          known. Slices: 1 ssffs, 2 ssffsr, 3 ssfnand, 4 ssfcfg and simulators, 5 security, 6 evidence, tools,
+          documents. Reports and programs: /var/tmp/ssf-audit6/sN/report.txt.
+Rechecked by the lead: G3-01 only (reproduced on 42a77c51). The others are as the reviewers report them.
+
+COUNTS    High 1 (an option value above the default)   Medium 5   Low 9   Note 1   Info 12
+          Severities are the reviewers'. G1-01 and G1-02 need a cut in a narrow window and marginal cells; both
+          reviewers say the owner may read their Mediums as Low (two independent faults).
+
+VERDICT
+  Security: converged, no finding (2.6 million altered keyed images, no key residue, no repeat).
+  ssfcfg: no finding. The fixes of audit 5 hold: no reviewer refuted one, and the evidence tools all pass
+  (470 mutants, 28 complete searches, 42 walks, 25 faults, fuzzers, deadstack, ctcheck).
+  Not converged: one lock path in ssfnand with SSF_NAND_PRE_ERASED 3 or more (G3-01), two marginal-bit paths
+  in ssffs (G1-01, G1-02), one outage path in ssffsr (G2-01), and simulator strictness (G4-01, G4-02).
+
+STATUS    Each entry is marked in place when fixed.
+
+====================================================================================================
+HIGH
+====================================================================================================
+G3-01  High (NA07 refuted), P2  ssfnand: read-only for good after port outages with SSF_NAND_PRE_ERASED >= 3
+       [reproduced, rechecked]
+  What:   In a read outage each write attempt takes one more block erased ahead, programs a page and fails at
+          the read-back, so one outage costs up to PRE_ERASED + 1 blocks, not the 2 of NP13. 10 blocks, 4
+          sectors, PRE_ERASED 4, five attempts in one outage: every later program and erase fails. At the
+          default 24 spares: PRE_ERASED 3 after 8 outages, 4 after 6. Not at 0, 1 or 2 (the default).
+  Evidence: s3/h/repro1.c, repro2.c, r2_fail.txt.
+  FIXED 2026-12-29: _SSFNANDTake reads page 0 of a block erased ahead before it hands it out; in an outage
+          the block stays erased. Unit test in _SSFNANDUTTaskOutage, mutant ssfnand_NA07_aheadoutage; repro1
+          at PRE_ERASED 4 and 8 and repro2 at 3/10, 3/24, 4/24, 24/24: writes work. The NAND layer's peak
+          stack is now 512 B, the limit of ssfnand.md. Runs: slow_runs.txt.
+
+====================================================================================================
+MEDIUM
+====================================================================================================
+G1-01  Medium, P2  ssffs: a file no call named can be lost after a cut reclaim copy with one weak bit
+  What:   The cut copy loses to its source at Mount. A later reclaim makes a second, verified copy and erases
+          the source. At the next Mount the two copies tie (ssffs.c:1924-1948), the first scanned wins, the
+          verified copy is erased, and the file is lost when the weak bit fails. Decision 23 covers it by the
+          letter. Evidence: s1 g101.c. Fix proposed: one program unit (void the cut copy).
+G1-02  Medium, P2  ssffs: Format's first erase, cut as it begins, leaves a header that reads good at Mount
+  What:   The old volume goes on in that sector with no mark on it; when the header fails at a later Mount,
+          acknowledged writes are gone (on 2 sectors, the volume). Not in ssffs.md or the AR01 / AR12 limits.
+          Evidence: s1 g103.c. Fix proposed: Format writes the retirement marks before it erases a sector
+          with a header.
+G2-01  Medium, P2  ssffsr: CORRUPT and a skipped good sector, with no DEVICE, in a read outage beside a bad sector
+  What:   One lasting bad sector passed over; a reader in the sector before it; an outage of 2 or more reads
+          that starts at one of two reads of that ReadRecord (_SSFFSRFindNext, ssffsr.c:1922-1958). Against
+          ssffsr.md "returns DEVICE ... passes nothing" and LR14. A trial fix cleared it. Evidence: s2.
+G3-02  Medium (NA15, a document figure)  ssfnand.md wear: 115 erases above the mean, ratio 1.68
+  What:   PRE_ERASED 0, 128 blocks, 8 sectors, one program per boot: blocks never used take the lowest count
+          read and stay at 0 erases. Document: within 60, at most 1.4. Evidence: s3/h/wear.c, wear_g2.txt.
+G4-01  Medium, P3  ssfnand programs a page that read all 0xFF with CORRECTED; ssfnandsim traps it
+  What:   Inside NF (FlipBit and a PART erase, or NF08). NA12 does not define "clean erased": either ssfnand
+          breaks NA12 or the simulator and ssfnandsim.md:37, :329 are too strict. No field effect expected.
+          The lenient fix needs a sentence in NA12. Evidence: s4 nand/nrep 1, 2.
+
+====================================================================================================
+LOW
+====================================================================================================
+G1-03  ssffs: a deletion record left with one copy is not written again by Reclaim when there is room for one
+       pair but not two; moreWork is false (ssffs.c:4677-4724, 2893-2901). s1 g102.c.
+G2-02  ssffsr: after a cut in the pass-over erase that leaves the header and no bytes after the erased records, a
+       FROM_SERVICE reader mid-sector passes them with no outcome (_SSFFSRIsRestOfTear); the document promises
+       one CORRUPT. A second shape needs the pending LR03 / LR07 limit.
+G2-03  ssffsr: SSFFSRFormat never clears isRetry: only the first sector gets two tries (document and LR11:
+       "fails twice").
+G4-02  ssffssim too strict: after SetWeak on a cut program, a mount and SetWeakErased(false), ssffsr programs the
+       place (C08 allows it) and the simulator traps (ssffssim.c:691). s4 nor/wrep.
+G4-03  ssffs: _SSFFSReclaimObsolete programs a unit twice after a cut left one 0 bit and one wrong-bit read
+       made it look erased (F02 + F06). The simulator's trap is right. P1.
+G6-01  ssfnand.md Usage example: AppStorageIdle calls SSFNANDTask without testing _appIsUp; after a failed
+       start it traps (ssfnand.c:2088).
+G6-02  fsnandcheck programs only the first blank slot, so offsets only rise; a mutant that loses a program below
+       written bytes passes all 28 searches (the unit test and nandfuzz catch it). run.sh's "does not show"
+       list also leaves out Format, Unmount, a second partition, factory bad blocks, firm CORRECTED pages.
+       NT01 needs wording if the tool stays.
+G6-03  Mutants README: ssfnand_NA14_erasecache survives the nand0 build too, not only NA12_aheadused.
+
+====================================================================================================
+NOTE AND INFO
+====================================================================================================
+G3-03  ssfnand.md:635-637: IsRemountNeeded "takes a cut"; a decay of the newest log page sets it too.
+G1-04  ssffs.md IS_BUSY polls: 7 in a WriteFile and 6 in a Remove seen without faults (document: 6 and 5).
+G2-04  ssffsr.md Porting does not state P05 (the port changes only the requested range).
+G6-04  README: deadstack finds ssffsr_LS08_wipe in 68 of 100 builds, not 56.
+G6-05  Flash figures stale: ssffs 20.1 to 22.6 KB (doc 20.0 to 22.5), ssffsr 10.9 to 13.5 KB (doc 10.6 to
+       13.1); ssffsr.md "Mount 1168 B, Service 992 B" measure 1152 and 1096.
+G6-06  NT04 and the README name C3-03, C3-04, C3-09 as put back; no mutant is labelled with them.
+G6-07  Two comments say less than the code: _SSFFSIsRetiring's header, isMapScrub (ssfnand.h:132).
+G6-08  optcheck prints "0 options, 0 dead: pass" outside a git repository; features.sh skips an unknown row
+       name silently and exits 0.
+G6-09  claude.ssf leftovers: one three-line header block (ssffs.c:499), 21 two-line comments in headers and
+       ssfnand.c, compound conditionals without a question (ssffs.c 66, ssffsr.c 24, ssfnand.c 3).
+
+FROM AUDIT 5 (wordings of the frozen standards): NT01 and NA05, T03's mutant name, LR15's limit and a limit
+  in LR03 / LR07 were approved by the owner and added 2026-12-29.
+
+NOT COVERED BY THE REVIEWERS
+  Threads beyond fsrace; stack on targets; T01's trace; encrypted ssffs in slice 1; ssffs and ssffsr on ssfnand
+  (NA17) beyond the recorded runs; sectors above 4096 B; the full unit suite; cross targets (recorded in
+  slow_runs.txt on these hashes).

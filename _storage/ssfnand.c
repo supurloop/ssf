@@ -660,11 +660,20 @@ static uint16_t _SSFNANDLeastWorn(const SSFNAND_t *nand, uint8_t state)
 static uint16_t _SSFNANDTake(SSFNAND_t *nand)
 {
     /* Held blocks are not free until the session's own map is on NAND */
+    SSFNANDHdr_t hdr;
     uint16_t b;
+    uint8_t kind;
 
     SSF_REQUIRE(nand != NULL);
 
     b = _SSFNANDLeastWorn(nand, SSF_NAND_BLOCK_ERASED);
+    /* Is a block erased ahead? Then one read tells if the port answers */
+    if (b != SSF_NAND_NONE)
+    {
+        /* Yes, in an outage it stays erased: a program now could not be verified */
+        if (nand->readBlock == b) nand->isReadValid = false;
+        if (_SSFNANDReadPage(nand, b, 0, &kind, &hdr) == false) return SSF_NAND_NONE;
+    }
 
     /* Is no block erased ahead? Then the least-worn free one is erased, the next if it fails */
     while (b == SSF_NAND_NONE)

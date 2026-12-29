@@ -3,6 +3,18 @@ SLOW RUNS OF THE STORAGE TESTS (T12 of wip/fs_fsr_assurance_spec.txt)
 The parts of the evidence for ssffs, ssffsr and ssfnand that no quick run covers. Run them again
 after a change to one of the modules or to a simulator, and replace the entry below.
 
+2026-12-29, later: G3-01 of wip/fs_audit_6.txt, a change to ssfnand.c only (git hash-object:
+            ssfnand.c 21636623), run before it was committed. Same host. All pass. The rows of the
+            next entry that do not use ssfnand stand.
+
+  features.sh nandupperall (NUP_STRIDE 1, program units 16 and 1): 160 s with its build.
+  tools/fsnandcheck/run.sh walks, all and faults: 42 walks, 28 complete searches with no history
+  left out, 25 faults found. tools/fsfuzz/run.sh nand: 90 jobs, none failed.
+  unittest/tools/mutants/run.sh: 471 mutants, 0 not as expected.
+  Cross targets, image localhost/ssf-cross (dadcc034), no network, all 12 at once:
+  unittest/tools/cross-test/run.sh --nand all: 12 pass, program units 16 and 1; 76 s.
+  Not run again on it: the hostile-image fuzzers and the cross --tests mode of the next entry.
+
 2026-12-29, the fixes of audit 5 (wip/fs_audit_5.txt), run before they were committed (git
             hash-object: ssffs.c 132f305e, ssffsr.c 9d468eba, ssfnand.c bc3d2b42, ssffssim.c
             0d9ba811, ssfnandsim.c 406613c4, ssfcfg.c 33ef8756). x86-64, Fedora 45, gcc 16.2.1,

@@ -17,7 +17,7 @@ C04).
 ## Running
 
 ```sh
-unittest/tools/mutants/run.sh                 # all 470, about 4 minutes on 24 CPUs
+unittest/tools/mutants/run.sh                 # all 471, about 4 minutes on 24 CPUs
 unittest/tools/mutants/run.sh 'ssffsr_LR14'   # those whose name matches a regex
 ```
 
@@ -165,11 +165,12 @@ sections after the table say why.
 
 ## ssfnand
 
-84 mutants, each named after the first entry of the NAND standard it breaks. The unit tests catch
-79, each in every build but `ssfnand_NA12_aheadused`, which needs a pre-erased block, and
+85 mutants, each named after the first entry of the NAND standard it breaks. The unit tests catch
+80, each in every build but `ssfnand_NA12_aheadused` and `ssfnand_NA07_aheadoutage`, which need a
+pre-erased block, and
 `tools/fsrace` the 5 without the lock. The table is of first entries.
 Every NA entry has one. For NA17 `unittest/_storage/ssfnand_upper_main.c`, ssffs and ssffsr on the
-layer, fails too with `ssfnand_NA17_append`, and with 26 of the other 78 without `lock` in the name.
+layer, fails too with `ssfnand_NA17_append`, and with 26 of the other 79 without `lock` in the name.
 
 | Entry | Promise | Mutants | Caught | Survive |
 |---|---|---|---|---|
@@ -179,7 +180,7 @@ layer, fails too with `ssfnand_NA17_append`, and with 26 of the other 78 without
 | NA04 | A failed call changes nothing | 2 | 2 |  |
 | NA05 | No wrong data as success | 3 | 3 |  |
 | NA06 | Programmed data does not turn into erased | 4 | 4 |  |
-| NA07 | Writes come back | 6 | 6 |  |
+| NA07 | Writes come back | 7 | 7 |  |
 | NA08 | A new mount is asked for only when it helps | 1 | 1 |  |
 | NA09 | Mount succeeds | 2 | 2 |  |
 | NA10 | An outage looks like an outage | 3 | 3 |  |

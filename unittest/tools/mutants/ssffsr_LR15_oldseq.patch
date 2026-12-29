@@ -4,10 +4,10 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -610,7 +610,9 @@
- /* --------------------------------------------------------------------------------------------- */
+@@ -659,7 +659,9 @@ static bool _SSFFSRIsHeaderOurs(const SS
  static uint32_t _SSFFSRPrevSequence(uint32_t seq, bool isSkip, uint8_t passed)
  {
+     /* Each sector passed over took one, so a header that landed there is older */
 -    uint32_t step = (isSkip ? 2u : 1u) + passed;
 +    uint32_t step = (isSkip ? 2u : 1u);
 +
@@ -15,7 +15,7 @@ Caught-by: unit
  
      return (seq > step) ? (seq - step) : 0;
  }
-@@ -1610,7 +1612,7 @@
+@@ -1746,7 +1748,7 @@ static SSFFSROutcome_t _SSFFSROpenAt(SSF
      SSF_REQUIRE(cursors != NULL);
  
      /* A sequence or start offset that cannot rise would reuse nonces: no flash activity */

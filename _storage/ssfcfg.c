@@ -136,8 +136,7 @@ static uint32_t _SSFCfgCRC(const SSFCfgHeader_t *header, const uint8_t *data)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if data written to storage, else false if not isAlways and data matched existing */
-/* storage.                                                                                      */
+/* Writes data to storage; returns false if not isAlways and it matched what is there.           */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFCfgWrite(uint8_t *data, uint16_t dataLen, dataId_t dataId,
                          dataVersion_t dataVersion, bool isAlways)
@@ -224,24 +223,22 @@ bool SSFCfgWrite(uint8_t *data, uint16_t dataLen, dataId_t dataId, dataVersion_t
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Erases and writes data to storage, also if it matches existing storage: a block that a power  */
-/* cut left with marginal cells reads whole now and may not later, and SSFCfgWrite() would leave */
-/* it as it is.                                                                                  */
+/* Erases and writes data to storage, also if it matches what is there.                          */
 /* --------------------------------------------------------------------------------------------- */
 void SSFCfgRewrite(uint8_t *data, uint16_t dataLen, dataId_t dataId, dataVersion_t dataVersion)
 {
+    /* A block a cut left marginal may read whole now and not later: SSFCfgWrite() would leave it */
     SSF_REQUIRE(data != NULL);
 
     (void)_SSFCfgWrite(data, dataLen, dataId, dataVersion, true);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns SSF_CFG_DATA_VERSION_INVALID if cfg bad, else version with dataOut and dataLenOut     */
-/* set. A block that does not check is read once more: one wrong read is not a bad block, and    */
-/* callers answer "not found" by writing defaults over it.                                       */
+/* Returns the version, with dataOut and dataLenOut set, or SSF_CFG_DATA_VERSION_INVALID if bad. */
 /* --------------------------------------------------------------------------------------------- */
 dataVersion_t SSFCfgRead(uint8_t *dataOut, uint16_t *dataLenOut, size_t dataSize, dataId_t dataId)
 {
+    /* A bad block is read once more: callers answer INVALID by writing defaults over it */
     SSFCfgHeader_t header;
     dataVersion_t dataVersion = SSF_CFG_DATA_VERSION_INVALID;
     uint8_t tries;

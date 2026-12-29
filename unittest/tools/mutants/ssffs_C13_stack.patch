@@ -4,9 +4,9 @@ Caught-by: fsresources
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1291,7 +1291,7 @@
-                                                        uint32_t *genOut, uint32_t *maxEraseOut)
+@@ -1448,7 +1448,7 @@ static SSF_NOINLINE SSFFSOutcome_t _SSFF
  {
+     /* Not inlined, for the stack */
      SSFFSHeader_t hdr;
 -    uint8_t salt[SSF_FS_SALT_SIZE];
 +    uint8_t salt[SSF_FS_SALT_SIZE + 256u];

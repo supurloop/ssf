@@ -4,8 +4,8 @@ Caught-by: unit
 
 --- a/_storage/ssfnand.c
 +++ b/_storage/ssfnand.c
-@@ -1073,7 +1073,7 @@ static bool _SSFNANDSettle(SSFNAND_t *na
- {
+@@ -1052,7 +1052,7 @@ static bool _SSFNANDSettle(SSFNAND_t *na
+     /* From then on no page or map the mount did not see counts; a doubtful log moves first */
      SSF_REQUIRE((nand != NULL) && ((erased == SSF_NAND_NONE) || (erased < nand->sectorCount)));
  
 -    if (nand->isRemountNeeded) return false;

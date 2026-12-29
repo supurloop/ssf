@@ -327,8 +327,7 @@ static void _SSFNANDSimErasePart(SSFNANDSim_t *sim, uint16_t block)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* An erase that did not finish: isNearly, every page reads erased with 1 corrected bit; else    */
-/* each used page is seeded kept, erased or torn. The block needs another erase.                 */
+/* Leaves block as an unfinished erase does: all nearly erased, or each used page seeded.        */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFNANDSimEraseIncomplete(SSFNANDSim_t *sim, uint16_t block, bool isNearly)
 {
@@ -418,13 +417,12 @@ void SSFNANDSimDeInit(SSFNANDSim_t *sim)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Fills the buffers given for a read that fails, as a real port may leave other bytes in them:  */
-/* in turn a pattern, erased bytes and zeros, with a good ECC result. Returns false, the         */
-/* read's result.                                                                                */
+/* Fills the outputs of a read that fails, as a real port may; returns false, its result.        */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDSimBadRead(SSFNANDSim_t *sim, uint8_t *dataOut, uint8_t *spareOut,
                                SSFNANDEcc_t *eccOut, uint8_t *bitsOut)
 {
+    /* In turn a pattern, erased bytes and zeros, each with a good ECC result */
     uint8_t *out[2];
     size_t len[2];
     size_t i;
@@ -450,13 +448,12 @@ static bool _SSFNANDSimBadRead(SSFNANDSim_t *sim, uint8_t *dataOut, uint8_t *spa
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Port read of a whole page: copies its data to dataOut and spare to spareOut (either may be    */
-/* NULL) and sets *eccOut and *bitsOut (the worst codeword's corrected bits; optional). Returns  */
-/* false while powered off or in a read outage: the outputs then hold a fill, not page data.     */
+/* Port read of a page to dataOut and spareOut, with its ECC result; false if off or in outage.  */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFNANDSimPageRead(void *ctx, uint16_t block, uint16_t page, uint8_t *dataOut,
                         uint8_t *spareOut, SSFNANDEcc_t *eccOut, uint8_t *bitsOut)
 {
+    /* On false the outputs hold a fill, not page data */
     SSFNANDSim_t *sim = _SSFNANDSimFromCtx(ctx);
     uint16_t cw[SSF_NAND_SIM_MAX_CODEWORDS];   /* SSF_NAND_SIM_MAX_ERRORS is at most 65535 */
     uint32_t index;
@@ -588,16 +585,12 @@ bool SSFNANDSimPageRead(void *ctx, uint16_t block, uint16_t page, uint8_t *dataO
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Port program of a whole page: data is pageSize bytes, spare spareSize bytes or NULL (0xFF).   */
-/* Asserts on a page already used or below one used in its block (DR01, DR02), on a page that a  */
-/* read showed with bit errors, so not clean erased (DR01), on a block whose last erase did not  */
-/* finish or that is factory bad, and on a spare that sets the bad-block byte (DR08). Bit errors */
-/* no read showed stay in the programmed page, as stuck bits. Returns true if the device         */
-/* reported success.                                                                             */
+/* Port program of a whole page; returns true if the device reported success.                    */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFNANDSimPageProgram(void *ctx, uint16_t block, uint16_t page, const uint8_t *data,
                            const uint8_t *spare)
 {
+    /* Traps every use a NAND part forbids. Errors no read showed stay in the page, as stuck bits */
     SSFNANDSim_t *sim = _SSFNANDSimFromCtx(ctx);
     uint32_t index;
     SSFNANDSimOp_t op;
@@ -669,8 +662,7 @@ bool SSFNANDSimPageProgram(void *ctx, uint16_t block, uint16_t page, const uint8
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Port erase of a block; asserts on a factory bad block (DR08). Returns true if the device      */
-/* reported success.                                                                             */
+/* Port erase of a block; returns true if the device reported success.                           */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFNANDSimBlockErase(void *ctx, uint16_t block)
 {
@@ -755,8 +747,7 @@ void SSFNANDSimFailAt(SSFNANDSim_t *sim, uint32_t opIndex, SSFNANDSimFail_t kind
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Makes count page reads fail at the port (they return false), after readIndex more. A count of */
-/* 0 ends an outage; any replaces the one armed.                                                 */
+/* Makes count page reads return false after readIndex more; 0 ends it, any replaces it.         */
 /* --------------------------------------------------------------------------------------------- */
 void SSFNANDSimReadFailAt(SSFNANDSim_t *sim, uint32_t readIndex, uint32_t count)
 {
@@ -768,9 +759,7 @@ void SSFNANDSimReadFailAt(SSFNANDSim_t *sim, uint32_t readIndex, uint32_t count)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Makes count page reads report UNCORRECTABLE with wrong bits, after readIndex more, though the */
-/* pages are sound and read as before afterwards. A count of 0 ends the run; any replaces the    */
-/* one armed.                                                                                    */
+/* Makes count reads of sound pages UNCORRECTABLE after readIndex more; 0 ends it.               */
 /* --------------------------------------------------------------------------------------------- */
 void SSFNANDSimReadEccFailAt(SSFNANDSim_t *sim, uint32_t readIndex, uint32_t count)
 {
@@ -782,14 +771,12 @@ void SSFNANDSimReadEccFailAt(SSFNANDSim_t *sim, uint32_t readIndex, uint32_t cou
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Arms a read fault on block/page: its next count reads are of kind, whatever is programmed or  */
-/* erased meanwhile. After the last of them the page's injected bit errors are forgotten, so it  */
-/* reads what it holds. A count of 0 ends the fault at once, the same way. So does arming while  */
-/* a fault is armed: one page at a time.                                                         */
+/* Makes the next count reads of block/page fail as kind; one page at a time, 0 ends it.         */
 /* --------------------------------------------------------------------------------------------- */
 void SSFNANDSimReadFaultAt(SSFNANDSim_t *sim, uint16_t block, uint16_t page,
                            SSFNANDSimReadFault_t kind, uint32_t count)
 {
+    /* When a fault ends the page's bit errors go too, so that it reads what it holds */
     uint32_t index;
 
     SSF_REQUIRE(sim != NULL);
@@ -805,12 +792,11 @@ void SSFNANDSimReadFaultAt(SSFNANDSim_t *sim, uint16_t block, uint16_t page,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Ends every armed cut, failure, read failure and read fault: none of them fires. The device's  */
-/* contents, power state, bad and worn blocks, and the pages' bit errors stay, but those of the  */
-/* page a read fault was armed on, as when that fault ends by itself.                            */
+/* Ends every armed cut, failure and read fault; the device's own state stays.                   */
 /* --------------------------------------------------------------------------------------------- */
 void SSFNANDSimDisarm(SSFNANDSim_t *sim)
 {
+    /* The bit errors of a page with a read fault go, as when that fault ends by itself */
     SSF_REQUIRE(sim != NULL);
     SSF_REQUIRE(sim->magic == SSF_NAND_SIM_MAGIC);
 
@@ -834,9 +820,7 @@ void SSFNANDSimPowerOn(SSFNANDSim_t *sim)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Adds a bit error at byte offset (data, then spare) of block/page; it lasts, through a program */
-/* of the page, until its block is erased or a read fault on the page ends. Returns false if the */
-/* error list is full.                                                                           */
+/* Adds a bit error at byte offset of block/page until its erase; false if the list is full.     */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFNANDSimFlipBit(SSFNANDSim_t *sim, uint16_t block, uint16_t page, uint16_t offset,
                        uint8_t bit)
@@ -864,8 +848,7 @@ bool SSFNANDSimFlipBit(SSFNANDSim_t *sim, uint16_t block, uint16_t page, uint16_
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Ages the device: every marginal page is torn (a seeded part of its bits back to 1) and reads  */
-/* uncorrectable.                                                                                */
+/* Ages the device: every marginal page is torn and reads uncorrectable.                         */
 /* --------------------------------------------------------------------------------------------- */
 void SSFNANDSimAge(SSFNANDSim_t *sim)
 {
@@ -884,8 +867,7 @@ void SSFNANDSimAge(SSFNANDSim_t *sim)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Marks block factory bad: its mark (0x00 at bbmOffset of page 0's spare) reads back, and any   */
-/* program or erase of it asserts (DR08).                                                        */
+/* Marks block factory bad: its mark reads back, and a program or erase of it asserts.           */
 /* --------------------------------------------------------------------------------------------- */
 void SSFNANDSimSetFactoryBad(SSFNANDSim_t *sim, uint16_t block)
 {
@@ -901,9 +883,7 @@ void SSFNANDSimSetFactoryBad(SSFNANDSim_t *sim, uint16_t block)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Wears block out: from now on every program lands torn and every erase is incomplete, and both */
-/* return false, but on an op a failure is armed for. After its first such erase a program of    */
-/* the block asserts, as after any erase that did not finish.                                    */
+/* Wears block out: from now on its programs land torn, its erases stay incomplete, all false.   */
 /* --------------------------------------------------------------------------------------------- */
 void SSFNANDSimSetWorn(SSFNANDSim_t *sim, uint16_t block)
 {

@@ -177,8 +177,7 @@ static size_t _SSFFSSimRandomBelow(SSFFSSim_t *sim, size_t limit)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Applies a PREFIX or NEARLY_DONE cut to len bytes at offset: a program of dataOpt, or an erase */
-/* if NULL (SIM-1).                                                                              */
+/* Applies a PREFIX or NEARLY_DONE cut to a program of dataOpt, or to an erase if NULL.          */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSSimCutOrdered(SSFFSSim_t *sim, uint32_t offset, const uint8_t *dataOpt,
                                 size_t len, SSFFSSimCut_t kind)
@@ -265,12 +264,11 @@ static bool _SSFFSSimIsUnreadable(const SSFFSSim_t *sim, uint32_t offset, size_t
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Marks 1 to SSF_FS_SIM_CUT_UNITS seeded units in len bytes at offset unreadable, as a cut on a */
-/* part with ECC leaves them. Once SSF_FS_SIM_MAX_UNREADABLE are marked it marks fewer, or none, */
-/* and counts each mark it dropped.                                                              */
+/* Marks some seeded units in a range unreadable, as a cut on a part with ECC leaves them.       */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSSimCutUnits(SSFFSSim_t *sim, uint32_t offset, size_t len)
 {
+    /* With the table full it marks fewer, and counts each mark it dropped */
     size_t n;
 
     SSF_REQUIRE(sim != NULL);
@@ -284,12 +282,12 @@ static void _SSFFSSimCutUnits(SSFFSSim_t *sim, uint32_t offset, size_t len)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Forgets marginal bits in len bytes at offset, which read stably again: all if erased (dataOpt */
-/* NULL), else those dataOpt programs to 0. Programming a 1 does not touch the cell.             */
+/* Forgets the marginal bits that an erase, or a program of dataOpt to 0, makes stable.          */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSSimForgetMarginal(SSFFSSim_t *sim, uint32_t offset, const uint8_t *dataOpt,
                                     size_t len)
 {
+    /* Programming a 1 does not touch the cell */
     uint16_t i;
     uint16_t j;
     uint32_t at;
@@ -348,8 +346,7 @@ static uint8_t _SSFFSSimMarginalMask(const SSFFSSim_t *sim, uint32_t offset)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Gives each marginal bit in the len bytes read at offset into dataOut a seeded random value,   */
-/* or while they are held the value drawn at the last power on.                                  */
+/* Gives each marginal bit read a seeded value, or its held one, in dataOut.                     */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSSimReadMarginal(SSFFSSim_t *sim, uint32_t offset, uint8_t *dataOut, size_t len)
 {
@@ -389,13 +386,11 @@ static bool _SSFFSSimIsBadProgram(const SSFFSSim_t *sim, uint32_t offset, size_t
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* A fault was simulated: forgets the programmed units that read erased. What was programmed     */
-/* there was 0xFF, and a module that saw an op or a read fail, or mounts again, may take the     */
-/* unit for an erased one and program it. So the record traps a second program of a unit that    */
-/* reads erased only in a stretch with no fault.                                                 */
+/* After a simulated fault, forgets the programmed units that read erased.                       */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSSimUnitsFault(SSFFSSim_t *sim)
 {
+    /* They were programmed 0xFF: after a fault a module may take one for erased and program it */
     size_t unit;
     size_t k;
 
@@ -411,11 +406,11 @@ static void _SSFFSSimUnitsFault(SSFFSSim_t *sim)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Forgets that the units of the sector at offset were programmed, after an erase, whole         */
-/* or cut: a unit a cut erase leaves not reading erased is trapped by its bytes.                 */
+/* Forgets that the units of the sector at offset were programmed, after an erase or a cut one.  */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSSimUnitsErased(SSFFSSim_t *sim, uint32_t offset)
 {
+    /* A unit that a cut erase leaves not erased is trapped by its bytes */
     size_t unit;
 
     SSF_REQUIRE(sim != NULL);
@@ -570,9 +565,7 @@ void SSFFSSimDeInit(SSFFSSim_t *sim)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Counts a read of len bytes at offset against every armed read fault it covers. Returns false  */
-/* if one of kind FAIL fires; else flipsOut gets the *countOut flips that do. Fired ones are     */
-/* disarmed.                                                                                     */
+/* Counts a read against the armed read faults; returns false if a FAIL one fires, else flips.   */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSSimReadFaults(SSFFSSim_t *sim, uint32_t offset, size_t len,
                                 SSFFSSimReadFaultArm_t *flipsOut, uint8_t *countOut)
@@ -611,11 +604,11 @@ static bool _SSFFSSimReadFaults(SSFFSSim_t *sim, uint32_t offset, size_t len,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Fills the len bytes at dataOut for a read that fails, as a real port may leave other bytes    */
-/* there: in turn a pattern, erased bytes and zeros. Returns false, the read's result.           */
+/* Fills dataOut for a read that fails, as a real port may; returns false, the read's result.    */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSSimBadRead(SSFFSSim_t *sim, uint32_t offset, uint8_t *dataOut, size_t len)
 {
+    /* In turn a pattern, erased bytes and zeros */
     size_t i;
 
     SSF_REQUIRE((sim != NULL) && (dataOut != NULL));
@@ -628,8 +621,7 @@ static bool _SSFFSSimBadRead(SSFFSSim_t *sim, uint32_t offset, uint8_t *dataOut,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if len bytes at offset were copied to dataOut, false if powered off, unreadable, */
-/* in a read outage, or an armed read fault of kind FAIL fired.                                  */
+/* Returns true if len bytes at offset were copied to dataOut, false if off or a fault fired.    */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFFSSimRead(void *ctx, uint32_t offset, uint8_t *dataOut, size_t len)
 {
@@ -677,11 +669,11 @@ bool SSFFSSimRead(void *ctx, uint32_t offset, uint8_t *dataOut, size_t len)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if data was programmed at offset, false on a simulated cut, failure or power-off.*/
-/* Asserts if the range is misaligned, out of range or holds a unit that is not fully erased.    */
+/* Returns true if data was programmed at offset, false if off or on a simulated cut or failure. */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len)
 {
+    /* Traps a range that is misaligned, out of the device or not fully erased */
     SSFFSSim_t *sim = _SSFFSSimFromCtx(ctx);
     uint8_t mask[SSF_PRNG_RANDOM_MAX_SIZE];
     SSFFSSimOp_t op;
@@ -938,8 +930,7 @@ void SSFFSSimFailAt(SSFFSSim_t *sim, uint32_t opIndex)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Arms a device failure of kind at the opIndex-th program/erase op from now (0 = next op);      */
-/* replaces any armed failure.                                                                   */
+/* Arms a failure of kind at the opIndex-th program or erase from now, replacing any armed.      */
 /* --------------------------------------------------------------------------------------------- */
 void SSFFSSimFailKindAt(SSFFSSim_t *sim, uint32_t opIndex, SSFFSSimFail_t kind)
 {
@@ -953,8 +944,7 @@ void SSFFSSimFailKindAt(SSFFSSim_t *sim, uint32_t opIndex, SSFFSSimFail_t kind)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Arms a read fault of kind at the readIndex-th read from now that covers offset (0 = next);    */
-/* replaces all armed ones; a FLIP inverts bit 0. Reads that fail anyway do not count.           */
+/* Arms a fault at the readIndex-th read from now that covers offset, replacing all armed.       */
 /* --------------------------------------------------------------------------------------------- */
 void SSFFSSimReadFaultAt(SSFFSSim_t *sim, uint32_t offset, uint32_t readIndex,
                          SSFFSSimReadFault_t kind)
@@ -969,8 +959,7 @@ void SSFFSSimReadFaultAt(SSFFSSim_t *sim, uint32_t offset, uint32_t readIndex,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Arms one more read fault, as SSFFSSimReadFaultAt() does but beside those armed; a FLIP        */
-/* inverts bit. Returns false if SSF_FS_SIM_MAX_READ_FAULTS are already armed.                   */
+/* Arms one more read fault beside those armed; returns false if the table is full.              */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFFSSimReadFaultAdd(SSFFSSim_t *sim, uint32_t offset, uint32_t readIndex,
                           SSFFSSimReadFault_t kind, uint8_t bit)
@@ -996,8 +985,7 @@ bool SSFFSSimReadFaultAdd(SSFFSSim_t *sim, uint32_t offset, uint32_t readIndex,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Makes count reads fail, wherever they read, after readIndex more: a flash that stops          */
-/* answering for a while. A count of 0 ends an outage; any replaces the one armed.               */
+/* Makes count reads fail after readIndex more, wherever they read; 0 ends it.                   */
 /* --------------------------------------------------------------------------------------------- */
 void SSFFSSimReadOutageAt(SSFFSSim_t *sim, uint32_t readIndex, uint32_t count)
 {
@@ -1009,9 +997,7 @@ void SSFFSSimReadOutageAt(SSFFSSim_t *sim, uint32_t readIndex, uint32_t count)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Ends every armed cut, failure, read fault and read outage: none of them fires. The device's   */
-/* contents, power state, erase in flight, bad sectors and units, and unreadable, decayed and    */
-/* marginal marks stay.                                                                          */
+/* Ends every armed cut, failure, read fault and outage; the device's own state stays.           */
 /* --------------------------------------------------------------------------------------------- */
 void SSFFSSimDisarm(SSFFSSim_t *sim)
 {
@@ -1063,8 +1049,7 @@ void SSFFSSimFlipBit(SSFFSSim_t *sim, uint32_t offset, uint8_t bit)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the unit holding offset now fails reads until its sector is erased, false if  */
-/* SSF_FS_SIM_MAX_UNREADABLE units are already marked.                                           */
+/* Makes the unit at offset fail reads until its sector's erase; false if the table is full.     */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFFSSimSetUnreadable(SSFFSSim_t *sim, uint32_t offset)
 {
@@ -1083,8 +1068,7 @@ bool SSFFSSimSetUnreadable(SSFFSSim_t *sim, uint32_t offset)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Makes every erase of the sector that holds offset fail for good with no effect, as in a worn  */
-/* out sector; false if the sector is not one of the first SSF_FS_SIM_MAX_BAD_ERASE.             */
+/* Makes every erase of the sector at offset fail with no effect; false if it is past the table. */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFFSSimSetBadErase(SSFFSSim_t *sim, uint32_t offset)
 {
@@ -1101,8 +1085,7 @@ bool SSFFSSimSetBadErase(SSFFSSim_t *sim, uint32_t offset)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the bit now reads a seeded random value on every read until a program of a 0  */
-/* there or an erase of its sector, false if SSF_FS_SIM_MAX_MARGINAL bits are already marked.    */
+/* Makes a bit read a seeded value until it is programmed to 0 or erased; false if table full.   */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFFSSimSetMarginal(SSFFSSim_t *sim, uint32_t offset, uint8_t bit)
 {
@@ -1129,12 +1112,11 @@ bool SSFFSSimSetMarginal(SSFFSSim_t *sim, uint32_t offset, uint8_t bit)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Makes every programmed bit of the len bytes at offset, all in one sector, weak as one group,  */
-/* and read erased: a cut can leave the end of a program so. Replaces the group before, whose    */
-/* bits stay as they read.                                                                       */
+/* Makes the programmed bits of a range one weak group that reads erased, replacing the last.    */
 /* --------------------------------------------------------------------------------------------- */
 void SSFFSSimSetWeak(SSFFSSim_t *sim, uint32_t offset, size_t len)
 {
+    /* A cut can leave the end of a program so */
     size_t i;
 
     SSF_REQUIRE(sim != NULL);
@@ -1150,8 +1132,7 @@ void SSFFSSimSetWeak(SSFFSSim_t *sim, uint32_t offset, size_t len)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Makes the weak group read erased or programmed from now on. Returns false if none is left: its */
-/* sector was erased, or programs settled each bit.                                              */
+/* Makes the weak group read erased or programmed from now on; returns false if none is left.    */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFFSSimSetWeakErased(SSFFSSim_t *sim, bool isErased)
 {
@@ -1173,9 +1154,7 @@ bool SSFFSSimSetWeakErased(SSFFSSim_t *sim, bool isErased)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if every program that touches the unit holding offset now fails for good with    */
-/* part of its bits landed, as on a worn or stuck cell (erases do not mend it); false if         */
-/* SSF_FS_SIM_MAX_BAD_PROGRAM units are already marked.                                          */
+/* Makes every program of the unit at offset fail for good, part landed; false if table full.    */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFFSSimSetBadProgram(SSFFSSim_t *sim, uint32_t offset)
 {
@@ -1194,12 +1173,11 @@ bool SSFFSSimSetBadProgram(SSFFSSim_t *sim, uint32_t offset)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* With isHeld each marginal bit reads one seeded value, drawn now and again at every            */
-/* SSFFSSimPowerOn(), as a weak cell that reads one way for a whole power cycle; without (the    */
-/* default) every read draws again.                                                              */
+/* With isHeld a marginal bit keeps one seeded value from each power on to the next.             */
 /* --------------------------------------------------------------------------------------------- */
 void SSFFSSimSetMarginalHold(SSFFSSim_t *sim, bool isHeld)
 {
+    /* Without it, the default, every read draws again */
     SSF_REQUIRE(sim != NULL);
     SSF_REQUIRE(sim->magic == SSF_FS_SIM_MAGIC);
 
@@ -1208,14 +1186,11 @@ void SSFFSSimSetMarginalHold(SSFFSSim_t *sim, bool isHeld)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Traps, from now on, a program of a unit that a program has landed in since its sector's       */
-/* erase: mapOpt, of mapSize bytes, holds one bit per unit and is zeroed. NULL stops it. A       */
-/* unit whose program left it reading erased counts too, until the next simulated fault of any   */
-/* kind or power-on: after one a module may take such a unit for an erased one. Not for a test   */
-/* that writes the device memory itself: the map does not see that.                              */
+/* Traps a second program of a unit between erases, by the bit map mapOpt; NULL stops it.        */
 /* --------------------------------------------------------------------------------------------- */
 void SSFFSSimTrackUnits(SSFFSSim_t *sim, uint8_t *mapOpt, size_t mapSize)
 {
+    /* A unit left reading erased counts only until the next fault: a module may then reuse it */
     SSF_REQUIRE(sim != NULL);
     SSF_REQUIRE(sim->magic == SSF_FS_SIM_MAGIC);
     SSF_REQUIRE((mapOpt == NULL) ||

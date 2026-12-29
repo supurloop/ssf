@@ -159,8 +159,7 @@ static uint32_t _SSFNANDMapSize(uint32_t blockCount, uint32_t sectorCount)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Asserts geo and parts describe a layer this build can hold; returns the partitions' total     */
-/* sector count.                                                                                 */
+/* Asserts this build can hold geo and parts; returns the partitions' total sector count.        */
 /* --------------------------------------------------------------------------------------------- */
 static uint16_t _SSFNANDCheckConfig(const SSFNANDGeometry_t *geo,
                                     const SSFNANDPartConfig_t *parts, uint8_t partCount)
@@ -264,11 +263,11 @@ static uint16_t _SSFNANDLogStart(const SSFNAND_t *nand, uint16_t s)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns the offset in a page of payload byte pos and in *runOut the contiguous bytes from     */
-/* there. The payload is the page less its two header copies.                                    */
+/* Returns the page offset of payload byte pos and in *runOut the contiguous bytes from there.   */
 /* --------------------------------------------------------------------------------------------- */
 static uint32_t _SSFNANDPayloadAt(const SSFNAND_t *nand, uint32_t pos, uint32_t *runOut)
 {
+    /* The payload is the page less its two header copies */
     uint32_t b;
     uint32_t r1;
 
@@ -427,8 +426,7 @@ static void _SSFNANDEncodeHdr(const SSFNANDHdr_t *hdr, uint8_t *out)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Decodes the header copy at in to hdrOut. Returns false if its CRC-16 fails, or if it is not   */
-/* one this device's geometry and partitions can have.                                           */
+/* Returns true if the header copy at in is whole and can be this device's, decoded to hdrOut.   */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDDecodeHdr(const SSFNAND_t *nand, const uint8_t *in, SSFNANDHdr_t *hdrOut)
 {
@@ -456,8 +454,7 @@ static bool _SSFNANDDecodeHdr(const SSFNAND_t *nand, const uint8_t *in, SSFNANDH
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Decodes either header copy of the page in readBuf to hdrOut. Returns false if neither         */
-/* decodes.                                                                                      */
+/* Returns true if either header copy of the page in readBuf decodes to hdrOut.                  */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDDecodePage(const SSFNAND_t *nand, SSFNANDHdr_t *hdrOut)
 {
@@ -468,8 +465,7 @@ static bool _SSFNANDDecodePage(const SSFNAND_t *nand, SSFNANDHdr_t *hdrOut)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns what the page in readBuf holds, SSF_NAND_PAGE_, and its header in hdrOut if it has    */
-/* one.                                                                                          */
+/* Returns what the page in readBuf holds (SSF_NAND_PAGE_), with its header if any in hdrOut.    */
 /* --------------------------------------------------------------------------------------------- */
 static uint8_t _SSFNANDClassify(const SSFNAND_t *nand, SSFNANDEcc_t ecc, SSFNANDHdr_t *hdrOut)
 {
@@ -507,13 +503,12 @@ static void _SSFNANDMarkScrub(SSFNAND_t *nand, uint16_t block)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Reads a page to readBuf, again if it does not correct, and returns what it holds in *kindOut  */
-/* and its header in hdrOut. A page that corrected stays in readBuf and is not read again.       */
-/* Returns false if the port could not read.                                                     */
+/* Reads a page to readBuf and says what it holds; returns false if the port could not read.     */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDReadPage(SSFNAND_t *nand, uint16_t block, uint16_t page, uint8_t *kindOut,
                              SSFNANDHdr_t *hdrOut)
 {
+    /* A page that does not correct is read again; one that did stays cached in readBuf */
     SSFNANDEcc_t ecc = SSF_NAND_ECC_UNCORRECTABLE;
     uint8_t bits = SSF_NAND_ECC_BITS_UNKNOWN;
     uint8_t i;
@@ -559,12 +554,11 @@ static bool _SSFNANDReadPage(SSFNAND_t *nand, uint16_t block, uint16_t page, uin
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Programs the page in writeBuf, its payload in place, with hdr in both header copies, and      */
-/* reads it back. Returns false if it is not on NAND as written; isPortFailed then tells an      */
-/* outage, in which it may be, from a page that failed.                                          */
+/* Programs the page in writeBuf with hdr and reads it back; false if it is not as written.      */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDWritePage(SSFNAND_t *nand, uint16_t block, uint16_t page, SSFNANDHdr_t *hdr)
 {
+    /* On false isPortFailed tells an outage, when the page may be there, from a page that failed */
     SSFNANDHdr_t readHdr;
     uint8_t kind;
     bool isOK;
@@ -588,14 +582,11 @@ static bool _SSFNANDWritePage(SSFNAND_t *nand, uint16_t block, uint16_t page, SS
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Erases block, reads every page of it back, and counts it; it is then SSF_NAND_BLOCK_ERASED.   */
-/* Returns false if the port could not or a page does not read erased: a page of its last use    */
-/* could be taken for one of the next. The block is SSF_NAND_BLOCK_FAILED if the device then     */
-/* answers a read of it. If not, it is an outage (isPortFailed), which says nothing of the       */
-/* block: it stays as it was.                                                                    */
+/* Erases block and checks every page; false if the port failed or a page is not erased.         */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDErase(SSFNAND_t *nand, uint16_t block)
 {
+    /* A page left from its last use could be taken for one of the next, so each is read */
     SSFNANDHdr_t hdr;
     uint16_t p;
     uint8_t kind;
@@ -643,12 +634,11 @@ static uint16_t _SSFNANDLeastWorn(const SSFNAND_t *nand, uint8_t state)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns an erased block to write, in state SSF_NAND_BLOCK_FREE, or SSF_NAND_NONE if every     */
-/* block is needed or failed, or the port is not answering. Before the session's own map is on   */
-/* NAND the held ones are needed.                                                                */
+/* Returns an erased block to write, or SSF_NAND_NONE if none is left or the port is down.       */
 /* --------------------------------------------------------------------------------------------- */
 static uint16_t _SSFNANDTake(SSFNAND_t *nand)
 {
+    /* Held blocks are not free until the session's own map is on NAND */
     uint16_t b;
 
     SSF_REQUIRE(nand != NULL);
@@ -694,13 +684,12 @@ static bool _SSFNANDIsLogged(const SSFNAND_t *nand, uint16_t s, uint32_t within,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Copies bytes [within, within + n) of sector s, inside one image page, from its image to out,  */
-/* 0xFF where it has none. Sets *isHoleOut if a byte that is 0xFF there may be lost data.        */
-/* Returns false if the port could not read.                                                     */
+/* Copies n bytes in one image page of sector s to out; false if the port could not read.        */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDReadImage(SSFNAND_t *nand, uint16_t s, uint32_t within, uint32_t n,
                               uint8_t *out, bool *isHoleOut)
 {
+    /* *isHoleOut: a byte that is 0xFF in out may be lost data */
     const SSFNANDSector_t *sec;
     SSFNANDHdr_t hdr;
     uint32_t start;
@@ -731,15 +720,12 @@ static bool _SSFNANDReadImage(SSFNAND_t *nand, uint16_t s, uint32_t within, uint
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Copies bytes [within, within + n) of sector s, inside one image page, to out. A byte that     */
-/* cannot be read is lost: with isLostOut NULL false is returned; else *isLostOut is set, and    */
-/* out has 0xFF there or older data that was not lost. False is then only for a port that could  */
-/* not read, or for the last page before the mount if it reads no more: a cut may have left it,  */
-/* so only a new mount can tell what the sector holds (isRemountNeeded).                         */
+/* Copies n bytes of sector s to out, with its log; false if the port fails or bytes are lost.   */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDReadBytes(SSFNAND_t *nand, uint16_t s, uint32_t within, uint32_t n,
                               uint8_t *out, bool *isLostOut)
 {
+    /* With isLostOut lost bytes only set it, but not in the page a cut may have left: remount */
     const SSFNANDSector_t *sec;
     SSFNANDHdr_t hdr;
     uint32_t from;
@@ -786,8 +772,7 @@ static bool _SSFNANDReadBytes(SSFNAND_t *nand, uint16_t s, uint32_t within, uint
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Puts the map, with change made, in writeBuf: a bit for each failed block, then each sector's  */
-/* block, acknowledged pages and flags.                                                          */
+/* Puts the map, with change made, in writeBuf: failed block bits, then each sector's entry.     */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFNANDBuildMap(SSFNAND_t *nand, const SSFNANDChange_t *change)
 {
@@ -831,12 +816,12 @@ static void _SSFNANDBuildMap(SSFNAND_t *nand, const SSFNANDChange_t *change)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Writes the map in writeBuf copies times from page on in block, as commit of epoch, each copy  */
-/* verified before the next. Returns false if one is not on NAND.                                */
+/* Writes copies of the map in writeBuf from page on; returns false if one is not on NAND.       */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDWriteMap(SSFNAND_t *nand, uint16_t block, uint32_t page, uint32_t copies,
                              uint32_t epoch, uint16_t commit)
 {
+    /* Each copy is verified before the next is written */
     SSFNANDHdr_t hdr;
 
     SSF_REQUIRE((nand != NULL) && (block < nand->geo.blockCount));
@@ -854,12 +839,11 @@ static bool _SSFNANDWriteMap(SSFNAND_t *nand, uint16_t block, uint32_t page, uin
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Writes the map with change to a new block, which then holds the newest map; from then on no   */
-/* block an older map names is held. Returns false if it could not. A block it wrote to is held  */
-/* then, as a mount may take it for the newest map.                                              */
+/* Writes the map with change to a new block and frees the held ones; false if it could not.     */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDNewMap(SSFNAND_t *nand, const SSFNANDChange_t *change)
 {
+    /* After an outage the block written to is held: a mount may take it for the newest map */
     uint16_t block;
     uint16_t b;
 
@@ -896,12 +880,11 @@ static bool _SSFNANDNewMap(SSFNAND_t *nand, const SSFNANDChange_t *change)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Makes change part of the newest map on NAND, then of the state in RAM. Returns false if it    */
-/* could not. The change may be on NAND then, so the session is not settled: its next write puts */
-/* a new map over it first, and until then the block it names is held.                           */
+/* Makes change part of the newest map on NAND, then of RAM; returns false if it could not.      */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDCommit(SSFNAND_t *nand, const SSFNANDChange_t *change)
 {
+    /* A failed change may be on NAND: unsettled, the next write puts a new map over it first */
     SSFNANDSector_t *sec;
     uint32_t page;
     bool isDone = false;
@@ -951,8 +934,7 @@ static bool _SSFNANDCommit(SSFNAND_t *nand, const SSFNANDChange_t *change)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Sets hdr to a data page of sector s: len bytes at offset, in a block that the next commit is  */
-/* to name first.                                                                                */
+/* Sets hdr to a data page of sector s, in a block that the next commit is to name first.        */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFNANDDataHdr(const SSFNAND_t *nand, SSFNANDHdr_t *hdr, uint8_t kind, uint16_t s,
                             uint32_t offset, uint32_t len)
@@ -970,14 +952,13 @@ static void _SSFNANDDataHdr(const SSFNAND_t *nand, SSFNANDHdr_t *hdr, uint8_t ki
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Writes image page p of sector s, with the len bytes of data at within in it, to page p of     */
-/* block. Bytes that cannot be read are given up, and the page is marked so. Returns false if it */
-/* is not on NAND; *isReadOut then tells if the sector was read.                                 */
+/* Writes image page p of sector s, with data in it, to block; false if it is not on NAND.       */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDCompactPage(SSFNAND_t *nand, uint16_t s, uint16_t p, uint16_t block,
                                 uint32_t within, const uint8_t *data, uint32_t len,
                                 bool *isReadOut)
 {
+    /* Bytes that do not read are given up, and the page marked so */
     SSFNANDHdr_t hdr;
     uint32_t start;
     uint32_t end;
@@ -1064,13 +1045,11 @@ static bool _SSFNANDCommitErased(SSFNAND_t *nand, uint16_t s)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Before the first write of a session puts what its mount saw on NAND in a map of its own: from */
-/* then on no page or map the mount did not see counts. The sector with the newest log page,     */
-/* which a cut may have left doubtful, moves to a new block first. An erase of sector erased, or */
-/* SSF_NAND_NONE, is made part of the map. Returns false if nothing may be written.              */
+/* Puts what the mount saw in a map of its own before a session's first write; false if not.     */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDSettle(SSFNAND_t *nand, uint16_t erased)
 {
+    /* From then on no page or map the mount did not see counts; a doubtful log moves first */
     SSF_REQUIRE((nand != NULL) && ((erased == SSF_NAND_NONE) || (erased < nand->sectorCount)));
 
     if (nand->isRemountNeeded) return false;
@@ -1083,13 +1062,12 @@ static bool _SSFNANDSettle(SSFNAND_t *nand, uint16_t erased)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Writes len bytes of data at within of sector s as one log record from page on in block. Each  */
-/* page also has every sector's acknowledged pages, with this record's among them: so the newest */
-/* log page shows a mount what each sector holds. Returns false if a page is not on NAND.        */
+/* Writes data as one log record of sector s from page on; false if a page is not on NAND.       */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDWriteLog(SSFNAND_t *nand, uint16_t s, uint16_t block, uint16_t page,
                              uint32_t within, const uint8_t *data, uint32_t len)
 {
+    /* Each page has every sector's page count, so the newest shows a mount what each one holds */
     SSFNANDHdr_t hdr;
     uint8_t entry[SSF_NAND_VEC_ENTRY];
     uint32_t pages;
@@ -1123,8 +1101,7 @@ static bool _SSFNANDWriteLog(SSFNAND_t *nand, uint16_t s, uint16_t block, uint16
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Indexes the log record of len bytes at within that begins at page of sector s's block, and    */
-/* counts its pages as acknowledged.                                                             */
+/* Indexes the log record that begins at page of sector s's block, its pages acknowledged.       */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFNANDIndexLog(SSFNAND_t *nand, uint16_t s, uint16_t page, uint32_t within,
                              uint32_t len)
@@ -1196,14 +1173,12 @@ static bool _SSFNANDIsReadable(SSFNAND_t *nand, uint16_t s, uint32_t within, uin
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Programs len bytes of data at within of sector s: a log record in its block if that takes one */
-/* and has room, else the sector moves to a new block with the data in it. Returns false, and    */
-/* writes nothing there, if a byte to be programmed does not read: data over it would be given   */
-/* up later.                                                                                     */
+/* Programs data in sector s, as a log record or in a move; returns false if it is not on NAND.  */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDProgramBody(SSFNAND_t *nand, uint16_t s, uint32_t within,
                                 const uint8_t *data, uint32_t len)
 {
+    /* Bytes that do not read are not programmed over: a later move would give the data up */
     SSFNANDSector_t *sec;
     uint32_t pages;
 
@@ -1274,13 +1249,11 @@ static void _SSFNANDSetup(SSFNAND_t *nand, void *portCtx, const SSFNANDGeometry_
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Reads the first pages of block to lookOut, and more while they are written but show no        */
-/* header: a map's first copies may all be gone. isMarked: it has a factory bad mark. A few      */
-/* clear bits are flips: a page 0 that a cut or decay left unreadable may show them, on any      */
-/* block. Returns false if the port could not read.                                              */
+/* Reads the first pages of block to lookOut; returns false if the port could not read.          */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDLook(SSFNAND_t *nand, uint16_t block, SSFNANDLook_t *lookOut)
 {
+    /* It reads on while no header shows: a map's first copies may all be gone */
     SSFNANDHdr_t hdr;
     uint16_t p;
     uint8_t kind = SSF_NAND_PAGE_NOHDR;
@@ -1337,13 +1310,12 @@ static bool _SSFNANDLook(SSFNAND_t *nand, uint16_t block, SSFNANDLook_t *lookOut
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Copies the page of commit commit of the map in block to writeBuf, if a copy of it reads;      */
-/* returns that in *isFoundOut. Each copy is read once: one a cut left may read otherwise the    */
-/* next time. Returns false if the port could not read.                                          */
+/* Copies commit commit of the map in block to writeBuf if one reads; false if the port failed.  */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDFindCommit(SSFNAND_t *nand, uint16_t block, uint32_t epoch, uint16_t commit,
                                bool *isFoundOut)
 {
+    /* Each copy is read once: one a cut left may read otherwise the next time */
     SSFNANDHdr_t hdr;
     uint32_t page = 0;
     uint32_t end = SSF_NAND_MAP_START;
@@ -1371,13 +1343,12 @@ static bool _SSFNANDFindCommit(SSFNAND_t *nand, uint16_t block, uint32_t epoch, 
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Copies the newest commit that reads of the map in block to writeBuf, and returns it in        */
-/* *lastOut and if there is one in *isFoundOut. Commits before it may read no more: each was     */
-/* verified before the next was begun. Returns false if the port could not read.                 */
+/* Copies the newest commit that reads of the map in block to writeBuf; false on a port failure. */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDFindLast(SSFNAND_t *nand, uint16_t block, uint32_t epoch, uint16_t *lastOut,
                              bool *isFoundOut)
 {
+    /* Commits before it may read no more: each was verified before the next was begun */
     SSFNANDHdr_t hdr;
     uint32_t end = SSF_NAND_MAP_START;
     uint16_t commit;
@@ -1481,8 +1452,7 @@ static void _SSFNANDUseMap(SSFNAND_t *nand)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Looks at every block once: bad, or a map (SSF_NAND_BLOCK_OTHER), else free until a map names  */
-/* it. Takes the erase counts and the highest epoch. Returns false if the port could not read.   */
+/* Looks at every block once: bad, a map, or free until a map names it; false on a port failure. */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDMountBlocks(SSFNAND_t *nand)
 {
@@ -1511,8 +1481,7 @@ static bool _SSFNANDMountBlocks(SSFNAND_t *nand)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Finds the map with the highest epoch among those not looked at yet: its block, SSF_NAND_NONE  */
-/* if there is none, and what it shows. Returns false if the port could not read.                */
+/* Finds the map with the highest epoch not looked at yet; false if the port could not read.     */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDNextMap(SSFNAND_t *nand, uint16_t *blockOut, SSFNANDLook_t *lookOut)
 {
@@ -1536,12 +1505,11 @@ static bool _SSFNANDNextMap(SSFNAND_t *nand, uint16_t *blockOut, SSFNANDLook_t *
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Holds every free block written for a commit after last of the map with epoch: a cut may have  */
-/* left that commit so that it reads at a later mount only. Returns false if the port could not  */
-/* read.                                                                                         */
+/* Holds the free blocks written for a commit after last; false if the port could not read.      */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDHoldWritten(SSFNAND_t *nand, uint32_t epoch, uint16_t last)
 {
+    /* A cut may have left that commit so that only a later mount reads it */
     SSFNANDLook_t look;
     uint16_t b;
 
@@ -1559,16 +1527,11 @@ static bool _SSFNANDHoldWritten(SSFNAND_t *nand, uint32_t epoch, uint16_t last)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Goes through the maps from the newest. The last commit of the first whole one is the device's */
-/* state. It, and each other that a later mount may take for the newest, is held with the blocks */
-/* it names, down to one that is sure. A cut may have left the last commit so that a later mount */
-/* does not see it: so the blocks the one before that reads names are held too, no others: each  */
-/* commit was verified before the next was begun. A map once seen sure stays whole though the    */
-/* copy that made it so may read no more: so each map says from which epoch on maps count, and   */
-/* what older cuts left is not held again. Returns false if the port could not read.             */
+/* Takes the newest whole map as the state, holds what others need; false on a port failure.     */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDMountMaps(SSFNAND_t *nand)
 {
+    /* A later mount may see another map or commit as the newest: down to a sure one all are held */
     SSFNANDLook_t look;
     uint16_t block;
     uint16_t last;
@@ -1618,10 +1581,7 @@ static bool _SSFNANDMountMaps(SSFNAND_t *nand)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Reads each log page of sector s once, those the map counts and, if the sector took log pages  */
-/* after it, those that follow, and indexes them. Leaves the newest whole record's page in       */
-/* writeBuf, its sector in weakSector and its sequence in *newestOut. Returns false if the port  */
-/* could not read.                                                                               */
+/* Indexes sector s's log pages, the newest whole record to writeBuf; false on a port failure.   */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDMountLog(SSFNAND_t *nand, uint16_t s, uint32_t *newestOut)
 {
@@ -1666,12 +1626,11 @@ static bool _SSFNANDMountLog(SSFNAND_t *nand, uint16_t s, uint32_t *newestOut)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Indexes every sector's log and settles which pages count: those the map does, and those the   */
-/* newest log page does. No sector takes a log page before it is moved, as its block may have a  */
-/* page that this mount did not see. Returns false if the port could not read.                   */
+/* Indexes every sector's log and settles which pages count; false if the port could not read.   */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDMountLogs(SSFNAND_t *nand)
 {
+    /* No sector takes a log page before it moves: its block may have one this mount did not see */
     SSFNANDSector_t *sec;
     uint8_t entry[SSF_NAND_VEC_ENTRY];
     uint32_t newest = 0;
@@ -1705,15 +1664,12 @@ static bool _SSFNANDMountLogs(SSFNAND_t *nand)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Erases every block of the device behind portCtx but the factory-marked ones. nand is scratch, */
-/* and not mounted on return. Returns false with nothing erased if a page read failed at the     */
-/* port in the look for marks, or too few blocks are unmarked; and if fewer blocks than the      */
-/* partitions' sectors and SSF_NAND_SPARE_BLOCKS erased. A block whose check after its erase     */
-/* fails at the port is one that did not erase.                                                  */
+/* Erases all blocks but the factory-marked; false if a look failed or too few erased.           */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFNANDFormat(SSFNAND_t *nand, void *portCtx, const SSFNANDGeometry_t *geo,
                    const SSFNANDPartConfig_t *parts, uint8_t partCount)
 {
+    /* A failed look erases nothing. A block whose check fails at the port did not erase */
     SSFNANDLook_t look;
     uint32_t needed;
     uint32_t good = 0;
@@ -1742,9 +1698,7 @@ bool SSFNANDFormat(SSFNAND_t *nand, void *portCtx, const SSFNANDGeometry_t *geo,
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Mounts the layer on the device behind portCtx: reads the first page of every block, the maps  */
-/* and each sector's log; writes nothing. Returns false if a port read failed, leaving nand      */
-/* unmounted.                                                                                    */
+/* Mounts the layer from flash, writing nothing; false, and unmounted, if a port read failed.    */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFNANDMount(SSFNAND_t *nand, void *portCtx, const SSFNANDGeometry_t *geo,
                   const SSFNANDPartConfig_t *parts, uint8_t partCount)
@@ -1782,8 +1736,7 @@ void SSFNANDUnmount(SSFNAND_t *nand)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns partition index's handle: the ctx its upper volume's port passes to SSFNANDRead,      */
-/* SSFNANDProgram, SSFNANDEraseStart and SSFNANDIsBusy.                                          */
+/* Returns partition index's handle, the ctx that its upper volume's port passes to the layer.   */
 /* --------------------------------------------------------------------------------------------- */
 SSFNANDPart_t *SSFNANDGetPart(SSFNAND_t *nand, uint8_t index)
 {
@@ -1795,8 +1748,7 @@ SSFNANDPart_t *SSFNANDGetPart(SSFNAND_t *nand, uint8_t index)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Port read: copies len bytes at partition offset offset to dataOut. Returns false if a byte    */
-/* cannot be read.                                                                               */
+/* Port read: copies len bytes at offset to dataOut; returns false if a byte cannot be read.     */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFNANDRead(void *ctx, uint32_t offset, uint8_t *dataOut, size_t len)
 {
@@ -1836,8 +1788,7 @@ bool SSFNANDRead(void *ctx, uint32_t offset, uint8_t *dataOut, size_t len)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Port program: writes len bytes of data at partition offset offset, inside one sector, over    */
-/* bytes not programmed since its last erase. Returns true once on NAND and verified.            */
+/* Port program: writes len bytes of data at offset, in one sector; true once verified on NAND.  */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFNANDProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len)
 {
@@ -1867,9 +1818,7 @@ bool SSFNANDProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Port erase start: erases the sector at partition offset offset (a sector start) by committing */
-/* a map that gives it no block; done on return. A sector with no block costs nothing, but for   */
-/* the first write after a mount. Returns false if the map could not be committed.               */
+/* Port erase: commits a map with no block for the sector at offset; false if it could not.      */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFNANDEraseStart(void *ctx, uint32_t offset)
 {
@@ -1901,8 +1850,7 @@ bool SSFNANDIsBusy(void *ctx)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Reads the next used page of the map or of a sector's block, round robin, past the page cache. */
-/* Returns true if it marked one for a scrub.                                                    */
+/* Reads the next used page, round robin, past the cache; returns true if it marked a scrub.     */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDPatrol(SSFNAND_t *nand)
 {
@@ -1967,8 +1915,7 @@ static bool _SSFNANDPatrol(SSFNAND_t *nand)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Moves the map or one sector marked for a scrub to a new block, each once in a round of the    */
-/* patrol. Returns true if there was one.                                                        */
+/* Moves the map or one sector marked for a scrub, once a patrol round; true if there was one.   */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFNANDScrub(SSFNAND_t *nand)
 {
@@ -2002,11 +1949,11 @@ static bool _SSFNANDScrub(SSFNAND_t *nand)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if programs and erases fail until the volumes and nand are mounted again: a page */
-/* a power cut left marginal read at Mount and no longer does.                                   */
+/* Returns true if programs and erases fail until the volumes and nand are mounted again.        */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFNANDIsRemountNeeded(SSFNAND_t *nand)
 {
+    /* A page a cut left marginal read good at Mount and no longer does */
     bool isNeeded;
 
     SSF_REQUIRE(nand != NULL);
@@ -2019,10 +1966,7 @@ bool SSFNANDIsRemountNeeded(SSFNAND_t *nand)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Background step for the app to pump, one of, in order: erases the least-worn free             */
-/* block while fewer than SSF_NAND_PRE_ERASED are erased ahead; moves the map or a sector marked */
-/* for a scrub; reads one page on patrol. Returns true if it erased or programmed, or the patrol */
-/* marked something; false after a plain patrol read.                                            */
+/* Erases a block ahead, scrubs or patrols one page; true if it wrote or marked something.       */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFNANDTask(SSFNAND_t *nand)
 {

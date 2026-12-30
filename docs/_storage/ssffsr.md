@@ -205,9 +205,9 @@ encryption. No heap.
   | `END` | `ReadRecord` (false) | No record yet; no record was passed. |
   | `BUF_TOO_SMALL` | `ReadRecord` (false) | Nothing copied and the record not passed; `*recordLen` is the length in the record's header; the record is not checked yet. |
   | `LOST` | `ReadRecord` (false) | The reader's record was dropped (ring or `Reset`); the reader moved to the oldest record. |
-  | `CORRUPT` | `ReadRecord` (false) | A record or the rest of a sector failed its checks, or a record is longer than `SSF_FSR_MAX_RECORD` and `bufOut`, and was skipped; `*recordLen` is 0. The buffer is zeroed for a bad or too long data record, and left as it was for a bad record header, sector header or service record. |
-  | `AUTH_FAIL` | `ReadRecord` (false) | An encrypted record failed authentication (changed, decayed, or torn by a cut or a failed program) and was skipped; `*recordLen` is 0. The buffer is zeroed, or for a service record left as it was. |
-  | `DEVICE` | `Format`, `Mount`, `Append`, `Reset`, `Service`, `Task`, `ReadRecord` (false) | A program or erase failed (read-back verify included): try again; a bad sector is passed over. Over [`ssfnand`](ssfnand.md), first see whether the [layer needs a remount](ssfnand.md#ssfnandisremountneeded): until then every write returns `DEVICE`. `Mount`, `Format`: the flash is not answering; nothing written (`Format` can also stop later: the old log is then whole, or empty): try again, never format on it. `Append`: the record is not confirmed; it may still appear after a remount. The retry goes on in the same sector unless the record's first program failed (Durability, above). `Task`: the spare did not read back erased; the next sector open erases it again. `ReadRecord`: a read failed; the record was not passed, and nothing of it is in the buffer: zeroed if the record or its check did not read, else left as it was. |
+  | `CORRUPT` | `ReadRecord` (false) | A record or the rest of a sector failed its checks, or a record is longer than `SSF_FSR_MAX_RECORD` and `bufOut`, and was skipped; `*recordLen` is 0. The whole buffer (`bufSize` bytes) is zeroed for a bad or too long data record, and left as it was for a bad record header, sector header or service record. |
+  | `AUTH_FAIL` | `ReadRecord` (false) | An encrypted record failed authentication (changed, decayed, or torn by a cut or a failed program) and was skipped; `*recordLen` is 0. The whole buffer is zeroed, or for a service record left as it was. |
+  | `DEVICE` | `Format`, `Mount`, `Append`, `Reset`, `Service`, `Task`, `ReadRecord` (false) | A program or erase failed (read-back verify included): try again; a bad sector is passed over. Over [`ssfnand`](ssfnand.md), first see whether the [layer needs a remount](ssfnand.md#ssfnandisremountneeded): until then every write returns `DEVICE`. `Mount`, `Format`: the flash is not answering; nothing written (`Format` can also stop later: the old log is then whole, or empty): try again, never format on it. `Append`: the record is not confirmed; it may still appear after a remount. The retry goes on in the same sector unless the record's first program failed (Durability, above). `Task`: the spare did not read back erased; the next sector open erases it again. `ReadRecord`: a read failed; the record was not passed, and nothing of it is in the buffer: all zeroed if the record or its check did not read, else left as it was. |
   | `NOT_FORMATTED` | `Mount` (false) | No valid sector header. |
   | `MISMATCH` | `Mount`, `Format`, `Append`, `Reset`, `Service` (false) | `Mount`: another geometry or format version, or a crafted header. `Append`, `Reset`, `Service`: counters exhausted, which honest flash never reaches; format again. `Format`: counters exhausted and the salt is already on flash; format with a new salt. |
   | `KEY` | `Mount` (false) | Key missing for an encrypted volume, wrong, or given for an unencrypted one. With the right key, the flash was altered: never mount without the key. |
@@ -435,7 +435,7 @@ every record; the choice is per volume.
   of B 16-byte blocks at the same place overlap with odds of about 2B / 2^64, 1 in 2^55 for
   4 KB records. A seed reused across boots repeats the nonces, and with them the keystream.
 - **Reads** verify the tag before decrypting into the caller's buffer; on `AUTH_FAIL` of a data
-  record the buffer is zeroed; of a service record it is not written.
+  record the whole buffer is zeroed; of a service record it is not written.
 - **Sizes:** lengths are plaintext lengths; each record takes 20 more bytes of flash.
 - **Not protected:** record lengths, count and timing; rollback to an older image, whole sectors
   included; removal of the newest records or of whole sectors; a mix of two histories after a
@@ -623,7 +623,7 @@ is gone: read it out before such an update.
 | `SSF_FSR_MAX_RECORD` | `4096` | Largest record to append, 1 to 65535; must fit a sector with overhead. Sizes no RAM in the module. May change on an existing volume: see [`SSFFSRReadRecord()`](#ssffsrreadrecord) for records longer than a lowered one. |
 | `SSF_FSR_WORK_BUF_SIZE` | `64` | Stack work buffer, a multiple of the program unit up to 15872, past which the default stack wipe would exceed its limit; larger is faster |
 | `SSF_FSR_MAX_CONSUMERS` | `1` | Service cursors, 1 to 4; changing it needs no Format |
-| `SSF_FSR_ENABLE_ENCRYPTION` | `0` | `1` adds [encryption](#encryption) and its dependencies, about 1.5 KB here |
+| `SSF_FSR_ENABLE_ENCRYPTION` | `0` | `1` adds [encryption](#encryption) and its dependencies, about 2.6 KB here |
 | `SSF_FSR_STACK_WIPE_SIZE` | `2304`, plus 4 for each byte of `SSF_FSR_WORK_BUF_SIZE` over 64 | Dead stack zeroed at the end of calls that use a key, 0 to 65536 and a multiple of 8; `0` turns it off (see [Resources](#resources)) |
 | `SSF_FSR_ENABLE_STORAGE_SIM` | `1` | `1`: [`ssffssim`](ssffssim.md) is the port; `0`: the [`SSF_FSR_PORT_*` macros](#porting) |
 | `SSF_FSR_EXHAUSTIVE_UNIT_TEST` | `0` | Unit test: decay test on every bit (slow) |
@@ -637,7 +637,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 11.1–13.7 KB | — | 1.1–2.9 KB | — |
+| 11.6–14.2 KB | — | 1.1–2.9 KB | — |
 
 - **Levers:** low end without encryption and one consumer; high end with encryption and 4.
 - **Peak Stack** is ssffsr's own; add the port's program call. Without encryption the peak is
@@ -1016,7 +1016,7 @@ like any other if `bufOut` can hold it. If not, it is `CORRUPT` and passed when 
 |-----------|-----------|------|-------------|
 | `vol` | in | `SSFFSRVol_t *` | The reader's mounted volume |
 | `reader` | in-out | `SSFFSRReader_t *` | Reader of this mount |
-| `bufOut` | out | `uint8_t *` | Record. `NULL` only with `bufSize` 0. |
+| `bufOut` | out | `uint8_t *` | Record; bytes past `*recordLenOut` are not written. All `bufSize` bytes are zeroed when a data record fails. `NULL` only with `bufSize` 0. |
 | `bufSize` | in | `size_t` | Size of `bufOut`; `SSF_FSR_MAX_RECORD` fits any record this build appends |
 | `recordLenOut` | out | `size_t *` | Record length on `OK` and `BUF_TOO_SMALL`, else 0. Non-`NULL`. With `BUF_TOO_SMALL` on an encrypted volume the length is not yet authenticated (up to 65535): bound it before sizing a buffer from it; the read with that buffer checks the tag. |
 | `outcomeOutOpt` | out | `SSFFSROutcome_t *` | Outcome. May be `NULL`. |

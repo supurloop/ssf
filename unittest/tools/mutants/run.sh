@@ -15,8 +15,9 @@
 #                SSFFSUnitTest(), SSFFSRUnitTest() or SSFNANDUnitTest() was in when the run failed,
 #                in any thread ("?" if none). Builds with -g and runs each caught mutant again
 #                under gdb (spec T01)
-# Exit:   0 if every result is as its Caught-by line says, else 1. Needs gcc and git (git apply
-#         applies the patches; no repository is needed for that). About 10 minutes on 24 CPUs.
+# Exit:   0 if every result is as its Caught-by line says, else 1; 2 if no mutant matches. Needs gcc
+#         and git (git apply applies the patches; no repository is needed for that). About 10
+#         minutes on 24 CPUs.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -83,6 +84,7 @@ if [ "${1:-}" = one ]; then
     case $r in
     0)   echo "$b:survived(${t}s)" ;;
     124) echo "$b:caught(timeout)" ;;
+    137) echo "$b:KILLED" ;;   # by the kernel for memory, or by hand: says nothing
     *)   echo "$b:caught(${t}s,$(grep -a -o '[a-z_0-9]*\.c:[0-9]*' "$d/out" | tail -n 1))" ;;
     esac
     rm -r "$d"
@@ -90,6 +92,9 @@ if [ "${1:-}" = one ]; then
 fi
 
 filter=${1:-.}
+# A name with a typing error must not read as a pass
+if ! ls "$here" | sed -n 's/\.patch$//p' | grep -q -E "$filter"; then
+    echo "No mutant matches $filter" >&2; exit 2; fi
 if [ -n "${TRACE:-}" ]; then TRACE=$(cd "$(dirname "$TRACE")" && pwd)/$(basename "$TRACE")
     export TRACE; fi
 work=$(mktemp -d "${TMPDIR:-/tmp}/ssfmutants.XXXXXX")
@@ -153,6 +158,7 @@ for p in "$here"/*.patch; do
     want=$(sed -n 's/^Caught-by: //p' "$p")
     got=$(grep "^$n " "$work/res" | cut -d' ' -f2 | sort | tr '\n' ' ')
     case "$got" in
+    *KILLED*) verdict="KILLED: no result (out of memory?)" ;;
     *NOAPPLY*|*NOBUILD*) verdict="BROKEN: does not apply or build" ;;
     *caught*) if [ "$want" = unit ]; then verdict=caught; else
                   verdict="NOW CAUGHT: update its Caught-by line and README.md"; fi ;;

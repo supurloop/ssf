@@ -99,10 +99,14 @@ for md in "$@"; do
         /^```/ { inblk = ($0 ~ /^```c[ \t]*$/); m = ""; next }
         !inblk || /^ *\/\*/ { next }
         /^}/ { m = ""; keyed = 0; bare = 0; next }
-        match($0, /SSFFSR?Mount\(/) {
+        /SSFFSR?Mount\(/ {
+            at = NR
+            # The whole call, which may go on over the next lines
+            while (($0 !~ /[;{]/) && ((getline more) > 0)) $0 = $0 " " more
+            match($0, /SSFFSR?Mount\(/)
             m = substr($0, RSTART, RLENGTH - 6); ok = 0
-            if ($0 ~ /NULL, 0,/) bare = 1; else keyed = 1
-            if (keyed && bare) print FILENAME ":" NR ": mounts with the key and without it"
+            if ($0 ~ /NULL, +0,/) bare = 1; else keyed = 1
+            if (keyed && bare) print FILENAME ":" at ": mounts with the key and without it"
         }
         /!= SSF_FSR?_OUTCOME_NOT_FORMATTED\) return/ { ok = 1 }
         match($0, /SSFFSR?Format\(/) {

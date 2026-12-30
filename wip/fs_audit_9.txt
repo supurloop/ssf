@@ -24,16 +24,22 @@ VERDICT
   ssffs: no data loss found. New is that writes stop for good on one bad program unit (J1-01, J1-02).
   ssffsr: only P1 cases are left, each with a weak bit in a header past sectors that failed.
 
-STATUS    2026-12-30: J1-01, J1-02 and J2-01 to J2-04 fixed. The others are open.
-          The slow rows, the cross targets and the hostile images were not run on the fix yet.
+STATUS    2026-12-30: all fixed but J1-03, which needs a new text in T03 and a change of the simulator.
+          No fix but that of J1-01 (AR17) changed the standard.
           Seen while fixing, on ssfnand.c as it was: nandfuzz p512s4 mode 33, seed 1300214, says a write found no
           block left. There were 2 cuts since the last acknowledged write, so NP13 asks for 8 blocks beyond the
-          sectors, and there are 6. The tester counts one unsure block, not the 2 cuts: a false alarm.
-          TO SETTLE, on 3dd4ad72 too: fsfuzz p16s4k fail, 5 sectors, encrypted, seed 1200004: a write gives
-          TOO_MANY_FILES with 7 of 8 files, in the call in which a header program had no effect.
+          sectors, and there are 6. The tester counted one unsure block, not the 2 cuts: a false alarm. It now
+          counts the cuts too, as NP13 does. Of the 87 mutants of ssfnand it catches the same 33 as before.
+          Settled, on 3dd4ad72 too: fsfuzz p16s4k fail, 5 sectors, encrypted, seed 1200004: a write gives
+          TOO_MANY_FILES with 7 of 8 files. The failed program was the void of a hidden name, the case ssffs.md
+          has as "for one call: try again"; the next write works. The name, of a new file whose write had failed,
+          became hidden in that call, when its deletion record went. fsfuzz (TMFVOID) and ssffs.md knew only
+          names hidden before.
           Seen while fixing, both on 3dd4ad72 too: fsfuzz reports two histories that are its own false
           alarms. p16s4k turn, 5 sectors, seed 990088: a cut record read whole at first and lost later, a
           limit of AR05. p16s512 fail, 4 sectors, seed 6302: a file still OLDER_VERSION after a cut Format.
+          A third is corrected: p16s512 decayN, 3 sectors, seed 1400074: an older empty version that reads
+          OLDER_VERSION was taken for the new empty one, whose write was cut.
 
 ====================================================================================================
 MEDIUM
@@ -78,6 +84,7 @@ J3-01  Medium by the change control (NA15 refuted), P2, small effect  ssfnand.md
   Evidence: s3/h/ws2 40 32 32 1 0 0 1 1 400: 2.465; with 64 pages: 3.330. SEED=2 ws0 40 20 32 1 1 0 1 0 400:
           1.059 at 100. The other figures hold in about 830 configurations.
   Fix:    Text only.
+  FIXED: so.
 
 ====================================================================================================
 LOW
@@ -108,34 +115,45 @@ J5-01  P4, LS04 LR09, ssffs.md, ssffsr.md  ssffs, ssffsr: "the buffer is zeroed"
        record read before. Nothing unauthenticated is left.
   Evidence: s5/b/j1: 80 of 108 bytes past the record. Fix: zero all of bufSize (no standard change), or say "the
        bytes it would have filled" (STANDARD: LS04, LR09).
+  FIXED: all of bufSize is zeroed. Mutants ssffs_AS03_zeropart, ssffsr_LR09_zeropart.
 J1-03  P2, T03  The argument that the simulator's two lasting failures cover a program that never lands is wrong:
        J1-02 is the counterexample.
   Fix: a lasting no-effect program in the simulator, with a check that writes go on. STANDARD: T03.
 J6-01  T01  fs_t01_trace.txt has one line an entry, not one a limit: about ten limits have no test that was found
        (list: s6/report.txt), yet read PINNED or SEE. Tests under other names may exist.
   Fix: one line a limit, GAP or PART where it is so.
+  FIXED: so; trace.py counts them. The tests that the GAP and PART lines ask for are not written.
 J6-02  Flash sizes in ssffs.md, ssffsr.md and README.md are too low. Measured with tools/stack-usage/ranges.py:
        ssffs 22213 to 24684 bytes (21.7 to 24.1 KB, stated 21.0 to 23.5); ssffsr 11740 to 14407 (11.5 to 14.1,
        stated 11.1 to 13.7). ssffsr encryption adds about 2.6 KB, stated 1.5. README's ssfnandsim row is old.
   Fix: the figures; let fsresources check them.
+  FIXED: both. With J5-01: ssffs 21.9 to 24.3 KB, ssffsr 11.6 to 14.2.
 J6-03  T11, C13  fsresources does not know SSFHeapAlloc, so heap use through it passes. No module uses it.
   Fix: add SSFHeap* to its list, and a mutant.
+  FIXED: SSFHeap and SSFMPool are in its list. Mutant ssffs_C13_ssfheap.
 J6-04  optcheck never reports a dead option that has an #ifndef guard: all 39 storage options. None is dead today.
   Fix: do not count the option's own guard and range lines.
+  FIXED: so. A planted dead option is reported.
 J6-05  T02  The unit tests trap at 13 of 83 legal option sets (odd sector size, a record that fills a sector,
        ssfnand with MAX_PARTS 1, and others). The tests are wrong, not the modules.
   Fix: size or skip those cases by the options.
+  FIXED: the cases follow the options; eight new rows in features.sh. ssfnand_ut.c stops the build with an
+  #error below the device size its cases need.
 
 ====================================================================================================
 NOTE AND INFO
 ====================================================================================================
 J3-02  Note, P5  ssfnand.md: Mount reads up to 8 pages, not 1, of a block that holds an old map: 1519 to 4638
        reads with 1024 blocks. Fix: a sentence.
+  FIXED: so.
 J4-01  Info, P1  ssfnandsim traps a program of a free page in two cases its document does not name: after an ERASED
        read fault, and with correctable errors forced UNCORRECTABLE (ssfnandsim.c:582, 633). Hides nothing.
+  FIXED: ssfnandsim.md names them.
 J6-06  Info  mutants/run.sh exits 0 when the name matches no patch; by reading, a run killed for memory counts as
        caught.
+  FIXED: it exits 2, and a killed run is KILLED, not as expected.
 J6-07  Info  doccheck misses a keyless Mount whose arguments are on two lines. No document has one.
+  FIXED: lines of one call are joined first.
 
 RAN CLEAN
   ssffs 162,000 random histories and 1.58 M decay cases; ssfnand about 9 M histories of an own model; both file

@@ -67,6 +67,7 @@ static int failKind, failBudget, outLen;
 static int lostBlocks;               /* Failed so far */
 static int outsRow;                  /* Outages since an acknowledged write */
 static int unsureMax;                /* Most UnsureBlocks() at a cut since then */
+static int cutsRow;                  /* Cuts since then: two can hit one block (NP13) */
 static uint32_t firmEpoch;           /* Of the newest map whose first four copies are good */
 static unsigned long outHits;
 static jmp_buf cutJmp;
@@ -564,7 +565,11 @@ static int UnsureBlocks(void)
     return n;
 }
 /* A cut hit the call. The next write may erase what it left, and fail for want of another block */
-static void Cut(void) { unsureMax = SSF_MAX(unsureMax, UnsureBlocks()); inCall = 0; sCuts++; }
+static void Cut(void)
+{ unsureMax = SSF_MAX(unsureMax, UnsureBlocks()); cutsRow++; inCall = 0; sCuts++; }
+/* What NP13 counts as cuts */
+static int Unsure(void)
+{ int n = SSF_MAX(unsureMax, UnsureBlocks()); return SSF_MAX(n, cutsRow); }
 /* In a page's header */
 static uint32_t SeqOf(const Pg_t *p)
 {
@@ -581,7 +586,7 @@ static void Acked(void)
         for (i = 0; (i <= hi[b]) && (i < P); i++)
         { if (pg[b][i].st == ST_GOOD) ackSeq = SSF_MAX(ackSeq, SeqOf(&pg[b][i])); }
     }
-    outsRow = unsureMax = 0;
+    outsRow = unsureMax = cutsRow = 0;
     if (isAcked) return;
     isAcked = 1;
     for (s = 0; s < NS; s++)
@@ -682,10 +687,10 @@ static void Write(int s, uint32_t off, uint32_t len)
         /* blocks beyond the sectors and 2 more for each unsure one, each outage and each decayed */
         /* page's (NA07, NP13)                                                                    */
         if ((FreeBlocks() < 2) && ((B - NS - lostBlocks) >=
-            (4 + (2 * (SSF_MAX(unsureMax, UnsureBlocks()) + outsRow + DecayedBlocks())))))
+            (4 + (2 * (Unsure() + outsRow + DecayedBlocks())))))
         {
             Die("WRITE: no block left: %d blocks, %d sectors, %d failed, %d unsure, %d outages, "
-                "%d with a decay", B, NS, lostBlocks, SSF_MAX(unsureMax, UnsureBlocks()), outsRow,
+                "%d with a decay", B, NS, lostBlocks, Unsure(), outsRow,
                 DecayedBlocks());
         }
         if ((FreeBlocks() < 2) || (nand.sequence >= COUNTMAX) || (nand.maxEpoch >= COUNTMAX))
@@ -858,7 +863,7 @@ static void Setup(void)
     memset(failOK, 0, sizeof(failOK)); memset(lost, 0, sizeof(lost));
     memset(ambOld, 0, sizeof(ambOld));
     opCount = readCount = 0; cutAt = failAt = outAt = eccAt = outOp = -1;
-    outHits = 0; isEnd = 0; trn = 0; lostBlocks = 0; outsRow = 0; unsureMax = 0; firmEpoch = 0;
+    outHits = 0; isEnd = 0; trn = 0; lostBlocks = 0; outsRow = 0; unsureMax = 0; cutsRow = 0; firmEpoch = 0;
 
     P = pages[rn(7)];
     CW = 1 << rn(5);

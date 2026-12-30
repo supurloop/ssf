@@ -109,7 +109,7 @@ static int gTurnName = -1, gOpName = -1; static Cont gTurnOld, gTurnNew, gOpNew;
 static uint32_t gTurnReads;     /* Reads until the next turn, 0 if none is due */
 static uint32_t gRevertReads;   /* weak mode: reads until the torn bits read erased, 0 if none */
 static bool gIsOut;             /* outage mode: the call under way has an outage armed */
-static bool gHidden;       /* A name was hidden in the index before the call */
+static bool gHidden;       /* A name was hidden in the index before the call, or could become so in it */
 static bool gWasFull;      /* Every entry was in use before the call: files, removed or hidden names */
 static uint32_t gChanges;  /* Write and Remove calls that ran to their end */
 static int gForceFlipAt = -1, gForceClass = -1, gForceBusy = -1, gForceFlavour = -1;
@@ -482,8 +482,11 @@ static void verifyName(int n)
         {
             tr("  resolve %s -> new (len %u)", nm->name, nm->alt.len);
             nm->cur = nm->alt; nm->hasAlt = false; gSetSeq[n] = gNewSeq[n];
-            if (oc == SSF_FS_OUTCOME_OLDER_VERSION) fail("OLDER", "%s: interrupted new content read as OLDER_VERSION", nm->name);
-            nm->olderOk = false;
+            /* With decay an older version, empty too, cannot be told from an empty new one */
+            for (i = 0, h = 0; (len == 0) && !isContentStrict() && (i < (size_t)nm->nhist); i++) { if (nm->hist[i].len == 0) h++; }
+            nm->olderOk = (oc == SSF_FS_OUTCOME_OLDER_VERSION) && (h > 1);
+            if ((oc == SSF_FS_OUTCOME_OLDER_VERSION) && (nm->olderOk == false))
+            { fail("OLDER", "%s: interrupted new content read as OLDER_VERSION", nm->name); }
         }
         else
         {
@@ -917,7 +920,13 @@ static void opWrite(int n, uint32_t len, uint32_t seed)
     wasFail = gSim.isFailArmed;
     erases0 = gSim.counters.erases;
     for (i = 0, gHidden = false, gWasFull = true; i < (int)SSF_FS_MAX_FILES; i++)
-    { if (gVol.entry[i].flags == 0) gWasFull = false; if (gVol.entry[i].flags & SSF_FS_ENTRY_SUSPECT) gHidden = true; }
+    {
+        uint8_t fl = gVol.entry[i].flags;
+        if (fl == 0) gWasFull = false;
+        /* Hidden, or a removed name that becomes so when the call releases its deletion record */
+        if ((fl & SSF_FS_ENTRY_SUSPECT) || ((fl & SSF_FS_ENTRY_TOMB_NEEDED) && (fl & SSF_FS_ENTRY_OLDER_VERSION) &&
+            ((fl & SSF_FS_ENTRY_HAS_CURRENT) == 0))) gHidden = true;
+    }
     gOpName = n; gOpNew.exists = true; gOpNew.len = len; gOpNew.seed = seed;
     histAdd(nm, len, seed);
     r = SSFFSWriteFile(&gVol, nm->name, gData, len, &oc);

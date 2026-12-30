@@ -668,12 +668,15 @@ static void _SSFFSUTFormatDBC(void)
     SSFFSSimDeInit(&_ssfFSUTSim);
     _ssfFSUTSimUp = false;
     memset(&sim2, 0, sizeof(sim2));
+#if (SSF_FS_PROGRAM_UNIT > 1u) || ((SSF_FS_SECTOR_SIZE % 2u) == 0)   /* Else 1 is the only unit */
     SSFFSSimInit(&sim2, _ssfFSUTMem, sizeof(_ssfFSUTMem), SSF_FS_UT_SECTORS,
                  SSF_FS_SECTOR_SIZE, (SSF_FS_PROGRAM_UNIT == 1u) ? 2u : 1u, NULL);
     SSF_ASSERT_TEST(SSFFSFormat(&sim2, SSF_FS_UT_SECTORS, NULL, 0, NULL, &outcome));
     SSFFSSimDeInit(&sim2);
-    SSFFSSimInit(&sim2, _ssfFSUTMem, sizeof(_ssfFSUTMem), SSF_FS_UT_SECTORS * 2u,
-                 SSF_FS_SECTOR_SIZE / 2u, SSF_FS_PROGRAM_UNIT, NULL);
+#endif
+    /* A sector one unit smaller */
+    SSFFSSimInit(&sim2, _ssfFSUTMem, sizeof(_ssfFSUTMem), SSF_FS_UT_SECTORS,
+                 SSF_FS_SECTOR_SIZE - SSF_FS_PROGRAM_UNIT, SSF_FS_PROGRAM_UNIT, NULL);
     SSF_ASSERT_TEST(SSFFSFormat(&sim2, SSF_FS_UT_SECTORS, NULL, 0, NULL, &outcome));
     SSFFSSimDeInit(&sim2);
 #endif /* SSF_FS_ENABLE_STORAGE_SIM */
@@ -1480,7 +1483,7 @@ static void _SSFFSUTMountDBC(void)
     _ssfFSUTSimUp = false;
     memset(&sim2, 0, sizeof(sim2));
     SSFFSSimInit(&sim2, _ssfFSUTMem, sizeof(_ssfFSUTMem), SSF_FS_UT_SECTORS,
-                 SSF_FS_SECTOR_SIZE, (SSF_FS_PROGRAM_UNIT == 1u) ? 2u : 1u, NULL);
+                 SSF_FS_SECTOR_SIZE - SSF_FS_PROGRAM_UNIT, SSF_FS_PROGRAM_UNIT, NULL);
     SSF_ASSERT_TEST(SSFFSMount(&vol, &sim2, SSF_FS_UT_SECTORS, NULL, 0, &outcome));
     SSFFSSimDeInit(&sim2);
 }
@@ -5860,7 +5863,7 @@ static void _SSFFSUTWriteSame(void)
     SSF_ASSERT(SSFFSReadFile(&vol, "g", _ssfFSUTRead, sizeof(_ssfFSUTRead), &readLen,
                              &outcome) == false);
     SSF_ASSERT(outcome == SSF_FS_OUTCOME_CORRUPT);
-    SSF_ASSERT(_SSFFSUTAllEqual(_ssfFSUTRead, len, 0));
+    SSF_ASSERT(_SSFFSUTAllEqual(_ssfFSUTRead, sizeof(_ssfFSUTRead), 0));
 
     /* Unreadable current data falls back; a larger previous reports BUF_TOO_SMALL first */
     SSF_ASSERT(_SSFFSUTWrite(&vol, "h", 80, 5, SSF_FS_OUTCOME_OK));
@@ -11224,8 +11227,11 @@ static void _SSFFSUTCheckAuthFail(SSFFSVol_t *vol, const char *nameStr, size_t l
     SSF_ASSERT(SSFFSReadFile(vol, nameStr, _ssfFSUTRead, SSF_FS_MAX_FILE_SIZE, &readLen,
                              &outcome) == false);
     SSF_ASSERT(outcome == SSF_FS_OUTCOME_AUTH_FAIL);
-    SSF_ASSERT(_SSFFSUTAllEqual(_ssfFSUTRead, len, 0));
-    SSF_ASSERT(_ssfFSUTRead[len] == 0xa5u);
+    /* Past the file's length too (J5-01 of wip/fs_audit_9.txt), but not past bufSize */
+    SSF_ASSERT(len <= SSF_FS_MAX_FILE_SIZE);
+    SSF_ASSERT(_SSFFSUTAllEqual(_ssfFSUTRead, SSF_FS_MAX_FILE_SIZE, 0));
+    SSF_ASSERT(_SSFFSUTAllEqual(&_ssfFSUTRead[SSF_FS_MAX_FILE_SIZE],
+                                sizeof(_ssfFSUTRead) - SSF_FS_MAX_FILE_SIZE, 0xa5u));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -13925,6 +13931,7 @@ static void _SSFFSUTModelRun(uint32_t ops, uint32_t div, uint32_t seedState, uin
     SSFFSSimCounters_t c1;
     SSFFSStat_t pre;
     uint32_t fits = 0;
+    uint32_t roomMax = 0;     /* Most free bytes before an op */
     bool isFit;
     bool isSettled = false;   /* Pumped to done since the last cut (a cut leaves no reserve) */
 
@@ -13960,6 +13967,7 @@ static void _SSFFSUTModelRun(uint32_t ops, uint32_t div, uint32_t seedState, uin
         }
         SSFFSSimGetCounters(&_ssfFSUTEndSim, &c0);
         SSFFSStat(&vol, &pre);
+        roomMax = SSF_MAX(roomMax, pre.freeBytes);
         f = (uint8_t)(_SSFFSUTRand(&state) % SSF_FS_UT_MODEL_FILES);
         kind = _SSFFSUTRand(&state) % 16u;
         len = _SSFFSUTRand(&state) % (maxLen + 1u);
@@ -14039,8 +14047,10 @@ static void _SSFFSUTModelRun(uint32_t ops, uint32_t div, uint32_t seedState, uin
         if ((i % 500u) == 499u) _SSFFSUTModelRemount(&vol, &m, -1, false, 0, 0);
     }
     _SSFFSUTModelRemount(&vol, &m, -1, false, 0, 0);
-    /* How many fit depends on the config; two small sectors may have room for none */
-    SSF_ASSERT((isPumped == false) || (fits > 0) || (SSF_FS_UT_ROOMY == 0));
+    /* How many fit depends on the config; two small sectors may have room for none, and so may a */
+    /* volume whose free space the most extents a file can have would nearly fill                 */
+    SSF_ASSERT((isPumped == false) || (fits > 0) || (SSF_FS_UT_ROOMY == 0) ||
+               (roomMax < (2u * (SSF_FS_TAG_SIZE + (SSF_FS_MAX_EXTENTS * SSF_FS_SLOT_REGION)))));
     SSFFSUnmount(&vol);
     SSFFSSimDeInit(&_ssfFSUTEndSim);
 }
@@ -15190,8 +15200,8 @@ static void _SSFFSUTMountLostErasedLook(void)
 
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests ReadFile when the slot of the version it reads has other fields than Mount saw,    */
-/* with good CRCs (C5-04): each field in turn reads CORRUPT with the data zeroed, nothing past   */
-/* the file's length written, and never the bytes of another file, extent or version.            */
+/* with good CRCs (C5-04): each field in turn reads CORRUPT with the buffer zeroed, nothing past */
+/* it written, and never the bytes of another file, extent or version.                           */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSUTReadSlotChanged(void)
 {
@@ -15204,7 +15214,9 @@ static void _SSFFSUTReadSlotChanged(void)
     uint8_t *data;
     size_t readLen;
     size_t len;
+    size_t bufSize;
     uint8_t field;
+    uint8_t n;
 
     for (field = 0; field < (uint8_t)UT_FIELDS; field++)
     {
@@ -15246,12 +15258,18 @@ static void _SSFFSUTReadSlotChanged(void)
         _SSFFSSlotEncodeForTest(&slot, _SSFFSUTSlotPtr(loc.sector, loc.slot),
                                 SSF_FS_SLOT_PROG_SIZE);
 
-        memset(_ssfFSUTRead, 0xa5, sizeof(_ssfFSUTRead));
-        SSF_ASSERT(SSFFSReadFile(&vol, "a", _ssfFSUTRead, sizeof(_ssfFSUTRead), &readLen,
-                                 &outcome) == false);
-        SSF_ASSERT(outcome == SSF_FS_OUTCOME_CORRUPT);
-        SSF_ASSERT(_SSFFSUTAllEqual(_ssfFSUTRead, len, 0));
-        SSF_ASSERT(_SSFFSUTAllEqual(&_ssfFSUTRead[len], sizeof(_ssfFSUTRead) - len, 0xa5u));
+        /* A buffer of just the file's length too: a longer extent must not run past it */
+        for (n = 0; n < 2u; n++)
+        {
+            bufSize = (n == 0u) ? len : SSF_FS_MAX_FILE_SIZE;
+            memset(_ssfFSUTRead, 0xa5, sizeof(_ssfFSUTRead));
+            SSF_ASSERT(SSFFSReadFile(&vol, "a", _ssfFSUTRead, bufSize, &readLen,
+                                     &outcome) == false);
+            SSF_ASSERT(outcome == SSF_FS_OUTCOME_CORRUPT);
+            SSF_ASSERT(_SSFFSUTAllEqual(_ssfFSUTRead, bufSize, 0));
+            SSF_ASSERT(_SSFFSUTAllEqual(&_ssfFSUTRead[bufSize], sizeof(_ssfFSUTRead) - bufSize,
+                                        0xa5u));
+        }
         SSFFSUnmount(&vol);
     }
 }

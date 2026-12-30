@@ -17,7 +17,7 @@ C04).
 ## Running
 
 ```sh
-unittest/tools/mutants/run.sh                 # all 524, about 10 minutes on 24 CPUs
+unittest/tools/mutants/run.sh                 # all 527, about 10 minutes on 24 CPUs
 unittest/tools/mutants/run.sh 'ssffsr_LR14'   # those whose name matches a regex
 ```
 
@@ -80,8 +80,8 @@ survives is a missing test: write the test, show it failing on the mutant, then 
 
 ## By entry
 
-437 mutants of ssffs and ssffsr cover 74 of the 76 entries. The unit tests catch 413; the
-tools catch 19 more. The last column names the mutants that survive the unit tests; the
+440 mutants of ssffs and ssffsr cover 74 of the 76 entries. The unit tests catch 415; the
+tools catch 20 more. The last column names the mutants that survive the unit tests; the
 sections after the table say why.
 
 | Entry | Promise | Mutants | Caught | Survive |
@@ -98,7 +98,7 @@ sections after the table say why.
 | C10 | Damage does not stop the volume | 12 | 11 | `ssffs_C10_held` |
 | C11 | Build and volume compatibility | 6 | 6 |  |
 | C12 | Thread safety | 5 | 3 | `ssffs_C12_size`, `ssffsr_C12_stat` |
-| C13 | No heap, bounded RAM | 5 | 0 | `ssffs_C13_heap`, `ssffs_C13_static`, `ssffs_C13_stack`, `ssffsr_C13_vla`, `ssffsr_C13_rec` |
+| C13 | No heap, bounded RAM | 6 | 0 | `ssffs_C13_heap`, `ssffs_C13_ssfheap`, `ssffs_C13_static`, `ssffs_C13_stack`, `ssffsr_C13_vla`, `ssffsr_C13_rec` |
 | C14 | No busy loop | 3 | 3 |  |
 | C15 | Volumes are independent | 4 | 3 | `ssffs_C15_shared` |
 | AR01 | Durability | 8 | 8 |  |
@@ -106,7 +106,7 @@ sections after the table say why.
 | AR03 | A failed change is not made | 3 | 3 |  |
 | AR04 | Isolation between files | 2 | 2 |  |
 | AR05 | Marginal records never win | 29 | 28 | `ssffs_AR05_AR11_noretired` |
-| AR06 | Damaged content is detected | 9 | 9 |  |
+| AR06 | Damaged content is detected | 10 | 10 |  |
 | AR07 | Fallback to the previous version | 7 | 7 |  |
 | AR08 | One decay event damages at most one file | 11 | 11 |  |
 | AR09 | The volume stays mountable | 2 | 2 |  |
@@ -123,7 +123,7 @@ sections after the table say why.
 | AR20 | Flash that does not answer is not a blank volume | 14 | 14 |  |
 | AS01 | Content confidentiality | 1 | 1 |  |
 | AS02 | Content authenticity, bound to the name | 1 | 1 |  |
-| AS03 | Authentication failure is closed | 1 | 1 |  |
+| AS03 | Authentication failure is closed | 2 | 2 |  |
 | AS04 | Key check | 1 | 1 |  |
 | AS05 | Volumes have their own keys | 1 | 1 |  |
 | AS06 | Keys leave RAM | 3 | 1 | `ssffs_AS06_src`, `ssffs_AS06_wipe` |
@@ -139,7 +139,7 @@ sections after the table say why.
 | LR06 | Bounded, oldest-first loss in the ring | 6 | 6 |  |
 | LR07 | At-least-once service | 5 | 5 |  |
 | LR08 | A cursor is always a record boundary | 3 | 3 |  |
-| LR09 | Damaged data is detected | 2 | 2 |  |
+| LR09 | Damaged data is detected | 3 | 3 |  |
 | LR10 | Decay has a bounded reach | 2 | 2 |  |
 | LR11 | Format is all or nothing | 10 | 10 |  |
 | LR12 | Reset is all or nothing | 3 | 3 |  |
@@ -155,7 +155,7 @@ sections after the table say why.
 | LS01 | Record confidentiality | 1 | 1 |  |
 | LS02 | Record authenticity, bound to its place | 3 | 3 |  |
 | LS03 | Headers, window and cursors are authentic | 4 | 4 |  |
-| LS04 | Authentication failure is closed | 1 | 1 |  |
+| LS04 | Authentication failure is closed | 2 | 2 |  |
 | LS05 | The keystream never repeats | 2 | 2 |  |
 | LS06 | Key check | 1 | 1 |  |
 | LS07 | Separate keys | 2 | 2 |  |
@@ -266,9 +266,9 @@ Caught by a tool:
   between its watcher thread (read-only calls only) and the writers, at both program units.
 - `ssffs_C15_shared`: a static that every volume counts in, outside the lock. No result changes;
   `tools/fsrace`, whose volumes run on their own threads, reports the race at both program units.
-- `ssffs_C13_heap`, `ssffs_C13_static`, `ssffs_C13_stack`, `ssffsr_C13_vla`, `ssffsr_C13_rec`:
-  heap, static RAM, a frame 256 bytes larger, a VLA and recursion change no result. C13 is a
-  promise about the build, not behaviour: `tools/fsresources` compiles each module for
+- `ssffs_C13_heap`, `ssffs_C13_ssfheap`, `ssffs_C13_static`, `ssffs_C13_stack`, `ssffsr_C13_vla`,
+  `ssffsr_C13_rec`: heap, the heap of `ssfheap`, static RAM, a frame 256 bytes larger, a VLA and
+  recursion change no result. C13 is a promise about the build, not behaviour: `tools/fsresources` compiles each module for
   Cortex-M4 -Os at its doc's low and high configurations and fails on an allocator reference,
   a .data or .bss section, a VLA or alloca, recursion, or a peak stack above the doc's range
   (the heap one only with encryption, where the buffer's wipe keeps the allocation).

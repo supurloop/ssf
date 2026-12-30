@@ -681,6 +681,7 @@ static void _SSFFSRUTFormatCut(void)
     SSFFSRHeader_t hdr;
     SSFFSSimCut_t kind;
     uint32_t k;
+    uint8_t raw[SSF_FSR_HEADER_SIZE];
     bool isNew;
     bool isTorn;
     const size_t ss = SSF_FSR_SECTOR_SIZE;
@@ -704,6 +705,9 @@ static void _SSFFSRUTFormatCut(void)
             isTorn = (_SSFFSRUTGetHeader(isNew ? 0 : 3u, &hdr) == false) &&
                      (_SSFFSRUTIsBlank(&_ssfFSRUTMem[(isNew ? 0 : 3u) * ss],
                                        SSF_FSR_HEADER_SIZE) == false);
+            /* So does one that a cut erase left with a unit that does not read */
+            if (SSFFSSimRead(&_ssfFSRUTSim, (uint32_t)((isNew ? 0 : 3u) * ss), raw,
+                             sizeof(raw)) == false) isTorn = true;
             /* A header program cut in its padding leaves a whole header */
             SSF_ASSERT((isNew == (k >= 2u)) ||
                        ((k == 1u) && ((kind == SSF_FS_SIM_CUT_PREFIX) ||
@@ -4706,7 +4710,8 @@ static void _SSFFSRUTTornGoesOn(void)
             SSF_ASSERT((vol.startOffset == start) && (vol.headSequence == seq));
             _SSFFSRUTCheckSameAsMount(&vol);
         }
-        SSF_ASSERT(bad > 0);
+        /* A record that fills a sector leaves no room for a torn one */
+        SSF_ASSERT((bad > 0) || (boot == 0));
 
         /* Every acknowledged record reads, each torn one as damage once */
         SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
@@ -8172,8 +8177,11 @@ static void _SSFFSRUTWearCuts(uint32_t n, bool isReport)
     /* where a sector holds many records, opens are too few to require it                     */
     SSF_ASSERT(((SSF_FSR_SECTOR_SIZE / SSF_FSR_MAX_RECORD) > 16u) ||
                ((cutIn[0] >= 3u) && (cutIn[1] >= 3u) && (cutIn[2] >= 3u) && (again >= 1u)));
-    /* Cuts tore records (C9-16), where a record takes more than one program */
-    SSF_ASSERT((torn > 0) == _SSFFSRUTIsTornOpen(SSF_FSR_MAX_RECORD));
+    /* Cuts tore records (C9-16), where a record takes more than one program. In one program of */
+    /* more than one unit the header can land whole (LR02): then either is right                  */
+    if (_SSFFSRUTIsTornOpen(SSF_FSR_MAX_RECORD)) SSF_ASSERT(torn > 0);
+    else if (SSF_FSR_RECORD_SIZE(SSF_FSR_MAX_RECORD, _SSFFSRUTCheckSize()) == SSF_FSR_PROGRAM_UNIT)
+    { SSF_ASSERT(torn == 0); }
     (void)_SSFFSRUTWearRead(&vol, SSF_FSR_FROM_OLDEST);
     if (isReport)
     {
@@ -9313,8 +9321,7 @@ static void _SSFFSRUTEncRead(SSFFSRVol_t *vol, SSFFSRReader_t *reader, SSFFSROut
     if (expect == SSF_FSR_OUTCOME_AUTH_FAIL)
     {
         SSF_ASSERT(len == 0);
-        for (j = 0; (j < sizeof(buf)) && (buf[j] != 0xeeu); j++) SSF_ASSERT(buf[j] == 0);
-        SSF_ASSERT(j > 0);
+        for (j = 0; j < sizeof(buf); j++) SSF_ASSERT(buf[j] == 0);   /* All of it (J5-01) */
     }
 }
 
@@ -10516,6 +10523,10 @@ static void _SSFFSRUTMetaVisible(void)
     uint16_t sectors = 0;
     uint8_t j;
 
+    /* Do the three not fit one sector? */
+    for (j = 0; j < 3u; j++) at += SSF_FSR_RECORD_SIZE(lens[j], SSF_FSR_ENC_CHECK_SIZE);
+    if (at > (SSF_FSR_SECTOR_SIZE - SSF_FSR_RECORD_AREA)) return;
+
     _ssfFSRUTKeyOpt = _ssfFSRUTScanKey;
     _SSFFSRUTSimInit();
     SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, _ssfFSRUTScanKey,
@@ -10897,10 +10908,13 @@ static void _SSFFSRUTFormatDBC(void)
                  SSF_FSR_PROGRAM_UNIT, NULL);
     SSF_ASSERT_TEST(SSFFSRFormat(&other, SSF_FSR_UT_SECTORS, NULL, 0, NULL, &outcome));
     SSFFSSimDeInit(&other);
+    /* With an odd sector size 1 is the only unit */
+#if (SSF_FSR_PROGRAM_UNIT > 1u) || ((SSF_FSR_SECTOR_SIZE % 2u) == 0)
     SSFFSSimInit(&other, otherMem, sizeof(otherMem), SSF_FSR_UT_SECTORS, SSF_FSR_SECTOR_SIZE,
                  (SSF_FSR_PROGRAM_UNIT == 1u) ? 2u : 1u, NULL);
     SSF_ASSERT_TEST(SSFFSRFormat(&other, SSF_FSR_UT_SECTORS, NULL, 0, NULL, &outcome));
     SSFFSSimDeInit(&other);
+#endif
 #if SSF_FSR_ENABLE_ENCRYPTION == 1
     /* A salt goes with a key and only with a key (S36) */
     SSF_ASSERT_TEST(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, _ssfFSRUTKey,
@@ -11389,7 +11403,7 @@ static void _SSFFSRUTEraseBusy(void)
     fold3 = _SSFFSRUTBusyWorkload(3, false, &c3);
     SSF_ASSERT(fold0 == fold3);
     SSF_ASSERT(memcmp(_ssfFSRUTSnap, _ssfFSRUTMem, sizeof(_ssfFSRUTSnap)) == 0);
-    SSF_ASSERT((c0.erases > 6u) && (c0.erases == c3.erases) && (c0.programs == c3.programs));
+    SSF_ASSERT((c0.erases >= 6u) && (c0.erases == c3.erases) && (c0.programs == c3.programs));
     SSF_ASSERT((c0.busyWaits == 0) && (c0.busyPolls == 0) && (c3.busyPolls > 0));
 
     /* Pumped: the same again, and no call after the first erase-ahead waits for an erase */

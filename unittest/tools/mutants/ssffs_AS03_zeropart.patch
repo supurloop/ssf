@@ -1,0 +1,14 @@
+Control: a ReadFile that fails zeroes only the bytes the bad version filled: the rest keep what the caller had there.
+Entry: AS03, AR06
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -5465,7 +5465,6 @@
+         if (isCounted == false) _SSFFSCountLive(vol);
+     }
+     /* All of it, so that no byte can be taken for file content */
+-    if (bufSize > 0) memset(bufOut, 0, bufSize);
+     _SSFFSSetOutcome(outcomeOutOpt, result);
+     return false;
+ }

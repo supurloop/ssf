@@ -4,11 +4,11 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -2544,7 +2544,6 @@ static bool _SSFFSRReadRecordBody(SSFFSR
+@@ -3422,7 +3422,6 @@
          if (isGood == false)
          {
-             /* Yes, nothing that failed its check is left in dst */
--            memset(dst, 0, rec.length);
+             /* Yes, nothing that failed its check is left in dst, nor what the caller had there */
+-            if (dstSize > 0) memset(dst, 0, dstSize);
              _SSFFSRSetOutcome(outcomeOutOpt, outcome);
              return false;
          }

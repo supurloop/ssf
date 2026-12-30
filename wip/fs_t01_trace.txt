@@ -121,6 +121,7 @@ C15   Volumes are independent
       ssffsr_C15_nowrap               _SSFFSRUTRecordDBC
 C13   No heap, bounded RAM
       ssffs_C13_heap                  fsresources
+      ssffs_C13_ssfheap               fsresources
       ssffs_C13_stack                 fsresources
       ssffs_C13_static                fsresources
       ssffsr_C13_rec                  fsresources
@@ -130,7 +131,7 @@ C14   No busy loop
       ssffs_C14                       _SSFFSUTBackground
       ssffsr_C14                      _SSFFSRUTBackground
 AR01  Durability
-      ssffs_AR01                      _SSFFSUTDeviceLanded
+      ssffs_AR01                      _SSFFSUTDeviceLanded, _SSFFSUTBadUnit
       ssffs_AR01_failednote           _SSFFSUTFailedSettled
       ssffs_AR01_lastheader           _SSFFSUTOutageLastHeader
       ssffs_AR01_newerhdr             _SSFFSUTTurnsInCall
@@ -188,13 +189,14 @@ AR06  Damaged content is detected
       ssffs_AR06_name                 _SSFFSUTReadSlotChanged
       ssffs_AR06_seq                  _SSFFSUTReadWrongSlot
       ssffs_AR06_tomb                 _SSFFSUTReadSlotChanged
+      ssffs_AS03_zeropart             _SSFFSUTReadSlotChanged
 AR07  Fallback to the previous version
       ssffs_AR07_ok                   _SSFFSUTSlotDecayAtMount
       ssffs_AR07_slotflag             _SSFFSUTMountVersions
       ssffs_AR07_slotflag_forged      _SSFFSUTEncrypt
       ssffs_AR07_slotflag_older       _SSFFSUTSlotDecayAtMount
       ssffs_AR07_voidprev             _SSFFSUTRemoveVoid
-      ssffs_AR07_wipe                 _SSFFSUTReadSlotChanged
+      ssffs_AR07_wipe                 _SSFFSUTWriteSame
       ssffs_AR19_waslost              _SSFFSUTLostInUse
 AR08  One decay event damages at most one file
       ssffs_AR08_claim                _SSFFSUTCutSlotClaim
@@ -337,6 +339,7 @@ AS02  Content authenticity, bound to the name
       ssffs_AS02_ad                   _SSFFSUTEncrypt
 AS03  Authentication failure is closed
       ssffs_AS03_fall                 _SSFFSUTEncrypt
+      ssffs_AS03_zeropart             _SSFFSUTReadSlotChanged
 AS04  Key check
       ssffs_AS04                      _SSFFSUTAuth
 AS05  Volumes have their own keys
@@ -439,6 +442,7 @@ LR08  A cursor is always a record boundary
 LR09  Damaged data is detected
       ssffsr_LR09_crc                 _SSFFSRUTMountTorn, _SSFFSRUTBadSector, _SSFFSRUTReadEdges
       ssffsr_LR09_wipe                _SSFFSRUTFailWipes
+      ssffsr_LR09_zeropart            _SSFFSRUTEncryptTamper
 LR10  Decay has a bounded reach
       ssffsr_LR10_lost                _SSFFSRUTAppend
       ssffsr_LR10_skip_next           _SSFFSRUTReadPassed
@@ -546,6 +550,7 @@ LS03  Headers, window and cursors are authentic
       ssffsr_LS03_cursorforged        _SSFFSRUTForgedCursor
       ssffsr_LS03_newer               _SSFFSRUTFormatCutTag
 LS04  Authentication failure is closed
+      ssffsr_LR09_zeropart            _SSFFSRUTEncryptTamper
       ssffsr_LS04                     _SSFFSRUTFailWipes
 LS05  The keystream never repeats
       ssffsr_LS05_rec                 _SSFFSRUTEncryptNonce
@@ -576,7 +581,8 @@ AS08, LS09); 2 with no mutant (AS09, LS10).
 LIMITS AND N LINES (written by hand)
 ====================================================================================================
 Status: PINNED a test shows the documented behaviour; PART some of it; GAP observable, no test;
-NOT OBS cannot be observed (reason given); SEE the rows named. Spec order: Limits, then N.
+NOT OBS cannot be observed (reason given); SEE the rows named. Spec order: Limits, then N. An entry
+has one line a limit where their status differs (J6-01 of wip/fs_audit_9.txt). trace.py counts them.
 
 C02  NOT OBS  Names where DBC is absent (helpers, P09); there is no behaviour to pin.
 C03  PINNED   As an allowance: fuzz_ssffs and fuzz_ssffsr (unittest/tools/fuzz) count asserts and
@@ -586,20 +592,35 @@ C06  PINNED   _SSFFSRUTMount: after a failed Mount only the count of mounts is n
               _SSFFSRUTRecordDBC: it rises by one a mount, and past the top starts at 1.
 C08  NOT OBS  ssffssim has no decay of an erased bit (T03); the module cannot see one either. A unit
               that a cut left reading erased is taken as erased by ssffssim too (decision 18).
-C10  SEE      AR09, LR01.
+C10  SEE      AR09, LR10 (sector headers).
+C10  GAP      The void of a hidden file's record cut, its weak bit right later: one name more than
+              the index holds (decision 26). _SSFFSUTHiddenVoided pins the void when it is not cut.
 C11  PINNED   _SSFFSUTMountSectors: Format over sectors of another format version gives OK, Mount
               still MISMATCH. NOT OBS in one build: an ssffsr volume of larger sectors.
 C12  NOT OBS  Preconditions on the caller (P07, P08) and locks not taken; no behaviour to pin.
-C14  PINNED   As an allowance: _SSFFSUTBackground counts the polls of each call. The two polls of
+C14  PART     As an allowance: _SSFFSUTBackground counts the polls of each call. The two polls of
               the limit were seen by tools/fsfuzz; no unit test forces them.
-AR01 SEE      AR05.
+AR01 SEE      AR05 (the triple fault).
+AR01 GAP      An acknowledged change over a weak bit in erased space, lost later (decision 24).
+AR01 PART     A header good in both copies at Mount and in neither later (D1-05):
+              _SSFFSUTMountHeaderCopies shows what it costs, the sector; not files stored between.
 AR03 PINNED   _SSFFSUTDeviceLanded, _SSFFSUTWriteFaults: after DEVICE the file reads its previous
               content with OLDER_VERSION, before and after a remount.
+AR03 PART     DEVICE, and the change shows at a later Mount (A8-09, I1-07): _SSFFSUTFailedSettled
+              makes such records, but looks only after the next write has settled them.
 AR05 PINNED   _SSFFSUTDeviceRetryCut (a): a write or remove failing DEVICE with nothing on flash,
               its retry one bit short, then an acknowledged write: when the bit reads 0, that write
               is lost (OLDER_VERSION, or NOT_FOUND after a remove). The spec and ssffs.md said the
               cut record wins; both now say this. _SSFFSUTVoidCut (b): a void cut at 2 bits, one
               marginal; the deletion record erased, the removed file is back.
+AR05 GAP      A cut record that reads wholly erased at one Mount and whole at a later one.
+AR05 PART     A cut record whole at first and lost later (decision 23): _SSFFSUTManyDecays shows a
+              file whose only record is lost; not one that a reclaim left without its older version.
+              tools/fsfuzz (turn) accepts it.
+AR05 GAP      More than two records lost at one Mount (A4-02). _SSFFSUTLostAfterVoid pins only that
+              void ones do not count.
+AR05 GAP      Both retirement marks weak and erased at one Mount (decision 25). _SSFFSUTRetireCut
+              has one weak at a time, which loses nothing.
 AR06 PINNED   _SSFFSUTDecay (every bit of sector 0's header and slots, seeded flips elsewhere; every
               bit with SSF_FS_EXHAUSTIVE_UNIT_TEST): a read gives an earlier version whole or fails.
               The 1 in 2^32 odds: NOT OBS.
@@ -662,9 +683,14 @@ LR01 PINNED   _SSFFSRUTMount (a window header flip loses that sector and older o
               two sectors' headers, newer records kept). _SSFFSRUTFormatCutTag: the only header with
               a tag bit off gives NOT_FORMATTED, encrypted. _SSFFSRUTDecayOnly: every bit of the
               only header of a plain volume holding a record gives NOT_FORMATTED.
+LR01 PART     A header good at Mount that fails later (decision 22): _SSFFSRUTDecayHead shows the
+              loss; not of records appended between.
+LR01 GAP      A record over a weak bit in erased space (decision 24).
+LR01 GAP      A newer header wholly erased at one Mount and whole at a later one (D2-06).
 LR02 PINNED   _SSFFSRUTCutLimits: one cut in a record's first program after each record, for as many
-              boots as sectors, leaves a full log only the records since. The cut erase-ahead:
-              _SSFFSRUTPowerCutsInFlight, one boot; the loss over sectorCount - 2 boots: no test.
+              boots as sectors, leaves a full log only the records since.
+LR02 PART     The cut erase-ahead: _SSFFSRUTPowerCutsInFlight, one boot; the loss over
+              sectorCount - 2 boots: no test.
 LR03 PART     _SSFFSRUTLongerRecord: a record over the maximum reads CORRUPT with a buffer of the
               maximum, and OK with a larger one. Whole records an erase took from the oldest sector
               with bytes left after them, passed with no outcome: no test.
@@ -696,6 +722,8 @@ LS03 PINNED   _SSFFSRUTRollbackHead: a whole older image mounts. _SSFFSRUTReplay
               back to before its newest service record gives the older cursor; one sector put back
               to its use one lap before is taken, its newer records gone with no sign, the rest
               reading OK.
+LS03 GAP      The end of the log moved forward by record headers forged after the newest record
+              (C7-01). _SSFFSRUTForgedCursor forges them only where a cursor is.
 LS05 PINNED   _SSFFSRUTEncryptNonce (no counter block repeats without a rollback),
               _SSFFSRUTRollbackNonce and _SSFFSRUTRollbackHead (new nonces after one). The odds: NOT
               OBS.
@@ -733,4 +761,4 @@ N13  NOT OBS  Outside the module's reach.
 N14  SEE      C03, C04 (fuzzers, ASan builds).
 N15  NOT OBS  Cache timing of a part; ctcheck traces instructions only.
 
-PINNED 42, PART 1, GAP 0, NOT OBS 10, SEE 8.
+PINNED 41, PART 7, GAP 8, NOT OBS 10, SEE 8.

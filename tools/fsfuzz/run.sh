@@ -93,8 +93,9 @@
 #                  last program failed), until a file is removed
 #   TMFBADSEC      in a history with a sector that never erases or a unit that never programs:
 #                  removed names keep their entries through Mount and Reclaim
-#   TMFVOID        in the call whose program to void a name hidden at Mount failed (only if there
-#                  was such a name before the call)
+#   TMFVOID        in the call whose program to void a hidden name failed (only if there was such a
+#                  name before the call, or a removed one that a failed write or read left to be
+#                  hidden once its deletion record goes)
 #   TMFOUT         in a call in which reads failed for a while (outage), with every entry in use
 #                  before it, those of removed names included
 #                  Any other TOO_MANY_FILES with an entry free fails: TMF, TMFPUMP (still after

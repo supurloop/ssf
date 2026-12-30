@@ -3,6 +3,29 @@ SLOW RUNS OF THE STORAGE TESTS (T12 of wip/fs_fsr_assurance_spec.txt)
 The parts of the evidence for ssffs, ssffsr and ssfnand that no quick run covers. Run them again
 after a change to one of the modules or to a simulator, and replace the entry below.
 
+2026-12-30, the fixes of audit 9 (wip/fs_audit_9.txt; J1-01 to J2-04 were committed before, in c8e727fa
+            and db832a45, the rest not yet) (git hash-object: ssffs.c 85ca47d1, ssffsr.c 218bbd65,
+            ssfnand.c 12f8f981, ssffssim.c 9922b476, ssfnandsim.c fe067d72, ssfcfg.c 33ef8756). Same
+            host. All pass. Rows below that are not named here stand: tools/fsnandcheck and the
+            mutants of ssfnand, whose code did not change.
+
+  features.sh, all 81 rows of the storage modules in six clones at once, 26 min: the slow ones
+  (fsexhaust, fsendure, fsrexhaust, fsrexhaustp1, fsrendure, nandupperall) and the new fssec512big,
+  fsodd, fssec5000, fsrsec512big, fsrsec4kbig, fsrsec512r1, fsrodd and fsrsec5000 among them.
+  Hostile images, 60 s each, no abort and no time-out: ssffs 27,592 inputs at program unit 1 and
+  26,875 at 16; ssffsr 43,618 and 42,209. Controls: 8 of 9 caught, ssffs_extcount missed. It is found
+  by chance: with 65 s and five fixed seeds, 4 of 5 find it, on db832a45 as well.
+  tools/fsfuzz/run.sh, seeds 1400001 and 1500001, 570 jobs each: one false alarm in each, of
+  fsfuzz (an empty older version) and of nandfuzz (cuts counted as blocks), both corrected; then
+  the first seed whole and the nand jobs of the second again: none failed.
+  unittest/tools/mutants/run.sh '^ssffsr?_': 440 mutants, 1 not as expected (ssffs_C04_rd, by a weaker
+  check in the unit test); with the check mended it and the 9 others that this test catches ran
+  again: 0 not as expected. 12 min with the trace.
+  tools/ctcheck, deadstack, fsrace, fsresources, fsportcheck, fsbuildcheck, fscontract: pass.
+  Cross targets, image localhost/ssf-cross, no network, two modes at once with one job a target:
+  --ssffs all, --ssffsr all, --nand all and --tests "SSFFSSimUnitTest SSFNANDSimUnitTest
+  SSFNANDUnitTest SSFCfgUnitTest" all: 12 pass each.
+
 2026-12-30, the fixes of audit 8 (wip/fs_audit_8.txt), run before they were committed (git
             hash-object: ssffs.c 5d24f2d5, ssffsr.c 599475ae, ssfnand.c 12f8f981, ssffssim.c
             9922b476, ssfnandsim.c fe067d72, ssfcfg.c 33ef8756). Same host. All pass. This entry

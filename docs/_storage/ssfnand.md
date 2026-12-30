@@ -109,7 +109,7 @@ no heap.
   blocks and 8 to 32 sectors, with a boot every 1 to 100 programs, to a mean of 1500 erases:
   - `SSF_NAND_PRE_ERASED` `0`, every sector rewritten, in turn or in random order: the most worn
     block has at most 1.02 times the mean (at a mean of 100 or more) with two blocks
-    or more for each sector, and 1.24 with 56 blocks for 32 sectors and a boot after every program.
+    or more for each sector, or 1.08 with a boot after every program (1.03 at 1500), and 1.24 with 56 blocks for 32 sectors and a boot after every program.
     With few blocks to spare the gap grows for good: with 40 blocks for 32 sectors, 1.9 times the
     mean with a boot every 2 programs and 2.9 with one after every program (1.1 with one every 5).
     A sector that is never rewritten keeps its block, which takes no more erases: the other blocks
@@ -118,7 +118,8 @@ no heap.
     to 2 times on any device if the sectors are rewritten in turn and the boots come at a regular
     distance: the same blocks can then be the ones erased ahead and lost at each boot (1.94 seen with
     128 blocks for 24 sectors and a boot every 30 programs). With one program per boot twice the
-    erases, as blocks erased ahead and not used are erased again.
+    erases, as blocks erased ahead and not used are erased again; and with 40 blocks for 32 sectors
+    rewritten in turn, one task call a program, up to 3.8 times the mean (2.5 at 32 pages a block).
   - These figures are for 32 pages a block or more. With fewer the map moves more often: with `0`, 40
     blocks for 32 sectors and a boot every 5 programs, 1.4 times the mean at 16 pages and 2.2 at 8.
   - So check the boots expected in the product's life against the block's rated erases, and set `0`
@@ -497,7 +498,9 @@ bool SSFNANDMount(SSFNAND_t *nand, void *portCtx, const SSFNANDGeometry_t *geo,
 ```
 
 Mounts the layer: reads the first page of every block, the maps that may be the newest, and each
-sector's log. Writes nothing. A device never formatted mounts with every sector erased.
+sector's log. A block that holds an old map costs up to 8 page reads; the more boots, the more such
+blocks: with 1024 blocks 1519 page reads with no boots, 4638 with one after every program. Writes
+nothing. A device never formatted mounts with every sector erased.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

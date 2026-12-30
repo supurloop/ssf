@@ -36,7 +36,10 @@ factory bad blocks and worn blocks.
     [`SSFNANDSimPageProgram()`](#ssfnandsimpageprogram).
   - No program of a free page whose last read showed more bit errors than the ECC corrects
     ([`SSFNANDSimFlipBit()`](#ssfnandsimflipbit)): it read `UNCORRECTABLE`, not clean erased. A
-    page that read `CORRECTED`, or whose bit errors no read showed, programs and keeps them.
+    page that read `CORRECTED`, or whose bit errors no read showed, programs and keeps them. Two
+    more programs trap, stricter than a layer needs: of a page that read so and then, by an `ERASED`
+    read fault, as erased; and of a page with bit errors the ECC corrects whose last read was made
+    `UNCORRECTABLE` ([`SSFNANDSimReadEccFailAt()`](#ssfnandsimreadeccfailat)).
   - No program into a block whose last erase was cut or returned `false`, even if all of it reads
     erased. A `CLEAN` cut has no effect, so it leaves the block as it was.
   - No program or erase of a factory bad block.

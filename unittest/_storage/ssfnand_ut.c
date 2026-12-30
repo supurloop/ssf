@@ -57,6 +57,11 @@
                                (SSF_NAND_UT_PAGE + SSF_NAND_UT_SPARE + 1u)) + \
                               (SSF_NAND_UT_BLOCKS * 3u))
 
+#if (SSF_NAND_MAX_BLOCKS < 40u) || (SSF_NAND_MAX_PAGES_PER_BLOCK < 8u) || \
+    (SSF_NAND_MAX_SPARE_SIZE < 16u) || (SSF_NAND_MAX_SECTORS < 6u) || (SSF_NAND_MAX_PARTS < 2u)
+#error The ssfnand unit test needs 40 blocks of 8 pages, 16 spare bytes, 6 sectors, 2 partitions.
+#endif
+
 /* Partition 0: 4 sectors of 1 KB; partition 1: 2 sectors of 512 B */
 #define SSF_NAND_UT_P0_SECTORS (4u)
 #define SSF_NAND_UT_P0_SIZE    (1024u)

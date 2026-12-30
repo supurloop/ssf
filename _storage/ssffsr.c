@@ -3286,6 +3286,7 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
     SSFFSRRecHdr_t rec;
     SSFFSRStep_t step;
     uint8_t *dst;
+    size_t dstSize;
     bool isService;
     uint64_t bound;
     uint32_t base;
@@ -3336,6 +3337,7 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
         /* Service records are checked like data records, into svc, but are never returned */
         isService = (rec.type == SSF_FSR_REC_TYPE_SERVICE);
         dst = isService ? svc : bufOut;
+        dstSize = isService ? sizeof(svc) : bufSize;
 
         /* Is it a data record too big for bufOut? */
         if ((isService == false) && (bufSize < rec.length))
@@ -3372,7 +3374,7 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
         if ((isGood == false) && (failAt != damageAt))
         {
             /* Yes, nothing partly read is left in dst */
-            if (rec.length > 0) memset(dst, 0, rec.length);
+            if (dstSize > 0) memset(dst, 0, dstSize);
             return _SSFFSRReadFailed(reader, failAt, outcomeOutOpt);
         }
         outcome = SSF_FSR_OUTCOME_CORRUPT;
@@ -3419,8 +3421,8 @@ static bool _SSFFSRReadRecordBody(SSFFSRVol_t *vol, SSFFSRReader_t *reader, uint
         /* Did the record fail its check? */
         if (isGood == false)
         {
-            /* Yes, nothing that failed its check is left in dst */
-            memset(dst, 0, rec.length);
+            /* Yes, nothing that failed its check is left in dst, nor what the caller had there */
+            if (dstSize > 0) memset(dst, 0, dstSize);
             _SSFFSRSetOutcome(outcomeOutOpt, outcome);
             return false;
         }

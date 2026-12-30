@@ -3,9 +3,10 @@
 #
 # An option counts as read when its name appears, as a whole word, in a tracked .c or .h file
 # outside _opt/ and unittest/, or in another line of an _opt/ header (an option used to build
-# another, e.g. SSF_VTED_LINE_ENDING in SSF_VTED_PROMPT_STR). Unit-test uses don't count: an
-# option only a test reads changes nothing in the library. The exception is an option named
-# *_UNIT_TEST*, which exists to configure the tests, so a read under unittest/ counts for it.
+# another, e.g. SSF_VTED_LINE_ENDING in SSF_VTED_PROMPT_STR), but not in its own #ifndef guard, nor in
+# a condition that only leads to an #error: every option has those. Unit-test uses don't count: an
+# option only a test reads changes nothing in the library. The exception is an option named *_TEST*,
+# which exists to configure the tests, so a read under unittest/ counts for it.
 #
 # Allowlist (ALLOW below): macros an application calls rather than the library, such as the
 # ssflptask and ssfsm wake APIs. Include guards (*_OPT_H_INCLUDE) are skipped.
@@ -91,6 +92,20 @@ srcs=$(git ls-files '*.c' '*.h' | grep -v '^_opt/' | grep -v '^unittest/')
 tsrcs=$(git ls-files 'unittest/*.c' 'unittest/*.h')
 opts=$(git ls-files '_opt/*.h')
 
+# The option headers' lines that read an option: without comments, #ifndef and #define names of the
+# option itself (the guard), and conditions whose body is only an #error (a range check)
+reads=$(awk '
+    function flush() { if (cond != "") print cond; cond = "" }
+    FNR == 1 { flush(); line = "" }
+    { sub(/\r$/, ""); line = line $0 }
+    /\\$/ { sub(/\\$/, " ", line); next }
+    { l = line; line = ""; gsub(/\/\*([^*]|\*[^\/])*\*\//, " ", l); sub(/\/\*.*/, "", l) }
+    l ~ /^[ \t]*$/ || l ~ /^[ \t]*#[ \t]*ifndef/ { next }
+    l ~ /^[ \t]*#[ \t]*error/ { cond = ""; next }
+    l ~ /^[ \t]*#[ \t]*(if|ifdef|elif)/ { flush(); cond = l; next }
+    { flush(); sub(/^[ \t]*#[ \t]*define[ \t]+[A-Za-z0-9_]+/, "", l); print l }
+    END { flush() }' $opts)
+
 n=0
 dead=0
 for mac in $(grep -ho '^#define [A-Za-z_0-9]*' $opts | awk '{print $2}' | sort -u); do
@@ -99,9 +114,13 @@ for mac in $(grep -ho '^#define [A-Za-z_0-9]*' $opts | awk '{print $2}' | sort -
     case " $(echo $ALLOW) " in *" $mac "*) continue ;; esac
     if echo "$srcs" | xargs grep -qw -- "$mac" 2>/dev/null; then continue; fi
     case "$mac" in
-        *UNIT_TEST*) if echo "$tsrcs" | xargs grep -qw -- "$mac" 2>/dev/null; then continue; fi ;;
+        *_TEST*) if echo "$tsrcs" | xargs grep -qw -- "$mac" 2>/dev/null; then continue; fi ;;
     esac
-    if grep -hw -- "$mac" $opts | grep -vq "^#define $mac\\b"; then continue; fi
+    if echo "$reads" | grep -qw -- "$mac"; then continue; fi
+    # Not an option but a name for a value or sum of options: a range check may be its only use
+    if ! grep -q "^#ifndef $mac\\b" $opts && [ "$(grep -hw -- "$mac" $opts | wc -l)" -gt 1 ]; then
+        continue
+    fi
     hdr=$(grep -l "^#define $mac\\b" $opts | head -1)
     echo "[optcheck] dead: $mac ($hdr)"
     dead=$((dead + 1))

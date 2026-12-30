@@ -4,7 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -2493,7 +2493,7 @@ static bool _SSFFSRReadRecordBody(SSFFSR
+@@ -3371,7 +3371,7 @@
                                         _SSFFSRCheckSize(vol));
          }
          /* Did a read fail other than at the known damage? */
@@ -12,4 +12,4 @@ Caught-by: unit
 +        if (isGood == false)
          {
              /* Yes, nothing partly read is left in dst */
-             if (rec.length > 0) memset(dst, 0, rec.length);
+             if (dstSize > 0) memset(dst, 0, dstSize);

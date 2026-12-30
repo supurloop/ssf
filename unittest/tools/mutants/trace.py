@@ -132,6 +132,15 @@ def main():
             hand = old[old.index(HAND_START) - 1:]
             while hand and hand[-1] == '':
                 hand.pop()
+            # The last line counts the lines above it by status
+            st = ['PINNED', 'PART', 'GAP', 'NOT OBS', 'SEE']
+            if hand[-1].startswith('PINNED '):
+                n = {x: 0 for x in st}
+                for line in hand:
+                    m = re.match(r'^(?:C|AR|AS|LR|LS|N)\d\d +(%s)\b' % '|'.join(st), line)
+                    if m:
+                        n[m.group(1)] += 1
+                hand[-1] = ', '.join('%s %d' % (x, n[x]) for x in st) + '.'
     open(OUT, 'w').write('\n'.join(gen + [''] + hand) + '\n')
     print('%s: %d entries, %d mutant rows' % (os.path.relpath(OUT, ROOT), len(entries),
           sum(len(v) for v in byEntry.values())))

@@ -9,13 +9,15 @@
 #   ssfnand its defaults, without its port's stack, as its doc has it: no simulator
 # and fails on
 #   - a VLA or alloca anywhere (-Werror=vla -Werror=alloca)
-#   - a reference from the module's object to malloc, calloc, realloc, free or another allocator
+#   - a reference from the module's object to malloc, calloc, realloc, free or another allocator,
+#     ssfheap's and ssfmpool's included
 #   - a .data or .bss section in the module's object (static RAM)
 #   - a reference from the module's object to a variable of another object (shared RAM: two
 #     volumes would write it with no lock; ssfport.c's ssfUnusedPtr and ssfUnusedInt were so)
 #   - any recursion on a path from a public function (tools/stack-usage/stack.py cuts it)
 #   - a public function's worst-case stack (stack.py) above the upper end of the doc's Peak
 #     Stack range, the measured peak rounded to 0.1 KB as the doc rounds it if that is in KB
+#   - a module's flash more than 0.3 KB from the end of the doc's Flash range for the configuration
 #
 # Usage:  tools/fsresources/run.sh [<patch>]   with a patch (as in unittest/tools/mutants), the
 #                                              modules are patched first; the mutant is caught if
@@ -53,7 +55,7 @@ for f in prng aes crypt aessiv aescmac aesctr hkdf hmac sha2 sha1 sha3; do
 done
 nanddeps="$root/_edc/ssfcrc16.c $root/_edc/ssfcrc32.c"
 allocs='malloc|calloc|realloc|free|alloca|aligned_alloc|posix_memalign|memalign|valloc|_sbrk|sbrk'
-allocs="$allocs|strdup|strndup|_malloc_r|_calloc_r|_realloc_r|_free_r"
+allocs="$allocs|SSFHeap[A-Za-z0-9_]*|SSFMPool[A-Za-z0-9_]*|strdup|strndup|_malloc_r|_calloc_r|_realloc_r|_free_r"
 
 # build NAME MODULE DEFINES...: compiles the module and its dependencies into $work/NAME
 build() {
@@ -107,6 +109,18 @@ check() {
         print ((((($3 == "B") ? $1 : kb)) <= $2) ? "ok" : "over"), kb}')
     echo "$name: peak ${peak% *} B (${verdict#* } KB) in ${peak#* }; doc limit $upper;" \
         "$(echo "$entries" | wc -w) public functions"
+    # Flash of the module's object against the doc: the low configuration has the low end, the high
+    # one the upper end, each within 0.3 KB for another compiler version
+    flash=$("${cc%gcc}size" -A "$o" | awk '$1 ~ /^\.(text|rodata|data)/ {s += $2} END {print s + 0}')
+    range=$(grep -A2 '| Flash |' "$root/docs/_storage/$doc" | tail -1 | awk -F'|' '{print $2}' | \
+        grep -oE '[0-9]+\.[0-9]+' | tr '\n' ' ')
+    case $name in *_hi) want=$(echo "$range" | awk '{print $2}') ;; \
+        *) want=${range%% *} ;; esac
+    echo "$name: flash $flash B; doc $want KB"
+    if ! awk -v b="$flash" -v w="${want:-0}" \
+        'BEGIN {d = b / 1024 - w; exit !(d <= 0.3 && d >= -0.3)}'; then
+        echo "$name: flash is not the doc's $want KB"; ok=0
+    fi
     if [ "${verdict% *}" != ok ]; then echo "$name: peak stack over the doc's $upper"; ok=0; fi
     [ $ok = 1 ]
 }

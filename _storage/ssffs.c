@@ -5464,6 +5464,8 @@ static bool _SSFFSReadFileBody(SSFFSVol_t *vol, const char *nameStr, uint8_t *bu
         (void)_SSFFSAdjustLive(vol, &ent->current, true);
         if (isCounted == false) _SSFFSCountLive(vol);
     }
+    /* All of it, so that no byte can be taken for file content */
+    if (bufSize > 0) memset(bufOut, 0, bufSize);
     _SSFFSSetOutcome(outcomeOutOpt, result);
     return false;
 }

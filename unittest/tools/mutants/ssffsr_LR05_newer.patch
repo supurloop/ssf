@@ -4,11 +4,15 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -1306,7 +1306,7 @@
+@@ -1306,10 +1306,10 @@
+                 {
                      vol->isSkipNext = true;
                      vol->isNewerAfter = true;
+-                    return true;
++                    return false;
                  }
--                return true;
+                 /* The first may change again: one past it that is newer too must not be missed */
+-                isFirstNewer = true;
 +                return false;
              }
          }

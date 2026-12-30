@@ -17,7 +17,7 @@ C04).
 ## Running
 
 ```sh
-unittest/tools/mutants/run.sh                 # all 517, about 10 minutes on 24 CPUs
+unittest/tools/mutants/run.sh                 # all 524, about 10 minutes on 24 CPUs
 unittest/tools/mutants/run.sh 'ssffsr_LR14'   # those whose name matches a regex
 ```
 
@@ -80,7 +80,7 @@ survives is a missing test: write the test, show it failing on the mutant, then 
 
 ## By entry
 
-430 mutants of ssffs and ssffsr cover 74 of the 76 entries. The unit tests catch 406; the
+437 mutants of ssffs and ssffsr cover 74 of the 76 entries. The unit tests catch 413; the
 tools catch 19 more. The last column names the mutants that survive the unit tests; the
 sections after the table say why.
 
@@ -131,7 +131,7 @@ sections after the table say why.
 | AS08 | No timing leak of secrets through branches | 2 | 0 | `ssffs_AS08_ct`, `ssffs_AS08_tag` |
 | AS09 | Standard constructions | 0 | 0 | No mutant: see below |
 | AS10 | Records and headers are authentic | 20 | 19 | `ssffs_AS10_k_live_unchecked` |
-| LR01 | Durability | 13 | 13 |  |
+| LR01 | Durability | 16 | 16 |  |
 | LR02 | Atomic append | 6 | 6 |  |
 | LR03 | Records read back exactly, in order | 12 | 12 |  |
 | LR04 | Failed append | 3 | 3 |  |
@@ -141,7 +141,7 @@ sections after the table say why.
 | LR08 | A cursor is always a record boundary | 3 | 3 |  |
 | LR09 | Damaged data is detected | 2 | 2 |  |
 | LR10 | Decay has a bounded reach | 2 | 2 |  |
-| LR11 | Format is all or nothing | 6 | 6 |  |
+| LR11 | Format is all or nothing | 10 | 10 |  |
 | LR12 | Reset is all or nothing | 3 | 3 |  |
 | LR13 | Flash that does not answer is not a blank volume | 10 | 9 | `ssffsr_LR13_noreread` |
 | LR14 | One bad read is not a loss | 20 | 20 |  |

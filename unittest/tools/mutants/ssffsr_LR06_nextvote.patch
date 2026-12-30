@@ -4,8 +4,8 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -1283,7 +1283,7 @@ static bool _SSFFSRMountIsMisread(SSFFSR
-     if (isFirstGood) return false;
+@@ -1327,7 +1327,7 @@
+     if (isFirstGood) return isFirstNewer;
      /* No, is the first written with no header? Two of three reads decide */
      j = (uint16_t)((vol->head + 1u) % vol->sectorCount);
 -    if (_SSFFSRIsBlankVoted(vol, SSF_FSR_SECTOR_OFFSET(j), SSF_FSR_HEADER_SIZE) == false)

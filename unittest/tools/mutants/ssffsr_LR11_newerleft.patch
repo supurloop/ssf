@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -2512,7 +2512,7 @@
+@@ -2549,7 +2549,7 @@
      {
          j = (uint16_t)(((uint32_t)head + i) % sectorCount);
          /* Did the erase fail? A bad sector is left, unless the flash does not answer at all */
 -        if (((i == 1u) || _SSFFSRFormatIsNewer(ctxOpt, j, sequence)) &&
 +        if ((i == 1u) &&
-             (_SSFFSREraseVerify(ctxOpt, j) == false) &&
+             (_SSFFSREraseTwice(ctxOpt, j) == false) &&
              (_SSFFSRIsAnswering(ctxOpt, sectorCount) == false)) return false;
      }

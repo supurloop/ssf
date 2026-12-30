@@ -1282,6 +1282,7 @@ static bool _SSFFSRMountIsMisread(SSFFSRVol_t *vol, SSFFSRHeader_t *h)
     uint16_t back;
     uint16_t j;
     bool isFirstGood = false;
+    bool isFirstNewer = false;
     bool isFar = false;
     bool wasBlank = false;
 
@@ -1305,8 +1306,10 @@ static bool _SSFFSRMountIsMisread(SSFFSRVol_t *vol, SSFFSRHeader_t *h)
                 {
                     vol->isSkipNext = true;
                     vol->isNewerAfter = true;
+                    return true;
                 }
-                return true;
+                /* The first may change again: one past it that is newer too must not be missed */
+                isFirstNewer = true;
             }
         }
         /* No, may it be newer? The first is judged below, by a stricter rule */
@@ -1319,9 +1322,9 @@ static bool _SSFFSRMountIsMisread(SSFFSRVol_t *vol, SSFFSRHeader_t *h)
         /* Yes, the next open erases it, skips its sequence, and comes first */
         vol->isSkipNext = true;
         vol->isHeadClosed = true;
-        return false;
+        return isFirstNewer;
     }
-    if (isFirstGood) return false;
+    if (isFirstGood) return isFirstNewer;
     /* No, is the first written with no header? Two of three reads decide */
     j = (uint16_t)((vol->head + 1u) % vol->sectorCount);
     if (_SSFFSRIsBlankVoted(vol, SSF_FSR_SECTOR_OFFSET(j), SSF_FSR_HEADER_SIZE) == false)
@@ -1870,6 +1873,17 @@ static SSFFSROutcome_t _SSFFSROpenAt(SSFFSRVol_t *vol, uint8_t passed, uint64_t 
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if sector i was erased, at the second try if the first failed.                   */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSREraseTwice(void *ctx, uint16_t i)
+{
+    /* For a header that would bring old records back: one failure says nothing about the sector */
+    SSF_REQUIRE(i != 0xffffu);
+
+    return _SSFFSREraseVerify(ctx, i) || _SSFFSREraseVerify(ctx, i);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if sector j has no header that may be newer than the head's, erased if it had.   */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSREraseIfNewer(SSFFSRVol_t *vol, uint16_t j)
@@ -1886,7 +1900,7 @@ static bool _SSFFSREraseIfNewer(SSFFSRVol_t *vol, uint16_t j)
     vol->readGuard = SSF_FSR_GUARD_OFF;
     /* An erase while no header reads could land on good records */
     if (isAnswering == false) return false;
-    return (isNewer == false) || _SSFFSREraseVerify(vol->ctx, j);
+    return (isNewer == false) || _SSFFSREraseTwice(vol->ctx, j);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -2496,6 +2510,36 @@ static SSF_NOINLINE bool _SSFFSRFormatIsNewer(void *ctxOpt, uint16_t i, uint32_t
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Erases headers that read above the old head's sequence, before Format writes its own.         */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRFormatEraseNewer(void *ctxOpt, uint16_t sectorCount, uint16_t head,
+                                    uint32_t sequence)
+{
+    /* They are not of the old volume. After a cut Format, Mount might not take one for newer */
+    uint8_t raw[SSF_FSR_HEADER_SIZE];
+    uint16_t i;
+    uint16_t j;
+    uint8_t reads;
+
+    SSF_REQUIRE(sectorCount >= SSF_FSR_MIN_SECTORS);
+    SSF_REQUIRE(head < sectorCount);
+
+    /* The sector after the old head is the new one, or its erase failed twice */
+    for (i = 2u; i < sectorCount; i++)
+    {
+        j = (uint16_t)(((uint32_t)head + i) % sectorCount);
+        /* Two reads must agree: one wrong bit could make a good sector of the old log seem newer */
+        for (reads = 0; reads < 2u; reads++)
+        {
+            if ((_SSFFSRReadAgain(NULL, ctxOpt, SSF_FSR_SECTOR_OFFSET(j), raw,
+                                  sizeof(raw)) == false) ||
+                (_SSFFSRIsRawNewer(raw, sequence) == false)) break;
+        }
+        if (reads == 2u) (void)_SSFFSREraseTwice(ctxOpt, j);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Erases the new head's spare and headers that may read above sequence; false if flash is silent */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSRFormatErase(void *ctxOpt, uint16_t sectorCount, uint16_t head,
@@ -2513,7 +2557,7 @@ static bool _SSFFSRFormatErase(void *ctxOpt, uint16_t sectorCount, uint16_t head
         j = (uint16_t)(((uint32_t)head + i) % sectorCount);
         /* Did the erase fail? A bad sector is left, unless the flash does not answer at all */
         if (((i == 1u) || _SSFFSRFormatIsNewer(ctxOpt, j, sequence)) &&
-            (_SSFFSREraseVerify(ctxOpt, j) == false) &&
+            (_SSFFSREraseTwice(ctxOpt, j) == false) &&
             (_SSFFSRIsAnswering(ctxOpt, sectorCount) == false)) return false;
     }
     return true;
@@ -2531,6 +2575,7 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, siz
     uint8_t hdrKey[SSF_FSR_KEY_SIZE];
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
     SSFFSRFormatScan_t scan;
+    uint32_t oldSequence;
     uint32_t tries;
     uint16_t i;
     uint8_t c;
@@ -2554,6 +2599,7 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, siz
     if (scan.newStart > (0xffffffffffffffffull - SSF_FSR_SECTOR_SIZE)) scan.isExhausted = true;
 
     /* Can a newer head whose header decayed have used the next sequence? Then skip it */
+    oldSequence = scan.maxSequence;
     if (scan.isAnyValid && (scan.maxSequence < 0xfffffffful) &&
         _SSFFSRIsLostAfter(NULL, ctxOpt, scan.head, sectorCount))
     { scan.maxSequence++; }
@@ -2585,7 +2631,11 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, siz
     }
 
     /* Is there an old head? The new head follows it (the old erase-ahead spare), else sector 0 */
-    if (scan.isAnyValid) scan.head = (uint16_t)((scan.head + 1u) % sectorCount);
+    if (scan.isAnyValid)
+    {
+        _SSFFSRFormatEraseNewer(ctxOpt, sectorCount, scan.head, oldSequence);
+        scan.head = (uint16_t)((scan.head + 1u) % sectorCount);
+    }
     memset(&hdr, 0, sizeof(hdr));
     hdr.version = SSF_FSR_FORMAT_VERSION;
     hdr.programUnit = SSF_FSR_PROGRAM_UNIT;

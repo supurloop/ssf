@@ -100,7 +100,8 @@ encryption. No heap.
   the sector before it when it reads good later. Mount then takes no more records in that sector,
   and the next Append opens another: the rest of one sector is given up. A bad sector may hold a
   good old header, or read erased, so Mount looks for the newer one past bad sectors in a row too,
-  and the next Append erases it first; so does `Format`.
+  and the next Append erases it first; so does `Format`, before it writes its own header. An erase that
+  fails there is tried once more.
   Known limits: with two bad sectors in a row, a newer header after them that does not read at one
   Mount and is whole at a later one is not looked for; and one that still reads weak in a sector that
   no longer erases stays there. Records appended between those Mounts are lost as below.

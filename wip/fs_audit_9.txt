@@ -24,8 +24,13 @@ VERDICT
   ssffs: no data loss found. New is that writes stop for good on one bad program unit (J1-01, J1-02).
   ssffsr: only P1 cases are left, each with a weak bit in a header past sectors that failed.
 
-STATUS    2026-12-30: J1-01 and J1-02 fixed. The others are open.
+STATUS    2026-12-30: J1-01, J1-02 and J2-01 to J2-04 fixed. The others are open.
           The slow rows, the cross targets and the hostile images were not run on the fix yet.
+          Seen while fixing, on ssfnand.c as it was: nandfuzz p512s4 mode 33, seed 1300214, says a write found no
+          block left. There were 2 cuts since the last acknowledged write, so NP13 asks for 8 blocks beyond the
+          sectors, and there are 6. The tester counts one unsure block, not the 2 cuts: a false alarm.
+          TO SETTLE, on 3dd4ad72 too: fsfuzz p16s4k fail, 5 sectors, encrypted, seed 1200004: a write gives
+          TOO_MANY_FILES with 7 of 8 files, in the call in which a header program had no effect.
           Seen while fixing, both on 3dd4ad72 too: fsfuzz reports two histories that are its own false
           alarms. p16s4k turn, 5 sectors, seed 990088: a cut record read whole at first and lost later, a
           limit of AR05. p16s512 fail, 4 sectors, seed 6302: a file still OLDER_VERSION after a cut Format.
@@ -81,15 +86,23 @@ J2-01  P1, ssffsr.md, LR01  ssffsr: Append erases a newer header past bad sector
        once, Append goes on and returns true (ssffsr.c:1891, 1904); when the weak bit reads good, those records
        are lost.
   Evidence: s2/bin/t 1: 31 records, then 19. Fix: try the erase a second time.
+  FIXED: the erase is tried twice. Mutant LR01_eraseonce.
 J2-02  P1, ssffsr.md  ssffsr: the same in Format (ssffsr.c:2515): OK, and later the old log is back.
   Evidence: s2/bin/t 2: 19 old records after Format OK. Fix: try the erase a second time.
+  FIXED: the erase is tried twice. Mutant LR11_eraseonce.
 J2-03  P1, LR11, ssffsr.md  ssffsr: Format is cut after its new header and before it erases the newer one. Mount
        does not count that one as newer, because of its start (ssffsr.c:1247, 1266, 2644). Later the old log is
        back and the new records are gone.
   Evidence: s2/bin/t 3. Fix: Format erases such headers before its own; drop the start check (s2/mut/fix3.c).
+  FIXED: Format erases headers that read newer than the old head before it writes its own, tried twice. The start
+  check stays: without it one read with a wrong bit lets an Append erase a good old sector. For the same reason
+  Format acts only on two reads that agree; the first form of this fix did not, and s2/h/hd.c found that.
+  Mutants LR11_newerlate, _preonce, _oneread and LR01_oneread.
 J2-04  P1, ssffsr.md  ssffsr: the header next to the head reads bad, then good, in one Mount; Mount stops looking
        (ssffsr.c:1302) and does not see a newer one further on.
   Evidence: s2/bin/t 4 30: 49 records, then 38. Fix: note it and go on with the loop (s2/mut/fix2.c).
+  FIXED: so. Mutant LR01_firstturns.
+  Tests of the four: _SSFFSRUTMountPastBad, _SSFFSRUTMountFirstTurns, _SSFFSRUTOldSeemsNewer.
 J5-01  P4, LS04 LR09, ssffs.md, ssffsr.md  ssffs, ssffsr: "the buffer is zeroed" on CORRUPT and AUTH_FAIL, but
        only the length of the bad file or record is. Bytes past it keep what the caller had there, such as the
        record read before. Nothing unauthenticated is left.

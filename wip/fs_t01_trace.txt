@@ -379,9 +379,12 @@ LR01  Durability
       ssffsr_LR01_LR15_noerase        _SSFFSRUTMountPastBad
       ssffsr_LR01_LR15_tworun         _SSFFSRUTMountPastBad
       ssffsr_LR01_cur                 _SSFFSRUTBadSector
+      ssffsr_LR01_eraseonce           _SSFFSRUTMountPastBad
       ssffsr_LR01_first               _SSFFSRUTFailGoesOn, _SSFFSRUTMountTorn
+      ssffsr_LR01_firstturns          _SSFFSRUTMountFirstTurns
       ssffsr_LR01_flaphdr             _SSFFSRUTMountPastBad
       ssffsr_LR01_flicker             _SSFFSRUTMountPastBad
+      ssffsr_LR01_oneread             _SSFFSRUTOldSeemsNewer
       ssffsr_LR01_pastbad             _SSFFSRUTOpenWindow
       ssffsr_LR01_pastblank           _SSFFSRUTMountPastBad
       ssffsr_LR01_unreadhdr           _SSFFSRUTOpenWindow
@@ -441,11 +444,15 @@ LR10  Decay has a bounded reach
       ssffsr_LR10_skip_next           _SSFFSRUTReadPassed
 LR11  Format is all or nothing
       ssffsr_LR11_crc                 _SSFFSRUTHeaderCodec
+      ssffsr_LR11_eraseonce           _SSFFSRUTMountPastBad
       ssffsr_LR11_fmtonce             _SSFFSRUTFormat
       ssffsr_LR11_fmtover             _SSFFSRUTFormat
       ssffsr_LR11_formatstop          _SSFFSRUTFormatReadsStop
+      ssffsr_LR11_newerlate           _SSFFSRUTMountPastBad
       ssffsr_LR11_newerleft           _SSFFSRUTMountPastBad
+      ssffsr_LR11_oneread             _SSFFSRUTOldSeemsNewer
       ssffsr_LR11_onetry              _SSFFSRUTNoAnswer
+      ssffsr_LR11_preonce             _SSFFSRUTMountPastBad
 LR12  Reset is all or nothing
       ssffsr_LR12_closed              _SSFFSRUTResetFailedAppend
       ssffsr_LR12_cur                 _SSFFSRUTTornGap

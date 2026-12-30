@@ -5853,7 +5853,11 @@ static void _SSFFSRUTMountFlicker(uint8_t mode)
 /* (isBack), so a record acknowledged then is there once the bit reads programmed. shape, from   */
 /* wip/fs_audit_8.txt: BLANK, the first bad sector reads erased (I2-02); UNREAD, the newer       */
 /* header does not read at all (I2-03); FLAPS, its bit reads anew each time (I2-04 a); FORMAT,   */
-/* a Format comes before that Append (I2-04 c).                                                  */
+/* a Format comes before that Append (I2-04 c). From wip/fs_audit_9.txt: APPEND_FAIL, program or */
+/* erase op of that Append fails once (J2-01); FORMAT_FAIL, op of the Format does (J2-02);       */
+/* FORMAT_CUT, power fails in op of the Format (J2-03); FORMAT_BOTH, its first op fails and a    */
+/* later one is cut; FORMAT_UNREAD, op fails and the newer header does not read in that call.    */
+/* Returns true if there was such an op.                                                         */
 /* --------------------------------------------------------------------------------------------- */
 typedef enum
 {
@@ -5861,16 +5865,21 @@ typedef enum
     SSF_FSR_UT_PAST_BLANK,
     SSF_FSR_UT_PAST_UNREAD,
     SSF_FSR_UT_PAST_FLAPS,
-    SSF_FSR_UT_PAST_FORMAT
+    SSF_FSR_UT_PAST_FORMAT,
+    SSF_FSR_UT_PAST_APPEND_FAIL,
+    SSF_FSR_UT_PAST_FORMAT_FAIL,
+    SSF_FSR_UT_PAST_FORMAT_CUT,
+    SSF_FSR_UT_PAST_FORMAT_BOTH,
+    SSF_FSR_UT_PAST_FORMAT_UNREAD
 } SSFFSRUTPast_t;
 
-static void _SSFFSRUTMountPastBad(uint16_t bad, bool isBack, SSFFSRUTPast_t shape)
+static bool _SSFFSRUTMountPastBad(uint16_t bad, bool isBack, SSFFSRUTPast_t shape, uint32_t op)
 {
     static uint8_t snap[SSF_FSR_SECTOR_SIZE];
     SSFFSRVol_t vol;
     const size_t len = SSF_FSR_UT_LEN(100u);
     uint8_t weak[SSF_FSR_HEADER_SIZE];
-    uint8_t salt[SSF_FSR_SALT_SIZE];
+    uint8_t salt[SSF_FSR_SALT_SIZE] = { 0 };
     const uint8_t *keyOpt = _ssfFSRUTKeyOpt;
     uint64_t at;
     uint32_t base;
@@ -5878,6 +5887,10 @@ static void _SSFFSRUTMountPastBad(uint16_t bad, bool isBack, SSFFSRUTPast_t shap
     uint16_t i;
     uint8_t *p;
     uint8_t b;
+    bool isFormat = (shape == SSF_FSR_UT_PAST_FORMAT) || (shape >= SSF_FSR_UT_PAST_FORMAT_FAIL);
+    bool isCut = (shape == SSF_FSR_UT_PAST_FORMAT_CUT) || (shape == SSF_FSR_UT_PAST_FORMAT_BOTH);
+    bool isFormatted;
+    bool isFired = true;
 
     /* Every sector has been the head once; the bad ones follow the next head */
     _SSFFSRUTFreshVolume(&vol);
@@ -5922,23 +5935,41 @@ static void _SSFFSRUTMountPastBad(uint16_t bad, bool isBack, SSFFSRUTPast_t shap
     memcpy(weak, &_ssfFSRUTMem[base], sizeof(weak));
 
     if (isBack) memset(_ssfFSRUTSim.badErase, 0, sizeof(_ssfFSRUTSim.badErase));
-    if (shape == SSF_FSR_UT_PAST_FORMAT)
+    if (isFormat)
     {
         memcpy(salt, _ssfFSRUTSalt, sizeof(salt));
         salt[7] ^= 0x33u;                               /* A fresh salt */
-        SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, keyOpt,
-                                (keyOpt == NULL) ? 0 : SSF_FSR_KEY_SIZE,
-                                (keyOpt == NULL) ? NULL : salt, NULL));
+        if ((shape == SSF_FSR_UT_PAST_FORMAT_FAIL) || (shape == SSF_FSR_UT_PAST_FORMAT_UNREAD))
+        { SSFFSSimFailAt(&_ssfFSRUTSim, op); }
+        if (shape == SSF_FSR_UT_PAST_FORMAT_BOTH) SSFFSSimFailAt(&_ssfFSRUTSim, 0);
+        if (shape == SSF_FSR_UT_PAST_FORMAT_UNREAD)
+        { SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSRUTSim, base)); }
+        if (isCut) SSFFSSimCutAt(&_ssfFSRUTSim, op, SSF_FS_SIM_CUT_CLEAN);
+        isFormatted = SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, keyOpt,
+                                   (keyOpt == NULL) ? 0 : SSF_FSR_KEY_SIZE,
+                                   (keyOpt == NULL) ? NULL : salt, NULL);
+        isFired = (_ssfFSRUTSim.isFailArmed == false) && (_ssfFSRUTSim.isCutArmed == false);
+        SSF_ASSERT(isFormatted == ((isCut == false) || (isFired == false)));
+        _ssfFSRUTSim.unreadableCount = 0;
+        SSFFSSimDisarm(&_ssfFSRUTSim);
+        SSFFSSimPowerOn(&_ssfFSRUTSim);
     }
     SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
     /* A bit that flaps may have let Mount take the newer header as the head: it is one then */
-    if ((shape != SSF_FSR_UT_PAST_FORMAT) && ((shape != SSF_FSR_UT_PAST_FLAPS) ||
-                                              (vol.head == head)))
+    if ((isFormat == false) && ((shape != SSF_FSR_UT_PAST_FLAPS) || (vol.head == head)))
     {
         SSF_ASSERT((vol.head == head) && vol.isHeadClosed && vol.isSkipNext && vol.isNewerAfter);
     }
     /* Each call passes one more bad sector over */
     for (i = 1; (isBack == false) && (i < bad); i++) _SSFFSRUTAppendRec(&vol, 1u, false);
+    if (shape == SSF_FSR_UT_PAST_APPEND_FAIL)
+    {
+        /* A failure in the record itself is the call's: the next one succeeds */
+        SSFFSSimFailAt(&_ssfFSRUTSim, op);
+        (void)SSFFSRAppend(&vol, salt, 1u, NULL);
+        isFired = (_ssfFSRUTSim.isFailArmed == false);
+        SSFFSSimDisarm(&_ssfFSRUTSim);
+    }
     _SSFFSRUTAppendRec(&vol, 1u, true);
     SSF_ASSERT(vol.isNewerAfter == false);
     if (shape < SSF_FSR_UT_PAST_FLAPS) SSF_ASSERT(vol.headPassed == (isBack ? 0u : bad));
@@ -5954,6 +5985,127 @@ static void _SSFFSRUTMountPastBad(uint16_t bad, bool isBack, SSFFSRUTPast_t shap
     _SSFFSRUTCheckLast(&vol, at, 1u);
     SSFFSRUnmount(&vol);
     _SSFFSRUTSimDeInit();
+    return isFired;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests two newer headers one bit short, the first right after the head and read anew each */
+/* time, the second past a bad sector and reading bad (J2-04 of wip/fs_audit_9.txt): whatever    */
+/* the first reads in Mount, the second is found, and the next Append erases it.                 */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRUTMountFirstTurns(void)
+{
+    static uint8_t snap[SSF_FSR_SECTOR_SIZE];
+    SSFFSRVol_t vol;
+    const size_t len = SSF_FSR_UT_LEN(100u);
+    uint8_t weak[SSF_FSR_HEADER_SIZE];
+    uint32_t first;
+    uint32_t base;
+    uint16_t head;
+    uint8_t *p;
+    uint8_t b;
+    bool isOldHead;
+
+    _SSFFSRUTFreshVolume(&vol);
+    while (vol.headSequence < (2u * SSF_FSR_UT_SECTORS)) _SSFFSRUTAppendRec(&vol, len, true);
+    head = vol.head;
+    _SSFFSRUTFillToOpen(&vol);
+    while (SSFFSSimIsBusy(&_ssfFSRUTSim)) { }
+    memcpy(snap, &_ssfFSRUTMem[(size_t)head * SSF_FSR_SECTOR_SIZE], sizeof(snap));
+    _SSFFSRUTAppendRec(&vol, len, true);
+    first = (uint32_t)vol.head * SSF_FSR_SECTOR_SIZE;
+    while (SSFFSSimIsBusy(&_ssfFSRUTSim)) { }
+    SSF_ASSERT(SSFFSSimSetBadErase(&_ssfFSRUTSim, (uint32_t)((head + 2u) % SSF_FSR_UT_SECTORS) *
+                                                  SSF_FSR_SECTOR_SIZE));
+    _SSFFSRUTFillToOpen(&vol);
+    vol.spareState = SSF_FSR_SPARE_NOT_BLANK;
+    vol.spareFails = 1u;
+    _SSFFSRUTAppendRec(&vol, len, true);
+    SSF_ASSERT(vol.head == ((head + 3u) % SSF_FSR_UT_SECTORS));
+    base = (uint32_t)vol.head * SSF_FSR_SECTOR_SIZE;
+    SSFFSRUnmount(&vol);
+    while (SSFFSSimIsBusy(&_ssfFSRUTSim)) { }
+    memset(_ssfFSRUTSim.badErase, 0, sizeof(_ssfFSRUTSim.badErase));
+    /* The cut comes before the erase-ahead, which is of the old head */
+    memcpy(&_ssfFSRUTMem[(size_t)head * SSF_FSR_SECTOR_SIZE], snap, sizeof(snap));
+
+    /* The last programmed bit of each header is weak */
+    for (p = &_ssfFSRUTMem[base + SSF_FSR_HEADER_SIZE - 1u]; *p == 0xffu; p--) { }
+    for (b = 0; (*p & (1u << b)) != 0; b++) { }
+    *p |= (uint8_t)(1u << b);
+    memcpy(weak, &_ssfFSRUTMem[base], sizeof(weak));
+    for (p = &_ssfFSRUTMem[first + SSF_FSR_HEADER_SIZE - 1u]; *p == 0xffu; p--) { }
+    for (b = 0; (*p & (1u << b)) != 0; b++) { }
+    SSF_ASSERT(SSFFSSimSetMarginal(&_ssfFSRUTSim, (uint32_t)(p - _ssfFSRUTMem), b));
+
+    SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+    isOldHead = (vol.head == head);
+    SSF_ASSERT(vol.isNewerAfter && vol.isHeadClosed && vol.isSkipNext);
+    _SSFFSRUTAppendRec(&vol, 1u, true);
+    SSF_ASSERT(memcmp(weak, &_ssfFSRUTMem[base], sizeof(weak)) != 0);
+    SSFFSRUnmount(&vol);
+    _SSFFSRUTSimDeInit();
+    return isOldHead;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests one read with a wrong bit, which makes the header of a good old sector seem newer: */
+/* neither an Append that looks for newer headers nor a Format erases that sector before the new */
+/* header is there (found with the fixes of wip/fs_audit_9.txt).                                 */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTOldSeemsNewer(void)
+{
+    static uint8_t snap[SSF_FSR_HEADER_SIZE];
+    SSFFSRVol_t vol;
+    const size_t len = SSF_FSR_UT_LEN(100u);
+    const uint8_t *keyOpt = _ssfFSRUTKeyOpt;
+    uint8_t salt[SSF_FSR_SALT_SIZE];
+    uint64_t start;
+    uint32_t at;
+    uint32_t n;
+    uint16_t back;
+    bool isFormat;
+
+    memcpy(salt, _ssfFSRUTSalt, sizeof(salt));
+    salt[7] ^= 0x33u;                                   /* A fresh salt */
+    for (n = 0; n < 24u; n++)
+    {
+        /* Read n % 8 of the header is wrong; the open below drops the oldest, back 2, anyway */
+        isFormat = (n >= 8u);
+        back = ((n >= 8u) && (n < 16u)) ? 2u : 3u;
+        _SSFFSRUTFreshVolume(&vol);
+        while (vol.headSequence < (2u * SSF_FSR_UT_SECTORS)) _SSFFSRUTAppendRec(&vol, len, true);
+        _SSFFSRUTFillToOpen(&vol);
+        while (SSFFSSimIsBusy(&_ssfFSRUTSim)) { }
+        if (vol.spareState == SSF_FSR_SPARE_ERASING) SSF_ASSERT(SSFFSRTask(&vol, NULL, NULL));
+        at = (uint32_t)((vol.head + back) % SSF_FSR_UT_SECTORS) * SSF_FSR_SECTOR_SIZE;
+        memcpy(snap, &_ssfFSRUTMem[at], sizeof(snap));
+        start = vol.startOffset;
+        if (isFormat) SSFFSRUnmount(&vol);
+        else vol.isNewerAfter = true;
+
+        /* Bit 23 of the sequence, and power fails in the program of the Format's header */
+        SSF_ASSERT(SSFFSSimReadFaultAdd(&_ssfFSRUTSim, at + 18u, n % 8u, SSF_FS_SIM_READ_FAULT_FLIP,
+                                        7u));
+        if (isFormat == false) _SSFFSRUTAppendRec(&vol, len, true);
+        else
+        {
+            SSFFSSimCutAt(&_ssfFSRUTSim, 1u, SSF_FS_SIM_CUT_CLEAN);
+            SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, keyOpt,
+                                    (keyOpt == NULL) ? 0 : SSF_FSR_KEY_SIZE,
+                                    (keyOpt == NULL) ? NULL : salt, NULL) == false);
+        }
+        SSFFSSimDisarm(&_ssfFSRUTSim);
+        SSFFSSimPowerOn(&_ssfFSRUTSim);
+        SSF_ASSERT(memcmp(snap, &_ssfFSRUTMem[at], sizeof(snap)) == 0);
+        if (isFormat)
+        {
+            SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+            SSF_ASSERT(vol.startOffset == start);
+        }
+        SSFFSRUnmount(&vol);
+        _SSFFSRUTSimDeInit();
+    }
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -11420,6 +11572,7 @@ static void _SSFFSRUTBackgroundCuts(void)
 void SSFFSRUnitTest(void)
 {
     uint16_t i;
+    uint16_t olds;
 
     _SSFFSRUTHeaderCodec();
     _SSFFSRUTRecHdrCodec();
@@ -11473,17 +11626,31 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTMountCutMisread();
     _SSFFSRUTCutLimits();
     _SSFFSRUTMountHeaderMisread();
-    _SSFFSRUTMountPastBad(1u, false, SSF_FSR_UT_PAST_BIT);
-    _SSFFSRUTMountPastBad(2u, false, SSF_FSR_UT_PAST_BIT);
-    _SSFFSRUTMountPastBad(1u, true, SSF_FSR_UT_PAST_BIT);
-    _SSFFSRUTMountPastBad(2u, true, SSF_FSR_UT_PAST_BIT);
-    _SSFFSRUTMountPastBad(2u, false, SSF_FSR_UT_PAST_BLANK);
-    _SSFFSRUTMountPastBad(2u, true, SSF_FSR_UT_PAST_BLANK);
-    _SSFFSRUTMountPastBad(1u, false, SSF_FSR_UT_PAST_UNREAD);
-    _SSFFSRUTMountPastBad(1u, true, SSF_FSR_UT_PAST_UNREAD);
-    for (i = 0; i < 200u; i++) _SSFFSRUTMountPastBad(2u, true, SSF_FSR_UT_PAST_FLAPS);
-    _SSFFSRUTMountPastBad(1u, true, SSF_FSR_UT_PAST_FORMAT);
-    _SSFFSRUTMountPastBad(2u, true, SSF_FSR_UT_PAST_FORMAT);
+    (void)_SSFFSRUTMountPastBad(1u, false, SSF_FSR_UT_PAST_BIT, 0);
+    (void)_SSFFSRUTMountPastBad(2u, false, SSF_FSR_UT_PAST_BIT, 0);
+    (void)_SSFFSRUTMountPastBad(1u, true, SSF_FSR_UT_PAST_BIT, 0);
+    (void)_SSFFSRUTMountPastBad(2u, true, SSF_FSR_UT_PAST_BIT, 0);
+    (void)_SSFFSRUTMountPastBad(2u, false, SSF_FSR_UT_PAST_BLANK, 0);
+    (void)_SSFFSRUTMountPastBad(2u, true, SSF_FSR_UT_PAST_BLANK, 0);
+    (void)_SSFFSRUTMountPastBad(1u, false, SSF_FSR_UT_PAST_UNREAD, 0);
+    (void)_SSFFSRUTMountPastBad(1u, true, SSF_FSR_UT_PAST_UNREAD, 0);
+    for (i = 0; i < 200u; i++) (void)_SSFFSRUTMountPastBad(2u, true, SSF_FSR_UT_PAST_FLAPS, 0);
+    (void)_SSFFSRUTMountPastBad(1u, true, SSF_FSR_UT_PAST_FORMAT, 0);
+    (void)_SSFFSRUTMountPastBad(2u, true, SSF_FSR_UT_PAST_FORMAT, 0);
+    for (i = 0; _SSFFSRUTMountPastBad(2u, true, SSF_FSR_UT_PAST_APPEND_FAIL, i); i++) { }
+    SSF_ASSERT(i >= 3u);
+    for (i = 0; _SSFFSRUTMountPastBad(2u, true, SSF_FSR_UT_PAST_FORMAT_FAIL, i); i++) { }
+    SSF_ASSERT(i >= 4u);
+    for (i = 0; _SSFFSRUTMountPastBad(2u, true, SSF_FSR_UT_PAST_FORMAT_CUT, i); i++) { }
+    SSF_ASSERT(i >= 4u);
+    for (i = 1; _SSFFSRUTMountPastBad(2u, true, SSF_FSR_UT_PAST_FORMAT_BOTH, i); i++) { }
+    SSF_ASSERT(i >= 5u);
+    for (i = 0; _SSFFSRUTMountPastBad(2u, true, SSF_FSR_UT_PAST_FORMAT_UNREAD, i); i++) { }
+    SSF_ASSERT(i >= 4u);
+    olds = 0;
+    for (i = 0; i < 200u; i++) { if (_SSFFSRUTMountFirstTurns()) olds++; }
+    SSF_ASSERT((olds > 0u) && (olds < 200u));
+    _SSFFSRUTOldSeemsNewer();
     _SSFFSRUTMountBadSeemsNewer(2u);
     _SSFFSRUTMountBadSeemsNewer(3u);
     _SSFFSRUTFormatReadsStop();

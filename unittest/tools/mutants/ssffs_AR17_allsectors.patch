@@ -1,0 +1,15 @@
+Control: A write that every sector refuses goes on until its tries are used up, and leaves sector after sector out.
+Entry: AR17
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -5808,7 +5808,7 @@
+         tries++;
+         if (tries == 1u) bad = vol->refusedSector;
+         /* A second sector that refuses means the flash does, which would cost every sector */
+-    } while ((result == false) && (bad != SSF_FS_NO_SECTOR) && (vol->refusedSector == bad) &&
++    } while ((result == false) && (bad != SSF_FS_NO_SECTOR) && (vol->refusedSector != SSF_FS_NO_SECTOR) &&
+              (tries < SSF_FS_TRIES));
+     /* The last try may find no room, but one before it may have left a record that shows later, */
+     /* or the flash does not answer: only DEVICE says so                                         */

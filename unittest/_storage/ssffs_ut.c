@@ -5218,6 +5218,9 @@ static void _SSFFSUTSlotNotBlank(void)
                     fails++;
                     SSF_ASSERT(_SSFFSUTWrite(&vol, "b", 900, n, SSF_FS_OUTCOME_OK));
                 }
+                /* Nothing goes to the place that does not read before its sector is erased (C08) */
+                SSF_ASSERT((how != 2u) || (_ssfFSUTMem[at] == 0xffu) ||
+                           (vol.sector[at / SSF_FS_SECTOR_SIZE].eraseCount > 0u));
                 _SSFFSUTCheckRead(&vol, "b", 900, n, SSF_FS_OUTCOME_OK);
             }
             SSF_ASSERT(fails <= 1u);
@@ -8247,12 +8250,13 @@ static void _SSFFSUTCutFormatTwice(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Unit tests a leftover header whose erase fails: the first change is not acknowledged, and the */
-/* sector is not used again. A cut header of the volume itself is no danger: a write of what is  */
-/* stored costs nothing (AR15).                                                                  */
+/* Unit tests a leftover header whose erase fails: the try that found it is not acknowledged, the */
+/* next one of the call is (J1-06), and the sector is not used again. A cut header of the volume  */
+/* itself is no danger: a write of what is stored costs nothing (AR15).                           */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSUTLeftoverCost(void)
 {
+    const uint8_t tries = _ssffsTriesForTest;
     SSFFSVol_t vol;
     SSFFSSimCounters_t counters;
     uint8_t hdr[SSF_FS_HEADER_PROG_SIZE];
@@ -8274,8 +8278,15 @@ static void _SSFFSUTLeftoverCost(void)
         _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
         if (c == 0u)
         {
+            _ssffsTriesForTest = 1u;
             SSFFSSimFailAt(&_ssfFSUTSim, 0);
             _SSFFSUTWrite(&vol, "cfg", 50, 1, SSF_FS_OUTCOME_DEVICE);
+            _ssffsTriesForTest = tries;
+            SSF_ASSERT(vol.sector[i].state == SSF_FS_SECTOR_EXCLUDED);
+            /* The same with all the tries */
+            _SSFFSUTRemount(&vol);
+            SSFFSSimFailAt(&_ssfFSUTSim, 0);
+            _SSFFSUTWrite(&vol, "cfg", 50, 1, SSF_FS_OUTCOME_UNCHANGED);
             SSF_ASSERT(vol.sector[i].state == SSF_FS_SECTOR_EXCLUDED);
             _SSFFSUTWrite(&vol, "cfg", 50, 1, SSF_FS_OUTCOME_UNCHANGED);
             _SSFFSUTWrite(&vol, "new", 50, 2, SSF_FS_OUTCOME_OK);
@@ -11102,6 +11113,7 @@ static bool _SSFFSUTDecayCase(uint32_t bit)
 /* --------------------------------------------------------------------------------------------- */
 static uint32_t _SSFFSUTDecay(const uint8_t *keyOpt, bool isRegion, uint32_t randomFlips)
 {
+    const uint8_t tries = _ssffsTriesForTest;
     uint32_t state = 0x2545f491ul;
     uint32_t cases = 0;
     uint32_t again = 0;
@@ -11121,6 +11133,7 @@ static uint32_t _SSFFSUTDecay(const uint8_t *keyOpt, bool isRegion, uint32_t ran
     (void)vol;
     (void)end;
     (void)again;
+    (void)tries;
     for (bit = 0; bit < (SSF_FS_UT_DECAY_SECTORS * SSF_FS_SECTOR_SIZE * 8u); bit++)
     {
         (void)_SSFFSUTDecayCase(bit);
@@ -11148,11 +11161,13 @@ static uint32_t _SSFFSUTDecay(const uint8_t *keyOpt, bool isRegion, uint32_t ran
     SSF_ASSERT(_SSFFSUTWrite(&vol, "zz", 40, 0x77u, SSF_FS_OUTCOME_OK));
     pos = _SSFFSUTDataAt(&vol, "zz");
     SSFFSUnmount(&vol);
+    _ssffsTriesForTest = 1u;
     for (bit = 0; bit < (40u * 8u); bit++)
     {
         if (_SSFFSUTDecayCase((pos * 8u) + bit)) again++;
         cases++;
     }
+    _ssffsTriesForTest = tries;
     SSF_ASSERT(again > 0);
 
     /* Seeded flips anywhere, then in programmed (not erased) bytes */
@@ -14381,6 +14396,7 @@ static void _SSFFSUTSweepFailed(SSFFSVol_t *vol, const SSFFSUTSweepModel_t *m)
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSUTFaultSweep(void)
 {
+    const uint8_t tries = _ssffsTriesForTest;
     SSFFSVol_t vol;
     SSFFSOutcome_t outcome;
     SSFFSUTSweepModel_t m;
@@ -14416,13 +14432,18 @@ static void _SSFFSUTFaultSweep(void)
         for (kind = SSF_FS_SIM_FAIL_CLEAN; kind < SSF_FS_SIM_FAIL_MAX;
              kind = (SSFFSSimFail_t)(kind + 1))
         {
-            for (k = 0; k < ops; k++)
+            /* With one try in a call, then with all of them (J1-04) */
+            for (k = 0; k < (2u * ops); k++)
             {
                 _SSFFSUTRestoreN(&vol, SSF_FS_UT_SWEEP_SECTORS);
-                SSFFSSimFailKindAt(&_ssfFSUTSim, k, kind);
+                SSFFSSimFailKindAt(&_ssfFSUTSim, k % ops, kind);
                 after = m;
+                _ssffsTriesForTest = (k < ops) ? 1u : tries;
                 result = _SSFFSUTSweepStep(&vol, s, &after, &outcome);
+                _ssffsTriesForTest = tries;
                 SSFFSSimFailAt(&_ssfFSUTSim, SSF_FS_UT_NO_CUT);
+                /* With all its tries a call gets over any one failure */
+                SSF_ASSERT(result || (k < ops));
                 if (result == false)
                 {
                     SSF_ASSERT(outcome == SSF_FS_OUTCOME_DEVICE);
@@ -15810,6 +15831,48 @@ static void _SSFFSUTRemoveVoidMore(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests a write whose record goes whole to flash while reads fail, and whose next try in   */
+/* the call finds no room or no entry (J1-04): DEVICE, as the change may show after the next     */
+/* Mount. After any other refusal the file reads its old content there.                          */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTTryFull(void)
+{
+    static const uint16_t outs[] = { 6u, 40u, 400u };
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    uint32_t n;
+    uint32_t shown = 0;
+    size_t readLen;
+    uint8_t o;
+
+    /* Is it another device than the files below are sized for? */
+    if ((SSF_FS_SECTOR_SIZE != 4096u) || (SSF_FS_MAX_FILE_SIZE < 3000u)) return;
+
+    for (o = 0; o < (sizeof(outs) / sizeof(outs[0])); o++)
+    {
+        for (n = 0; n < 160u; n++)
+        {
+            _SSFFSUTFresh(&vol, 2u);
+            SSF_ASSERT(_SSFFSUTWrite(&vol, "b", 1500, 1, SSF_FS_OUTCOME_OK));
+            SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 40, 1, SSF_FS_OUTCOME_OK));
+            /* With the other sector left out, a try that fails takes the room of the next one */
+            vol.sector[vol.activeSector ^ 1u].state = SSF_FS_SECTOR_EXCLUDED;
+            SSFFSSimReadOutageAt(&_ssfFSUTSim, n, outs[o]);
+            (void)SSFFSWriteFile(&vol, "a", _SSFFSUTPattern(1400, 2), 1400, &outcome);
+            SSFFSSimReadOutageAt(&_ssfFSUTSim, 0, 0);
+            _SSFFSUTRemount(&vol);
+            SSF_ASSERT(SSFFSReadFile(&vol, "a", _ssfFSUTRead, sizeof(_ssfFSUTRead), &readLen,
+                                     NULL));
+            if (outcome == SSF_FS_OUTCOME_OK) SSF_ASSERT(readLen == 1400u);
+            else if (outcome != SSF_FS_OUTCOME_DEVICE) SSF_ASSERT(readLen == 40u);
+            else if (readLen == 1400u) shown++;
+            SSFFSUnmount(&vol);
+        }
+    }
+    SSF_ASSERT(shown > 0u);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests that a change which failed is settled before the next one is answered (H1-02 of    */
 /* wip/fs_audit_7.txt): Remove or WriteFile programs its record whole, but the checks after it   */
 /* do not read; the old content written again is what every later Mount gives.                   */
@@ -16133,6 +16196,7 @@ static void _SSFFSUTBadUnit(void)
     uint32_t at;
     uint32_t erases;
     uint16_t bad;
+    uint16_t i;
     uint16_t k;
     uint16_t n;
     uint8_t c;
@@ -16168,7 +16232,8 @@ static void _SSFFSUTBadUnit(void)
                            (outcome == SSF_FS_OUTCOME_UNCHANGED));
             }
             SSF_ASSERT(vol.sector[bad].state == SSF_FS_SECTOR_EXCLUDED);
-            /* All go on without it, and none erases it again */
+            /* All go on without it, and none erases it again (other content first: see below) */
+            SSF_ASSERT(_SSFFSUTWrite(&vol, "a", len - 1u, 0, SSF_FS_OUTCOME_OK));
             for (n = 0; n < 200u; n++)
             {
                 SSF_ASSERT(_SSFFSUTWrite(&vol, "a", len, (uint8_t)n, SSF_FS_OUTCOME_OK));
@@ -16205,6 +16270,8 @@ static void _SSFFSUTBadUnit(void)
         }
         SSF_ASSERT((vol.sector[bad].state == SSF_FS_SECTOR_EXCLUDED) &&
                    (vol.sector[bad].slotCount == 0));
+        /* Other content first, as the loop above may end with that of the next one's start */
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "a", len - 1u, 0, SSF_FS_OUTCOME_OK));
         for (n = 0; n < 200u; n++)
         { SSF_ASSERT(_SSFFSUTWrite(&vol, "a", len, (uint8_t)n, SSF_FS_OUTCOME_OK)); }
         _SSFFSUTRemount(&vol);
@@ -16212,12 +16279,65 @@ static void _SSFFSUTBadUnit(void)
         SSFFSUnmount(&vol);
     }
 
-    /* The start of slot k of a sector never programs, torn or with no effect (J1-03): two writes */
-    /* at most fail in one lap, and all the others go on. In one session: a Mount forgets the     */
-    /* failed tries (J1-04 of wip/fs_audit_9.txt)                                                 */
-    for (face = 0; face < 6u; face++)
+    /* No slot 0 takes a program: DEVICE after the tries of one call, and the file is as it was */
+    _SSFFSUTFresh(&vol, sectors);
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "a", len, 1, SSF_FS_OUTCOME_OK));
+    for (i = 0; i < sectors; i++)
     {
-        kind = (face < 3u) ? SSF_FS_SIM_FAIL_TORN : SSF_FS_SIM_FAIL_CLEAN;
+        k = (i == vol.activeSector) ? 1u : 0u;
+        SSF_ASSERT(SSFFSSimSetBadProgramKind(&_ssfFSUTSim,
+                                             (uint32_t)(_SSFFSUTSlotPtr(i, k) - _ssfFSUTMem),
+                                             SSF_FS_SIM_FAIL_CLEAN));
+    }
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "a", len, 2, SSF_FS_OUTCOME_DEVICE) == false);
+    _SSFFSUTCheckRead(&vol, "a", len, 1, SSF_FS_OUTCOME_OK);
+    _ssfFSUTSim.badProgramCount = 0;
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "a", len, 2, SSF_FS_OUTCOME_OK));
+    SSFFSUnmount(&vol);
+
+    /* No sector erases any more: the first call that fails leaves out the sector it tried and */
+    /* the next one, whose refusal ends it, and not one sector after the other                 */
+    _SSFFSUTFresh(&vol, sectors);
+    for (i = 0; i < sectors; i++)
+    { SSF_ASSERT(SSFFSSimSetBadErase(&_ssfFSUTSim, (uint32_t)i * SSF_FS_SECTOR_SIZE)); }
+    for (n = 0; SSFFSWriteFile(&vol, "a", _SSFFSUTPattern(len, (uint8_t)n), len, &outcome); n++)
+    { SSF_ASSERT(n < 60000u); }
+    SSF_ASSERT(outcome == SSF_FS_OUTCOME_DEVICE);
+    SSFFSStat(&vol, &stat);
+    SSF_ASSERT((stat.excludedSectors >= 1u) && (stat.excludedSectors <= 2u));
+    SSF_ASSERT(n > 0u);
+    _SSFFSUTCheckRead(&vol, "a", len, (uint8_t)(n - 1u), SSF_FS_OUTCOME_OK);
+    SSFFSUnmount(&vol);
+
+    /* A sector in use never erases again, with a Mount before each change (J1-06): none fails */
+    for (face = 0; face < 2u; face++)
+    {
+        _SSFFSUTFresh(&vol, sectors);
+        bad = (uint16_t)((vol.activeSector + face) % sectors);
+        SSF_ASSERT(SSFFSSimSetBadErase(&_ssfFSUTSim, (uint32_t)bad * SSF_FS_SECTOR_SIZE));
+        fails = 0;
+        for (n = 0; n < 1200u; n++)
+        {
+            _SSFFSUTRemount(&vol);
+            if ((n % 5u) == 4u) (void)SSFFSRemove(&vol, "a", &outcome);
+            else (void)SSFFSWriteFile(&vol, "a", _SSFFSUTPattern(len, (uint8_t)n), len, &outcome);
+            SSF_ASSERT(outcome == SSF_FS_OUTCOME_OK);
+            if ((n % 5u) == 4u) _SSFFSUTCheckAbsent(&vol, "a");
+            else _SSFFSUTCheckRead(&vol, "a", len, (uint8_t)n, SSF_FS_OUTCOME_OK);
+            if (vol.sector[bad].state == SSF_FS_SECTOR_EXCLUDED) fails++;
+        }
+        /* The erase was tried, and failed */
+        SSF_ASSERT(fails > 0u);
+        SSFFSUnmount(&vol);
+    }
+
+    /* The start of slot k of a sector never programs, torn or with no effect (J1-03), in one */
+    /* session, and with a Mount before each change, a write or a remove (J1-04). With no     */
+    /* effect one call fails, in which the sector is left out, and with a Mount before each   */
+    /* none; torn, two at most in a row                                                       */
+    for (face = 0; face < 12u; face++)
+    {
+        kind = ((face % 6u) < 3u) ? SSF_FS_SIM_FAIL_TORN : SSF_FS_SIM_FAIL_CLEAN;
         k = (uint16_t)(face % 3u);
         _SSFFSUTFresh(&vol, sectors);
         SSF_ASSERT(_SSFFSUTWrite(&vol, "k", len, 1, SSF_FS_OUTCOME_OK));
@@ -16226,18 +16346,63 @@ static void _SSFFSUTBadUnit(void)
                                              (uint32_t)(_SSFFSUTSlotPtr(bad, k) - _ssfFSUTMem),
                                              kind));
         fails = 0;
-        for (n = 0; n < 3000u; n++)
+        for (n = 0; n < ((face < 6u) ? 3000u : 600u); n++)
         {
-            (void)SSFFSWriteFile(&vol, "a", _SSFFSUTPattern(len, (uint8_t)n), len, &outcome);
+            if (face >= 6u) _SSFFSUTRemount(&vol);
+            if ((n % 5u) == 4u) (void)SSFFSRemove(&vol, "a", &outcome);
+            else (void)SSFFSWriteFile(&vol, "a", _SSFFSUTPattern(len, (uint8_t)n), len, &outcome);
             SSF_ASSERT((outcome == SSF_FS_OUTCOME_OK) || (outcome == SSF_FS_OUTCOME_DEVICE));
             fails = (outcome == SSF_FS_OUTCOME_OK) ? 0 : (fails + 1u);
-            SSF_ASSERT(fails <= 2u);
+            SSF_ASSERT(fails <= ((kind == SSF_FS_SIM_FAIL_CLEAN) ?
+                                 ((face < 6u) ? 1u : 0u) : 2u));
         }
-        SSF_ASSERT(vol.sector[bad].state == SSF_FS_SECTOR_EXCLUDED);
+        /* Left out for the session, or not yet erased twice since */
+        SSF_ASSERT((face >= 6u) || (vol.sector[bad].state == SSF_FS_SECTOR_EXCLUDED) ||
+                   (vol.sector[bad].eraseCount < 2u));
         SSF_ASSERT(_SSFFSUTWrite(&vol, "a", len, 7, SSF_FS_OUTCOME_OK));
         _SSFFSUTRemount(&vol);
         _SSFFSUTCheckRead(&vol, "k", len, 1, SSF_FS_OUTCOME_OK);
         _SSFFSUTCheckRead(&vol, "a", len, 7, SSF_FS_OUTCOME_OK);
+        SSFFSUnmount(&vol);
+    }
+
+    /* Four sectors, the volume so full that reclaim copies into the one kept empty, where a unit */
+    /* of a header copy, the first slot or the data never programs: with a Mount before each      */
+    /* write, which forgets the failures, every write goes through all the same (J1-04)           */
+    for (face = 0; (SSF_FS_SECTOR_SIZE >= 1024u) && (face < 8u); face++)
+    {
+        static const uint32_t ats[] =
+        {
+            0, SSF_FS_HEADER_COPY_OFFSET(1), SSF_FS_HEADER_REGION,
+            SSF_FS_SECTOR_SIZE - (2u * SSF_FS_PROGRAM_UNIT)
+        };
+
+        kind = (face < 4u) ? SSF_FS_SIM_FAIL_TORN : SSF_FS_SIM_FAIL_CLEAN;
+        _SSFFSUTFresh(&vol, 4u);
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "k", len, 1, SSF_FS_OUTCOME_OK));
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "l", SSF_FS_SECTOR_SIZE / 2u, 2, SSF_FS_OUTCOME_OK));
+        for (n = 0; vol.sector[3].slotCount == 0u; n++)
+        {
+            SSF_ASSERT(n < 2000u);
+            SSF_ASSERT(_SSFFSUTWrite(&vol, "a", len, (uint8_t)n, SSF_FS_OUTCOME_OK));
+            for (i = 0, k = 0; i < 4u; i++) if (vol.sector[i].slotCount == 0u) k++;
+            if (k == 1u) break;
+        }
+        for (bad = 0; vol.sector[bad].slotCount != 0u; bad++) SSF_ASSERT(bad < 3u);
+        at = ats[face % 4u];
+        SSF_ASSERT(SSFFSSimSetBadProgramKind(&_ssfFSUTSim, ((uint32_t)bad * SSF_FS_SECTOR_SIZE) +
+                                             (at - (at % SSF_FS_PROGRAM_UNIT)), kind));
+        fails = 0;
+        for (n = 0; n < 400u; n++)
+        {
+            _SSFFSUTRemount(&vol);
+            (void)SSFFSWriteFile(&vol, "a", _SSFFSUTPattern(len, (uint8_t)n), len, &outcome);
+            fails = (outcome == SSF_FS_OUTCOME_OK) ? 0 : (fails + 1u);
+            SSF_ASSERT(fails <= 2u);
+        }
+        _SSFFSUTRemount(&vol);
+        _SSFFSUTCheckRead(&vol, "k", len, 1, SSF_FS_OUTCOME_OK);
+        _SSFFSUTCheckRead(&vol, "l", SSF_FS_SECTOR_SIZE / 2u, 2, SSF_FS_OUTCOME_OK);
         SSFFSUnmount(&vol);
     }
 
@@ -16266,27 +16431,22 @@ static void _SSFFSUTBadUnit(void)
         if (isRemove && (k == 0)) continue;
         _SSFFSUTFresh(&vol, sectors);
         if (k > 0) SSF_ASSERT(_SSFFSUTWrite(&vol, "a", len, 1, SSF_FS_OUTCOME_OK));
-        for (n = 0; n < 2u; n++)
-        {
-            SSFFSSimFailKindAt(&_ssfFSUTSim, 0, SSF_FS_SIM_FAIL_CLEAN);
-            if (isRemove)
-            {
-                SSF_ASSERT((SSFFSRemove(&vol, "a", &outcome) == false) &&
-                           (outcome == SSF_FS_OUTCOME_DEVICE));
-            }
-            else SSF_ASSERT(_SSFFSUTWrite(&vol, "a", len, 2, SSF_FS_OUTCOME_DEVICE) == false);
-        }
-        SSFFSSimFailAt(&_ssfFSUTSim, SSF_FS_UT_NO_CUT);
-        /* Which sector was it? The one with a slot used and no room */
-        for (bad = 0; bad < sectors; bad++)
-        { if (vol.sector[bad].slotCount == (k + 1u)) break; }
-        SSF_ASSERT(bad < sectors);
+        /* A new volume starts in sector 0. The call tries twice there, then elsewhere (J1-04) */
+        bad = 0;
+        SSF_ASSERT(SSFFSSimSetBadProgramKind(&_ssfFSUTSim,
+                                             (uint32_t)(_SSFFSUTSlotPtr(bad, k) - _ssfFSUTMem),
+                                             SSF_FS_SIM_FAIL_CLEAN));
+        if (isRemove) SSF_ASSERT(SSFFSRemove(&vol, "a", &outcome) &&
+                                 (outcome == SSF_FS_OUTCOME_OK));
+        else SSF_ASSERT(_SSFFSUTWrite(&vol, "a", len, 2, SSF_FS_OUTCOME_OK));
+        SSF_ASSERT(vol.activeSector != bad);
+        SSF_ASSERT(vol.sector[bad].slotCount == (k + 1u));
+        _ssfFSUTSim.badProgramCount = 0;
         SSF_ASSERT(vol.sector[bad].dataBottom ==
                    (SSF_FS_HEADER_REGION + ((k + 1u) * SSF_FS_SLOT_REGION)));
 
         /* The next change does not touch that slot */
-        if (isRemove) SSF_ASSERT(SSFFSRemove(&vol, "a", &outcome));
-        else SSF_ASSERT(_SSFFSUTWrite(&vol, "a", len, 3, SSF_FS_OUTCOME_OK));
+        if (isRemove == false) SSF_ASSERT(_SSFFSUTWrite(&vol, "a", len, 3, SSF_FS_OUTCOME_OK));
         SSF_ASSERT(_SSFFSUTSlotPtr(bad, k)[0] == 0xffu);
         if (isRemove) SSF_ASSERT(SSFFSSize(&vol, "a", &got, &outcome) == false);
         else _SSFFSUTCheckRead(&vol, "a", len, 3, SSF_FS_OUTCOME_OK);
@@ -16433,6 +16593,9 @@ static void _SSFFSUTMountCopies(void)
 /* --------------------------------------------------------------------------------------------- */
 void SSFFSUnitTest(void)
 {
+    /* Tests of what one failed try leaves on flash and in RAM set one try a call (J1-04) */
+    const uint8_t tries = _ssffsTriesForTest;
+
     _SSFFSUTHeaderCodec();
 #if SSF_FS_UT_SECTOR_4K
     _SSFFSUTSlotCodec();
@@ -16480,7 +16643,10 @@ void SSFFSUnitTest(void)
     _SSFFSUTReadSlotChanged();
     _SSFFSUTMountDataMisread();
 #if (SSF_FS_MAX_FILES >= 3u) && (SSF_FS_MAX_FILE_SIZE >= (SSF_FS_UT_CAP / 2u))
+    _ssffsTriesForTest = 1u;
     _SSFFSUTFailedSettled();
+    _ssffsTriesForTest = tries;
+    _SSFFSUTTryFull();
     _SSFFSUTTakeCopies();
     _SSFFSUTEmptyNotBlank();
     _SSFFSUTMountTurningBit();
@@ -16510,7 +16676,9 @@ void SSFFSUnitTest(void)
     _SSFFSUTSpace();
     _SSFFSUTVolumeMaxSize();
     _SSFFSUTReclaimPlan();
+    _ssffsTriesForTest = 1u;
     _SSFFSUTDeviceLanded();
+    _ssffsTriesForTest = tries;
     _SSFFSUTFormatStays();
     _SSFFSUTHeaderMisread();
     _SSFFSUTBlankMisread();
@@ -16529,14 +16697,18 @@ void SSFFSUnitTest(void)
     _SSFFSUTMountLostErasedLook();
     _SSFFSUTSlotImageData();
     _SSFFSUTMountExtentBounds();
+    _ssffsTriesForTest = 1u;
     _SSFFSUTUnderstatedLive();
+    _ssffsTriesForTest = tries;
     _SSFFSUTDecayedLive();
     _SSFFSUTDecayedData();
     _SSFFSUTErasingFallback();
     _SSFFSUTDecayedSource();
     _SSFFSUTZeroLive();
     _SSFFSUTSequenceAfterLost();
+    _ssffsTriesForTest = 1u;
     _SSFFSUTDeviceRetryCut();
+    _ssffsTriesForTest = tries;
     _SSFFSUTSettleLost();
     _SSFFSUTLostStaysLost();
     _SSFFSUTRemoveMissingFrees();
@@ -16544,7 +16716,9 @@ void SSFFSUnitTest(void)
     _SSFFSUTHiddenVoided();
     _SSFFSUTFormatCutFull();
     _SSFFSUTTombUntilErased();
+    _ssffsTriesForTest = 1u;
     _SSFFSUTCreateAfterRelease();
+    _ssffsTriesForTest = tries;
     _SSFFSUTDecayedSlot();
     _SSFFSUTHeaderCut();
     _SSFFSUTFallbackNoRoom();
@@ -16563,7 +16737,9 @@ void SSFFSUnitTest(void)
     _SSFFSUTCreateAfterErase();
     _SSFFSUTCreateNoEmpty();
     _SSFFSUTSilentRelease();
+    _ssffsTriesForTest = 1u;
     _SSFFSUTCopyFails();
+    _ssffsTriesForTest = tries;
     _SSFFSUTCountAgain();
     _SSFFSUTMountSlotOverlap();
 #endif
@@ -16582,7 +16758,9 @@ void SSFFSUnitTest(void)
     _SSFFSUTNoStaticLevel();
 #endif
 #if SSF_FS_UT_STD && SSF_FS_UT_WORK_64
+    _ssffsTriesForTest = 1u;
     _SSFFSUTWriteFaults();
+    _ssffsTriesForTest = tries;
 #endif
 #if SSF_FS_UT_STD && SSF_FS_UT_MIN_EXT_256
     _SSFFSUTReclaimStep();
@@ -16594,16 +16772,20 @@ void SSFFSUnitTest(void)
     _SSFFSUTEraseFailNoHeader();
 #endif
 #if SSF_FS_UT_STD && SSF_FS_UT_MIN_EXT_256
+    _ssffsTriesForTest = 1u;
     _SSFFSUTRelocateFaults();
     _SSFFSUTRelocateFlip();
+    _ssffsTriesForTest = tries;
 #endif
 #if SSF_FS_UT_STD
     _SSFFSUTFaultSweep();
 #endif
 #if SSF_FS_UT_STD && SSF_FS_UT_MIN_EXT_256 && SSF_FS_UT_PU_CHECKED
     _SSFFSUTExcludedTomb();
+    _ssffsTriesForTest = 1u;
     _SSFFSUTObsoleteFailTomb();
     _SSFFSUTEraseVerifyFailTomb();
+    _ssffsTriesForTest = tries;
     _SSFFSUTTombCopyFallback();
 #endif
 #if SSF_FS_UT_STD && SSF_FS_UT_WORK_64
@@ -16627,8 +16809,10 @@ void SSFFSUnitTest(void)
     _ssfFSUTKeyOpt = NULL;
     _SSFFSUTForgedPlacement();
 #endif
+    _ssffsTriesForTest = 1u;
     _SSFFSUTFailedWriteKept(false);
     _SSFFSUTFailedWriteKept(true);
+    _ssffsTriesForTest = tries;
     _SSFFSUTCopyGen();
     _SSFFSUTRemoveZeroLive();
     _SSFFSUTMountReads();

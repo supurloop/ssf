@@ -13,6 +13,7 @@ C01   Outcome contract
       ssffs_C01_agree                 _SSFFSUTSequence64
       ssffs_C01_claimfail             _SSFFSUTCreateAfterRelease
       ssffs_C01_fullstep              _SSFFSUTCreateNoEmpty
+      ssffs_C01_gonefull              _SSFFSUTPowerCutsBusy
       ssffs_C01_list                  _SSFFSUTMountBasic
       ssffs_C01_moredevice            _SSFFSUTReclaimDeviceMore
       ssffs_C01_nullout               _SSFFSUTNullOutputs
@@ -66,7 +67,7 @@ C06   Failed Mount is clean
       ssffsr_C06                      _SSFFSRUTEncrypt
 C07   Unmount writes nothing and is optional
       ssffs_C07                       _SSFFSUTSequenceObsolete
-      ssffsr_C07                      _SSFFSRUTEndurance
+      ssffsr_C07                      _SSFFSRUTResetFailedAppend
 C08   Flash rules
       ssffs_AR05_gapunit              _SSFFSUTGapBottom
       ssffs_C08                       _SSFFSUTFormatCut
@@ -145,6 +146,7 @@ AR02  Atomic replace
 AR03  A failed change is not made
       ssffs_AR03_older                _SSFFSUTDeviceLanded
       ssffs_AR03_seq                  _SSFFSUTDeviceLanded
+      ssffs_AR03_tryfull              _SSFFSUTTryFull
       ssffs_AR03_voidcopy             _SSFFSUTRemoveVoidMore
 AR04  Isolation between files
       ssffs_AR04                      _SSFFSUTRemoveVoid
@@ -157,7 +159,7 @@ AR05  Marginal records never win
       ssffs_AR05_AR11_noreadcheck     _SSFFSUTMountVersions
       ssffs_AR05_AR11_noretired       argued in the README
       ssffs_AR05_AR11_novoid          _SSFFSUTDecayedSource
-      ssffs_AR05_AR11_reprogram       _SSFFSUTReclaimOutageMarks
+      ssffs_AR05_AR11_reprogram       _SSFFSUTTryFull, _SSFFSUTReclaimOutageMarks
       ssffs_AR05_AR11_settle_remove   _SSFFSUTMountTurningBit
       ssffs_AR05_AR11_silentok        _SSFFSUTReclaimOutageMarks
       ssffs_AR05_copykept             _SSFFSUTDecayedSource
@@ -233,7 +235,7 @@ AR11  Deletion lasts
       ssffs_AR05_AR11_noreadcheck     _SSFFSUTMountVersions
       ssffs_AR05_AR11_noretired       argued in the README
       ssffs_AR05_AR11_novoid          _SSFFSUTDecayedSource
-      ssffs_AR05_AR11_reprogram       _SSFFSUTReclaimOutageMarks
+      ssffs_AR05_AR11_reprogram       _SSFFSUTTryFull, _SSFFSUTReclaimOutageMarks
       ssffs_AR05_AR11_settle_remove   _SSFFSUTMountTurningBit
       ssffs_AR05_AR11_silentok        _SSFFSUTReclaimOutageMarks
       ssffs_AR05_cuterase             _SSFFSUTCutLeftovers
@@ -291,15 +293,22 @@ AR16  Listing is stable
       ssffs_AR16                      _SSFFSUTMountBasic
 AR17  Worn sectors are fenced off and reported
       ssffs_AR17                      _SSFFSUTExcludeTwoReads
+      ssffs_AR17_allsectors           _SSFFSUTBadUnit
+      ssffs_AR17_blankboots           _SSFFSUTFaultSweep
       ssffs_AR17_datafail             _SSFFSUTBadUnit
+      ssffs_AR17_eraseboots           _SSFFSUTBadUnit
       ssffs_AR17_formatstop           _SSFFSUTFormat
+      ssffs_AR17_headerboots          _SSFFSUTBadUnit
       ssffs_AR17_headerforever        _SSFFSUTBadUnit
       ssffs_AR17_lasttwo              _SSFFSUTBadUnit
       ssffs_AR17_marksonce            _SSFFSUTReclaimOutageMarks
       ssffs_AR17_notfenced            _SSFFSUTBadUnit
       ssffs_AR17_oncefenced           _SSFFSUTBadUnit
+      ssffs_AR17_onetry               _SSFFSUTBadUnit
+      ssffs_AR17_recordboots          _SSFFSUTBadUnit
       ssffs_AR17_shortboots           _SSFFSUTCutLeftovers
       ssffs_AR17_slotforever          _SSFFSUTBadUnit
+      ssffs_AR17_twotries             _SSFFSUTBadUnit
       ssffs_AR17_unmarked             _SSFFSUTReclaimOutageMarks
       ssffs_AR17_used                 _SSFFSUTExcludedCopy
 AR18  Counter exhaustion is safe
@@ -415,6 +424,7 @@ LR03  Records read back exactly, in order
       ssffsr_LR15_reader              _SSFFSRUTReadPassed
 LR04  Failed append
       ssffsr_C08_LR04                 _SSFFSRUTBadSector
+      ssffsr_LR04_again               _SSFFSRUTFailGoesOn
       ssffsr_LR04_lookagain           _SSFFSRUTFlickerOutage
       ssffsr_LR04_silent              _SSFFSRUTFlickerOutage
 LR05  Offsets only increase
@@ -509,9 +519,11 @@ LR15  A lasting bad unit or sector never stops the log
       ssffsr_LR15_oldseq              _SSFFSRUTBadSector
       ssffsr_LR15_oneboot             _SSFFSRUTBadSector
       ssffsr_LR15_reader              _SSFFSRUTReadPassed
+      ssffsr_LR15_refused             _SSFFSRUTAppendFail, _SSFFSRUTBadProgram
       ssffsr_LR15_restart             _SSFFSRUTFormatRestart
       ssffsr_LR15_rewalk              _SSFFSRUTBadSector
-      ssffsr_LR15_seemsnewer          _SSFFSRUTMountPastBad
+      ssffsr_LR15_seemsnewer          _SSFFSRUTMountPastBad, _SSFFSRUTBadProgram
+      ssffsr_LR15_svcrefused          _SSFFSRUTBadProgram, _SSFFSRUTFailGoesOn
       ssffsr_LR15_tohead              _SSFFSRUTBadSector
       ssffsr_LR15_turns               _SSFFSRUTReadBadPlaces
       ssffsr_LR15_window              _SSFFSRUTOpenLanded, _SSFFSRUTBadSector

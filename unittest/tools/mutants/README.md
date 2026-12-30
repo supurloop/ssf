@@ -17,7 +17,7 @@ C04).
 ## Running
 
 ```sh
-unittest/tools/mutants/run.sh                 # all 527, about 10 minutes on 24 CPUs
+unittest/tools/mutants/run.sh                 # all 539, about 10 minutes on 24 CPUs
 unittest/tools/mutants/run.sh 'ssffsr_LR14'   # those whose name matches a regex
 ```
 
@@ -80,13 +80,13 @@ survives is a missing test: write the test, show it failing on the mutant, then 
 
 ## By entry
 
-440 mutants of ssffs and ssffsr cover 74 of the 76 entries. The unit tests catch 415; the
+452 mutants of ssffs and ssffsr cover 74 of the 76 entries. The unit tests catch 427; the
 tools catch 20 more. The last column names the mutants that survive the unit tests; the
 sections after the table say why.
 
 | Entry | Promise | Mutants | Caught | Survive |
 |---|---|---|---|---|
-| C01 | Outcome contract | 11 | 11 |  |
+| C01 | Outcome contract | 12 | 12 |  |
 | C02 | Misuse traps | 12 | 12 |  |
 | C03 | No trap, hang or reset from damage | 4 | 4 |  |
 | C04 | Memory safety against any flash contents | 18 | 17 | `ssffsr_C04_fit` |
@@ -103,7 +103,7 @@ sections after the table say why.
 | C15 | Volumes are independent | 4 | 3 | `ssffs_C15_shared` |
 | AR01 | Durability | 8 | 8 |  |
 | AR02 | Atomic replace | 2 | 2 |  |
-| AR03 | A failed change is not made | 3 | 3 |  |
+| AR03 | A failed change is not made | 4 | 4 |  |
 | AR04 | Isolation between files | 2 | 2 |  |
 | AR05 | Marginal records never win | 29 | 28 | `ssffs_AR05_AR11_noretired` |
 | AR06 | Damaged content is detected | 10 | 10 |  |
@@ -117,7 +117,7 @@ sections after the table say why.
 | AR14 | Space promises hold | 12 | 12 |  |
 | AR15 | Unchanged write costs nothing | 4 | 4 |  |
 | AR16 | Listing is stable | 1 | 1 |  |
-| AR17 | Worn sectors are fenced off and reported | 12 | 12 |  |
+| AR17 | Worn sectors are fenced off and reported | 19 | 19 |  |
 | AR18 | Counter exhaustion is safe | 3 | 3 |  |
 | AR19 | A transient bad read does not become a loss | 11 | 11 |  |
 | AR20 | Flash that does not answer is not a blank volume | 14 | 14 |  |
@@ -134,7 +134,7 @@ sections after the table say why.
 | LR01 | Durability | 16 | 16 |  |
 | LR02 | Atomic append | 6 | 6 |  |
 | LR03 | Records read back exactly, in order | 12 | 12 |  |
-| LR04 | Failed append | 3 | 3 |  |
+| LR04 | Failed append | 4 | 4 |  |
 | LR05 | Offsets only increase | 4 | 4 |  |
 | LR06 | Bounded, oldest-first loss in the ring | 6 | 6 |  |
 | LR07 | At-least-once service | 5 | 5 |  |
@@ -145,7 +145,7 @@ sections after the table say why.
 | LR12 | Reset is all or nothing | 3 | 3 |  |
 | LR13 | Flash that does not answer is not a blank volume | 10 | 9 | `ssffsr_LR13_noreread` |
 | LR14 | One bad read is not a loss | 20 | 20 |  |
-| LR15 | A lasting bad unit or sector never stops the log | 21 | 21 |  |
+| LR15 | A lasting bad unit or sector never stops the log | 23 | 23 |  |
 | LR16 | The spare is known blank before use | 3 | 3 |  |
 | LR17 | Even wear | 2 | 2 |  |
 | LR18 | Bounded work per call | 2 | 2 |  |

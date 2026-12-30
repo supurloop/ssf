@@ -1,0 +1,17 @@
+Control: A header that fails is not tried again: with one change a boot each gives DEVICE.
+Entry: AR17
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -3208,10 +3208,8 @@
+     sec->state = ((sec->marks & SSF_FS_MARK_FAILED_BEFORE) != 0) ? SSF_FS_SECTOR_EXCLUDED :
+                                                                    SSF_FS_SECTOR_NEEDS_ERASE;
+     sec->marks |= SSF_FS_MARK_FAILED;
+-    vol->refusedSector = i;
+     if (_SSFFSProgramHeaders(vol->ctx, i, &hdr, recKeyOpt) == false) return false;
+     if (isBad) return false;
+-    vol->refusedSector = SSF_FS_NO_SECTOR;
+     sec->state = SSF_FS_SECTOR_DATA;
+     sec->marks = SSF_FS_MARK_PROVEN | (sec->marks & SSF_FS_MARK_FAILED_BEFORE);
+     sec->slotCount = 0;

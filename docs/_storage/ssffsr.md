@@ -39,6 +39,7 @@ encryption. No heap.
   - Exceptions: the first sector open after a Mount erases its spare in the call, and an
     open whose spare did not read back erased erases it again in the call, then the sectors after
     it if it is bad (Bad sectors, below).
+  - A record whose first program lands nothing is programmed once more, in the next sector.
   - Without the pump, an open may wait for the previous erase-ahead.
   - On SPI NOR with defaults a 4 KB record takes about 12 ms typical, 50 ms max; each erase
     a call waits for adds a 64 KB block erase, about 150 ms typical, 2 s max.
@@ -73,7 +74,11 @@ encryption. No heap.
   ring drops the oldest. So power that fails at the start of a write boot after boot, with little
   logged between, can empty the log: about `sectorCount` such cuts in a row. Log less at boot, or
   wait for the supply to be stable first.
-  A program that reports failure (`DEVICE`) costs what a cut there costs: that record only, which
+  If a record's first program fails and its place still reads blank, the same `Append` writes the
+  record in the next sector (`Service`: the cursor in its header), unless that call had just opened
+  the sector: a Mount would lead back to the same place, and one bad program unit would stop a log
+  that appends once a boot. In a full ring this drops the oldest sector early.
+  Any other program that reports failure (`DEVICE`) costs what a cut there costs: that record only, which
   reads once as `CORRUPT` (`AUTH_FAIL` encrypted), and the retry goes on after it in the same
   sector. The rest of the
   sector is given up, as after a cut in the first program, in four cases: the failed program was

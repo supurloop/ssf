@@ -1662,6 +1662,20 @@ static bool _SSFFSRProgramRecord(SSFFSRVol_t *vol, uint8_t type, uint8_t consume
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if the record of len bytes that just failed left its place free, as Mount sees.  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRIsRefused(SSFFSRVol_t *vol, uint16_t len)
+{
+    /* Then every Mount leads back to a unit that may never program: the call goes on elsewhere */
+    SSF_REQUIRE(vol != NULL);
+
+    return vol->isHeadClosed &&
+           _SSFFSRIsBlankVoted(vol, SSF_FSR_SECTOR_OFFSET(vol->head) + vol->headPos,
+                               SSF_MIN(_SSFFSRFirstProgram(vol, len),
+                                       SSF_FSR_RECORD_SIZE((uint32_t)len, _SSFFSRCheckSize(vol))));
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Finishes the spare's erase: returns true if it reads back blank, else marks it not blank.     */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSRFinishErase(SSFFSRVol_t *vol)
@@ -2803,6 +2817,19 @@ static bool _SSFFSRAppendBody(SSFFSRVol_t *vol, const uint8_t *data, size_t data
 
     start = vol->endOffset;
     isOK = _SSFFSRProgramRecord(vol, SSF_FSR_REC_TYPE_DATA, 0, data, (uint16_t)dataLen);
+    /* Did it fail with nothing on flash, in a sector not just opened? */
+    if ((isOK == false) && (isOpened == false) && _SSFFSRIsRefused(vol, (uint16_t)dataLen))
+    {
+        /* Yes, once more, in the next sector. A just opened one is left by the next call */
+        if (_SSFFSROpenSector(vol, vol->streamStart, vol->serviceCursor) != SSF_FSR_OUTCOME_OK)
+        {
+            _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_DEVICE);
+            return false;
+        }
+        isOpened = true;
+        start = vol->endOffset;
+        isOK = _SSFFSRProgramRecord(vol, SSF_FSR_REC_TYPE_DATA, 0, data, (uint16_t)dataLen);
+    }
     if (isOK)
     {
         vol->lastOffset = start;
@@ -3476,6 +3503,7 @@ static bool _SSFFSRServiceBody(SSFFSRVol_t *vol, uint8_t consumer, uint64_t thro
     uint64_t cursors[SSF_FSR_CURSOR_SLOTS];
     uint8_t payload[SSF_FSR_SERVICE_LEN];
     uint32_t size;
+    bool isRefused = false;
 
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(consumer < SSF_FSR_MAX_CONSUMERS);
@@ -3489,32 +3517,39 @@ static bool _SSFFSRServiceBody(SSFFSRVol_t *vol, uint8_t consumer, uint64_t thro
     }
 
     size = SSF_FSR_RECORD_SIZE(SSF_FSR_SERVICE_LEN, _SSFFSRCheckSize(vol));
-    /* Is the head closed or full, or its last record torn data, which no record may follow? */
-    if (vol->isHeadClosed || vol->isLastTorn || (size > (SSF_FSR_SECTOR_SIZE - vol->headPos)))
+    /* Is the head open with room, and its last record not torn data, which no record may follow? */
+    if ((vol->isHeadClosed == false) && (vol->isLastTorn == false) &&
+        (size <= (SSF_FSR_SECTOR_SIZE - vol->headPos)))
     {
-        /* Yes, the new sector's header carries the new cursor, no record */
-        memcpy(cursors, vol->serviceCursor, sizeof(cursors));
-        cursors[consumer] = throughOffset;
-        outcome = _SSFFSROpenSector(vol, vol->streamStart, cursors);
-        if (outcome != SSF_FSR_OUTCOME_OK)
-        {
-            _SSFFSRSetOutcome(outcomeOutOpt, outcome);
-            return false;
-        }
-        _SSFFSREraseAhead(vol);
-    }
-    else
-    {
-        /* No, a service record; the cursor moves only once it is on flash */
+        /* Yes, a service record; the cursor moves only once it is on flash */
         _SSFFSRPutU64(payload, throughOffset);
         if (_SSFFSRProgramRecord(vol, SSF_FSR_REC_TYPE_SERVICE, consumer, payload,
-                                 SSF_FSR_SERVICE_LEN) == false)
+                                 SSF_FSR_SERVICE_LEN))
+        {
+            vol->serviceCursor[consumer] = throughOffset;
+            _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_OK);
+            return true;
+        }
+        /* Did the failed record leave something on flash? */
+        if (_SSFFSRIsRefused(vol, SSF_FSR_SERVICE_LEN) == false)
         {
             _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_DEVICE);
             return false;
         }
-        vol->serviceCursor[consumer] = throughOffset;
+        isRefused = true;
     }
+
+    /* A new sector's header carries the new cursor, no record */
+    memcpy(cursors, vol->serviceCursor, sizeof(cursors));
+    cursors[consumer] = throughOffset;
+    outcome = _SSFFSROpenSector(vol, vol->streamStart, cursors);
+    if (outcome != SSF_FSR_OUTCOME_OK)
+    {
+        /* A refused record may show after the next Mount, which only DEVICE says */
+        _SSFFSRSetOutcome(outcomeOutOpt, isRefused ? SSF_FSR_OUTCOME_DEVICE : outcome);
+        return false;
+    }
+    _SSFFSREraseAhead(vol);
     _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_OK);
     return true;
 }

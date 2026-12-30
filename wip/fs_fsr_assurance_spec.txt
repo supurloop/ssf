@@ -396,7 +396,9 @@ AR17 [D] Worn sectors are fenced off and reported
      Shall: a sector whose erase failed, whose header program failed after two erases in a row, or in
        which programs failed both before and after its last erase (unless fewer than two others
        would be left), is not used until the next Mount, its loss costs no file, and Stat reports
-       it in excludedSectors (failed programs: amended 2026-12-30, J1-01, J1-02).
+       it in excludedSectors (failed programs: amended 2026-12-30, J1-01, J1-02). One unit that
+       never programs, or one sector that never erases, does not stop writes on 4 sectors or more,
+       also with a Mount before each change (amended 2026-12-30, J1-04, J1-06).
      Under: F03; F06 for the reads named in the limits.
      Limits: on a small volume (2 sectors; seen up to 4 of 512 bytes), writes may return FULL or
        DEVICE until the next Mount. A sector is excluded in the same way, with the same effect,
@@ -707,7 +709,8 @@ LR18 [D] Bounded work per call
      Shall: with Task run until moreWork is false, Append, Service and Reset program one record, plus
        a header on a sector open, start at most one erase and wait for none, except the first open
        after a Mount and a spare that did not read back erased. A spare that fails is erased once
-       more in the call, then the sectors after it are tried (LR15).
+       more in the call, then the sectors after it are tried (LR15). A record whose first program
+       lands nothing is programmed once more, in the next sector (amended 2026-12-30, J1-05).
      Under: F01, F03.
      Refuted by: an op count above that.
 

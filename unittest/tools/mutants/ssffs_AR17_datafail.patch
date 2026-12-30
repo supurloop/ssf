@@ -4,10 +4,10 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -3528,7 +3528,6 @@
-         crc = SSF_CRC32_INITIAL;
+@@ -3543,7 +3543,6 @@
          if (_SSFFSCRCData(vol, i, slotInOut->offset, slotInOut->length, &crc) &&
              (crc == slotInOut->extCRC)) return true;
+         vol->refusedSector = i;
 -        sec->marks |= SSF_FS_MARK_FAILED;
          return false;
      }

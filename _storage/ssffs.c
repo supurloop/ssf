@@ -3041,6 +3041,16 @@ static void _SSFFSStepModel(SSFFSSector_t *sectorInOut, uint16_t *activeOut,
     *activeOut = step->active;
 }
 
+/* Tries of one change while programs fail. The longest way to leave a sector out: two at a slot */
+/* that takes no program, two after its erase, one at its next header. One more goes on elsewhere */
+#define SSF_FS_CHANGE_TRIES (6u)
+#if SSF_CONFIG_FS_UNIT_TEST == 1
+uint8_t _ssffsTriesForTest = SSF_FS_CHANGE_TRIES;   /* 1 shows what one failed try leaves */
+#define SSF_FS_TRIES _ssffsTriesForTest
+#else
+#define SSF_FS_TRIES SSF_FS_CHANGE_TRIES
+#endif /* SSF_CONFIG_FS_UNIT_TEST */
+
 /* Bound on the reclaim steps one write runs (and Stat's model runs) */
 #define SSF_FS_RECLAIM_MAX_STEPS(count) (((uint32_t)(count) * 2u) + 2u)
 
@@ -3198,8 +3208,10 @@ static bool _SSFFSWriteHeader(SSFFSVol_t *vol, uint16_t i)
     sec->state = ((sec->marks & SSF_FS_MARK_FAILED_BEFORE) != 0) ? SSF_FS_SECTOR_EXCLUDED :
                                                                    SSF_FS_SECTOR_NEEDS_ERASE;
     sec->marks |= SSF_FS_MARK_FAILED;
+    vol->refusedSector = i;
     if (_SSFFSProgramHeaders(vol->ctx, i, &hdr, recKeyOpt) == false) return false;
     if (isBad) return false;
+    vol->refusedSector = SSF_FS_NO_SECTOR;
     sec->state = SSF_FS_SECTOR_DATA;
     sec->marks = SSF_FS_MARK_PROVEN | (sec->marks & SSF_FS_MARK_FAILED_BEFORE);
     sec->slotCount = 0;
@@ -3226,6 +3238,7 @@ static bool _SSFFSFinishErase(SSFFSVol_t *vol, uint16_t i)
     {
         /* Yes, exclude it, keeping slotCount: its records may still be there */
         sec->state = SSF_FS_SECTOR_EXCLUDED;
+        vol->refusedSector = i;
         return false;
     }
     /* Its lost slots are gone, and their places can be used again */
@@ -3468,6 +3481,7 @@ static bool _SSFFSWriteExtent(SSFFSVol_t *vol, uint16_t i, SSFFSSlot_t *slotInOu
         (_SSFFSIsSlotAsEncoded(vol, i, locOut->slot, buf) == false))
     {
         /* Yes, does the slot still read erased? */
+        vol->refusedSector = i;
         if (_SSFFSIsSlotErased(vol, i, locOut->slot))
         {
             /* Yes, is it the first failure since the erase? */
@@ -3528,6 +3542,7 @@ static bool _SSFFSWriteExtent(SSFFSVol_t *vol, uint16_t i, SSFFSSlot_t *slotInOu
         crc = SSF_CRC32_INITIAL;
         if (_SSFFSCRCData(vol, i, slotInOut->offset, slotInOut->length, &crc) &&
             (crc == slotInOut->extCRC)) return true;
+        vol->refusedSector = i;
         sec->marks |= SSF_FS_MARK_FAILED;
         return false;
     }
@@ -4247,6 +4262,7 @@ static SSFFSOutcome_t _SSFFSEraseStart(SSFFSVol_t *vol, uint16_t v)
     {
         /* Yes, exclude the sector until the next Mount */
         sec->state = SSF_FS_SECTOR_EXCLUDED;
+        vol->refusedSector = v;
         return SSF_FS_OUTCOME_DEVICE;
     }
     /* slotCount stays until the blank check passes: its records may keep tombstones needed */
@@ -4359,7 +4375,8 @@ static SSFFSOutcome_t _SSFFSCopyRecord(SSFFSVol_t *vol, uint16_t v, uint16_t k, 
     /* Did the destination not open, or the copy not land? */
     if ((_SSFFSOpenSector(vol, dest) == false) ||
         (_SSFFSWriteExtent(vol, dest, &slot, NULL, SSF_FS_SECTOR_OFFSET(v) + slot.offset,
-                           &copyLoc, NULL) == false)) return SSF_FS_OUTCOME_DEVICE;
+                           &copyLoc, NULL) == false))
+    { return SSF_FS_OUTCOME_DEVICE; }
     *locOut = copyLoc;
     _SSFFSMoveLive(vol, v, dest, SSF_FS_SLOT_REGION +
                    (((slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) == 0) ?
@@ -4929,9 +4946,12 @@ static SSFFSOutcome_t _SSFFSReclaimSector(SSFFSVol_t *vol, uint16_t v)
     {
         if (_SSFFSProgramObsolete(vol->ctx, vol->sectorCount, v) == false)
         {
-            /* Does the flash answer? Then a unit is bad, and the next call erases without it */
+            /* Does the flash answer? Then a unit is bad, and the next try erases without it */
             if (_SSFFSAnswering(vol->ctx, vol->sectorCount) != SSF_FS_NO_SECTOR)
-            { sec->marks &= (uint8_t)((~SSF_FS_MARK_OBSOLETE_OWED) & 0xFFu); }
+            {
+                sec->marks &= (uint8_t)((~SSF_FS_MARK_OBSOLETE_OWED) & 0xFFu);
+                vol->refusedSector = v;
+            }
             return SSF_FS_OUTCOME_DEVICE;
         }
         sec->marks &= (uint8_t)((~SSF_FS_MARK_OBSOLETE_OWED) & 0xFFu);
@@ -5717,6 +5737,7 @@ static bool _SSFFSWriteFileBody(SSFFSVol_t *vol, const char *nameStr, const uint
             (_SSFFSWriteExtent(vol, pieces[x].sector, &slot, &src, 0, &ver.ext[x], &isSlot) ==
              false))
         {
+            if (isSlot && ((x + 1u) == n)) vol->isUnsure = true;
             /* Yes, did a slot reach flash, so the file reads OLDER_VERSION as after a remount? */
             if (((x > 0u) || isSlot) && (ent->flags & SSF_FS_ENTRY_HAS_CURRENT))
             { ent->flags |= SSF_FS_ENTRY_OLDER_VERSION; }
@@ -5762,6 +5783,8 @@ static bool _SSFFSWriteFileBody(SSFFSVol_t *vol, const char *nameStr, const uint
 bool SSFFSWriteFile(SSFFSVol_t *vol, const char *nameStr, const uint8_t *data, size_t dataLen,
                     SSFFSOutcome_t *outcomeOutOpt)
 {
+    uint16_t bad = SSF_FS_NO_SECTOR;
+    uint8_t tries = 0;
     bool result;
 
     SSF_REQUIRE(vol != NULL);
@@ -5772,7 +5795,22 @@ bool SSFFSWriteFile(SSFFSVol_t *vol, const char *nameStr, const uint8_t *data, s
 
     SSF_FS_THREAD_SYNC_ACQUIRE(vol);
     _SSFFSCountIfOwed(vol);
-    result = _SSFFSWriteFileBody(vol, nameStr, data, dataLen, outcomeOutOpt);
+    vol->isUnsure = false;
+    /* Is it refused? Tried again: what RAM learns of a bad unit, a Mount would forget */
+    do
+    {
+        vol->refusedSector = SSF_FS_NO_SECTOR;
+        result = _SSFFSWriteFileBody(vol, nameStr, data, dataLen, outcomeOutOpt);
+        tries++;
+        if (tries == 1u) bad = vol->refusedSector;
+        /* A second sector that refuses means the flash does, which would cost every sector */
+    } while ((result == false) && (bad != SSF_FS_NO_SECTOR) && (vol->refusedSector == bad) &&
+             (tries < SSF_FS_TRIES));
+    /* The last try may find no room, but one before it may have left a record that shows later, */
+    /* or the flash does not answer: only DEVICE says so                                         */
+    if ((result == false) && (vol->isUnsure || ((tries > 1u) &&
+        (_SSFFSAnswering(vol->ctx, vol->sectorCount) == SSF_FS_NO_SECTOR))))
+    { _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_DEVICE); }
     SSF_FS_WIPE_STACK(vol->encrypted);
     SSF_FS_THREAD_SYNC_RELEASE(vol);
     return result;
@@ -6064,6 +6102,8 @@ static bool _SSFFSRemoveBody(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_
 /* --------------------------------------------------------------------------------------------- */
 bool SSFFSRemove(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_t *outcomeOutOpt)
 {
+    uint16_t bad = SSF_FS_NO_SECTOR;
+    uint8_t tries = 0;
     bool result;
 
     SSF_REQUIRE(vol != NULL);
@@ -6072,7 +6112,18 @@ bool SSFFSRemove(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_t *outcomeOu
 
     SSF_FS_THREAD_SYNC_ACQUIRE(vol);
     _SSFFSCountIfOwed(vol);
-    result = _SSFFSRemoveBody(vol, nameStr, outcomeOutOpt);
+    /* Is it refused? Tried again: what RAM learns of a bad unit, a Mount would forget */
+    do
+    {
+        vol->refusedSector = SSF_FS_NO_SECTOR;
+        result = _SSFFSRemoveBody(vol, nameStr, outcomeOutOpt);
+        tries++;
+        if (tries == 1u) bad = vol->refusedSector;
+        /* A second sector that refuses means the flash does, which would cost every sector */
+    } while ((result == false) && (bad != SSF_FS_NO_SECTOR) && (vol->refusedSector == bad) &&
+             (tries < SSF_FS_TRIES));
+    /* Whatever the last try found, one before it may have left a deletion record */
+    if ((result == false) && (tries > 1u)) _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_DEVICE);
     SSF_FS_WIPE_STACK(vol->encrypted);
     SSF_FS_THREAD_SYNC_RELEASE(vol);
     return result;

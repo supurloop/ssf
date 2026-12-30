@@ -204,8 +204,8 @@ void AppStorageIdle(void)
     if (_appIsUp) (void)SSFNANDTask(&_appNand);
 }
 
-/* After an ssffs or ssffsr call returned DEVICE: if the layer asks for it, mounts all three */
-/* again. Returns true if the call is worth trying again.                                    */
+/* After an ssffs or ssffsr call returned DEVICE or FULL: if the layer asks for it, mounts all */
+/* three again. Returns true if the call is worth trying again.                                    */
 bool AppStorageRecover(void)
 {
     SSFFSOutcome_t fs;
@@ -223,7 +223,7 @@ bool AppStorageRecover(void)
 }
 ```
 
-Call `AppStorageRecover()` whenever an upper write, remove or append returns `DEVICE`: after a
+Call `AppStorageRecover()` whenever an upper write, remove or append returns `DEVICE`, or `FULL` with files that should fit: after a
 power cut that left the newest page marginal, every program and erase fails until this remount
 ([Notes](#notes)), and trying the upper call again does not clear it.
 
@@ -648,7 +648,7 @@ bool SSFNANDIsRemountNeeded(SSFNAND_t *nand);
 
 Tells why programs and erases fail: the newest log page read at Mount and has failed since, as a
 page a power cut left marginal can, or one that decays ([Notes](#notes)). Check it when an upper
-module returns `DEVICE`. Rare: the page must fail between the mount and the first write. A program, an erase or the task's scrub
+module returns `DEVICE` or `FULL`. Rare: the page must fail between the mount and the first write. A program, an erase or the task's scrub
 sets it, a read does not: after `DEVICE` from an upper read with this still `false`, try a write or mount again.
 
 | Parameter | Direction | Type | Description |

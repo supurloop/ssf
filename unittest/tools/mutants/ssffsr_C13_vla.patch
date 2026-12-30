@@ -4,7 +4,7 @@ Caught-by: fsresources
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -2601,7 +2601,9 @@ static bool _SSFFSRAppendBody(SSFFSRVol_
+@@ -2816,7 +2816,9 @@
      }
  
      start = vol->endOffset;
@@ -12,6 +12,6 @@ Caught-by: fsresources
 +    uint8_t copy[dataLen];
 +    memcpy(copy, data, dataLen);
 +    isOK = _SSFFSRProgramRecord(vol, SSF_FSR_REC_TYPE_DATA, 0, copy, (uint16_t)dataLen);
-     if (isOK)
+     /* Did it fail with nothing on flash, in a sector not just opened? */
+     if ((isOK == false) && (isOpened == false) && _SSFFSRIsRefused(vol, (uint16_t)dataLen))
      {
-         vol->lastOffset = start;

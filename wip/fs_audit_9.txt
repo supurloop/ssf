@@ -24,8 +24,9 @@ VERDICT
   ssffs: no data loss found. New is that writes stop for good on one bad program unit (J1-01, J1-02).
   ssffsr: only P1 cases are left, each with a weak bit in a header past sectors that failed.
 
-STATUS    2026-12-30: all fixed. J1-01 changed AR17 and J1-03 changed T03, both with the owner's approval.
-          The work on J1-03 found J1-04 and J1-05, which are OPEN.
+STATUS    2026-12-30: all fixed. J1-01, J1-04 and J1-06 changed AR17, J1-03 T03 and J1-05 LR18, all with the
+          owner's approval.
+          The work on J1-03 found J1-04 and J1-05, and their fix J1-06, fixed on the same day.
           Seen while fixing, on ssfnand.c as it was: nandfuzz p512s4 mode 33, seed 1300214, says a write found no
           block left. There were 2 cuts since the last acknowledged write, so NP13 asks for 8 blocks beyond the
           sectors, and there are 6. The tester counted one unsure block, not the 2 cuts: a false alarm. It now
@@ -124,14 +125,36 @@ J1-03  P2, T03  The argument that the simulator's two lasting failures cover a p
        J1-02 is the counterexample.
   Fix: a lasting no-effect program in the simulator, with a check that writes go on. STANDARD: T03.
   FIXED: SSFFSSimSetBadProgramKind(). Tests of both kinds: _SSFFSUTBadUnit, _SSFFSRUTBadProgram; fsfuzz uses it.
-J1-04  P2 (found with J1-03, OPEN)  ssffs: a slot whose first unit never programs, with nothing landing, stops
-       writes for good on a device that boots often: with fewer than 3 writes a boot every write gives DEVICE.
-       RAM counts the failed tries, two close the sector (J1-02), and a Mount forgets them and finds the place
-       blank. No file is lost, and three writes in one session do go on.
-  Evidence: lead/dbg/ssffs_ut.c, Probe: 4 sectors, slot 1, 1 or 2 writes a boot: 0 of 600 OK.
-J1-05  P2, LR15 (found with J1-03, OPEN)  ssffsr: the same where a record's first program meets such a unit, with
-       one Append a boot. A second Append in the same session goes on.
+J1-04  P2 (found with J1-03)  ssffs: a program unit that never programs stops writes for good on a device that
+       boots often. RAM counts the failures, which take the sector out of use (J1-01, J1-02); a Mount forgets
+       them and leads back to the same place. Three ways: a slot where nothing lands (fewer than 3 writes a
+       boot), a sector header, and the copy reclaim makes in the empty sector (few files' room left; also torn),
+       or the record itself there, when the next reclaim moves all back (fsfuzz seed 1800089).
+       No file is lost.
+  Evidence: lead/dbg/ssffs_ut.c, Probe: 4 sectors, slot 1, 1 or 2 writes a boot: 0 of 600 OK. fsfuzz with a Mount
+       before each write (checkGoesOn), seed 1700001 -n 20: 63 histories stuck on 24341b98, 0 now.
+  FIXED: WriteFile and Remove try again after a failed program, up to 6 times, enough to leave the sector out and go
+       on. A second sector that refuses ends the call: the flash refuses, and more tries would leave every sector out.
+       DEVICE, not FULL, if a failed try may have left its record whole, or the flash does not answer. Over ssfnand
+       that needs a new mount, FULL can follow DEVICE sooner than before (after 1 call, not 6): ssfnand.md now says
+       to call the recovery on FULL too, and the test of both allows it, still with nothing acknowledged. Tests:
+       _SSFFSUTBadUnit. Mutants AR17_onetry, _twotries, _headerboots, _allsectors,
+       _recordboots, AR03_tryfull, C01_gonefull. Tests of what one failed try leaves set one try a call
+       (_ssffsTriesForTest).
+J1-06  P2 (found with J1-04)  ssffs: the same with a sector that never erases: with a Mount before each change
+       every WriteFile and Remove gives DEVICE, as each tries that erase first. No file is lost.
+  Evidence: fsfuzz drew a Mount before each write only for bad units, never for bad sectors. Drawn for both,
+       57 of 1152 histories (seeds 1900001 to 1900096, 4 and 5 sectors) were stuck, 0 now.
+  FIXED: a failed erase is tried elsewhere in the same call too. That holds for a sector a cut Format or erase left:
+       the first call after a Mount gave DEVICE when that erase failed, and the second went on. Now the first does,
+       still only after the erase was tried and the sector left out. Tests: _SSFFSUTBadUnit, _SSFFSUTFaultSweep (one
+       failure of any kind at any step no longer shows). Mutants AR17_eraseboots, _blankboots.
+J1-05  P2, LR15 (found with J1-03)  ssffsr: the same where a record's first program meets such a unit and nothing
+       lands, with one Append (or Service) a boot. A second Append in the same session goes on.
   Evidence: lead/dbg/ssffsr_ut.c, Probe: 4 KB sectors, one Append a boot: 189 of 189 fail once it is met.
+  FIXED: the call goes on in the next sector, unless it had just opened this one: the next call then does. Tests:
+       _SSFFSRUTBadProgram, _SSFFSRUTFailGoesOn, _SSFFSRUTService; fsrfuzz GoesOn(), 15 of 20 jobs stuck on
+       24341b98, 0 now. Mutants LR15_refused, LR15_svcrefused, LR04_again.
 J6-01  T01  fs_t01_trace.txt has one line an entry, not one a limit: about ten limits have no test that was found
        (list: s6/report.txt), yet read PINNED or SEE. Tests under other names may exist.
   Fix: one line a limit, GAP or PART where it is so.

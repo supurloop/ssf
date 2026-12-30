@@ -768,17 +768,18 @@ static uint32_t _NUPDump(bool isFind)
 
 /* --------------------------------------------------------------------------------------------- */
 /* Runs stream op i where a page the mount counted on may be torn (isAged). A write that returns */
-/* DEVICE must come with a remount asked for (ssffs.md, ssffsr.md: DEVICE on every write), fail  */
-/* again when tried again and work after the remount, with the struck op as before or after it;  */
-/* and never once an acknowledged op has written NAND (*isFirm).                                 */
+/* DEVICE must come with a remount asked for (ssffs.md, ssffsr.md: every write fails until then), */
+/* fail again when tried again and work after the remount, with the struck op as before or after  */
+/* it; and never once an acknowledged op has written NAND (*isFirm).                              */
 /* --------------------------------------------------------------------------------------------- */
 static void _NUPRunOpAged(uint32_t i, const NUPOp_t *op, bool isAged, bool *isFirm)
 {
     if (_NUPRunOpFirm(i, op, isFirm) == false)
     {
         SSF_ASSERT(isAged && (*isFirm == false) && SSFNANDIsRemountNeeded(&_nupNand));
-        SSF_ASSERT(_NUPRunOp(i, op) == false);
-        SSF_ASSERT(SSFNANDIsRemountNeeded(&_nupNand));
+        /* DEVICE again, or FULL once the sector it failed in is left out */
+        (void)_NUPRunOp(i, op);
+        SSF_ASSERT((_nupIsAcked == false) && SSFNANDIsRemountNeeded(&_nupNand));
         _NUPMount();
         _NUPStruckCheck();
         SSF_ASSERT(_NUPRunOpFirm(i, op, isFirm));
@@ -885,7 +886,9 @@ static bool _NUPRunComeAndGo(uint32_t rel, uint32_t lag, uint8_t mode)
                        SSFNANDIsRemountNeeded(&_nupNand));
             SSFNANDSimReadFaultAt(&_nupSim, xb, xp, kind, 0);
             isBad = false;
-            SSF_ASSERT(_NUPRunOp(i, &op) == false);
+            /* DEVICE again, or FULL once the sector it failed in is left out */
+            (void)_NUPRunOp(i, &op);
+            SSF_ASSERT((_nupIsAcked == false) && SSFNANDIsRemountNeeded(&_nupNand));
             _NUPCheck();
             SSF_ASSERT(_NUPRunOpFirm(i, &op, &isFirm));
         }

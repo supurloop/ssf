@@ -1,0 +1,15 @@
+Control: An Append whose place takes no program fails: a Mount leads back there, and with one Append a boot each gives DEVICE.
+Entry: LR15
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2818,7 +2818,7 @@
+     start = vol->endOffset;
+     isOK = _SSFFSRProgramRecord(vol, SSF_FSR_REC_TYPE_DATA, 0, data, (uint16_t)dataLen);
+     /* Did it fail with nothing on flash, in a sector not just opened? */
+-    if ((isOK == false) && (isOpened == false) && _SSFFSRIsRefused(vol, (uint16_t)dataLen))
++    if (false && _SSFFSRIsRefused(vol, (uint16_t)dataLen))
+     {
+         /* Yes, once more, in the next sector. A just opened one is left by the next call */
+         if (_SSFFSROpenSector(vol, vol->streamStart, vol->serviceCursor) != SSF_FSR_OUTCOME_OK)

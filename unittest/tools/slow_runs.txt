@@ -3,6 +3,20 @@ SLOW RUNS OF THE STORAGE TESTS (T12 of wip/fs_fsr_assurance_spec.txt)
 The parts of the evidence for ssffs, ssffsr and ssfnand that no quick run covers. Run them again
 after a change to one of the modules or to a simulator, and replace the entry below.
 
+2026-12-30, the fixes of J1-04 to J1-06 of audit 9, run before they were committed (git hash-object:
+            ssffs.c 6246afd0, ssffsr.c 173651eb, ssfnand.c 12f8f981, ssffssim.c 45277987). Same host.
+            All pass but as said here. The rows below that are not named here stand.
+
+  features.sh: all 56 fs rows, the slow ones (fsexhaust, fsendure, fsrexhaust, fsrexhaustp1, fsrendure)
+  among them, thread0, nandupper2, 4, 8 and nandupperall. fsp8 and the rows with ssfnand-upper-p16 failed
+  first on checks of the tests that were too strict; mended, they passed again (thread0 not run whole
+  again). SSFSMUnitTest failed its timing check under load (ssfsm_ut.c:1375); alone it passed five times.
+  tools/fsfuzz/run.sh: seed 2400001, 570 jobs, 1 failed, ssffs_p16s512 cut seed 2400023: OLDER after a cut
+  Format that left the old volume in part (AR12), the same on 24341b98; seed 1800001, ssffs alone: none.
+  mutants/run.sh '^ssffs': 452 mutants, 0 not as expected, with the trace.
+  tools/ctcheck, deadstack, fsrace, fsresources, fsportcheck, fsbuildcheck, fscontract: pass.
+  Cross targets: --ssffs all, --ssffsr all, --nand all: 12 pass each.
+
 2026-12-30, after the entry below: ssffssim.c gets a unit whose programs fail with no effect (J1-03),
             with tests of it (git hash-object: ssffssim.c 45277987; the others as below). Same host.
             All pass but as said here. The rows below that are not named here stand.

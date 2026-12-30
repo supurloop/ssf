@@ -1,0 +1,15 @@
+Control: A write or remove is not tried again when a program fails: with one change a boot each can give DEVICE.
+Entry: AR17
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -3043,7 +3043,7 @@
+ 
+ /* Tries of one change while programs fail. The longest way to leave a sector out: two at a slot */
+ /* that takes no program, two after its erase, one at its next header. One more goes on elsewhere */
+-#define SSF_FS_CHANGE_TRIES (6u)
++#define SSF_FS_CHANGE_TRIES (1u)
+ #if SSF_CONFIG_FS_UNIT_TEST == 1
+ uint8_t _ssffsTriesForTest = SSF_FS_CHANGE_TRIES;   /* 1 shows what one failed try leaves */
+ #define SSF_FS_TRIES _ssffsTriesForTest

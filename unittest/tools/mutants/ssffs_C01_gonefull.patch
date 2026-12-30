@@ -1,0 +1,16 @@
+Control: A write that finds the flash gone in its first try says FULL after its last.
+Entry: C01
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -5812,8 +5812,7 @@
+              (tries < SSF_FS_TRIES));
+     /* The last try may find no room, but one before it may have left a record that shows later, */
+     /* or the flash does not answer: only DEVICE says so                                         */
+-    if ((result == false) && (vol->isUnsure || ((tries > 1u) &&
+-        (_SSFFSAnswering(vol->ctx, vol->sectorCount) == SSF_FS_NO_SECTOR))))
++    if ((result == false) && vol->isUnsure)
+     { _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_DEVICE); }
+     SSF_FS_WIPE_STACK(vol->encrypted);
+     SSF_FS_THREAD_SYNC_RELEASE(vol);

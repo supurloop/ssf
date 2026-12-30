@@ -236,6 +236,8 @@ typedef struct
     bool isLiveOwed;                   /* A failed read made liveBytes too low; count again */
     bool isTombOwed;                   /* A deletion record may lack a copy; reclaim looks */
     bool isReleaseOwed;                /* An erase finished mid-write; release its tombstones */
+    uint16_t refusedSector;            /* Where a try failed: Mount may lead back; or none */
+    bool isUnsure;                     /* A failed try of this write may show after a Mount */
     uint8_t readGuard;                 /* SSF_FS_GUARD_*: is a failed read the flash or a unit? */
     SSFFSEntry_t entry[SSF_FS_MAX_FILES];
     SSFFSSector_t sector[SSF_FS_MAX_SECTORS];
@@ -276,6 +278,7 @@ bool SSFFSReclaim(SSFFSVol_t *vol, bool *moreWorkOutOpt, SSFFSOutcome_t *outcome
 /* --------------------------------------------------------------------------------------------- */
 #if SSF_CONFIG_FS_UNIT_TEST == 1
 void SSFFSUnitTest(void);
+extern uint8_t _ssffsTriesForTest;
 void _SSFFSHeaderEncodeForTest(const SSFFSHeader_t *hdr, uint8_t *bufOut, size_t bufSize);
 bool _SSFFSHeaderDecodeForTest(const uint8_t *buf, size_t bufLen, SSFFSHeader_t *hdrOut);
 void _SSFFSSlotEncodeForTest(const SSFFSSlot_t *slot, uint8_t *bufOut, size_t bufSize);

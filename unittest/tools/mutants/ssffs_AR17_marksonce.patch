@@ -4,11 +4,11 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -4906,7 +4906,6 @@
+@@ -4951,7 +4951,6 @@
          if (_SSFFSProgramObsolete(vol->ctx, vol->sectorCount, v) == false)
          {
-             /* Does the flash answer? Then a unit is bad, and the next call erases without it */
+             /* Does the flash answer? Then a unit is bad, and the next try erases without it */
 -            if (_SSFFSAnswering(vol->ctx, vol->sectorCount) != SSF_FS_NO_SECTOR)
-             { sec->marks &= (uint8_t)((~SSF_FS_MARK_OBSOLETE_OWED) & 0xFFu); }
-             return SSF_FS_OUTCOME_DEVICE;
-         }
+             {
+                 sec->marks &= (uint8_t)((~SSF_FS_MARK_OBSOLETE_OWED) & 0xFFu);
+                 vol->refusedSector = v;

@@ -2268,18 +2268,15 @@ static void _SSFFSRUTAppendFail(void)
         SSFFSRUnmount(&vol);
     }
 
-    /* An Append in the head: a failed first program of the record closes the head */
+    /* An Append in the head whose first program lands nothing: in the next sector (J1-05) */
     _SSFFSRUTFreshVolume(&vol);
     _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), true);
     end = vol.endOffset;
     SSFFSSimFailAt(&_ssfFSRUTSim, 0);
-    SSF_ASSERT(_SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), false) == SSF_FSR_OUTCOME_DEVICE);
-    SSF_ASSERT(vol.isHeadClosed && (vol.endOffset == end));
-    vol.isHeadClosed = false;
+    SSF_ASSERT(_SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), true) == SSF_FSR_OUTCOME_OK);
+    SSF_ASSERT((vol.head == 1u) && (vol.headStart == end));
+    SSF_ASSERT(vol.spareState == SSF_FSR_SPARE_BLANK);
     _SSFFSRUTCheckSameAsMount(&vol);
-    vol.isHeadClosed = true;
-    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), true);
-    SSF_ASSERT(vol.head == 1u);
     SSF_ASSERT(_SSFFSRUTWalk(&vol) == 2u);
     SSFFSRUnmount(&vol);
 
@@ -2289,12 +2286,9 @@ static void _SSFFSRUTAppendFail(void)
     _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), true);
     end = vol.endOffset;
     SSFFSSimFailKindAt(&_ssfFSRUTSim, 0, SSF_FS_SIM_FAIL_SILENT);
-    SSF_ASSERT(_SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), false) == SSF_FSR_OUTCOME_DEVICE);
-    SSF_ASSERT(vol.isHeadClosed && (vol.endOffset == end));
-    vol.isHeadClosed = false;
+    SSF_ASSERT(_SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), true) == SSF_FSR_OUTCOME_OK);
+    SSF_ASSERT((vol.head == 1u) && (vol.headStart == end));
     _SSFFSRUTCheckSameAsMount(&vol);
-    vol.isHeadClosed = true;
-    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), true);
     SSF_ASSERT(_SSFFSRUTWalk(&vol) == 2u);
     SSFFSRUnmount(&vol);
 
@@ -2308,6 +2302,15 @@ static void _SSFFSRUTAppendFail(void)
     {
         _SSFFSRUTFreshVolume(&vol);
         SSFFSSimFailAt(&_ssfFSRUTSim, k);
+        /* With nothing landed the call goes on in the next sector (J1-05) */
+        if (k == 0)
+        {
+            _SSFFSRUTAppendRec(&vol, SSF_FSR_MAX_RECORD, true);
+            SSF_ASSERT((vol.head == 1u) && (_SSFFSRUTWalk(&vol) == 1u));
+            _SSFFSRUTCheckSameAsMount(&vol);
+            SSFFSRUnmount(&vol);
+            continue;
+        }
         SSF_ASSERT(_SSFFSRUTAppendRec(&vol, SSF_FSR_MAX_RECORD, false) ==
                    SSF_FSR_OUTCOME_DEVICE);
         isOn = (k >= SSF_FSR_UT_HDR_PROGRAMS);
@@ -2520,9 +2523,12 @@ static void _SSFFSRUTResetFailedAppend(void)
                 if (SSFFSRAppend(&vol, (const uint8_t *)"secret-old", SSF_FSR_UT_LEN(10u),
                                  &outcome))
                 {
-                    /* Fewer programs than op: all were failed in turn */
+                    /* Fewer programs than op: all were failed in turn. Else the record went to */
+                    /* the next sector (J1-05)                                                  */
                     SSFFSRUnmount(&vol);
-                    break;
+                    if (_ssfFSRUTSim.isFailArmed) break;
+                    SSF_ASSERT((op == 0) && (late == 0));
+                    continue;
                 }
                 SSF_ASSERT(outcome == SSF_FSR_OUTCOME_DEVICE);
                 /* The head is closed, or goes on after the failed record, the log not empty */
@@ -3625,6 +3631,8 @@ static void _SSFFSRUTFromLast(void)
     uint64_t through;
     uint32_t size;
     uint16_t first;
+    /* Before any volume: the measurement uses the simulator */
+    const uint32_t rec9 = _SSFFSRUTRecPrograms(SSF_FSR_UT_LEN(9u));
 
     /* No data record: as FROM_END; consumer is ignored */
     _SSFFSRUTFreshVolume(&vol);
@@ -3673,7 +3681,7 @@ static void _SSFFSRUTFromLast(void)
     _SSFFSRUTCheckLast(&vol, last, SSF_FSR_UT_LEN(3u));
 
     /* A failed Append leaves the newest; the next one opens a sector and is the newest */
-    SSFFSSimFailAt(&_ssfFSRUTSim, 0);
+    SSFFSSimFailKindAt(&_ssfFSRUTSim, rec9 - 1u, SSF_FS_SIM_FAIL_LATE);
     SSF_ASSERT(_SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(9u), false) == SSF_FSR_OUTCOME_DEVICE);
     SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_LAST, 0);
     SSF_ASSERT(SSFFSRTell(&reader) == last);
@@ -6635,12 +6643,31 @@ static void _SSFFSRUTService(void)
     _SSFFSRUTCheckSameAsMount(&vol);
     SSFFSRUnmount(&vol);
 
-    /* Failure of the service record program: DEVICE, cursor unchanged in RAM and on flash */
+    /* The service record's first program lands nothing: the next header has the cursor (J1-05) */
     _SSFFSRUTFreshVolume(&vol);
     _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), true);
     through = vol.endOffset;
+    head = vol.head;
     SSFFSSimFailAt(&_ssfFSRUTSim, 0);
+    SSF_ASSERT(SSFFSRService(&vol, 0, through, &outcome) && (outcome == SSF_FSR_OUTCOME_OK));
+    SSF_ASSERT((vol.head != head) && (SSFFSRServiceTell(&vol, 0) == through));
+    SSF_ASSERT(_SSFFSRUTGetHeader(vol.head, &hdr) && (hdr.cursor[0] == through));
+    SSF_ASSERT(vol.spareState == SSF_FSR_SPARE_BLANK);
+    _SSFFSRUTCheckSameAsMount(&vol);
+    SSFFSRUnmount(&vol);
+
+    /* The other headers take no program either: DEVICE, cursor unchanged in RAM and on flash */
+    _SSFFSRUTFreshVolume(&vol);
+    _SSFFSRUTAppendRec(&vol, SSF_FSR_UT_LEN(10u), true);
+    through = vol.endOffset;
+    for (k = 0; k < SSF_FSR_UT_SECTORS; k++)
+    {
+        SSF_ASSERT(SSFFSSimSetBadProgramKind(&_ssfFSRUTSim, (k * SSF_FSR_SECTOR_SIZE) +
+                                             ((k == vol.head) ? vol.headPos : 0u),
+                                             SSF_FS_SIM_FAIL_CLEAN));
+    }
     SSF_ASSERT(SSFFSRService(&vol, 0, through, &outcome) == false);
+    _ssfFSRUTSim.badProgramCount = 0;
     SSF_ASSERT((outcome == SSF_FSR_OUTCOME_DEVICE) && (SSFFSRServiceTell(&vol, 0) == 0));
     SSF_ASSERT(vol.isHeadClosed);
     SSFFSRUnmount(&vol);
@@ -8480,6 +8507,10 @@ static void _SSFFSRUTFailGoesOn(void)
     uint8_t isService;
     bool isOn;
     bool isSame;
+    bool isOK;
+    bool isDone;
+    static uint8_t data[SSF_FSR_MAX_RECORD];
+    size_t i;
 
     for (pass = 0; pass < 2u; pass++)
     {
@@ -8514,13 +8545,30 @@ static void _SSFFSRUTFailGoesOn(void)
                     SSFFSSimResetCounters(&_ssfFSRUTSim);
                     if (kind != SSF_FS_SIM_FAIL_MIN) SSFFSSimFailKindAt(&_ssfFSRUTSim, k, kind);
                     outcome = SSF_FSR_OUTCOME_MAX;
-                    if (isService)
-                    {
-                        SSF_ASSERT(SSFFSRService(&vol, 0, end, &outcome) ==
-                                   (kind == SSF_FS_SIM_FAIL_MIN));
-                    }
-                    else outcome = _SSFFSRUTAppendRec(&vol, len, kind == SSF_FS_SIM_FAIL_MIN);
+                    for (i = 0; i < len; i++) data[i] = _SSFFSRUTPattern(end, len, i);
+                    isDone = isService ? SSFFSRService(&vol, 0, end, &outcome) :
+                                         SSFFSRAppend(&vol, data, len, &outcome);
+                    /* With nothing landed the same call goes on in the next sector (J1-05). With */
+                    /* a work buffer of a few bytes a torn program may land nothing too           */
+                    isOK = (kind == SSF_FS_SIM_FAIL_MIN) ||
+                           ((kind == SSF_FS_SIM_FAIL_CLEAN) && (k == 0)) ||
+                           ((SSF_FSR_WORK_BUF_SIZE < 8u) && (kind == SSF_FS_SIM_FAIL_TORN) &&
+                            (k < SSF_FSR_UT_HDR_PROGRAMS) && isDone);
+                    SSF_ASSERT((isDone == isOK) && ((outcome == SSF_FSR_OUTCOME_OK) == isOK));
                     SSFFSSimGetCounters(&_ssfFSRUTSim, &counters);
+                    if (isOK && (kind != SSF_FS_SIM_FAIL_MIN))
+                    {
+                        SSF_ASSERT((counters.erases == 1u) && (counters.busyWaits == 0));
+                        SSF_ASSERT((vol.head != head) && (vol.headStart == end));
+                        SSF_ASSERT(vol.startOffset > start);
+                        SSF_ASSERT(vol.lastOffset == (isService ? last : end));
+                        SSF_ASSERT(SSFFSRServiceTell(&vol, 0) == (isService ? end : 0u));
+                        (void)_SSFFSRUTCountAll(&vol, &tears);
+                        SSF_ASSERT(tears == 0);
+                        _SSFFSRUTCheckSameAsMount(&vol);
+                        SSFFSRUnmount(&vol);
+                        continue;
+                    }
                     SSF_ASSERT(counters.erases == 0);
                     if (kind == SSF_FS_SIM_FAIL_MIN)
                     {
@@ -8652,8 +8700,7 @@ static void _SSFFSRUTFailGoesOn(void)
 /* Unit tests a log with a unit that never programs again, torn or with no effect (J1-03): in a  */
 /* header copy, at the start of the records, further on and at the end of a sector. An Append    */
 /* that meets it may fail; the next one works, and the log reads after a Mount, also with a      */
-/* Mount before each Append. That is left out with no effect at a record: a Mount forgets the    */
-/* failed try (J1-05 of wip/fs_audit_9.txt).                                                     */
+/* Mount before each Append (J1-05). Every other call is a Service.                              */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRUTBadProgram(void)
 {
@@ -8685,7 +8732,6 @@ static void _SSFFSRUTBadProgram(void)
         isBoots = (face >= 2u);
         for (w = 0; w < (sizeof(offs) / sizeof(offs[0])); w++)
         {
-            if (isClean && isBoots && (offs[w] >= SSF_FSR_RECORD_AREA)) continue;
             _SSFFSRUTFreshVolume(&vol);
             SSF_ASSERT(SSFFSSimSetBadProgramKind(&_ssfFSRUTSim, (2u * SSF_FSR_SECTOR_SIZE) +
                                                  (offs[w] - (offs[w] % SSF_FSR_PROGRAM_UNIT)),
@@ -8700,9 +8746,11 @@ static void _SSFFSRUTBadProgram(void)
                     SSFFSRUnmount(&vol);
                     SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
                 }
-                (void)SSFFSRAppend(&vol, data, len, &outcome);
-                SSF_ASSERT((outcome == SSF_FSR_OUTCOME_OK) || (outcome == SSF_FSR_OUTCOME_DEVICE));
-                fails = (outcome == SSF_FSR_OUTCOME_OK) ? 0 : (fails + 1u);
+                if ((n & 1u) == 0) (void)SSFFSRAppend(&vol, data, len, &outcome);
+                else (void)SSFFSRService(&vol, 0, vol.endOffset, &outcome);
+                SSF_ASSERT((outcome == SSF_FSR_OUTCOME_OK) || (outcome == SSF_FSR_OUTCOME_DEVICE) ||
+                           (((n & 1u) != 0) && (outcome == SSF_FSR_OUTCOME_UNCHANGED)));
+                fails = (outcome == SSF_FSR_OUTCOME_DEVICE) ? (fails + 1u) : 0;
                 SSF_ASSERT(fails <= 1u);
             }
             /* After a Mount every record in the window reads, the newest one last; the one that */

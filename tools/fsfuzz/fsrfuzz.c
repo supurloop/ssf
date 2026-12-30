@@ -1259,6 +1259,42 @@ static void OpReadFaultExact(void)
 }
 
 /* ------------------------------------------------------------------------------------------ */
+/* A unit that never programs, or with 4 sectors or more a sector that never erases, does not stop */
+/* the log, also with a Mount before each Append (LR15; J1-05, J1-06). The model is done with: only the outcomes count                                 */
+static void GoesOn(void)
+{
+    static uint8_t d[40];
+    SSFFSROutcome_t oc; uint32_t at, i, run = 0; bool isDead = (rnd(2) == 0), isBoots = (rnd(3) != 0);
+
+    if (!g_mounted || (g_mode == M_CHAOS)) return;
+    SSFFSSimDisarm(&g_sim);
+    /* The next record's place, or one of the first in any sector */
+    if (rnd(2) && (g_vol.headPos < SS)) at = ((uint32_t)g_vol.head * SS) + g_vol.headPos;
+    else at = (rnd(g_n) * SS) + SSF_FSR_RECORD_AREA + rnd(64);
+    at -= at % SSF_FSR_PROGRAM_UNIT;
+    if ((g_n >= 4u) && !g_isBad && (rnd(3) == 0))
+    {
+        at -= at % SS;
+        if (!SSFFSSimSetBadErase(&g_sim, at)) return;
+        T("GOES ON: the sector at %u never erases again", at);
+    }
+    else if (!SSFFSSimSetBadProgramKind(&g_sim, at, isDead ? SSF_FS_SIM_FAIL_CLEAN : SSF_FS_SIM_FAIL_TORN)) return;
+    T("GOES ON: the unit at %u never programs again%s%s", at, isDead ? ", nothing lands" : "",
+      isBoots ? ", a Mount before each Append" : "");
+    for (i = 0; i < 60; i++)
+    {
+        if (isBoots)
+        {
+            Unmount();
+            g_mounted = MountKey(g_key, &oc);
+            CHECK(g_mounted, "GOES ON: Mount gave %s", OC(oc));
+        }
+        (void)SSFFSRAppend(&g_vol, d, (SSF_FSR_MAX_RECORD < sizeof(d)) ? SSF_FSR_MAX_RECORD : sizeof(d), &oc);
+        run = (oc == SSF_FSR_OUTCOME_OK) ? 0 : (run + 1u);
+        CHECK(run <= 4u, "STUCK: %u Appends in a row gave %s", run, OC(oc));
+    }
+}
+
 static void History(uint64_t seed, long nops)
 {
     long i; int c; uint32_t r; bool cuts = true;
@@ -1340,6 +1376,7 @@ static void History(uint64_t seed, long nops)
     g_opNo = nops + 1;
     if (g_mounted) { Verify(false); Unmount(); }
     MountAndVerify();
+    GoesOn();
     Unmount();
     /* A cut that found the simulator's table of unreadable units full was weaker than asked */
     CHECK(g_sim.counters.unreadableDropped == 0, "DROPPED: %llu unreadable marks of cuts dropped",

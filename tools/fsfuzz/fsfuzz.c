@@ -40,6 +40,7 @@ typedef struct
     char name[SSF_FS_NAME_MAX_LEN + 1];
     Cont cur;            /* Acknowledged state */
     bool hasAlt;         /* An interrupted op may have left alt instead */
+    bool altOlderOk;     /* One try of it may have left alt whole, and the next a part of it */
     Cont alt;
     bool olderOk;        /* OLDER_VERSION is a legitimate outcome */
     bool lenient;        /* Decay: this name deviated */
@@ -482,6 +483,7 @@ static void verifyName(int n)
             /* With decay an older version, empty too, cannot be told from an empty new one */
             for (i = 0, h = 0; (len == 0) && !isContentStrict() && (i < (size_t)nm->nhist); i++) { if (nm->hist[i].len == 0) h++; }
             nm->olderOk = (oc == SSF_FS_OUTCOME_OLDER_VERSION) && (h > 1);
+            if ((oc == SSF_FS_OUTCOME_OLDER_VERSION) && nm->altOlderOk) nm->olderOk = true;
             if ((oc == SSF_FS_OUTCOME_OLDER_VERSION) && (nm->olderOk == false))
             { fail("OLDER", "%s: interrupted new content read as OLDER_VERSION", nm->name); }
         }
@@ -1044,7 +1046,9 @@ static void opWrite(int n, uint32_t len, uint32_t seed)
         default:
             fail("API", "write false with %s", ocName(oc));
         }
-        if (cut || (oc == SSF_FS_OUTCOME_DEVICE && gIsOut)) { nm->alt = nw; nm->hasAlt = true; nm->olderOk = true; }
+        if (cut || (oc == SSF_FS_OUTCOME_DEVICE && gIsOut)) { nm->alt = nw; nm->hasAlt = true; nm->olderOk = true; nm->altOlderOk = gIsOut; }
+        /* A try that failed may leave a part of its record, and the next find no room (J1-04) */
+        if (failFired || gBadSector || gIsOut) nm->olderOk = true;
     }
     gPumped = false;
     if (cut) recover(); else checkHeaders("WriteFile");
@@ -1616,7 +1620,8 @@ static void opOutage(void)
 }
 
 /* One bad sector or unit does not stop a volume of 4 sectors or more: small writes may fail at    */
-/* first, or find it full, but not give DEVICE for ever (AR17; J1-01 and J1-02)                    */
+/* first, or find it full, but not give DEVICE for ever (AR17; J1-01 and J1-02), in half of the    */
+/* histories with a Mount before each (J1-04)                                                      */
 static void checkGoesOn(void)
 {
     int n = 0, i, dev = 0;
@@ -1633,6 +1638,7 @@ static void checkGoesOn(void)
     }
     for (i = 0; i < 40; i++)
     {
+        if ((gSeed / 4u) % 2u == 0) opRemount();
         opWrite(n, 8u + (uint32_t)(i & 1), (uint32_t)rnd64());
         dev = (gWriteOutcome == SSF_FS_OUTCOME_DEVICE) ? dev + 1 : 0;
         (void)opReclaim(false);

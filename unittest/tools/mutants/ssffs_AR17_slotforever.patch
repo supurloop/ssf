@@ -4,7 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -3471,7 +3471,7 @@
+@@ -3484,7 +3484,7 @@
          if (_SSFFSIsSlotErased(vol, i, locOut->slot))
          {
              /* Yes, is it the first failure since the erase? */

@@ -1,0 +1,14 @@
+Control: An erase that does not start is not tried elsewhere: with one change a boot each can give DEVICE.
+Entry: AR17
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -4262,7 +4262,6 @@
+     {
+         /* Yes, exclude the sector until the next Mount */
+         sec->state = SSF_FS_SECTOR_EXCLUDED;
+-        vol->refusedSector = v;
+         return SSF_FS_OUTCOME_DEVICE;
+     }
+     /* slotCount stays until the blank check passes: its records may keep tombstones needed */

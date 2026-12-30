@@ -17,15 +17,24 @@
 #            (one-time read faults); forge (cuts, and records forged or copied elsewhere
 #            without the key while unmounted; encrypted only); tail (one cut leaves the last
 #            bytes of a slot, its CRC at least, reading erased; once the slot is void they read
-#            whole, then erased again, and so on: nothing acknowledged may change). decayN and
+#            whole, then erased again, and so on: nothing acknowledged may change); turn (as
+#            tail, but the slot turns between any two reads, in the middle of a call too, from
+#            the cut on: only its own file may show either content, or go missing, until it is
+#            changed again); outage (cuts, and calls in which reads fail for a while: a change
+#            may show or not after DEVICE, every other content holds). weak turns its bits
+#            in the middle of a call half the time. decayN and
 #            rdfault accept any content ever written to the name, so a clean run is no evidence
 #            for AR11 or AR19 (deletion lasts; a transient bad read does not become a loss):
 #            the unit tests carry those, and the mutants for them are not caught here at small
 #            counts (A8-10). One fail history in four has a sector that from some step on never
-#            erases and one in four a program unit that never programs (content checks only
-#            from then on). Every history checks that no program unit is programmed twice
+#            erases and one in four a program unit that never programs (contents hold
+#            from then on; room and outcomes are not judged). Every history checks that no program unit is programmed twice
 #            between erases (C08); in every other one a marginal bit holds its value for a
 #            power cycle
+#            In other configurations than those built here (program unit 8 and 1 KB sectors were
+#            tried) two documented results can fail a history: FULL at maxWriteBytes with a
+#            deletion record waiting for release (AR14), and OLDER after a cut Format that left
+#            the old volume in part (AR12).
 #   ssffsr:  1 cuts; 2 cuts and failures; 3 cuts and single decay events; 4 everything at once,
 #            and bits of a cut op that read either way on each read (safety checks only)
 #            In every mode one history in four has a sector that from some step on never erases
@@ -70,6 +79,10 @@
 #
 # fsfuzz stops accepted below (-i), counted as warnings: ssffs.md documents each behaviour.
 #   TMFBUSY        TOO_MANY_FILES while an erase is in flight
+#   FULLEXCL       FULL on 2 to 4 sectors, when the write itself found a sector's erase failed
+#                  (AR17)
+#   FULLNAME       FULL within maxWriteBytes for a new name with every index entry in use: the
+#                  reclaim that frees an entry comes first and can leave less room (AR14)
 #   TMFEXCL, TMFPUMPX   with a sector excluded, also after reclaim, until the next Mount
 #   TMFHELD        a name hidden at Mount keeps its entry while a status unit of its record is
 #                  not erased (FS-44), until reclaim erases that sector
@@ -77,11 +90,15 @@
 #                  last program failed), until a file is removed
 #   TMFBADSEC      in a history with a sector that never erases or a unit that never programs:
 #                  removed names keep their entries through Mount and Reclaim
-#   TMFVOID        in the call whose program to void a name hidden at Mount failed
+#   TMFVOID        in the call whose program to void a name hidden at Mount failed (only if there
+#                  was such a name before the call)
+#   TMFOUT         in a call in which reads failed for a while (outage), with every entry in use
+#                  before it, those of removed names included
 #                  Any other TOO_MANY_FILES with an entry free fails: TMF, TMFPUMP (still after
 #                  reclaim), TMFMOUNT (still after Mount) (A5-06)
-#   RMFULL         a remove's FULL after a device failure; RMFULLPUMP and RMFULLMOUNT (still FULL
-#                  after reclaim and Mount) fail since FS-36
+#   RMFULL         a remove's FULL after a device failure, or with a record of the file half marked
+#                  void; any other fails: RMFULLSOUND, and RMFULLPUMP and RMFULLMOUNT (still FULL
+#                  after reclaim and Mount) since FS-36
 #   RMHALFVOID     still FULL after reclaim or Mount because a cut half programmed a status unit
 #                  of the file's record or left it unreadable (FS-44), until reclaim can move
 #                  it (FS-36 limit)
@@ -150,7 +167,8 @@ fs() {
     n=$1
     shift
     slot
-    build ssffs "$n" "-Wl,--wrap=SSFFSSimProgram -Wl,--wrap=SSFFSSimEraseStart" "$@" &
+    build ssffs "$n" "-Wl,--wrap=SSFFSSimProgram -Wl,--wrap=SSFFSSimEraseStart
+        -Wl,--wrap=SSFFSSimRead" "$@" &
 }
 # fsr NAME UNIT SECTOR MAX_RECORD CONSUMERS ENCRYPTION WORK_BUF
 fsr() {
@@ -210,7 +228,7 @@ if [ -e "$out/log/build_failed" ]; then
 fi
 
 # One line per job: a log name, then the command
-accept=TMFBUSY,TMFEXCL,TMFVOID,TMFPUMPX,TMFHELD,TMFNOROOM,TMFBADSEC,RMFULL,RMHALFVOID,MAXW,FMTMIX,RESIDUE
+accept=TMFBUSY,TMFEXCL,FULLEXCL,FULLNAME,TMFVOID,TMFOUT,TMFPUMPX,TMFHELD,TMFNOROOM,TMFBADSEC,RMFULL,RMHALFVOID,MAXW,FMTMIX,RESIDUE
 list() {
     if [ "$what" = all ] || [ "$what" = nand ]; then
         for b in $nand_names; do for m in 7 17 31 33 79 129 257 545 1055 2063; do
@@ -229,7 +247,7 @@ list() {
     fi
     if [ "$what" = all ] || [ "$what" = fs ]; then
         for b in $fs_names; do for m in none cut fail weak decay1 decayN rdfault \
-            forge tail; do
+            forge tail turn outage; do
             for s in 2 3 4 5; do for e in 0 1; do
                 [ "$b$e" = p1s512ne1 ] && continue
                 [ "$m$e" = forge0 ] && continue

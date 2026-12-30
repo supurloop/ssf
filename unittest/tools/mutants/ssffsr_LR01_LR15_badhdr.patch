@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -1261,7 +1261,7 @@ static bool _SSFFSRMountIsMisread(SSFFSR
+@@ -1298,7 +1298,7 @@
          if (_SSFFSRReadHeader(vol, vol->ctx, j, h, NULL, NULL))
          {
              /* Yes, one of ours that is newer was misread by the scan: the head would be erased */
 -            if (back == 1u) isFirstGood = true;
-+            if (back == 1u) { isFirstGood = true; isEnd = true; }
++            if (back == 1u) { isFirstGood = true; max = 2u; }
              if (_SSFFSRIsHeaderOurs(h, j, vol->sectorCount) && (h->sequence > vol->headSequence))
              {
-                 if (back > 1u) vol->isSkipNext = true;
+                 if (back > 1u)

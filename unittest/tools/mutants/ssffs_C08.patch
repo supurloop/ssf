@@ -4,11 +4,11 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -898,7 +898,6 @@ static bool _SSFFSProgramObsolete(void *
-                 (_SSFFSIsErased(unit, sizeof(unit)) == false)) break;
+@@ -927,7 +927,6 @@
+             if (_SSFFSIsErased(unit, sizeof(unit)) == false) break;
          }
          /* No, it is unreadable, or programmed already by an interrupted reclaim */
 -        if (n < 2u) continue;
          memset(unit, 0, sizeof(unit));
-         if (_SSFFSProgramVerify(ctx, at, unit, sizeof(unit)) == false) return false;
-     }
+         if (_SSFFSProgramVerify(ctx, at, unit, sizeof(unit))) continue;
+         /* It failed, or its check did not read. Is the flash silent? */

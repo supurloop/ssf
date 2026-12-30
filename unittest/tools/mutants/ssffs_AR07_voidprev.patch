@@ -4,8 +4,8 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -5542,8 +5542,7 @@ static SSFFSOutcome_t _SSFFSVoidName(SSF
-                     { result = SSF_FS_OUTCOME_FULL; }
+@@ -5846,8 +5846,7 @@
+                     if (_SSFFSIsStatusErased(vol, i, k) == false) result = SSF_FS_OUTCOME_FULL;
                      continue;
                  }
 -                /* An older version may lose slots from here on: it is no longer offered */

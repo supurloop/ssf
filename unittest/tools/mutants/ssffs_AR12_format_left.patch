@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1060,7 +1060,7 @@ static SSFFSOutcome_t _SSFFSFormatSector
-     {
-         /* Does the sector have no header now, and may one of an older volume come back? */
-         if ((_SSFFSReadAnyHeader(ctxOpt, NULL, i, &hdr, NULL) == false) &&
--            _SSFFSMayHeaderReturn(ctxOpt, i, newGen, false)) (void)_SSFFSEraseVerify(ctxOpt, i);
-+            _SSFFSMayHeaderReturn(ctxOpt, i, newGen, false)) (void)newGen;
+@@ -1123,7 +1123,7 @@
+         }
+         /* No, can none of an older volume come back? */
+         else if (_SSFFSMayHeaderReturn(ctxOpt, i, newGen, false) == false) continue;
+-        (void)_SSFFSEraseVerify(ctxOpt, i);
++        (void)newGen;
      }
+ }
  
-     /* Pass 2: sectors that read blank twice get a header, no erase; the first ends the old one */

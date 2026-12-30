@@ -630,12 +630,24 @@ static bool VolCleared(void)
     for (i = 0; i < sizeof(v); i++) { if (((const uint8_t *)&v)[i] != 0) return false; }
     return true;
 }
+static uint32_t g_outAt, g_outLen;   /* Reads failing in the next Mount: the first, how many */
 static bool MountKey(int key, SSFFSROutcome_t *oc)
 {
     uint8_t seed[SSF_FSR_SEED_SIZE]; bool ok; uint32_t id = g_vol.mountId;
     Seed(seed);
+    if (g_outLen > 0) SSFFSSimReadOutageAt(&g_sim, g_outAt, g_outLen);
     ok = SSFFSRMount(&g_vol, &g_sim, g_n, (key >= 0) ? g_keys[key] : NULL, (key >= 0) ? 32u : 0u,
                      (key >= 0) ? seed : NULL, oc);
+    if (g_outLen > 0)
+    {
+        /* Reads failed for a while in Mount: DEVICE, or a volume with nothing lost (LR13) */
+        g_sim.readOutageCount = 0; g_outLen = 0;
+        T("  mount with reads failing from +%u: %s", g_outAt, OC(*oc));
+        CHECK(ok || (g_mode == M_CHAOS) || (*oc == SSF_FSR_OUTCOME_DEVICE) ||
+              (*oc == SSF_FSR_OUTCOME_KEY),
+              "Mount in an outage gave %s", OC(*oc));
+        if (!ok && (*oc == SSF_FSR_OUTCOME_DEVICE)) return MountKey(key, oc);
+    }
     CHECK(ok == (*oc == SSF_FSR_OUTCOME_OK), "Mount ret %d outcome %s", ok, OC(*oc));
     CHECK(g_vol.mountId == (id + (ok ? 1u : 0u)), "Mount count %u, was %u", g_vol.mountId, id);
     if (!ok) { CHECK(VolCleared(), "failed Mount left vol not zeroed"); }
@@ -1038,6 +1050,8 @@ static void OpRemount(void)
 {
     T("Unmount+Mount");
     Unmount();
+    if ((g_mode != M_CLEAN) && (rnd(3) == 0))
+    { g_outAt = rnd(2) ? rnd(12) : rnd(120); g_outLen = 1u + (rnd(2) ? rnd(6) : rnd(200)); }
     g_tail.valid = false;
     MountAndVerify();
 }

@@ -1,0 +1,15 @@
+Control: a retirement mark that does not read once counts as programmed: an erase refused in a short outage leaves the sector unmarked, and writes FULL for good.
+Entry: AR17
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -922,7 +922,7 @@
+             {
+                 /* Yes, unless no sector reads it is read again: only a bad unit counts as marked */
+                 if (_SSFFSAnswering(ctx, sectorCount) == SSF_FS_NO_SECTOR) return false;
+-                if (SSF_FS_PORT_READ(ctx, at, unit, sizeof(unit)) == false) break;
++                break;
+             }
+             if (_SSFFSIsErased(unit, sizeof(unit)) == false) break;
+         }

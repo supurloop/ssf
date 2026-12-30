@@ -16,6 +16,7 @@ C01   Outcome contract
       ssffs_C01_list                  _SSFFSUTMountBasic
       ssffs_C01_moredevice            _SSFFSUTReclaimDeviceMore
       ssffs_C01_nullout               _SSFFSUTNullOutputs
+      ssffs_C01_recount               _SSFFSUTReclaimRecount
       ssffs_C01_stuck                 _SSFFSUTCreateNoEmpty
       ssffsr_C01                      _SSFFSRUTMountTorn
       ssffsr_C01_nullwork             _SSFFSRUTNullOutputs
@@ -76,7 +77,8 @@ C08   Flash rules
       ssffs_C08_oneread               _SSFFSUTReclaimStep
       ssffs_C08_sector                _SSFFSUTMountSectors, _SSFFSUTSpace
       ssffs_C08_slot                  _SSFFSUTBlankMisread
-      ssffsr_C08_LR04                 _SSFFSRUTAppendFail
+      ssffs_C08_voiddata              _SSFFSUTLostNotData
+      ssffsr_C08_LR04                 _SSFFSRUTBadSector
       ssffsr_C08_tail                 _SSFFSRUTMountTearMisread
       ssffsr_LR02_past                _SSFFSRUTMountTorn, _SSFFSRUTFailGoesOn
 C09   Verified writes
@@ -130,6 +132,8 @@ C14   No busy loop
 AR01  Durability
       ssffs_AR01                      _SSFFSUTDeviceLanded
       ssffs_AR01_failednote           _SSFFSUTFailedSettled
+      ssffs_AR01_lastheader           _SSFFSUTOutageLastHeader
+      ssffs_AR01_newerhdr             _SSFFSUTTurnsInCall
       ssffs_AR01_slotblank            _SSFFSUTSlotNotBlank
       ssffs_AR01_slotclose            _SSFFSUTSlotNotBlank
       ssffs_AR12_formatmark           _SSFFSUTFormat
@@ -152,9 +156,9 @@ AR05  Marginal records never win
       ssffs_AR05_AR11_noreadcheck     _SSFFSUTMountVersions
       ssffs_AR05_AR11_noretired       argued in the README
       ssffs_AR05_AR11_novoid          _SSFFSUTDecayedSource
-      ssffs_AR05_AR11_reprogram       _SSFFSUTBlankMisread
+      ssffs_AR05_AR11_reprogram       _SSFFSUTReclaimOutageMarks
       ssffs_AR05_AR11_settle_remove   _SSFFSUTMountTurningBit
-      ssffs_AR05_AR11_silentok        _SSFFSUTSettleLost
+      ssffs_AR05_AR11_silentok        _SSFFSUTReclaimOutageMarks
       ssffs_AR05_copykept             _SSFFSUTDecayedSource
       ssffs_AR05_cuterase             _SSFFSUTCutLeftovers
       ssffs_AR05_gapread              _SSFFSUTGapBottom
@@ -168,6 +172,7 @@ AR05  Marginal records never win
       ssffs_AR05_retire_pref          _SSFFSUTMountCopies
       ssffs_AR05_retire_room          _SSFFSUTRetireCut
       ssffs_AR05_retire_unit0         _SSFFSUTRetireCut
+      ssffs_AR05_sameseq              _SSFFSUTTurnsInCall
       ssffs_AR05_settle_silent        _SSFFSUTSettleLost
       ssffs_AR05_settle_write         _SSFFSUTLostAfterVoid
       ssffs_AR05_turncheck            _SSFFSUTMountTurningBit
@@ -226,9 +231,9 @@ AR11  Deletion lasts
       ssffs_AR05_AR11_noreadcheck     _SSFFSUTMountVersions
       ssffs_AR05_AR11_noretired       argued in the README
       ssffs_AR05_AR11_novoid          _SSFFSUTDecayedSource
-      ssffs_AR05_AR11_reprogram       _SSFFSUTBlankMisread
+      ssffs_AR05_AR11_reprogram       _SSFFSUTReclaimOutageMarks
       ssffs_AR05_AR11_settle_remove   _SSFFSUTMountTurningBit
-      ssffs_AR05_AR11_silentok        _SSFFSUTSettleLost
+      ssffs_AR05_AR11_silentok        _SSFFSUTReclaimOutageMarks
       ssffs_AR05_cuterase             _SSFFSUTCutLeftovers
       ssffs_AR11_fs21                 _SSFFSUTTombUntilErased
       ssffs_AR11_missing              _SSFFSUTVoidExtIndex
@@ -239,24 +244,26 @@ AR11  Deletion lasts
       ssffs_AR11_silentrel            _SSFFSUTSilentRelease
       ssffs_AR11_tie                  _SSFFSUTMountCraftedFields
       ssffs_AR11_tombcopy             _SSFFSUTMountCopies
-      ssffs_AR11_tombroom             _SSFFSUTRemoveTombRoom
+      ssffs_AR11_tombroom             _SSFFSUTRemoveKeepsReserve, _SSFFSUTRemoveTombRoom
       ssffs_AR11_voidgone             _SSFFSUTRemoveVoid
       ssffs_AR11_voidsilent           _SSFFSUTRemoveVoid
 AR12  Format is all or nothing
       ssffs_AR12_again                _SSFFSUTFormatBadSector
       ssffs_AR12_erased_newest        _SSFFSUTFormatOrder
-      ssffs_AR12_format_left          _SSFFSUTCutLeftovers
+      ssffs_AR12_format_left          _SSFFSUTTurnsInCall
       ssffs_AR12_format_unread        _SSFFSUTCutLeftovers
       ssffs_AR12_formatmark           _SSFFSUTFormat
       ssffs_AR12_heldsector           _SSFFSUTFormatBadSector
-      ssffs_AR12_leftover_kept        _SSFFSUTCutLeftovers
+      ssffs_AR12_leftover_kept        _SSFFSUTTurnsInCall
       ssffs_AR12_leftover_unread      _SSFFSUTCutLeftovers
       ssffs_AR12_newest               _SSFFSUTFormat
       ssffs_AR12_nohdr_late           _SSFFSUTFormatOrder
       ssffs_AR12_oldgen               _SSFFSUTFormatStays
+      ssffs_AR12_onecopy              _SSFFSUTFormatBothCopies
       ssffs_AR12_onlyhdr              _SSFFSUTFormatOnlyHeader
       ssffs_AR12_partial              _SSFFSUTFormatBadSector
       ssffs_AR12_pass                 _SSFFSUTFormat
+      ssffs_AR12_tiehdr               _SSFFSUTTurnsInCall
 AR13  Too large, too many, too full are refused whole
       ssffs_AR13_big                  _SSFFSUTVolumeMaxSize
       ssffs_AR13_max                  _SSFFSUTVolumeMaxSize
@@ -283,7 +290,9 @@ AR16  Listing is stable
 AR17  Worn sectors are fenced off and reported
       ssffs_AR17                      _SSFFSUTExcludeTwoReads
       ssffs_AR17_formatstop           _SSFFSUTFormat
+      ssffs_AR17_marksonce            _SSFFSUTReclaimOutageMarks
       ssffs_AR17_shortboots           _SSFFSUTCutLeftovers
+      ssffs_AR17_unmarked             _SSFFSUTReclaimOutageMarks
       ssffs_AR17_used                 _SSFFSUTExcludedCopy
 AR18  Counter exhaustion is safe
       ssffs_AR18_erases               _SSFFSUTEraseCountEnd
@@ -365,8 +374,11 @@ LR01  Durability
       ssffsr_LR01_LR15_tworun         _SSFFSRUTMountPastBad
       ssffsr_LR01_cur                 _SSFFSRUTBadSector
       ssffsr_LR01_first               _SSFFSRUTFailGoesOn, _SSFFSRUTMountTorn
-      ssffsr_LR01_flicker             _SSFFSRUTFlickerOutage
-      ssffsr_LR01_pastbad             _SSFFSRUTMountPastBad
+      ssffsr_LR01_flaphdr             _SSFFSRUTMountPastBad
+      ssffsr_LR01_flicker             _SSFFSRUTMountPastBad
+      ssffsr_LR01_pastbad             _SSFFSRUTOpenWindow
+      ssffsr_LR01_pastblank           _SSFFSRUTMountPastBad
+      ssffsr_LR01_unreadhdr           _SSFFSRUTOpenWindow
       ssffsr_LR01_weakhdr             _SSFFSRUTMountTorn
       ssffsr_LR14_headonce            _SSFFSRUTMountHeaderMisread
 LR02  Atomic append
@@ -390,7 +402,7 @@ LR03  Records read back exactly, in order
       ssffsr_LR03_startskip           _SSFFSRUTReadOverlap
       ssffsr_LR15_reader              _SSFFSRUTReadPassed
 LR04  Failed append
-      ssffsr_C08_LR04                 _SSFFSRUTAppendFail
+      ssffsr_C08_LR04                 _SSFFSRUTBadSector
       ssffsr_LR04_lookagain           _SSFFSRUTFlickerOutage
       ssffsr_LR04_silent              _SSFFSRUTFlickerOutage
 LR05  Offsets only increase
@@ -426,6 +438,7 @@ LR11  Format is all or nothing
       ssffsr_LR11_fmtonce             _SSFFSRUTFormat
       ssffsr_LR11_fmtover             _SSFFSRUTFormat
       ssffsr_LR11_formatstop          _SSFFSRUTFormatReadsStop
+      ssffsr_LR11_newerleft           _SSFFSRUTMountPastBad
       ssffsr_LR11_onetry              _SSFFSRUTNoAnswer
 LR12  Reset is all or nothing
       ssffsr_LR12_closed              _SSFFSRUTResetFailedAppend
@@ -471,7 +484,8 @@ LR15  A lasting bad unit or sector never stops the log
       ssffsr_LR14_walkoutage          _SSFFSRUTReadPassed
       ssffsr_LR15                     _SSFFSRUTMountTorn, _SSFFSRUTBadSector
       ssffsr_LR15_all                 _SSFFSRUTOpenBounds
-      ssffsr_LR15_everyboot           _SSFFSRUTMountBadSeemsNewer
+      ssffsr_LR15_basestays           _SSFFSRUTBadSector
+      ssffsr_LR15_everyboot           _SSFFSRUTMount
       ssffsr_LR15_fmt                 _SSFFSRUTFormat
       ssffsr_LR15_goback              _SSFFSRUTBadSector
       ssffsr_LR15_nopass              _SSFFSRUTOpenLanded, _SSFFSRUTBadSector
@@ -555,10 +569,16 @@ C02  NOT OBS  Names where DBC is absent (helpers, P09); there is no behaviour to
 C03  PINNED   As an allowance: fuzz_ssffs and fuzz_ssffsr (unittest/tools/fuzz) count asserts and
               time-outs on crafted images instead of failing (T08).
 C04  SEE      C03 (a trap first meets C04).
+C06  PINNED   _SSFFSRUTMount: after a failed Mount only the count of mounts is not zero.
+              _SSFFSRUTRecordDBC: it rises by one a mount, and past the top starts at 1.
 C08  NOT OBS  ssffssim has no decay of an erased bit (T03); the module cannot see one either. A unit
               that a cut left reading erased is taken as erased by ssffssim too (decision 18).
 C10  SEE      AR09, LR01.
+C11  PINNED   _SSFFSUTMountSectors: Format over sectors of another format version gives OK, Mount
+              still MISMATCH. NOT OBS in one build: an ssffsr volume of larger sectors.
 C12  NOT OBS  Preconditions on the caller (P07, P08) and locks not taken; no behaviour to pin.
+C14  PINNED   As an allowance: _SSFFSUTBackground counts the polls of each call. The two polls of
+              the limit were seen by tools/fsfuzz; no unit test forces them.
 AR01 SEE      AR05.
 AR03 PINNED   _SSFFSUTDeviceLanded, _SSFFSUTWriteFaults: after DEVICE the file reads its previous
               content with OLDER_VERSION, before and after a remount.
@@ -575,9 +595,14 @@ AR07 PINNED   _SSFFSUTFallbackNoRoom: the previous version dropped by reclaim, t
               OLDER_VERSION, also after a remount; OK after reclaim erases the lost version and a
               remount. The previous version dropped first: ReadFile CORRUPT with the buffer zeroed,
               Size still OK, the next Mount OK without the file, its records still on flash.
+AR08 PINNED   _SSFFSUTSlotImageData: with a file's slot unreadable, the slot image in its data
+              counts, OK. _SSFFSUTRemoveVoid: void marks that do not read bring the file back. One
+              copy of a deletion record left, then lost: as N08 (_SSFFSUTManyDecays).
 AR09 PINNED   _SSFFSUTHeaderCut: an empty 2-sector volume whose only header is cut with one copy
               whole mounts with the sector waiting for an erase; the whole copy then failing gives
               NOT_FORMATTED. Each copy in turn.
+AR11 PINNED   _SSFFSUTRemoveVoid: void marks that read erased, as a cut erase can leave them, or do
+              not read, bring the removed file back.
 AR12 PINNED   _SSFFSUTFormatCutFull: Format of a volume with a file in every sector, cut at each op
               of each kind: the old volume whole, the new empty one, or the old one without the
               sector erased first, a removed file whose deletion records were there back.
@@ -591,12 +616,16 @@ AR14 PINNED   _SSFFSUTMaxWriteTomb: 60 seeded writes and removes on 4 sectors; i
               _SSFFSUTRemoveVoid: cuts, every fail kind and decay in a Remove by voids give the
               file whole or gone; one status bit of an older record cleared gives FULL with nothing
               written, also after a remount, until another file's removal frees room (fsfuzz:
-              RMHALFVOID).
+              RMHALFVOID). A write of just maxWriteBytes that gives FULL (F5-06): seen by
+              tools/fsfuzz only, no unit test.
+AR15 PINNED   _SSFFSUTSettleLost: the first call after the Mount voids the lost record, once.
 AR17 PINNED   _SSFFSUTEraseFailTwo: on 2 sectors a write's erase failing (each kind) excludes its
               sector, and writes return FULL until a remount. _SSFFSUTEraseFailNoHeader (the shape
               tools/fsfuzz found): the other sector left with no header; writes and reclaims return
               DEVICE until a remount. The spec and ssffs.md said DEVICE only; both now say FULL or
               DEVICE.
+AR19 PINNED   _SSFFSUTLostInUse: a good record that reads wrong in all of one Mount's reads is
+              voided by the first change, though it reads whole again.
 AR20 PINNED   _SSFFSUTNoAnswer: a header that reads but does not decode gives NOT_FORMATTED.
 AS01 SEE      N01, N02, N03.
 AS02 PINNED   _SSFFSUTEncrypt: a damaged newest version gives the older one, OLDER_VERSION.
@@ -620,6 +649,15 @@ LR01 PINNED   _SSFFSRUTMount (a window header flip loses that sector and older o
               two sectors' headers, newer records kept). _SSFFSRUTFormatCutTag: the only header with
               a tag bit off gives NOT_FORMATTED, encrypted. _SSFFSRUTDecayOnly: every bit of the
               only header of a plain volume holding a record gives NOT_FORMATTED.
+LR02 PINNED   _SSFFSRUTCutLimits: one cut in a record's first program after each record, for as many
+              boots as sectors, leaves a full log only the records since. The cut erase-ahead:
+              _SSFFSRUTPowerCutsInFlight, one boot; the loss over sectorCount - 2 boots: no test.
+LR03 PART     _SSFFSRUTLongerRecord: a record over the maximum reads CORRUPT with a buffer of the
+              maximum, and OK with a larger one. Whole records an erase took from the oldest sector
+              with bytes left after them, passed with no outcome: no test.
+LR04 PINNED   _SSFFSRUTAppendFail, _SSFFSRUTFailGoesOn: the sector ends when the record's first
+              program failed or the record may have landed whole, and at a Mount with nothing
+              landed past the first program.
 LR05 PINNED   _SSFFSRUTFormatRestart: every sector erased, sequence 1 at offset 0, plain and keyed.
 LR07 PINNED   _SSFFSRUTDecay (every flip: no cursor above the model's), _SSFFSRUTEncryptTamper (a
               flipped service record moves the cursor back).
@@ -628,6 +666,13 @@ LR09 PINNED   _SSFFSRUTDecay, _SSFFSRUTReadEdges (CORRUPT), _SSFFSRUTEncryptTamp
 LR11 PINNED   _SSFFSRUTFormatRestart (as LR05).
 LR12 PINNED   _SSFFSRUTReset: a flip in the header the Reset wrote brings back every record before
               it, at its offsets.
+LR14 PINNED   _SSFFSRUTCutLimits: a wrong read of the one bad bit of a service record makes its
+              cursor count in that mount, the same Service writes nothing, and the next Mount has
+              the cursor before it. NOT OBS: a header that reads all 0xFF once, as ssffssim turns
+              one bit a read.
+LR15 PINNED   _SSFFSRUTOpenBounds: three bad sectors in a row give DEVICE twice, then the open passes
+              them, and two sectors are left in the window. _SSFFSRUTBadSector: a cut at each op of
+              an open that passes one; what it damaged of the oldest sector reads CORRUPT.
 LR19 PINNED   _SSFFSRUTReadEdges (a record header flipped in a closed sector: one CORRUPT, the
               reader at the next sector), _SSFFSRUTFromLastWalk.
 LS01 SEE      N01, N02.
@@ -675,4 +720,4 @@ N13  NOT OBS  Outside the module's reach.
 N14  SEE      C03, C04 (fuzzers, ASan builds).
 N15  NOT OBS  Cache timing of a part; ctcheck traces instructions only.
 
-PINNED 31, PART 0, GAP 0, NOT OBS 10, SEE 8.
+PINNED 42, PART 1, GAP 0, NOT OBS 10, SEE 8.

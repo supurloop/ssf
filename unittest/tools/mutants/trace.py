@@ -8,7 +8,8 @@
 # Usage:  TRACE=/var/tmp/trace.txt unittest/tools/mutants/run.sh
 #         unittest/tools/mutants/trace.py /var/tmp/trace.txt
 # Exit:   0 when written; 1, writing nothing, when a mutant the unit tests must catch has no test
-#         in the trace or a patch names an entry the spec does not have.
+#         in the trace, a patch names an entry the spec does not have, or an entry with Limits has
+#         no line in the part written by hand.
 import os
 import re
 import sys
@@ -51,8 +52,10 @@ def wrap(first, rest, words):
 def main():
     if len(sys.argv) != 2:
         sys.exit('usage: trace.py <TRACE file from run.sh>')
-    entries = []
+    entries, limits = [], []
     for line in open(SPEC):
+        if re.match(r'^ +Limits: ', line) and entries:
+            limits.append(entries[-1][0])
         m = re.match(r'^((?:C|AR|AS|LR|LS)\d\d) +\[\w\] +(.*)$', line.rstrip())
         if m:
             entries.append((m.group(1), m.group(2)))
@@ -87,6 +90,12 @@ def main():
             else:
                 byEntry[e].append((n, by, found))
 
+    if os.path.exists(OUT) and HAND_START in open(OUT).read():
+        hand = open(OUT).read().split(HAND_START)[1]
+        for e in limits:
+            if not re.search(r'^%s +(PINNED|PART|GAP|NOT OBS|SEE)' % e, hand, re.M):
+                print('%s: its Limits have no line in the part written by hand' % e)
+                bad += 1
     if bad:
         return 1
     out = HEAD.rstrip('\n').split('\n') + [RULE, GEN_START, RULE]

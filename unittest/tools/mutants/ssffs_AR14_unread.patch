@@ -4,15 +4,14 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -5508,8 +5508,9 @@ static SSFFSOutcome_t _SSFFSVoidName(SSF
+@@ -5843,7 +5843,9 @@
                  if (pass == 0u)
                  {
                      /* Yes, is the status unit unreadable or not erased? Then no room */
--                    if ((_SSFFSRead(vol, SSF_FS_STATUS_OFFSET(i, k), status, sizeof(status)) ==
--                         false) || (_SSFFSIsErased(status, sizeof(status)) == false))
+-                    if (_SSFFSIsStatusErased(vol, i, k) == false) result = SSF_FS_OUTCOME_FULL;
 +                    if (_SSFFSRead(vol, SSF_FS_STATUS_OFFSET(i, k), status, sizeof(status)) ==
 +                        false) result = SSF_FS_OUTCOME_DEVICE;
-+                    else if (_SSFFSIsErased(status, sizeof(status)) == false)
-                     { result = SSF_FS_OUTCOME_FULL; }
++                    else if (_SSFFSIsStatusErased(vol, i, k) == false) result = SSF_FS_OUTCOME_FULL;
                      continue;
                  }
+                 /* An older version may lose slots from here on: it is no longer offered */

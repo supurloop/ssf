@@ -114,8 +114,13 @@ no heap.
     mean with a boot every 2 programs and 2.9 with one after every program (1.1 with one every 5).
     A sector that is never rewritten keeps its block, which takes no more erases: the other blocks
     then take blocks / (blocks - such sectors) times the mean.
-  - `2`: up to 1.3 times the mean from 80 blocks for 24 sectors on, and 1.7 with 40 for 32. With one
-    program per boot twice the erases, as blocks erased ahead and not used are erased again.
+  - `2`: up to 1.3 times the mean from 80 blocks for 24 sectors on, and 1.7 with 40 for 32, but up
+    to 2 times on any device if the sectors are rewritten in turn and the boots come at a regular
+    distance: the same blocks can then be the ones erased ahead and lost at each boot (1.94 seen with
+    128 blocks for 24 sectors and a boot every 30 programs). With one program per boot twice the
+    erases, as blocks erased ahead and not used are erased again.
+  - These figures are for 32 pages a block or more. With fewer the map moves more often: with `0`, 40
+    blocks for 32 sectors and a boot every 5 programs, 1.4 times the mean at 16 pages and 2.2 at 8.
   - So check the boots expected in the product's life against the block's rated erases, and set `0`
     if they are not far fewer, or if most boots make only one or two writes.
 - **Erases:** [`SSFNANDEraseStart()`](#ssfnanderasestart) is done when it returns, and
@@ -124,8 +129,8 @@ no heap.
 - **Life:** after about 4.29 billion (`0xFFF00000`) page programs or new maps, or on flash crafted
   to look so, programs and erases return `false` until a new Format.
 - **Crafted flash:** the layer has no key; its CRCs find damage, not forgery. Someone who can
-  write the device can change what a sector reads, or make every write and erase return `false`
-  until a new Format. Data that must resist this is kept in an encrypted `ssffs` or `ssffsr` volume
+  write the device can change what a sector reads, make every write and erase return `false`
+  until a new Format, or leave contents that make a call trap at every boot until then. Data that must resist this is kept in an encrypted `ssffs` or `ssffsr` volume
   above the layer, which detects changed data; it cannot keep writes working.
 - **Threads:** with `SSF_CONFIG_ENABLE_THREAD_SUPPORT` each mounted instance has one lock,
   held for each whole call, port calls included. Volumes on different partitions of one

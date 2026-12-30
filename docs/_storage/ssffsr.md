@@ -96,10 +96,14 @@ encryption. No heap.
   after it, and they are lost when the bit changes: the rest of that sector for a record header, all
   of its records for a sector header, though `Append` returned `true`. Mount cannot tell such a header
   from a good one. Older sectors are lost too only if the sector header is no longer the newest.
-  A newer header that reads bad at Mount, or good and bad by turns, could end the sector before it
-  when it reads good later. Mount then takes no more records in that sector, and the next Append
-  opens another: the rest of one sector is given up. A bad sector may hold a good old header, so
-  Mount looks for the newer one past bad sectors in a row too, and the next Append erases it first.
+  A newer header that reads bad at Mount, does not read, or reads good and bad by turns, could end
+  the sector before it when it reads good later. Mount then takes no more records in that sector,
+  and the next Append opens another: the rest of one sector is given up. A bad sector may hold a
+  good old header, or read erased, so Mount looks for the newer one past bad sectors in a row too,
+  and the next Append erases it first; so does `Format`.
+  Known limits: with two bad sectors in a row, a newer header after them that does not read at one
+  Mount and is whole at a later one is not looked for; and one that still reads weak in a sector that
+  no longer erases stays there. Records appended between those Mounts are lost as below.
   Known limit: a newer header that reads wholly erased at one Mount and whole at a later one, every
   bit weak at once, cannot be told from free space. Records appended between those Mounts are lost,
   though `Append` returned `true`.
@@ -139,7 +143,9 @@ encryption. No heap.
   Retry with the same reader: a new one starts over.
 - **Bad sectors:** a sector whose erase or header program fails twice in a row in one open, while
   the flash answers, is passed over, and the log goes on in the next one. It is tried again at each
-  lap and by the first open after a boot, so a sector that fails only once is not lost. A bad sector
+  lap and by the first open after a boot, so a sector that fails only once is not lost. After a
+  failed header program the next open erases that header first, then starts at the first sector
+  again; if it cannot be erased, the open goes on from there. A bad sector
   costs its room for records and, at each lap, two failed erases in the call that opens past it.
   Readers see no gap, also where a bad sector kept a header whose program was reported failed: the
   next sector is the one Mount finds from the newest sector back. Past a bad sector, a sector
@@ -170,7 +176,10 @@ encryption. No heap.
   check in that mount: `SSF_FSR_FROM_LAST` then starts at it and reads `CORRUPT`, or the cut
   Service's cursor counts. That Service repeated in the same mount returns true and writes
   nothing, and the next Mount finds the record torn: the cursor is back where it was, and those
-  records are delivered again. In any other call a wrong read counts as decay.
+  records are delivered again. A bit the cut left weak does the same if it reads programmed at that
+  Mount and erased at the next. The other way round, a cut Append's record that reads torn at Mount
+  and whole after it is not returned to a `SSF_FSR_FROM_LAST` reader of that mount, which starts one
+  record earlier. In any other call a wrong read counts as decay.
 - **Wear:** strict rotation wears a volume's good sectors equally; volumes are not levelled against
   each other. The first sector open after each Mount erases the spare again (one extra erase per
   boot at most).
@@ -753,7 +762,9 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, siz
 ```
 
 Creates an empty volume on the device; nothing is mounted afterwards. Works on blank, foreign or
-existing volumes with two erases, whatever the size; the second waits in the port for the first.
+existing volumes with two erases, whatever the size, and one more for each other sector whose
+header does not read or, cut in its program, may read newer than the new one: it would bring the
+old log back. Each waits in the port for the one before.
 A cut leaves either the old volume or the new empty one. A sector that fails twice is passed over
 for the next one, which erases old records: only then can a cut, or `DEVICE`, leave the old volume
 without its oldest sectors. On a volume whose counters cannot rise

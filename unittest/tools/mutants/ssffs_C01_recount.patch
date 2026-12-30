@@ -1,0 +1,14 @@
+Control: Reclaim does not take the step it finds after counting live bytes again.
+Entry: C01
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -6140,7 +6140,6 @@
+         isMore = (result == SSF_FS_OUTCOME_UNCHANGED) &&
+                  (_SSFFSAppStep(vol, false) == SSF_FS_OUTCOME_OK);
+         /* Did it only count live bytes again, as a slot decayed, with a step to do now? */
+-        if (isMore) result = _SSFFSAppStep(vol, true);
+         /* Were erases finished, which is work done? */
+         if (isErasing && (result == SSF_FS_OUTCOME_UNCHANGED)) result = SSF_FS_OUTCOME_OK;
+     }

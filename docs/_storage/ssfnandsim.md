@@ -76,9 +76,8 @@ factory bad blocks and worn blocks.
 - **Read faults on one page** ([`SSFNANDSimReadFaultAt()`](#ssfnandsimreadfaultat)): a page
   that reads uncorrectable, or erased, a number of times and then reads what it holds, as a
   page that is bad at one mount and good at the next.
-- **Armed faults persist:** a cut or failure nothing reaches keeps counting down through later
-  ops. A cut wins over a failure on the same op, and the failure is spent. A failure wins over a
-  worn block, with its own effect.
+- **Two faults on one op:** a cut wins over a failure, and the failure is spent. A failure wins
+  over a worn block, with its own effect.
 - **Bit errors** ([`SSFNANDSimFlipBit()`](#ssfnandsimflipbit)): up to
   `SSF_NAND_SIM_MAX_ERRORS`, kept until the page's block is erased or a read fault on the page
   ends. A program of the page keeps them, as stuck bits. A read returns corrected data while
@@ -180,7 +179,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 4.0 KB | — | 630–650 B | — |
+| 4.0 KB | — | 640–656 B | — |
 
 - `SSFNANDSim_t` is caller-owned: 312 bytes at the defaults, plus the device memory
   ([`SSFNANDSimMemSize()`](#ssfnandsimmemsize)) and the optional erase-count array (4 bytes per

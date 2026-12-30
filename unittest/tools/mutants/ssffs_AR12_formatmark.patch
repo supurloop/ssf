@@ -4,11 +4,11 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1134,7 +1134,6 @@ static SSFFSOutcome_t _SSFFSFormatSector
+@@ -1192,7 +1192,6 @@
              if ((empties == 0u) && (pass == 2u))
              {
                  /* Yes, marked obsolete first: a cut erase may leave its header reading good */
--                (void)_SSFFSProgramObsolete(ctxOpt, i);
+-                (void)_SSFFSProgramObsolete(ctxOpt, sectorCount, i);
              }
              /* Did the sector get its header? If not, one bad sector must not end every Format */
              if (_SSFFSFormatSector(ctxOpt, i, sectorCount, newGen, maxEraseCount, recKeyOpt,

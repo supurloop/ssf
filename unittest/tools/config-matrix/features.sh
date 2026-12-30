@@ -200,8 +200,10 @@
 #   fsenc0       SSF_FS_ENABLE_ENCRYPTION 0
 #   fssec512     SSF_FS_SECTOR_SIZE 512, SSF_FS_MAX_FILE_SIZE 1536, SSF_FS_MIN_EXTENT 32 (the
 #                default file size and extent do not fit 512-byte sectors)
+#   fssec512x2   the same with SSF_FS_MAX_SECTORS 2
 #   fssec32k     SSF_FS_SECTOR_SIZE 32768
 #   fssec64k     SSF_FS_SECTOR_SIZE 65536, the largest
+#   fsfsize40k   SSF_FS_MAX_FILE_SIZE 40000 in the default sectors
 #   fsfsize100k  SSF_FS_MAX_FILE_SIZE 100000 in 64 KB sectors (stored length past 16 bits)
 #   fsmaxsec2    SSF_FS_MAX_SECTORS 2, the smallest
 #   fsfiles1     SSF_FS_MAX_FILES 1
@@ -225,6 +227,7 @@
 #   fsr64kp2, fsr64kp4, fsr64kp8, fsr64kp16   SSF_FSR_PROGRAM_UNIT 2 to 16 in the module's default
 #                sector and record sizes, 64 KB and 4 KB (the build's own are smaller)
 #   fsrsec128k   SSF_FSR_SECTOR_SIZE 131072
+#   fsrsec128kp1 the same at program unit 1 with the default record maximum, 4096
 #   fsrrec1      SSF_FSR_MAX_RECORD 1
 #   fsrrec1p1    SSF_FSR_MAX_RECORD 1 at program unit 1 in 64 KB sectors: the most records a
 #                sector holds, about 5,000
@@ -411,8 +414,10 @@ fswb16|SSF_FS_WORK_BUF_SIZE=16
 fswb4k|SSF_FS_WORK_BUF_SIZE=4096
 fsenc0|SSF_FS_ENABLE_ENCRYPTION=0
 fssec512|SSF_FS_SECTOR_SIZE=512 SSF_FS_MAX_FILE_SIZE=1536 SSF_FS_MIN_EXTENT=32
+fssec512x2|SSF_FS_SECTOR_SIZE=512 SSF_FS_MAX_FILE_SIZE=1536 SSF_FS_MIN_EXTENT=32 SSF_FS_MAX_SECTORS=2
 fssec32k|SSF_FS_SECTOR_SIZE=32768
 fssec64k|SSF_FS_SECTOR_SIZE=65536
+fsfsize40k|SSF_FS_MAX_FILE_SIZE=40000
 fsfsize100k|SSF_FS_SECTOR_SIZE=65536 SSF_FS_MAX_FILE_SIZE=100000 SSF_FS_MIN_EXTENT=1024
 fsmaxsec2|SSF_FS_MAX_SECTORS=2
 fsfiles1|SSF_FS_MAX_FILES=1
@@ -433,6 +438,7 @@ fsr64kp8|SSF_FSR_PROGRAM_UNIT=8 SSF_FSR_SECTOR_SIZE=65536 SSF_FSR_MAX_RECORD=409
 fsr64kp16|SSF_FSR_PROGRAM_UNIT=16 SSF_FSR_SECTOR_SIZE=65536 SSF_FSR_MAX_RECORD=4096
 fsrsec512|SSF_FSR_SECTOR_SIZE=512 SSF_FSR_MAX_RECORD=100
 fsrsec128k|SSF_FSR_SECTOR_SIZE=131072
+fsrsec128kp1|SSF_FSR_PROGRAM_UNIT=1 SSF_FSR_SECTOR_SIZE=131072 SSF_FSR_MAX_RECORD=4096
 fsrrec1|SSF_FSR_MAX_RECORD=1
 fsrrec1p1|SSF_FSR_PROGRAM_UNIT=1 SSF_FSR_SECTOR_SIZE=65536 SSF_FSR_MAX_RECORD=1
 fsrrec64k|SSF_FSR_SECTOR_SIZE=131072 SSF_FSR_MAX_RECORD=65535

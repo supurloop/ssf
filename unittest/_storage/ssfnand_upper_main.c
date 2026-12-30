@@ -207,12 +207,14 @@ static uint32_t _NUPRand(void)
 
 /* --------------------------------------------------------------------------------------------- */
 /* Fills _nupData[0..len) with the content of version tag (records: seq tag in the first bytes). */
+/* After those one in three is all 0xFF: its units look blank to the layers above, not to NAND.  */
 /* --------------------------------------------------------------------------------------------- */
 static void _NUPFill(uint32_t tag, size_t len)
 {
     size_t i;
 
     for (i = 0; i < len; i++) _nupData[i] = (uint8_t)((tag * 131u) + (i * 7u) + (i >> 8));
+    if ((tag % 3u) == 1u) memset(_nupData, 0xff, len);
     for (i = 0; (i < 4u) && (i < len); i++) _nupData[i] = (uint8_t)(tag >> (i * 8u));
 }
 
@@ -1289,6 +1291,65 @@ static void _NUPRunLostHeader(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Loses each page of a device, both copies of its page header too, with a file of 0xFF the last */
+/* one of its sector. With the file's slot lost the free space reads false, so Mount walks into  */
+/* the file's data; to void a slot there would program NAND again. The volume mounts and a write  */
+/* lands.                                                                                        */
+/* --------------------------------------------------------------------------------------------- */
+static void _NUPRunLostFill(void)
+{
+#if SSF_FS_MAX_FILE_SIZE >= 2000u
+    const size_t fill = 2000u;
+    /* The second copy of the page header: at the last codeword, or the page's last 30 bytes */
+    const uint32_t copyB = (NUP_CODEWORDS > 1u) ?
+                           ((NUP_CODEWORDS - 1u) * ((uint32_t)NUP_PAGE / NUP_CODEWORDS)) :
+                           ((uint32_t)NUP_PAGE - 30u);
+    SSFFSOutcome_t outcome;
+    uint32_t gone = 0;
+    uint32_t x;
+    uint32_t j;
+    size_t len;
+
+    _NUPFresh(false);
+    for (x = 0; x < 3u; x++)
+    {
+        _NUPFill(x + 2u, 5u);
+        SSF_ASSERT(SSFFSWriteFile(&_nupFS, _NUPName((uint8_t)(x + 1u)), _nupData, 5u, NULL));
+    }
+    memset(_nupData, 0xff, fill);
+    SSF_ASSERT(SSFFSWriteFile(&_nupFS, "fill", _nupData, fill, NULL));
+    /* A record after it: the loss of the device's newest page is another case */
+    SSF_ASSERT(SSFFSRAppend(&_nupFSR, _nupData, 1u, NULL));
+    _NUPSave(&_nupSnapA, _nupMemA, 0, 0);
+    for (x = 0; x < (NUP_BLOCKS * NUP_PPB); x++)
+    {
+        _NUPRestore(&_nupSnapA, _nupMemA);
+        if (_NUPIsErased(x)) continue;
+        for (j = 0; j < 10u; j++)      /* 5 in each copy of the header; the ECC corrects 4 */
+        {
+            SSF_ASSERT(SSFNANDSimFlipBit(&_nupSim, (uint16_t)(x / NUP_PPB),
+                                         (uint16_t)(x % NUP_PPB),
+                                         (uint16_t)(((j < 5u) ? 0u : copyB) + (j % 5u)), 0));
+        }
+        _NUPLooseMount();
+        if (SSFFSSize(&_nupFS, "fill", &len, NULL) == false) gone++;
+        _NUPFill(x + 2u, 40u);
+        /* As an application does: after DEVICE, mount again if the layer asks for it. Each try  */
+        /* that fails passes one more place the lost page left unreadable                       */
+        for (j = 0; SSFFSWriteFile(&_nupFS, "a", _nupData, 40u, &outcome) == false; j++)
+        {
+            SSF_ASSERT((outcome == SSF_FS_OUTCOME_DEVICE) && (j < 40u));
+            if (SSFNANDIsRemountNeeded(&_nupNand)) _NUPLooseMount();
+        }
+        _NUPLooseMount();
+        SSF_ASSERT(SSFFSReadFile(&_nupFS, "a", _nupBuf, sizeof(_nupBuf), &len, NULL));
+        SSF_ASSERT((len == 40u) && (memcmp(_nupBuf, _nupData, len) == 0));
+    }
+    SSF_ASSERT(gone > 0);
+#endif
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Runs the read fault histories over the stream on a fresh device; returns their number.        */
 /* --------------------------------------------------------------------------------------------- */
 static uint32_t _NUPRunFaults(bool isKeyed)
@@ -1345,6 +1406,7 @@ int main(void)
     uint32_t fails;
     uint8_t keyed;
 
+    _NUPRunLostFill();
     for (keyed = 0; keyed < 2u; keyed++)
     {
 #if (SSF_FS_ENABLE_ENCRYPTION == 0) || (SSF_FSR_ENABLE_ENCRYPTION == 0)

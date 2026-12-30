@@ -90,6 +90,7 @@ static uint8_t failOK[MAXS];         /* A read may fail until a write is acknowl
 #define LOST       1
 #define LOST_MOVED 2
 static uint8_t lost[MAXS][SECMAX];
+static uint32_t ackSeq;              /* Highest sequence on the device at the last good write */
 static int isAcked;                  /* A write of this mount was acknowledged */
 
 static uint32_t rs, seed0;
@@ -564,10 +565,22 @@ static int UnsureBlocks(void)
 }
 /* A cut hit the call. The next write may erase what it left, and fail for want of another block */
 static void Cut(void) { unsureMax = SSF_MAX(unsureMax, UnsureBlocks()); inCall = 0; sCuts++; }
-/* A write was acknowledged: what the sectors read at this mount stands from now on */
+/* In a page's header */
+static uint32_t SeqOf(const Pg_t *p)
+{
+    return p->d[16] | ((uint32_t)p->d[17] << 8) | ((uint32_t)p->d[18] << 16) |
+           ((uint32_t)p->d[19] << 24);
+}
+/* A write was acknowledged: what the sectors read at this mount stands from now on. A page above */
+/* ackSeq is one of a call that failed: it proves nothing newer than the last good call (NL03)    */
 static void Acked(void)
 {
-    int s, i, n;
+    int s, i, n, b;
+    for (b = 0; b < B; b++)
+    {
+        for (i = 0; (i <= hi[b]) && (i < P); i++)
+        { if (pg[b][i].st == ST_GOOD) ackSeq = SSF_MAX(ackSeq, SeqOf(&pg[b][i])); }
+    }
     outsRow = unsureMax = 0;
     if (isAcked) return;
     isAcked = 1;
@@ -771,11 +784,6 @@ static void OpEcc(void)
         return;
     }
 }
-static uint32_t SeqOf(const Pg_t *p)
-{
-    return p->d[16] | ((uint32_t)p->d[17] << 8) | ((uint32_t)p->d[18] << 16) |
-           ((uint32_t)p->d[19] << 24);
-}
 /* A decay hits page p of sector s's block. Lost are the bytes it holds; in an image page it has  */
 /* bytes of, once the sector moves, those that read erased; and if a log page may show no header, */
 /* all of the sector that do, as nothing tells what it held                                       */
@@ -794,6 +802,9 @@ static void LostAdd(int s, const Pg_t *p)
         if (isBare) lost[s][i] |= LOST | LOST_MOVED;
     }
 }
+/* Is q good, newer than p, and of a call that was acknowledged or before one? */
+static int IsAckedAfter(const Pg_t *q, const Pg_t *p)
+{ return (q->st == ST_GOOD) && (SeqOf(q) > SeqOf(p)) && (SeqOf(q) <= ackSeq); }
 /* A page stops correcting: one of a sector, not the device's newest log page (D5); or one of the */
 /* map, not while another of its block does not correct, which must cost nothing                 */
 static void OpDecay(void)
@@ -819,11 +830,11 @@ static void OpDecay(void)
         int t = nand.sector[i].block;
         e = nand.sector[i].ext;
         for (; (t != 0xffff) && (e > 0); e--)
-        { if ((pg[t][e - 1].st == ST_GOOD) && (SeqOf(&pg[t][e - 1]) > SeqOf(&pg[b][p]))) k = 1; }
+        { if (IsAckedAfter(&pg[t][e - 1], &pg[b][p])) k = 1; }
     }
     i = nand.mapBlock;
     e = 3 + (2 * nand.mapCommit);
-    if ((i != 0xffff) && (pg[i][e].st == ST_GOOD) && (SeqOf(&pg[i][e]) > SeqOf(&pg[b][p]))) k = 1;
+    if ((i != 0xffff) && IsAckedAfter(&pg[i][e], &pg[b][p])) k = 1;
     if (!k) return;
     pg[b][p].unc = 1; pg[b][p].seed = rnd(); LostAdd(s, &pg[b][p]); sDecays++;
     T(" decay at %d/%d (sector %d)", b, p, s);
@@ -843,6 +854,7 @@ static void Setup(void)
     memset(pg, 0, sizeof(pg)); memset(weak, 0, sizeof(weak));
     memset(isHit, 0, sizeof(isHit));
     memset(fbad, 0, sizeof(fbad)); memset(worn, 0, sizeof(worn));
+    ackSeq = 0;
     memset(failOK, 0, sizeof(failOK)); memset(lost, 0, sizeof(lost));
     memset(ambOld, 0, sizeof(ambOld));
     opCount = readCount = 0; cutAt = failAt = outAt = eccAt = outOp = -1;

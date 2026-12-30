@@ -252,7 +252,9 @@ AR03 [D] A failed change is not made
      Limits: after a failed write (DEVICE or FULL) the file may read OLDER_VERSION with that same
        previous content (amended 2026-12-25, A5-08). A change whose record is whole on flash but
        read wrong twice in the call's own check (F06; a read outage over ssfnand) returns DEVICE
-       and can show at a later Mount (ssffs.md, DEVICE; amended 2026-12-25, A8-09).
+       and can show at a later Mount (ssffs.md, DEVICE; amended 2026-12-25, A8-09). The same for a
+       void mark that lands but whose check does not read: Remove returns DEVICE and the file can
+       be gone at a later Mount (amended 2026-12-29, I1-07).
      Refuted by: new content, or NOT_FOUND after a failed Remove, at any later time.
 
 AR04 [D] Isolation between files
@@ -350,9 +352,10 @@ AR12 [D] Format is all or nothing
      Shall: a cut in Format leaves the old volume whole or the new empty one. Once the new one has
        mounted, or Format has returned OK, no later cut or device failure brings the old one back.
      Under: F02, F03.
-     Limits: if no sector is blank or free of files, the old volume may lose one sector's files (a
-       removed file may return; a file with an older version elsewhere reads it; A4-05). Reclaim run dry before, or P14, avoids it. The new volume's only
-       header lost as in AR09's limit.
+     Limits: if no sector is blank or free of files, or the erase of such a sector fails (amended
+       2026-12-29, I1-05), the old volume may lose one sector's files (a removed file may return; a
+       file with an older version elsewhere reads it; A4-05). Reclaim run dry before, or P14,
+       avoids the first case. The new volume's only header lost as in AR09's limit.
      Refuted by: a partial old volume when a blank or file-free sector existed at the call; a file
        from before Format on a volume that mounted new.
 

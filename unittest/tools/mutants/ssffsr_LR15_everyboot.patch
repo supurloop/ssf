@@ -4,12 +4,11 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -1253,7 +1253,7 @@ static bool _SSFFSRMountIsMisread(SSFFSR
- 
-     vol->isNewerAfter = false;
-     max = SSF_MIN((uint16_t)(vol->sectorCount - 1u), (uint16_t)(SSF_FSR_MAX_PASSED + 1u));
--    for (back = 1u; (back <= max) && (isEnd == false); back++)
-+    for (back = 1u; back <= max; back++)
+@@ -1292,7 +1292,6 @@
+     for (back = 1u; back <= max; back++)
      {
          j = (uint16_t)((vol->head + back) % vol->sectorCount);
-         isEnd = wasBlank;
+-        if (isFar && (_SSFFSRMayBeNext(vol, back) == false)) continue;
+         if (wasBlank) isFar = true;
+         /* Does the header read good? */
+         if (_SSFFSRReadHeader(vol, vol->ctx, j, h, NULL, NULL))

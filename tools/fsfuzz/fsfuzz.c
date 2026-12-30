@@ -30,9 +30,9 @@
 #define BUFSZ (SSF_FS_MAX_FILE_SIZE + 64u)
 
 typedef enum { M_CUT, M_FAIL, M_WEAK, M_DECAY1, M_DECAYN, M_RDFAULT, M_NONE, M_FORGE,
-               M_TAIL } Mode_t;
+               M_TAIL, M_TURN, M_OUTAGE } Mode_t;
 static const char *modeNames[] = { "cut", "fail", "weak", "decay1", "decayN", "rdfault", "none",
-                                   "forge", "tail" };
+                                   "forge", "tail", "turn", "outage" };
 
 typedef struct { bool exists; uint32_t len; uint32_t seed; } Cont;
 typedef struct
@@ -101,6 +101,14 @@ static bool gWeakHit[NPOOL_MAX];
 /* tail mode: one cut leaves the last bytes of a slot reading erased; they read whole later, and */
 /* erased again after that, any number of times                                                  */
 static bool gTailSet, gTailDone, gTailErased; static uint32_t gTailAt, gTailChanges;
+/* turn mode: as tail, but the weak end turns between two reads of a call, from the cut on. The   */
+/* change it was cut in may show or not, any number of times, until its name is changed again     */
+static int gTurnName = -1, gOpName = -1; static Cont gTurnOld, gTurnNew, gOpNew;
+static uint32_t gTurnReads;     /* Reads until the next turn, 0 if none is due */
+static uint32_t gRevertReads;   /* weak mode: reads until the torn bits read erased, 0 if none */
+static bool gIsOut;             /* outage mode: the call under way has an outage armed */
+static bool gHidden;       /* A name was hidden in the index before the call */
+static bool gWasFull;      /* Every entry was in use before the call: files, removed or hidden names */
 static uint32_t gChanges;  /* Write and Remove calls that ran to their end */
 static int gForceFlipAt = -1, gForceClass = -1, gForceBusy = -1, gForceFlavour = -1;
 
@@ -276,7 +284,7 @@ bool __wrap_SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, siz
     if (gVerbose > 1) tr("      prog sec %u +%u len %zu -> %d%s", offset / SS, offset % SS, len, r, gSim.isPoweredOff ? " (off)" : "");
     if (!wasOff && gSim.isPoweredOff && saved)
     { gTornValid = true; gTornOff = offset; gTornLen = (uint32_t)len; }
-    if (gMode == M_TAIL && !gTailSet && !wasOff && gSim.isPoweredOff && len == SSF_FS_SLOT_PROG_SIZE &&
+    if ((gMode == M_TAIL || gMode == M_TURN) && !gTailSet && !wasOff && gSim.isPoweredOff && len == SSF_FS_SLOT_PROG_SIZE &&
         (offset % SS) >= SSF_FS_HEADER_REGION &&
         (((offset % SS) - SSF_FS_HEADER_REGION) % SSF_FS_SLOT_REGION) == 0 && data[0] == 0x5a)
     {
@@ -291,9 +299,51 @@ bool __wrap_SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, siz
         gTailErased = true;
         gTailAt = gOp + 1u + rnd(40);
         gTailChanges = gChanges;
+        if (gMode == M_TURN)
+        {
+            char name[SSF_FS_NAME_MAX_LEN + 1];
+            memcpy(name, &data[24], SSF_FS_NAME_MAX_LEN);
+            name[SSF_FS_NAME_MAX_LEN] = 0;
+            for (gTurnName = 0; gTurnName < gNPool && strcmp(gN[gTurnName].name, name) != 0; gTurnName++) { }
+            if (gTurnName == gNPool) gTurnName = -1;
+            else
+            {
+                gTurnOld = gN[gTurnName].cur;
+                gTurnNew = (gTurnName == gOpName) ? gOpNew : gTurnOld;
+                gTurnReads = 1u + rnd(300);
+                gInjected = true;
+            }
+        }
         tr("TAIL: slot at %u+%u landed but for bytes from %u", offset / SS, offset % SS, from);
     }
     return r;
+}
+
+/* ---- read wrapper: weak bits that turn between two reads of one call ---- */
+static void applyRevert(void);
+bool __real_SSFFSSimRead(void *ctx, uint32_t offset, uint8_t *dataOut, size_t len);
+bool __wrap_SSFFSSimRead(void *ctx, uint32_t offset, uint8_t *dataOut, size_t len)
+{
+    if (!gSim.isPoweredOff && !gSim.isErasing)
+    {
+        if (gTurnReads > 0 && --gTurnReads == 0)
+        {
+            gTailErased = !gTailErased;
+            if (SSFFSSimSetWeakErased(&gSim, gTailErased))
+            {
+                tr("TURN: reads %s", gTailErased ? "erased" : "whole");
+                gSt.flips++;
+                gTurnReads = 1u + ((rnd(2) == 0) ? rnd(30) : rnd(1500));
+            }
+            else tr("TURN: gone");
+        }
+        if (gRevertReads > 0 && --gRevertReads == 0 && gRevertScheduled)
+        {
+            if (gEC[gRevertOff[0] / SS] == gRevertEC) applyRevert();
+            else gRevertScheduled = false;
+        }
+    }
+    return __real_SSFFSSimRead(ctx, offset, dataOut, len);
 }
 
 bool __real_SSFFSSimEraseStart(void *ctx, uint32_t offset);
@@ -324,6 +374,8 @@ static void pattern(uint8_t *out, uint32_t len, uint32_t seed)
         out[i] = (uint8_t)(x >> 8);
     }
     if (kind == 2) memset(out, 0xff, len < 40u ? len : 40u);
+    /* Mostly 0xFF, in runs: much of the data then leaves its units as erased ones are */
+    if (kind == 3) { for (i = 0; i < len; i++) { if (((x >> ((i / 48u) % 32u)) & 1u) || (i % 48u) > 2u) out[i] = 0xff; } }
 }
 static bool matches(const Cont *c, const uint8_t *buf, size_t len)
 {
@@ -363,6 +415,11 @@ static bool isStrict(void)
         gMode == M_TAIL) return true;
     return !gInjected;
 }
+/* Contents hold strictly, also with a bad sector, a turning slot or after an outage (I6-04) */
+static bool isContentStrict(void)
+{
+    return isStrict() || gMode == M_FAIL || gMode == M_TURN || gMode == M_OUTAGE;
+}
 static bool isSingleDeviant(void) { return gMode == M_DECAY1; }
 
 static void deviate(int n, const char *what)
@@ -394,15 +451,27 @@ static void verifyName(int n)
 
     memset(gBuf, 0xA5, sizeof(gBuf));
     r = SSFFSReadFile(&gVol, nm->name, gBuf, BUFSZ, &len, &oc);
+    if (n == gTurnName)
+    {
+        /* The weak slot may have turned since: either content is right, and no third one */
+        if (r && matches(&gTurnOld, gBuf, len)) nm->cur = gTurnOld;
+        else if (r && matches(&gTurnNew, gBuf, len)) nm->cur = gTurnNew;
+        else if (!r && oc == SSF_FS_OUTCOME_NOT_FOUND && (!gTurnOld.exists || !gTurnNew.exists)) nm->cur.exists = false;
+        /* A slot that read whole and is lost later may take the file with it (limits of AR05) */
+        else if (!r && (oc == SSF_FS_OUTCOME_NOT_FOUND || oc == SSF_FS_OUTCOME_CORRUPT || oc == SSF_FS_OUTCOME_AUTH_FAIL)) { tr("  TURN: %s lost", nm->name); nm->cur.exists = false; }
+        else fail("TURN", "%s reads %d %s, neither what it held nor the change cut", nm->name, r, ocName(oc));
+        nm->hasAlt = false;
+        return;
+    }
     if (r)
     {
         if (oc != SSF_FS_OUTCOME_OK && oc != SSF_FS_OUTCOME_OLDER_VERSION)
         { fail("API", "read %s true with %s", nm->name, ocName(oc)); }
         if (len > SSF_FS_MAX_FILE_SIZE) { fail("WRONG", "read %s len %zu", nm->name, len); return; }
-        for (i = len; i < BUFSZ; i++) { if (gBuf[i] != 0xA5 && gBuf[i] != 0) { /* zeros: the wiped bad newer version (ssffs.md) */ fail(isStrict() ? "OVERRUN" : "RESIDUE", "read %s %s len %zu left other bytes in the buffer past len", nm->name, ocName(oc), len); break; } }
+        for (i = len; i < BUFSZ; i++) { if (gBuf[i] != 0xA5 && gBuf[i] != 0) { /* zeros: the wiped bad newer version (ssffs.md) */ fail(isContentStrict() ? "OVERRUN" : "RESIDUE", "read %s %s len %zu left other bytes in the buffer past len", nm->name, ocName(oc), len); break; } }
         if (matches(&nm->cur, gBuf, len))
         {
-            if (oc == SSF_FS_OUTCOME_OLDER_VERSION && !nm->olderOk && isStrict())
+            if (oc == SSF_FS_OUTCOME_OLDER_VERSION && !nm->olderOk && isContentStrict() && n != gTurnName)
             { fail("OLDER", "%s reads current content but OLDER_VERSION with no interrupted write", nm->name); nm->olderOk = true; }
         }
         else if (nm->hasAlt && matches(&nm->alt, gBuf, len))
@@ -421,7 +490,7 @@ static void verifyName(int n)
                      nm->name, ocName(oc), len, nm->cur.exists ? "exists" : "absent", nm->cur.len);
                 return;
             }
-            if (isStrict())
+            if (isContentStrict())
             {
                 fail(gFormatResolving ? "FMTMIX" : (nm->cur.exists ? "STALE" : "RESURRECT"), "read %s returned %s with old content len %u seed %u (hist %d of %d; model %s len %u seed %u)",
                      nm->name, ocName(oc), nm->hist[h].len, nm->hist[h].seed, h, nm->nhist,
@@ -447,14 +516,14 @@ static void verifyName(int n)
                 nm->cur = nm->alt; nm->hasAlt = false;
                 gSetSeq[n] = gNewSeq[n];
             }
-            else if (isStrict()) { if (!gFormatResolving) dumpVol("LOST"); fail(gFormatResolving ? "FMTMIX" : "LOST", "%s NOT_FOUND, model has len %u seed %u", nm->name, nm->cur.len, nm->cur.seed); nm->cur.exists = false; }
+            else if (isContentStrict()) { if (!gFormatResolving) dumpVol("LOST"); fail(gFormatResolving ? "FMTMIX" : "LOST", "%s NOT_FOUND, model has len %u seed %u", nm->name, nm->cur.len, nm->cur.seed); nm->cur.exists = false; }
             else deviate(n, "NOT_FOUND");
         }
         else if (oc == SSF_FS_OUTCOME_CORRUPT || oc == SSF_FS_OUTCOME_AUTH_FAIL)
         {
             for (i = 0; i < BUFSZ; i++)
             { if (gBuf[i] != 0xA5 && gBuf[i] != 0) { fail("LEAK", "%s %s but buffer holds data", nm->name, ocName(oc)); break; } }
-            if (isStrict()) { fail(gFormatResolving ? "FMTMIX" : "CORRUPT", "%s reads %s, model %s len %u", nm->name, ocName(oc), nm->cur.exists ? "exists" : "absent", nm->cur.len); nm->lenient = true; }
+            if (isContentStrict()) { fail(gFormatResolving ? "FMTMIX" : "CORRUPT", "%s reads %s, model %s len %u", nm->name, ocName(oc), nm->cur.exists ? "exists" : "absent", nm->cur.len); nm->lenient = true; }
             else deviate(n, ocName(oc));
         }
         else fail("API", "read %s false with %s", nm->name, ocName(oc));
@@ -509,7 +578,7 @@ static void checkList(void)
     if (st.fileCount != count) fail("STAT", "fileCount %u, list %d", st.fileCount, count);
     if (st.maxFiles != SSF_FS_MAX_FILES || st.encrypted != (gEnc != 0)) fail("STAT", "maxFiles/encrypted");
     if (st.freeBytes > st.totalBytes || st.maxWriteBytes > SSF_FS_MAX_FILE_SIZE) fail("STAT", "free %zu total %zu maxw %zu", st.freeBytes, st.totalBytes, st.maxWriteBytes);
-    if (isStrict() && count != model) fail("COUNT", "volume has %d files, model %d", count, model);
+    if (isContentStrict() && gTurnName < 0 && count != model) fail("COUNT", "volume has %d files, model %d", count, model);
 }
 
 static void verifyAll(bool afterMount)
@@ -595,7 +664,7 @@ static void mountChecked(void)
             _exit(0);
         }
         gIgnore = "";   /* Never ignorable: the history cannot go on */
-        fail(isStrict() ? "MOUNT" : "MOUNTD", "Mount failed: %s", ocName(oc));
+        fail(isContentStrict() ? "MOUNT" : "MOUNTD", "Mount failed: %s", ocName(oc));
     }
     gMounted = true;
     gSt.mounts++;
@@ -650,7 +719,13 @@ static void weakAfterCut(void)
     }
     tr("WEAK: torn program at %u len %u cleared %u bits; %u will revert", gTornOff, gTornLen, nc, gRevertN);
     if (rnd(4) == 0) applyRevert();
-    else { gRevertScheduled = true; gRevertAt = gOp + 1 + rnd(40); }
+    else
+    {
+        /* Between two calls, or half the time between two reads of one */
+        gRevertScheduled = true;
+        gRevertAt = gOp + 1 + rnd(40);
+        if (rnd(2) == 0) { gRevertAt = 0xffffffffu; gRevertReads = 1u + rnd(600); }
+    }
 }
 
 /* tail mode: the weak end reads whole once a change after the cut voided the slot (before that   */
@@ -669,6 +744,7 @@ static void tailStep(void)
 static void recover(void)
 {
     gSt.cuts++;
+    gSim.readOutageCount = 0;
     tr("  -- power cut; PowerOn + Mount");
     weakAfterCut();
     gTornValid = false;
@@ -695,7 +771,8 @@ static bool devOK(void)
     if (gSim.isPoweredOff || gCredit || gBadSector) return true;
     /* An excluded sector stays unused until the next Mount: DEVICE may repeat until then */
     if (gMounted) { SSFFSStat(&gVol, &st); if (st.excludedSectors > 0) return true; }
-    if (gMode == M_WEAK || gMode == M_DECAY1 || gMode == M_DECAYN || gMode == M_RDFAULT) return gInjected;
+    if (gMode == M_WEAK || gMode == M_DECAY1 || gMode == M_DECAYN || gMode == M_RDFAULT ||
+        gMode == M_TURN || gMode == M_OUTAGE) return gInjected;
     return false;
 }
 
@@ -730,7 +807,7 @@ static void dumpVol(const char *why)
 
 /* TOO_MANY_FILES conditions ssffs.md states, checked on the index and the flash image (A5-06).  */
 /* Held: a name hidden at Mount keeps its entry while a record of it has a status unit that is   */
-/* not erased, so it cannot be voided (FS-44), until reclaim erases that sector.                 */
+/* not erased or does not read, so it cannot be voided (FS-44), until reclaim erases that sector.                 */
 static bool tmfHeld(void)
 {
     int q, e;
@@ -746,6 +823,11 @@ static bool tmfHeld(void)
                 if (!_SSFFSSlotDecodeForTest(p, SSF_FS_SLOT_SIZE, &sl) || (sl.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) ||
                     strcmp(sl.name, gVol.entry[e].name) != 0) continue;
                 for (z = 0; z < SSF_FS_PROGRAM_UNIT; z++) { if (p[SSF_FS_SLOT_PROG_SIZE + z] != 0xff) return true; }
+                for (z = 0; z < gSim.unreadableCount; z++)
+                {
+                    if (gSim.unreadable[z] >= (uint32_t)(p - gMem) + SSF_FS_SLOT_PROG_SIZE &&
+                        gSim.unreadable[z] < (uint32_t)(p - gMem) + SSF_FS_SLOT_REGION) return true;
+                }
             }
         }
     }
@@ -784,7 +866,7 @@ static int headersOnFlash(void)
 /* After a call that returned with power on: would a power cut right now leave no header? */
 static void checkHeaders(const char *after)
 {
-    if (!isStrict() || gSim.isPoweredOff) return;
+    if (!isContentStrict() || gSim.isPoweredOff) return;
     if (headersOnFlash() == 0)
     {
         SSFFSOutcome_t oc = (SSFFSOutcome_t)99;
@@ -803,6 +885,10 @@ static void checkHeaders(const char *after)
 
 /* ---- ops ---- */
 static void opPump(void);
+static void settled(int n)
+{
+    if (n == gTurnName) { tr("TURN: %s settled", gN[n].name); gTurnName = -1; }
+}
 static bool noteFail(bool wasFailArmed)
 {
     if (wasFailArmed && !gSim.isFailArmed) { gCredit = true; gSt.fails++; return true; }
@@ -818,6 +904,7 @@ static void opWrite(int n, uint32_t len, uint32_t seed)
     bool existed, wasFail, r, cut, failFired, clean;
     uint64_t erases0;
     Cont nw;
+    int i;
 
     pattern(gData, len, seed);
     if (getenv("FZDUMP")) dumpVol("pre-write");
@@ -825,8 +912,12 @@ static void opWrite(int n, uint32_t len, uint32_t seed)
     existed = SSFFSSize(&gVol, nm->name, &dummy, NULL);
     wasFail = gSim.isFailArmed;
     erases0 = gSim.counters.erases;
+    for (i = 0, gHidden = false, gWasFull = true; i < (int)SSF_FS_MAX_FILES; i++)
+    { if (gVol.entry[i].flags == 0) gWasFull = false; if (gVol.entry[i].flags & SSF_FS_ENTRY_SUSPECT) gHidden = true; }
+    gOpName = n; gOpNew.exists = true; gOpNew.len = len; gOpNew.seed = seed;
     histAdd(nm, len, seed);
     r = SSFFSWriteFile(&gVol, nm->name, gData, len, &oc);
+    gOpName = -1;
     cut = gSim.isPoweredOff;
     if (!cut) gChanges++;
     failFired = noteFail(wasFail);
@@ -838,7 +929,7 @@ static void opWrite(int n, uint32_t len, uint32_t seed)
     {
         if (oc == SSF_FS_OUTCOME_UNCHANGED)
         {
-            if (!nm->lenient && !contEq(&nm->cur, &nw) && !(nm->hasAlt && contEq(&nm->alt, &nw)))
+            if (!nm->lenient && !contEq(&nm->cur, &nw) && !(n == gTurnName && (contEq(&gTurnOld, &nw) || contEq(&gTurnNew, &nw))) && !(nm->hasAlt && contEq(&nm->alt, &nw)))
             { fail("UNCHANGED", "write %s UNCHANGED but model differs", nm->name); }
         }
         else if (oc != SSF_FS_OUTCOME_OK) fail("API", "write true with %s", ocName(oc));
@@ -853,6 +944,8 @@ static void opWrite(int n, uint32_t len, uint32_t seed)
             { fail("TIMING", "pumped volume, write %s len %u <= freeBytes %zu started %llu erase(s)", nm->name, len, st.freeBytes,
                    (unsigned long long)(gSim.counters.erases - erases0)); }
         }
+        if (n == gTurnName && oc == SSF_FS_OUTCOME_UNCHANGED) { nm->cur = nw; return; }
+        settled(n);
         nm->cur = nw; nm->hasAlt = false;
     }
     else
@@ -861,7 +954,16 @@ static void opWrite(int n, uint32_t len, uint32_t seed)
         {
         case SSF_FS_OUTCOME_FULL:
             if (clean && isStrict() && !gCredit && !(len > st.maxWriteBytes || (len == 0 && st.maxWriteBytes == 0)))
-            { fail("FULL", "write %s len %u FULL but maxWriteBytes %zu (excluded %u)", nm->name, len, st.maxWriteBytes, st.excludedSectors); }
+            {
+                /* AR17: a sector whose erase this very call found bad leaves a small volume no reserve */
+                SSFFSStat_t after;
+                SSFFSStat(&gVol, &after);
+                /* AR14: a new name with every index entry in use reclaims for an entry first */
+                fail(((after.excludedSectors > st.excludedSectors) && (gNSec <= 4)) ? "FULLEXCL" :
+                     ((gWasFull && !nm->cur.exists) ? "FULLNAME" : "FULL"),
+                     "write %s len %u FULL but maxWriteBytes %zu (excluded %u, then %u)", nm->name, len, st.maxWriteBytes,
+                     st.excludedSectors, after.excludedSectors);
+            }
             break;
         case SSF_FS_OUTCOME_TOO_MANY_FILES:
         {
@@ -881,7 +983,8 @@ static void opWrite(int n, uint32_t len, uint32_t seed)
                     /* excluded (until the next Mount), a hidden name held, no room to reclaim. Any other */
                     /* is a failure (A5-06), but in the call whose program to void a hidden name failed   */
                     cl = erasing ? "TMFBUSY" : ((st.excludedSectors > 0) ? "TMFEXCL" : tmfClass("TMF"));
-                    if (failFired && strcmp(cl, "TMF") == 0) cl = "TMFVOID";
+                    if (failFired && gHidden && strcmp(cl, "TMF") == 0) cl = "TMFVOID";
+                    if (gIsOut && gWasFull && strcmp(cl, "TMF") == 0) cl = "TMFOUT";
                     fail(cl, "write %s TOO_MANY_FILES with %u files (existed %d, erase in flight %d, excluded %u)", nm->name, st.fileCount, existed, erasing, st.excludedSectors);
                 }
                 if (clean && depth == 0 && isStrict())
@@ -923,7 +1026,7 @@ static void opWrite(int n, uint32_t len, uint32_t seed)
         default:
             fail("API", "write false with %s", ocName(oc));
         }
-        if (cut) { nm->alt = nw; nm->hasAlt = true; nm->olderOk = true; }
+        if (cut || (oc == SSF_FS_OUTCOME_DEVICE && gIsOut)) { nm->alt = nw; nm->hasAlt = true; nm->olderOk = true; }
     }
     gPumped = false;
     if (cut) recover(); else checkHeaders("WriteFile");
@@ -970,7 +1073,9 @@ static void opRemove(int n)
     bool wasFail, r, cut, failFired;
 
     wasFail = gSim.isFailArmed;
+    gOpName = n; gOpNew.exists = false;
     r = SSFFSRemove(&gVol, nm->name, &oc);
+    gOpName = -1;
     cut = gSim.isPoweredOff;
     if (!cut) gChanges++;
     failFired = noteFail(wasFail);
@@ -978,10 +1083,12 @@ static void opRemove(int n)
     if (r)
     {
         if (oc == SSF_FS_OUTCOME_NOT_FOUND)
-        { if (isStrict() && nm->cur.exists && !nm->hasAlt) fail("RMNF", "remove %s NOT_FOUND but model has it", nm->name); }
+        { if (isContentStrict() && nm->cur.exists && !nm->hasAlt && n != gTurnName) fail("RMNF", "remove %s NOT_FOUND but model has it", nm->name); }
         else if (oc == SSF_FS_OUTCOME_OK)
-        { if (isStrict() && !nm->cur.exists && !nm->hasAlt) fail("RMOK", "remove %s OK but model has no such file", nm->name); gRemoved = true; }
+        { if (isContentStrict() && !nm->cur.exists && !nm->hasAlt && n != gTurnName) fail("RMOK", "remove %s OK but model has no such file", nm->name); gRemoved = true; }
         else fail("API", "remove true with %s", ocName(oc));
+        /* NOT_FOUND wrote nothing: the weak slot may still turn */
+        if (oc == SSF_FS_OUTCOME_OK) settled(n);
         nm->cur.exists = false; nm->hasAlt = false; nm->olderOk = false; nm->lenient = false;
         gSetSeq[nm - gN] = gNewSeq[nm - gN];
     }
@@ -993,7 +1100,7 @@ static void opRemove(int n)
             if (!cut && isStrict() && st.excludedSectors == 0)
             {
                 dumpVol("remove FULL");
-                fail("RMFULL", "remove %s FULL with no excluded sector (cuts so far %llu, fails fired %llu)", nm->name, (unsigned long long)gSt.cuts, (unsigned long long)gSt.fails);
+                fail((isHalfVoid(nm->name) || gSt.fails > 0) ? "RMFULL" : "RMFULLSOUND", "remove %s FULL with no excluded sector (cuts so far %llu, fails fired %llu)", nm->name, (unsigned long long)gSt.cuts, (unsigned long long)gSt.fails);
                 opPump();
                 if (!gSim.isPoweredOff && gMounted)
                 {
@@ -1022,7 +1129,7 @@ static void opRemove(int n)
         else if (oc == SSF_FS_OUTCOME_DEVICE)
         { if (!devOK()) fail("DEVICE", "remove %s DEVICE with no injected fault", nm->name); gCredit = false; if (!cut && gInjected && !isExcluded()) gDevOutcomes++; }
         else fail("API", "remove false with %s", ocName(oc));
-        if (cut) { nm->alt.exists = false; nm->hasAlt = true; }
+        if (cut || (oc == SSF_FS_OUTCOME_DEVICE && gIsOut)) { nm->alt.exists = false; nm->hasAlt = true; }
     }
     gPumped = false;
     if (cut) recover(); else checkHeaders("Remove");
@@ -1356,9 +1463,9 @@ static void inject(void)
         else { gRevertScheduled = false; tr("WEAK: revert dropped (sector erased)"); }
     }
     if (gMode == M_CUT || gMode == M_FAIL || gMode == M_WEAK || gMode == M_DECAYN || gMode == M_FORGE ||
-        (gMode == M_TAIL && !gTailSet))
+        ((gMode == M_TAIL || gMode == M_TURN) && !gTailSet) || gMode == M_OUTAGE)
     {
-        uint32_t period = (gMode == M_CUT || gMode == M_WEAK || gMode == M_FORGE || gMode == M_TAIL) ? 12u : (gMode == M_FAIL ? 30u : 60u);
+        uint32_t period = (gMode == M_CUT || gMode == M_WEAK || gMode == M_FORGE || gMode == M_TAIL || gMode == M_TURN || gMode == M_OUTAGE) ? 12u : (gMode == M_FAIL ? 30u : 60u);
         if (!gSim.isCutArmed && rnd(period) == 0)
         {
             k = (rnd(4) == 0) ? rnd(60) : rnd(7);
@@ -1431,6 +1538,53 @@ static void inject(void)
     }
 }
 
+/* outage mode: one call with reads that fail for a while, from some read on. Nothing may be lost  */
+/* by it (AR19, AR20): a change may give DEVICE and show or not, after that contents are strict   */
+static void opOutage(void)
+{
+    uint32_t start = (rnd(2) == 0) ? rnd(30) : rnd(400);
+    uint32_t len = (rnd(2) == 0) ? 1u + rnd(6) : 1u + rnd(300);
+    uint32_t what = rnd(4), seed, i;
+    int n = pickName(rnd(2) == 0, false);
+    SSFFSOutcome_t oc = (SSFFSOutcome_t)99;
+    bool isLeft;
+
+    tr("OUTAGE at read +%u for %u, op %u", start, len, what);
+    gInjected = true; gSt.flips++;
+    gIsOut = true;
+    if (what == 3u)
+    {
+        SSFFSUnmount(&gVol); gMounted = false;
+        memset(&gVol, 0, sizeof(gVol));
+        SSFFSSimReadOutageAt(&gSim, start, len);
+        gMounted = SSFFSMount(&gVol, &gSim, (uint16_t)gNSec, keyOpt(), keyLen(), &oc);
+        gSim.readOutageCount = 0;
+        tr("MOUNT in an outage -> %d %s", gMounted, ocName(oc));
+        if (!gMounted && oc != SSF_FS_OUTCOME_DEVICE) fail("OUTMOUNT", "Mount in an outage: %s", ocName(oc));
+        gIsOut = false;
+        if (gMounted)
+        {
+            gSt.mounts++;
+            for (i = rnd(3); i > 0; i--) opWrite(pickName(false, false), pickLen(), (uint32_t)rnd64());
+        }
+        else mountChecked();
+    }
+    else
+    {
+        seed = (uint32_t)rnd64();
+        i = pickLen();
+        SSFFSSimReadOutageAt(&gSim, start, len);
+        if (what == 0u) opWrite(n, i, seed);
+        else if (what == 1u) opRemove(n);
+        else (void)opReclaim(false);
+        gSim.readOutageCount = 0;
+        gIsOut = false;
+    }
+    for (isLeft = false, i = 0; i < (uint32_t)gNPool; i++) { if (gN[i].hasAlt) isLeft = true; }
+    if (isLeft || rnd(2) == 0) opRemount();
+    else verifyAll(false);
+}
+
 static void makeNames(void)
 {
     int i;
@@ -1482,6 +1636,7 @@ static void history(void)
     {
         gSt.ops++;
         inject();
+        if (gMode == M_OUTAGE && rnd(8) == 0) opOutage();
         modelCount = 0;
         for (n = 0; n < gNPool; n++) { if (gN[n].cur.exists) modelCount++; }
         r = rnd(1000);
@@ -1514,7 +1669,7 @@ static void history(void)
         else if (r < 920) opRemount();
         else if (r < 960) { tr("VERIFY"); verifyAll(false); }
         else if (r < 975 && (gMode == M_CUT || gMode == M_FAIL || gMode == M_WEAK || gMode == M_DECAYN ||
-                              gMode == M_FORGE || (gMode == M_TAIL && !gTailSet)))
+                              gMode == M_FORGE || ((gMode == M_TAIL || gMode == M_TURN) && !gTailSet) || gMode == M_OUTAGE))
         {
             int kind = (gCutKind == CUT_ANY) ? (int)rnd((uint32_t)CUT_ANY) : gCutKind;
             tr("CUTNOW kind %d (erasing=%d)", kind, gSim.isErasing);
@@ -1527,6 +1682,7 @@ static void history(void)
     }
     /* Final: no more injections; remount, verify, pump dry, verify */
     gSim.isCutArmed = false; gSim.isFailArmed = false; gSim.isReadFaultArmed = false;
+    gTurnReads = 0; gRevertReads = 0;
     gOp = (uint32_t)gNOps;
     tr("FINAL");
     SSFFSUnmount(&gVol); gMounted = false;
@@ -1558,7 +1714,7 @@ int main(int argc, char **argv)
     {
         switch (c)
         {
-        case 'm': for (i = 0; i < 9; i++) { if (strcmp(optarg, modeNames[i]) == 0) gMode = (Mode_t)i; } break;
+        case 'm': for (i = 0; i < 11; i++) { if (strcmp(optarg, modeNames[i]) == 0) gMode = (Mode_t)i; } break;
         case 's': gNSec = atoi(optarg); break;
         case 'e': gEnc = atoi(optarg); break;
         case 'k': gCutKind = atoi(optarg); break;

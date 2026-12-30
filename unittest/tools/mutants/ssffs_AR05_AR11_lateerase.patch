@@ -4,7 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -3946,6 +3946,7 @@ static SSFFSOutcome_t _SSFFSEraseStart(S
+@@ -4205,6 +4205,7 @@
  
      sec = &vol->sector[v];
      SSF_REQUIRE(sec->state == SSF_FS_SECTOR_NEEDS_ERASE);
@@ -12,13 +12,13 @@ Caught-by: unit
      /* Did the erase fail to start? */
      if (SSF_FS_PORT_ERASE_START(vol->ctx, SSF_FS_SECTOR_OFFSET(v)) == false)
      {
-@@ -4570,9 +4571,6 @@ static SSFFSOutcome_t _SSFFSReclaimSecto
+@@ -4872,9 +4873,6 @@
+         }
          SSF_ASSERT(sec->liveBytes == 0);
          vol->activeSector = step.active;
- 
+-
 -        /* Mount ignores the deletion records in v once it is marked obsolete */
 -        if (_SSFFSVoidLost(vol, v) == false) return SSF_FS_OUTCOME_DEVICE;
--
+ 
          /* Program both obsolete units, so a torn erase cannot bring this sector back */
          sec->state = SSF_FS_SECTOR_NEEDS_ERASE;
-         if (_SSFFSProgramObsolete(vol->ctx, v) == false) return SSF_FS_OUTCOME_DEVICE;

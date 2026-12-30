@@ -172,6 +172,7 @@ typedef struct
 #define SSF_FS_MARK_SOURCE (0x04u)           /* Excluded as an unreadable source: records count */
 #define SSF_FS_MARK_NO_HEADER (0x08u)        /* Mount read no header: an erase or Format was cut */
 #define SSF_FS_MARK_LEFTOVER (0x10u)         /* Its header may be of a cut Format, whole later */
+#define SSF_FS_MARK_OBSOLETE_OWED (0x20u)    /* Retired; its obsolete units are not programmed */
 
 /* Location of one extent: sector index and slot index within it */
 typedef struct

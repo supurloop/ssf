@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1855,7 +1855,7 @@ static SSF_NOINLINE void _SSFFSMountLayo
+@@ -2068,7 +2068,7 @@
+             }
          }
-         sec->slotCount = k;
          /* Do slots lie in space a lost slot claims? Its data is then not where it says */
 -        if ((SSF_FS_HEADER_REGION + ((uint32_t)k * SSF_FS_SLOT_REGION)) > sec->dataBottom)
 +        if ((SSF_FS_HEADER_REGION + ((uint32_t)k * SSF_FS_SLOT_REGION)) > SSF_FS_SECTOR_SIZE)
          { isPlaced = false; }
-         if (isLost == false) sec->marks |= SSF_FS_MARK_PROVEN;
-         /* Was the sector marked obsolete? Its slots stay till its erase, for tombstones */
+         /* What may be a lost slot's data is not marked void: a unit is programmed only once */
+         k = slots;

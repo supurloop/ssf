@@ -4,9 +4,9 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -1782,7 +1782,6 @@ static SSFFSROutcome_t _SSFFSROpenAt(SSF
+@@ -1843,7 +1843,6 @@
      {
-         /* Yes, s may be Mount's head now: close the old one; a retry never goes back before s */
+         /* Yes, s may be Mount's head now: close the old one; none before s until s is erased */
          vol->isHeadClosed = true;
 -        vol->spareBase = passed;
          return SSF_FSR_OUTCOME_DEVICE;

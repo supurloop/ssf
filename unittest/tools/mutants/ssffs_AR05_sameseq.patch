@@ -1,0 +1,15 @@
+Control: a record that reads good only after Mount set the next sequence does not raise it: the next change ties with it or stays below.
+Entry: AR05
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1453,7 +1453,7 @@
+                     /* Did it read bad when Mount set the next sequence, which must be above it? */
+                     if ((slotOut->sequence >= vol->nextSequence) &&
+                         (slotOut->sequence < SSF_FS_SEQ_CEILING))
+-                    { vol->nextSequence = slotOut->sequence + 1u; }
++                    { }
+                     return true;
+                 }
+                 (*kInOut)++;

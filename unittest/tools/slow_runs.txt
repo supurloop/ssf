@@ -3,6 +3,34 @@ SLOW RUNS OF THE STORAGE TESTS (T12 of wip/fs_fsr_assurance_spec.txt)
 The parts of the evidence for ssffs, ssffsr and ssfnand that no quick run covers. Run them again
 after a change to one of the modules or to a simulator, and replace the entry below.
 
+2026-12-30, the fixes of audit 8 (wip/fs_audit_8.txt), run before they were committed (git
+            hash-object: ssffs.c 5d24f2d5, ssffsr.c 599475ae, ssfnand.c 12f8f981, ssffssim.c
+            9922b476, ssfnandsim.c fe067d72, ssfcfg.c 33ef8756). Same host. All pass. This entry
+            replaces every row below.
+
+  features.sh, all 73 rows of the storage modules in five clones at once, 41 min: the slow ones
+  (fsexhaust, fsendure, fsrexhaust, fsrexhaustp1, fsrendure, nandupperall) and the new fssec512x2,
+  fsfsize40k and fsrsec128kp1 among them. fssec512x2 failed at first, as the "small" file of the
+  tests does not fit two 512-byte sectors at program unit 16; the size now follows the options, and
+  fssec512x2, fssec512 and fsmaxsec2 ran again.
+  Hostile images, 60 s each, no abort and no time-out: ssffs 34,050 inputs at program unit 1 and
+  24,401 at 16; ssffsr 43,330 and 57,205. Some crafted ssffs images make the simulator trap a
+  program over data (161 and 316 times; the code before these fixes too), which N14 allows.
+  Controls: none missed.
+  tools/fsnandcheck/run.sh, all, walks and faults, SECS=20: 29 complete searches with no history
+  left out, 25 faults found, 42 walks.
+  tools/fsfuzz/run.sh, now with outages and more fault patterns: seeds 970001 and 980001, 570 jobs
+  each, none failed. Before, seed 960001 found the UNCHANGED with moreWork true now fixed
+  (C01_recount), and four seeds found documented limits, which now have classes of their own.
+  unittest/tools/mutants/run.sh: 511 mutants, 0 not as expected (the 248 of ssffs again after the
+  last fix); 23 min with the trace.
+  tools/ctcheck, deadstack, fsrace, fsresources, fsportcheck, fsbuildcheck, fscontract: pass. The
+  host ran out of memory in one run of deadstack and of the last cross mode and killed compilers;
+  the deadstack run and the four targets it hit ran again alone.
+  Cross targets, image localhost/ssf-cross, no network, one mode after another: --ssffs all,
+  --ssffsr all, --nand all and --tests "SSFFSSimUnitTest SSFNANDSimUnitTest SSFNANDUnitTest
+  SSFCfgUnitTest" all: 12 pass each.
+
 2026-12-29, the fixes of audit 7 (wip/fs_audit_7.txt), run before they were committed (git
             hash-object: ssffs.c 42cfc90d, ssffsr.c 4547f778, ssfnand.c 12f8f981, ssffssim.c
             9922b476, ssfnandsim.c fe067d72, ssfcfg.c 33ef8756). Same host. All pass. This entry

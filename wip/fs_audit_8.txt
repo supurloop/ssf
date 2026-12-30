@@ -1,0 +1,184 @@
+AUDIT 8 OF THE _storage MODULES: RE-AUDIT AFTER THE FIXES OF AUDIT 7
+====================================================================================================
+Date:     2026-12-29
+Code:     9e729f22 (branch mqtt), frozen copy in /var/tmp/ssf-audit8/src. The reviewers changed no code.
+Standard: wip/fs_fsr_assurance_spec.txt, wip/fs_nand_assurance_spec.txt, claude.ssf, docs/_storage/.
+How:      Six fresh reviewers, one slice each, on a copy without the earlier audits (brief:
+          /var/tmp/ssf-audit8/brief.txt). Slices: 1 ssffs, 2 ssffsr, 3 ssfnand, 4 ssfcfg, simulators and
+          both file systems on ssfnand, 5 security, 6 evidence, tools, documents. Reports and programs:
+          /var/tmp/ssf-audit8/sN/.
+Rechecked by the lead, program run again: I1-01 to I1-04, I1-05, I2-01 to I2-04, I3-01, I4-01, I4-02.
+          By reading: I5-01, I5-02, I6-01 to I6-04, I6-06, I6-07. The others are as reported.
+Age:      I1-01 to I1-04, I2-01 to I2-03 and I4-01 were also run on 8e0cbf2b, the code before the fixes of
+          audit 7: all are there too. I5-01's scan is the same code in both.
+
+COUNTS    High 0   Medium 7   Low 15   Note 2   Info 4   (I1-06 and I4-02 are one finding)
+          I1-05 and I1-07 need a sentence in the standard: the behaviour is right, the sentence is not.
+          I2-03 needs one only if it is documented and not fixed.
+
+VERDICT
+  Security: converged but for I5-01 (crafted flash before a Format). No memory error, no nonce reuse.
+  ssfcfg: no finding, as in audits 6 and 7. ssfnand code: no finding; one wrong figure in its document.
+  Not converged: ssffs and ssffsr where a cut leaves a bit that changes its reading INSIDE one Mount or
+  Format (I1-02 to I1-04), and after a short outage (I1-01, I2-01). I4-01 needs one decayed page only.
+  No rechecked Medium comes from the fixes of audit 7. They are older, and found now because the reviewers
+  turned the weak bit at every read of a call. The stop at a blank sector in I2-02 was also a choice made
+  in audit 7; the older code lost the same records.
+
+STATUS    2026-12-29: every entry is fixed, and marked in place. Runs: unittest/tools/slow_runs.txt.
+          Found by the new outage mode of fsfuzz while fixing, in the older code too, and fixed: a reclaim
+          erased the sector with the volume's only header when that header did not read for a while
+          (_SSFFSKeepHeader; test _SSFFSUTOutageLastHeader, mutant AR01_lastheader).
+          Found by fsfuzz at a new seed (960052), in the older code too, and fixed: a Reclaim whose plan
+          rested on live bytes a decayed slot had made wrong counted them again and returned UNCHANGED with
+          moreWork true. The next call did the step, so nothing was lost and no loop ran on (test
+          _SSFFSUTReclaimRecount, mutant C01_recount).
+
+====================================================================================================
+MEDIUM
+====================================================================================================
+I4-01  Medium, P3, C03 C08 NP08 NA16  ssffs on ssfnand: the first change of every boot traps
+  What:   One decayed page holds the last slot record of a sector. Mount walks on into the lost file's data as
+          if it were slots; the first WriteFile or Remove voids those "slots" (_SSFFSVoidLost, _SSFFSVoidSlot,
+          ssffs.c:4085, 4010) and programs over units that hold logged 0xFF bytes. ssfnand asserts
+          (ssfnand.c:1932), at every boot. Needs 0xFF runs in the file. SSFFSReclaim before the first change
+          avoids it.
+  Evidence: s4/bin/trapdef 2000 0 3 0: 3 of 3 boots trap; with random content, none.
+  Fix:    Do not void slots found past one whose data could not be placed: reclaim erases the sector. Add 0xFF
+          runs to the lost page run of ssfnand_upper.
+  FIXED: Mount marks no slot it cannot tell from a lost file's data; reclaim erases the sector. Tests
+  _SSFFSUTLostNotData, and _NUPRunLostFill in ssfnand_upper (traps on the old code), mutant C08_voiddata.
+I1-01  Medium, P3, AR17  ssffs: 2 or 3 sectors, a short outage in reclaim, then FULL for good
+  What:   The reads of both retirement marks fail and count as "programmed already"; the erase is refused. The
+          sector stays without marks (_SSFFSProgramObsolete, ssffs.c:884; _SSFFSReclaimSector, 4767). Later
+          every WriteFile gives FULL, after any Mount and with all files removed. Only Format ends it.
+  Evidence: s1/bin/k4 2 4000 1: 3 stuck; 20,000 histories: 12 to 16. None with 4 sectors.
+  Fix:    s1/fix3, about 6 lines: read a mark again, stop if the flash does not answer, program the marks before
+          a repeated erase too. Outages mixed with cuts: 1 of 29 cases is left.
+  FIXED: a mark that does not read is not taken as programmed; reclaim owes the marks and programs them
+  before the erase. Test _SSFFSUTReclaimOutageMarks, mutants AR17_unmarked, AR17_marksonce.
+I1-02  Medium, P2, AR01 AR05 AR11  ssffs: a cut record shares its sequence with the next change
+  What:   The record reads bad when Mount sets nextSequence (ssffs.c:2031) and good when the index is built
+          (_SSFFSNextSlot, 1408). The next WriteFile or Remove takes the same sequence and returns OK; at the
+          next Mount the cut record can win: the write is lost or the removed file is back. One cut is enough.
+  Evidence: s1/bin/e16 3 0 2 1 1: 2136 of 1,808,416 histories.
+  Fix:    s1/fix, one line: a slot used in Mount raises nextSequence above its own. 0 left.
+  FIXED: a change uses a sequence above that of every lost slot. Test _SSFFSUTTurnsInCall, mutant
+  AR05_sameseq.
+I1-03  Medium, P2, AR01 and ssffs.md  ssffs: Mount takes a newer header for an older one
+  What:   The header of a cut Format turns good between Mount's two loops. "hdr.generation != gen" (ssffs.c:1739)
+          treats it as old, without the LEFTOVER mark, so no change erases it first. Later the empty volume wins
+          and all files are gone. Unencrypted volumes.
+  Evidence: s1/bin/d1 4: lost when the bit turns at reads 4 to 15 of 146.
+  Fix:    s1/fix, one line: LEFTOVER if hdr.generation > gen. 0 left.
+  FIXED: a header read again that is newer than the first look counts. Test _SSFFSUTTurnsInCall, mutant
+  AR01_newerhdr.
+I1-04  Medium, P2, AR01 and ssffs.md  ssffs: Format leaves a leftover header that turns good
+  What:   A first Format is cut and Format runs again. The header reads bad in its scan and good in the loop that
+          erases leftovers (ssffs.c:1117), which then skips it: two headers of one generation, two salts. Files
+          written after OK are lost, or Mount fails. Encrypted volumes.
+  Evidence: s1/bin/d1 4, "blank" with enc=1: reads 3 to 18 of the second Format.
+  Fix:    s1/fix: also erase a sector whose readable header has generation >= newGen. 0 left.
+  FIXED: Format erases leftover headers that may outrank the new one. Mutant AR12_tiehdr.
+I2-01  Medium, P2, LR15 and ssffsr.md  ssffsr: DEVICE for good until the next Mount
+  What:   After a failed header program, spareBase (ssffsr.c:1805, 1873) never goes back. One lasting bad sector
+          and a short time in which programs fail: every later open tries only the bad sector. Append, Reset and
+          Service fail as long as the device runs. No stored record is lost.
+  Evidence: s2/h/s1 3 1 2: DEVICE 1000 times in a row, OK after Mount. Also 4, 5 and 6 sectors.
+  Fix:    One line: spareBase = 0 if that sector then erases and verifies. None stuck in 9000 runs (34 before).
+          One more erase in a call that failed: compare with LR18.
+  FIXED: an open whose header program failed erases that header and goes back to the first sector. Test
+  _SSFFSRUTBadSector, mutants LR15_goback, LR15_basestays.
+I3-01  Medium, P3, NA15 (document)  ssfnand.md: the wear figures are too low
+  What:   PRE_ERASED 2, sectors rewritten in turn, boots at a regular distance: the most worn block has up to 1.94
+          times the mean, where 1.3 is stated. The figures for PRE_ERASED 0 hold only from 32 pages a block on.
+  Evidence: s3/w/wd 128 24 30 0 600: 1.940; random order 1.023. w0_16 40 32 5 1 600: 1.429, stated 1.1.
+  Fix:    Text only: up to 2 times in that pattern; the figures are for 32 pages a block or more.
+  FIXED: ssfnand.md has the figures for a regular boot distance and for small blocks.
+
+====================================================================================================
+LOW
+====================================================================================================
+I1-05  P2, AR12  ssffs: an erase fails and power is cut in the same Format: part of the old volume is left though a
+       file-free sector existed. Going on past a bad sector is wanted (H1-03).
+  Fix: STANDARD and ssffs.md: add "or its erase fails" to the limit.
+  FIXED: the sentence is in the standard and ssffs.md (approved 2026-12-29). No code change.
+I1-06  P3, C08 T03 (= I4-02)  ssffs on NOR: the cause of I4-01 programs units of the lost file's data twice.
+       ssffssim does not trap, as its map forgets units that read erased. No other file is touched.
+  Evidence: s4/bin/nor1: 120 of 2996 lengths. Fix: that of I4-01; let the simulator keep the map.
+  FIXED: with I4-01.
+I1-07  P2, AR03  ssffs: a Remove that returns DEVICE in an outage can have removed the file (_SSFFSVoidName). No
+       code can tell while the flash is silent.
+  Fix: STANDARD and ssffs.md: add the void mark to the limit.
+  FIXED: the sentence is in the standard and ssffs.md (approved 2026-12-29). No code change.
+I2-02  P1, LR01  ssffsr: a cut newer header behind two passed sectors is not looked for if the first reads blank
+       (ssffsr.c:1259). Records appended meanwhile are lost when it reads good.
+  Evidence: s2 d1 2 0 - 9 0 0 1. Fix: look at every sector up to max; weigh closing the head at every boot.
+  FIXED: Mount looks at every sector up to the limit. Test _SSFFSRUTMountPastBad, mutant LR01_pastblank.
+I2-03  P1, LR01 LR15  ssffsr: the same with one bad sector, if the newer header does not read at all at one
+       Mount (_SSFFSRMayBeNewer, ssffsr.c:1231).
+  Evidence: s2 d1 1 0 u 9 0 0 1. Fix: count it as one that may be newer; or a limit in LR01 (STANDARD).
+  FIXED: a header that does not read counts as one that may be newer. Mutant LR01_unreadhdr. The case of
+  two bad sectors and an unread header is a known limit in ssffsr.md.
+I2-04  P1, LR01 LR11  ssffsr: three ways past _SSFFSREraseNewer with two bad sectors: a header that flaps
+       (ssffsr.c:1267), a failed erase that is ignored (1847), Format (2421), after which the old log is back.
+  Evidence: s2 flap.sh; FORMAT=1 d1 2 0 - 9 1 1 1. Fix: set isNewerAfter at 1267; open past the sector whose
+       erase failed; let Format erase or outrank such a header.
+  FIXED, all three. Mutants LR01_flaphdr, LR11_newerleft. What is left is a known limit in ssffsr.md: a
+  weak newer header in a sector that no longer erases.
+I2-05  P1, T03 T04  ssffsr: no unit test has the shapes of I2-01 to I2-04.
+  FIXED: _SSFFSRUTMountPastBad has the five shapes.
+I5-01  P1, ssffs.md  ssffs: _SSFFSFormatScan (ssffs.c:1000) takes the generation of the first header copy that
+       decodes; a keyed Mount judges both. With flash crafted before the Format, old files are listed after OK,
+       or Mount gives KEY after any number of OK Formats.
+  Evidence: s5/h repro_old, repro_fmt. Fix: the highest generation of both copies.
+  FIXED: Format takes a generation only from a header both looks agree on. Test _SSFFSUTFormatBothCopies,
+  mutant AR12_onecopy.
+I6-01  T01  fs_t01_trace.txt: no Limits row for 12 of 46 entries, yet "GAP 0".
+  Fix: add the rows; trace.py fails on a Limits line without one.
+  FIXED: 12 rows added (11 PINNED, 1 PART), trace.py fails on a Limits entry without a row. New tests
+  _SSFFSRUTCutLimits, and cases in _SSFFSUTRemoveVoid and _SSFFSUTMountSectors.
+I6-02  T07  fsfuzz accepts RMFULL whatever the cause (fsfuzz.c:991): a Remove that wrongly gives FULL passes.
+  Fix: only if the name is half void or an operation failed before.
+  FIXED: RMFULL needs a half void or an earlier failure, else it is RMFULLSOUND, not accepted.
+I6-03  T07  fsfuzz accepts TMFVOID without looking for a hidden name (fsfuzz.c:884).
+  Fix: only if an entry was SUSPECT before the call.
+  FIXED: TMFVOID needs a hidden name.
+I6-04  T07  fsfuzz stops holding contents once a sector or unit is bad (isStrict, fsfuzz.c:358): a planted lost
+       write passes. Fix: contents strict in the fail mode; the unmodified module passes 33 such runs.
+  FIXED: contents are judged with a bad sector or unit too. New modes turn and outage.
+I6-05  P2, T02  Unit tests fail at four legal option sets no row has (ssffsr 128 KB sectors with the default
+       record maximum; three ssffs sets). The tests are wrong, not the modules. Fix: s6/report.txt; add a row.
+  FIXED: the tests take all four sets. Rows fsrsec128kp1, fssec512x2, fsfsize40k.
+I6-06  mutants/README.md:84: 394 and 370 should be 410 and 386.
+  FIXED: counted again after the fixes: 423 and 399.
+I6-07  mutants/README.md:40-48 names three ssfnand exceptions, :169-173 five. Five is right.
+  FIXED: the five are named once.
+
+====================================================================================================
+NOTE AND INFO
+====================================================================================================
+I5-02  Note, P1  ssfnand.md, "Crafted flash", does not say that crafted flash can trap a call at every boot.
+  FIXED: ssfnand.md says it.
+I3-02  Note, P2  nandfuzz OpDecay: a false alarm (ssfnand_p512s24 -m 79 -S 770071 -n 1).
+  FIXED: nandfuzz OpDecay knows which programs were acknowledged after the page.
+I1-08  Info, P1  _SSFFSVoidSlot programs after one read that looks erased; decision 18 wants two.
+  FIXED: two reads that agree.
+I2-06  Info, P2  ssffsr.md: a weak bit, not only a wrong read, can undo a repeated Service.
+  FIXED: ssffsr.md says it.
+I4-03  Info, P3  ssffsr: a FROM_LAST reader can stay one record behind for the rest of a mount when a cut Append
+       becomes readable after Mount. A sentence at most.
+  FIXED: ssffsr.md says it.
+I6-08  Info  Small text errors, and two fsfuzz false alarms outside its own configurations. List: s6/report.txt.
+  FIXED: the texts; the two fsfuzz cases are named in its run.sh.
+
+RAN CLEAN
+  497 mutants, 0 not as expected; 482 fsfuzz jobs at a new seed; fsnandcheck 25 of 25 faults and 11 own complete
+  searches; fuzz controls 9 of 9; ctcheck, deadstack, fsrace, fsresources, fsportcheck, fsbuildcheck, optcheck;
+  121 document examples. Own harnesses: ssffs 112,000 random and 366,000 Format histories; ssffsr 267,500;
+  ssfnand 50 M calls; ssfcfg 366,000 rounds; both file systems on ssfnand 198,500 histories.
+
+NOT COVERED BY THE REVIEWERS
+  Real hardware, cross targets, MSVC, the full unit suite, the slow rows, 22 of 29 NAND searches and the 42 walks
+  (their dated entries only). T04 and NT05 were not checked. Of 10 broken ssffs copies, reviewer 1's harness
+  reported 7.

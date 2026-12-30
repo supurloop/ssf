@@ -17,7 +17,7 @@ C04).
 ## Running
 
 ```sh
-unittest/tools/mutants/run.sh                 # all 497, about 4 minutes on 24 CPUs
+unittest/tools/mutants/run.sh                 # all 511, about 10 minutes on 24 CPUs
 unittest/tools/mutants/run.sh 'ssffsr_LR14'   # those whose name matches a regex
 ```
 
@@ -44,8 +44,7 @@ others need 4 KB sectors. Today, the first two
 builds catch every mutant that is caught but `ssffsr_LR07_short`, which needs 1-byte records.
 ssfnand is built with its default options, with no spare and no pre-erased block, and with the
 largest blocks and pages; each build catches every ssfnand mutant that is caught, but for
-`ssfnand_NA12_aheadused`, `ssfnand_NA07_aheadoutage` and `ssfnand_NA14_erasecache` in the one with
-no spare and no pre-erased block.
+five in the one with no spare and no pre-erased block ([ssfnand](#ssfnand)).
 
 ## A patch
 
@@ -81,20 +80,20 @@ survives is a missing test: write the test, show it failing on the mutant, then 
 
 ## By entry
 
-394 mutants of ssffs and ssffsr cover 74 of the 76 entries. The unit tests catch 370; the
+424 mutants of ssffs and ssffsr cover 74 of the 76 entries. The unit tests catch 400; the
 tools catch 19 more. The last column names the mutants that survive the unit tests; the
 sections after the table say why.
 
 | Entry | Promise | Mutants | Caught | Survive |
 |---|---|---|---|---|
-| C01 | Outcome contract | 10 | 10 |  |
+| C01 | Outcome contract | 11 | 11 |  |
 | C02 | Misuse traps | 12 | 12 |  |
 | C03 | No trap, hang or reset from damage | 4 | 4 |  |
 | C04 | Memory safety against any flash contents | 18 | 17 | `ssffsr_C04_fit` |
 | C05 | Mount writes nothing | 2 | 2 |  |
 | C06 | Failed Mount is clean | 2 | 2 |  |
 | C07 | Unmount writes nothing and is optional | 2 | 2 |  |
-| C08 | Flash rules | 12 | 12 |  |
+| C08 | Flash rules | 13 | 13 |  |
 | C09 | Verified writes | 6 | 6 |  |
 | C10 | Damage does not stop the volume | 12 | 11 | `ssffs_C10_held` |
 | C11 | Build and volume compatibility | 6 | 6 |  |
@@ -102,23 +101,23 @@ sections after the table say why.
 | C13 | No heap, bounded RAM | 5 | 0 | `ssffs_C13_heap`, `ssffs_C13_static`, `ssffs_C13_stack`, `ssffsr_C13_vla`, `ssffsr_C13_rec` |
 | C14 | No busy loop | 3 | 3 |  |
 | C15 | Volumes are independent | 4 | 3 | `ssffs_C15_shared` |
-| AR01 | Durability | 6 | 6 |  |
+| AR01 | Durability | 8 | 8 |  |
 | AR02 | Atomic replace | 2 | 2 |  |
 | AR03 | A failed change is not made | 3 | 3 |  |
 | AR04 | Isolation between files | 2 | 2 |  |
-| AR05 | Marginal records never win | 28 | 27 | `ssffs_AR05_AR11_noretired` |
+| AR05 | Marginal records never win | 29 | 28 | `ssffs_AR05_AR11_noretired` |
 | AR06 | Damaged content is detected | 9 | 9 |  |
 | AR07 | Fallback to the previous version | 7 | 7 |  |
 | AR08 | One decay event damages at most one file | 11 | 11 |  |
 | AR09 | The volume stays mountable | 2 | 2 |  |
 | AR10 | Reclaim loses nothing | 10 | 10 |  |
 | AR11 | Deletion lasts | 24 | 23 | `ssffs_AR05_AR11_noretired` |
-| AR12 | Format is all or nothing | 14 | 14 |  |
+| AR12 | Format is all or nothing | 16 | 16 |  |
 | AR13 | Too large, too many, too full are refused whole | 2 | 2 |  |
 | AR14 | Space promises hold | 12 | 12 |  |
 | AR15 | Unchanged write costs nothing | 4 | 4 |  |
 | AR16 | Listing is stable | 1 | 1 |  |
-| AR17 | Worn sectors are fenced off and reported | 4 | 4 |  |
+| AR17 | Worn sectors are fenced off and reported | 6 | 6 |  |
 | AR18 | Counter exhaustion is safe | 3 | 3 |  |
 | AR19 | A transient bad read does not become a loss | 11 | 11 |  |
 | AR20 | Flash that does not answer is not a blank volume | 14 | 14 |  |
@@ -132,7 +131,7 @@ sections after the table say why.
 | AS08 | No timing leak of secrets through branches | 2 | 0 | `ssffs_AS08_ct`, `ssffs_AS08_tag` |
 | AS09 | Standard constructions | 0 | 0 | No mutant: see below |
 | AS10 | Records and headers are authentic | 20 | 19 | `ssffs_AS10_k_live_unchecked` |
-| LR01 | Durability | 10 | 10 |  |
+| LR01 | Durability | 13 | 13 |  |
 | LR02 | Atomic append | 6 | 6 |  |
 | LR03 | Records read back exactly, in order | 12 | 12 |  |
 | LR04 | Failed append | 3 | 3 |  |
@@ -142,11 +141,11 @@ sections after the table say why.
 | LR08 | A cursor is always a record boundary | 3 | 3 |  |
 | LR09 | Damaged data is detected | 2 | 2 |  |
 | LR10 | Decay has a bounded reach | 2 | 2 |  |
-| LR11 | Format is all or nothing | 5 | 5 |  |
+| LR11 | Format is all or nothing | 6 | 6 |  |
 | LR12 | Reset is all or nothing | 3 | 3 |  |
 | LR13 | Flash that does not answer is not a blank volume | 10 | 9 | `ssffsr_LR13_noreread` |
 | LR14 | One bad read is not a loss | 20 | 20 |  |
-| LR15 | A lasting bad unit or sector never stops the log | 20 | 20 |  |
+| LR15 | A lasting bad unit or sector never stops the log | 21 | 21 |  |
 | LR16 | The spare is known blank before use | 3 | 3 |  |
 | LR17 | Even wear | 2 | 2 |  |
 | LR18 | Bounded work per call | 2 | 2 |  |

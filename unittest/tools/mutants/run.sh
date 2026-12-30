@@ -16,7 +16,7 @@
 #                in any thread ("?" if none). Builds with -g and runs each caught mutant again
 #                under gdb (spec T01)
 # Exit:   0 if every result is as its Caught-by line says, else 1. Needs gcc and git (git apply
-#         applies the patches; no repository is needed for that). About 3 minutes on 24 CPUs.
+#         applies the patches; no repository is needed for that). About 10 minutes on 24 CPUs.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)

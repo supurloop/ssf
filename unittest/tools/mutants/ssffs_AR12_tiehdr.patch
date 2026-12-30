@@ -1,0 +1,15 @@
+Control: Format leaves a header of a cut Format that read bad in its scan and good after it: two headers of one generation.
+Entry: AR12
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1119,7 +1119,7 @@
+         if (_SSFFSReadAnyHeader(ctxOpt, NULL, i, &hdr, NULL))
+         {
+             /* Yes, is it one the scan read bad, which would tie with the new volume's? */
+-            if ((hdr.version != SSF_FS_FORMAT_VERSION) || (hdr.generation < newGen)) continue;
++            continue;
+         }
+         /* No, can none of an older volume come back? */
+         else if (_SSFFSMayHeaderReturn(ctxOpt, i, newGen, false) == false) continue;

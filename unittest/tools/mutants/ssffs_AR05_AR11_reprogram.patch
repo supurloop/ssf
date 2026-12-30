@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -3892,7 +3892,7 @@ static void _SSFFSVoidSlot(SSFFSVol_t *v
+@@ -4090,7 +4090,7 @@
  
-     /* Does the status unit not read, or is it marked already? */
-     if ((_SSFFSRead(vol, SSF_FS_STATUS_OFFSET(i, k), status, sizeof(status)) == false) ||
--        (_SSFFSIsErased(status, sizeof(status)) == false)) return;
-+        _SSFFSIsVoid(status)) return;
+     SSF_REQUIRE(vol != NULL);
+ 
+-    if (_SSFFSIsStatusErased(vol, i, k) == false) return;
++    if (_SSFFSIsSlotVoid(vol, i, k)) return;
      memset(status, 0, sizeof(status));
      (void)_SSFFSProgramVerify(vol->ctx, SSF_FS_STATUS_OFFSET(i, k), status, sizeof(status));
  }

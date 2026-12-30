@@ -1,0 +1,15 @@
+Control: Mount looks for a newer header only up to the sector after a blank one.
+Entry: LR01
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1292,7 +1292,7 @@
+     for (back = 1u; back <= max; back++)
+     {
+         j = (uint16_t)((vol->head + back) % vol->sectorCount);
+-        if (isFar && (_SSFFSRMayBeNext(vol, back) == false)) continue;
++        if (isFar) break;
+         if (wasBlank) isFar = true;
+         /* Does the header read good? */
+         if (_SSFFSRReadHeader(vol, vol->ctx, j, h, NULL, NULL))

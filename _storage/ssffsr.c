@@ -1218,21 +1218,57 @@ static bool _SSFFSRIsOtherKey(const uint8_t *key, const SSFFSRHeader_t *h)
 static uint64_t _SSFFSRBoundaryAtOrBefore(SSFFSRVol_t *vol, uint64_t offset);
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if sector i's bad header may be one newer than the head, cut in its program.     */
+/* Returns true if raw may be a header above sequence, whole or cut in its program.              */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRIsRawNewer(const uint8_t *raw, uint32_t sequence)
+{
+    /* Bits not programmed read 1, so its sequence reads no lower than written */
+    SSF_REQUIRE(raw != NULL);
+
+    return (_SSFFSRIsErased(raw, SSF_FSR_HEADER_SIZE) == false) &&
+           ((SSF_GETU32LE(&raw[0]) & SSF_FSR_HEADER_MAGIC) == SSF_FSR_HEADER_MAGIC) &&
+           (SSF_GETU32LE(&raw[16]) > sequence);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if sector i's header may be one newer than the head, or does not read.           */
 /* --------------------------------------------------------------------------------------------- */
 static SSF_NOINLINE bool _SSFFSRMayBeNewer(SSFFSRVol_t *vol, uint16_t i)
 {
-    /* Bits not programmed read 1, so its sequence and start read no lower than written */
+    /* One that does not read may read good later. Its start reads no lower than written either */
     uint8_t raw[SSF_FSR_HEADER_SIZE];
 
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(i < vol->sectorCount);
 
-    return _SSFFSRReadAgain(vol, vol->ctx, SSF_FSR_SECTOR_OFFSET(i), raw, sizeof(raw)) &&
-           (_SSFFSRIsErased(raw, sizeof(raw)) == false) &&
-           ((SSF_GETU32LE(&raw[0]) & SSF_FSR_HEADER_MAGIC) == SSF_FSR_HEADER_MAGIC) &&
-           (SSF_GETU32LE(&raw[16]) > vol->headSequence) &&
+    if (_SSFFSRReadAgain(vol, vol->ctx, SSF_FSR_SECTOR_OFFSET(i), raw, sizeof(raw)) == false)
+    { return true; }
+    return _SSFFSRIsRawNewer(raw, vol->headSequence) &&
            (_SSFFSRGetU64(&raw[20]) >= vol->headStart);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the header back sectors after the head may be the one an open left there.     */
+/* --------------------------------------------------------------------------------------------- */
+static SSF_NOINLINE bool _SSFFSRMayBeNext(SSFFSRVol_t *vol, uint16_t back)
+{
+    /* That has one of two sequences: a bad sector's remains must not close the head at each boot */
+    uint8_t raw[SSF_FSR_HEADER_SIZE];
+    uint32_t sequence;
+    uint32_t expect;
+    uint32_t at;
+
+    SSF_REQUIRE((vol != NULL) && (back < vol->sectorCount));
+
+    at = SSF_FSR_SECTOR_OFFSET(((uint32_t)vol->head + back) % vol->sectorCount);
+    if (_SSFFSRReadAgain(vol, vol->ctx, at, raw, sizeof(raw)) == false) return false;
+    if ((_SSFFSRIsRawNewer(raw, vol->headSequence) == false) ||
+        (_SSFFSRGetU64(&raw[20]) < vol->headStart)) return false;
+    sequence = SSF_GETU32LE(&raw[16]);
+    expect = vol->headSequence + back;
+    /* One with nothing of its sequence there says no more than an erased header */
+    return (sequence != 0xfffffffful) &&
+           (((sequence & expect) == expect) || ((sequence & (expect + 1u)) == (expect + 1u)));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1240,23 +1276,24 @@ static SSF_NOINLINE bool _SSFFSRMayBeNewer(SSFFSRVol_t *vol, uint16_t i)
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSRMountIsMisread(SSFFSRVol_t *vol, SSFFSRHeader_t *h)
 {
-    /* An open passes over bad sectors, which may hold good old headers: all in a row are looked */
-    /* at. A blank header ends the row, but the sector after it may be one an open got to        */
+    /* An open passes over bad sectors, which may hold good old headers, or erased ones. After   */
+    /* the sector past an erased one only what an open could have written there counts           */
     uint16_t max;
     uint16_t back;
     uint16_t j;
     bool isFirstGood = false;
-    bool isEnd = false;
+    bool isFar = false;
     bool wasBlank = false;
 
     SSF_REQUIRE((vol != NULL) && (h != NULL));
 
     vol->isNewerAfter = false;
     max = SSF_MIN((uint16_t)(vol->sectorCount - 1u), (uint16_t)(SSF_FSR_MAX_PASSED + 1u));
-    for (back = 1u; (back <= max) && (isEnd == false); back++)
+    for (back = 1u; back <= max; back++)
     {
         j = (uint16_t)((vol->head + back) % vol->sectorCount);
-        isEnd = wasBlank;
+        if (isFar && (_SSFFSRMayBeNext(vol, back) == false)) continue;
+        if (wasBlank) isFar = true;
         /* Does the header read good? */
         if (_SSFFSRReadHeader(vol, vol->ctx, j, h, NULL, NULL))
         {
@@ -1264,7 +1301,11 @@ static bool _SSFFSRMountIsMisread(SSFFSRVol_t *vol, SSFFSRHeader_t *h)
             if (back == 1u) isFirstGood = true;
             if (_SSFFSRIsHeaderOurs(h, j, vol->sectorCount) && (h->sequence > vol->headSequence))
             {
-                if (back > 1u) vol->isSkipNext = true;
+                if (back > 1u)
+                {
+                    vol->isSkipNext = true;
+                    vol->isNewerAfter = true;
+                }
                 return true;
             }
         }
@@ -1800,7 +1841,7 @@ static SSFFSROutcome_t _SSFFSROpenAt(SSFFSRVol_t *vol, uint8_t passed, uint64_t 
     /* Did the header program fail? */
     if (_SSFFSRProgramVerify(vol->ctx, SSF_FSR_SECTOR_OFFSET(s), buf, sizeof(buf)) == false)
     {
-        /* Yes, s may be Mount's head now: close the old one; a retry never goes back before s */
+        /* Yes, s may be Mount's head now: close the old one; none before s until s is erased */
         vol->isHeadClosed = true;
         vol->spareBase = passed;
         return SSF_FSR_OUTCOME_DEVICE;
@@ -1829,23 +1870,44 @@ static SSFFSROutcome_t _SSFFSROpenAt(SSFFSRVol_t *vol, uint8_t passed, uint64_t 
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Erases the sectors past the spare whose bad header may be newer than the head's.              */
+/* Returns true if sector j has no header that may be newer than the head's, erased if it had.   */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSREraseNewer(SSFFSRVol_t *vol)
+static bool _SSFFSREraseIfNewer(SSFFSRVol_t *vol, uint16_t j)
 {
-    /* Such a header that reads good later would outrank the next head; a failure is ignored */
+    /* Such a header that reads good later would outrank the next head */
+    bool isNewer;
+    bool isAnswering;
+
+    SSF_REQUIRE(vol != NULL);
+
+    vol->readGuard = SSF_FSR_GUARD_ON;
+    isNewer = _SSFFSRMayBeNewer(vol, j);
+    isAnswering = (vol->readGuard != SSF_FSR_GUARD_SILENT);
+    vol->readGuard = SSF_FSR_GUARD_OFF;
+    /* An erase while no header reads could land on good records */
+    if (isAnswering == false) return false;
+    return (isNewer == false) || _SSFFSREraseVerify(vol->ctx, j);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Erases the headers past the spare that may be newer; false if the flash does not answer.      */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSREraseNewer(SSFFSRVol_t *vol)
+{
+    /* A sector that no longer erases is left: the log must go on */
     uint16_t max;
     uint16_t back;
-    uint16_t j;
 
     SSF_REQUIRE(vol != NULL);
 
     max = SSF_MIN((uint16_t)(vol->sectorCount - 1u), (uint16_t)(SSF_FSR_MAX_PASSED + 1u));
     for (back = 2u; back <= max; back++)
     {
-        j = (uint16_t)((vol->head + back) % vol->sectorCount);
-        if (_SSFFSRMayBeNewer(vol, j)) (void)_SSFFSREraseVerify(vol->ctx, j);
+        if ((_SSFFSREraseIfNewer(vol, (uint16_t)(((uint32_t)vol->head + back) %
+                                                 vol->sectorCount)) == false) &&
+            (_SSFFSRIsAnswering(vol->ctx, vol->sectorCount) == false)) return false;
     }
+    return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1865,7 +1927,11 @@ static SSFFSROutcome_t _SSFFSROpenSector(SSFFSRVol_t *vol, uint64_t streamStart,
 
     /* An erase-ahead still unfinished is finished first */
     if (vol->spareState == SSF_FSR_SPARE_ERASING) (void)_SSFFSRFinishErase(vol);
-    if (vol->isNewerAfter) _SSFFSREraseNewer(vol);
+    if (vol->isNewerAfter && (_SSFFSREraseNewer(vol) == false)) return SSF_FSR_OUTCOME_DEVICE;
+    /* Did a header program fail? With none of those headers left, the first is tried again */
+    while ((vol->spareBase > 0) &&
+           _SSFFSREraseIfNewer(vol, (uint16_t)(((uint32_t)vol->head + 1u + vol->spareBase) %
+                                               vol->sectorCount))) vol->spareBase--;
 
     /* Never as far as the head, the only sector sure to hold the volume */
     max = SSF_MIN((uint16_t)(vol->sectorCount - 2u), (uint16_t)SSF_FSR_MAX_PASSED);
@@ -2416,6 +2482,44 @@ static bool _SSFFSRFormatLook(void *ctxOpt, uint16_t sectorCount, const uint8_t 
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if sector i's header may read above sequence, now or later (Format).             */
+/* --------------------------------------------------------------------------------------------- */
+static SSF_NOINLINE bool _SSFFSRFormatIsNewer(void *ctxOpt, uint16_t i, uint32_t sequence)
+{
+    uint8_t raw[SSF_FSR_HEADER_SIZE];
+
+    SSF_REQUIRE(i != 0xffffu);
+
+    if (_SSFFSRReadAgain(NULL, ctxOpt, SSF_FSR_SECTOR_OFFSET(i), raw, sizeof(raw)) == false)
+    { return true; }
+    return _SSFFSRIsRawNewer(raw, sequence);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Erases the new head's spare and headers that may read above sequence; false if flash is silent */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRFormatErase(void *ctxOpt, uint16_t sectorCount, uint16_t head,
+                               uint32_t sequence)
+{
+    /* A header an open was cut in may read good later, newer than this one: the old log is back */
+    uint16_t i;
+    uint16_t j;
+
+    SSF_REQUIRE(sectorCount >= SSF_FSR_MIN_SECTORS);
+    SSF_REQUIRE(head < sectorCount);
+
+    for (i = 1; i < sectorCount; i++)
+    {
+        j = (uint16_t)(((uint32_t)head + i) % sectorCount);
+        /* Did the erase fail? A bad sector is left, unless the flash does not answer at all */
+        if (((i == 1u) || _SSFFSRFormatIsNewer(ctxOpt, j, sequence)) &&
+            (_SSFFSREraseVerify(ctxOpt, j) == false) &&
+            (_SSFFSRIsAnswering(ctxOpt, sectorCount) == false)) return false;
+    }
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if the volume was formatted, else false with the reason in *outcomeOutOpt.       */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, size_t keyLen,
@@ -2535,10 +2639,9 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, siz
     }
 #endif /* SSF_FSR_ENABLE_ENCRYPTION */
 
-    /* Did the spare's erase fail? Then it is left to the first open, if the flash answers at all */
-    if (isDone && (scan.isExhausted == false) &&
-        (_SSFFSREraseVerify(ctxOpt, (uint16_t)((scan.head + 1u) % sectorCount)) == false))
-    { isDone = _SSFFSRIsAnswering(ctxOpt, sectorCount); }
+    /* A restart has erased the others already */
+    if (isDone && (scan.isExhausted == false))
+    { isDone = _SSFFSRFormatErase(ctxOpt, sectorCount, scan.head, hdr.sequence); }
     _SSFFSRSetOutcome(outcomeOutOpt, isDone ? SSF_FSR_OUTCOME_OK : SSF_FSR_OUTCOME_DEVICE);
     return isDone;
 }

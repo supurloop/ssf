@@ -66,12 +66,12 @@ extern "C" {
     (2304u + ((SSF_FSR_WORK_BUF_SIZE > 64u) ? (((SSF_FSR_WORK_BUF_SIZE - 63u) / 2u) * 8u) : 0u))
 #endif
 
-/* 1 to run the decay unit test on every bit of its volume (slow), else 0 (stream_plan 21) */
+/* 1 to run the decay unit test on every bit of its volume (slow), else 0 */
 #ifndef SSF_FSR_EXHAUSTIVE_UNIT_TEST
 #define SSF_FSR_EXHAUSTIVE_UNIT_TEST (0u)
 #endif
 
-/* 1 to run the long endurance unit test and print its report (slow), else 0 (stream_plan 22) */
+/* 1 to run the long endurance unit test and print its report (slow), else 0 */
 #ifndef SSF_FSR_ENDURANCE_TEST
 #define SSF_FSR_ENDURANCE_TEST (0u)
 #endif

@@ -8649,6 +8649,91 @@ static void _SSFFSRUTFailGoesOn(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests a log with a unit that never programs again, torn or with no effect (J1-03): in a  */
+/* header copy, at the start of the records, further on and at the end of a sector. An Append    */
+/* that meets it may fail; the next one works, and the log reads after a Mount, also with a      */
+/* Mount before each Append. That is left out with no effect at a record: a Mount forgets the    */
+/* failed try (J1-05 of wip/fs_audit_9.txt).                                                     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTBadProgram(void)
+{
+    static const uint32_t offs[] =
+    {
+        0, SSF_FSR_RECORD_AREA / 2u, SSF_FSR_RECORD_AREA,
+        SSF_FSR_RECORD_AREA + SSF_FSR_PROGRAM_UNIT, SSF_FSR_SECTOR_SIZE / 2u,
+        SSF_FSR_SECTOR_SIZE - SSF_FSR_PROGRAM_UNIT
+    };
+    SSFFSRVol_t vol;
+    SSFFSROutcome_t outcome;
+    SSFFSRReader_t reader;
+    static uint8_t data[SSF_FSR_MAX_RECORD];
+    static uint8_t buf[SSF_FSR_MAX_RECORD];
+    size_t got;
+    const size_t len = SSF_MIN((size_t)SSF_FSR_MAX_RECORD, (size_t)40u);
+    uint32_t fails;
+    uint32_t n;
+    uint8_t face;
+    uint8_t w;
+    uint8_t last = 0xffu;
+    bool isClean;
+    bool isBoots;
+
+    memset(data, 0x5a, sizeof(data));
+    for (face = 0; face < 4u; face++)
+    {
+        isClean = ((face & 1u) != 0);
+        isBoots = (face >= 2u);
+        for (w = 0; w < (sizeof(offs) / sizeof(offs[0])); w++)
+        {
+            if (isClean && isBoots && (offs[w] >= SSF_FSR_RECORD_AREA)) continue;
+            _SSFFSRUTFreshVolume(&vol);
+            SSF_ASSERT(SSFFSSimSetBadProgramKind(&_ssfFSRUTSim, (2u * SSF_FSR_SECTOR_SIZE) +
+                                                 (offs[w] - (offs[w] % SSF_FSR_PROGRAM_UNIT)),
+                                                 isClean ? SSF_FS_SIM_FAIL_CLEAN :
+                                                           SSF_FS_SIM_FAIL_TORN));
+            fails = 0;
+            for (n = 0; vol.headSequence < (2u * SSF_FSR_UT_SECTORS); n++)
+            {
+                SSF_ASSERT(n < 1000000ul);
+                if (isBoots)
+                {
+                    SSFFSRUnmount(&vol);
+                    SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+                }
+                (void)SSFFSRAppend(&vol, data, len, &outcome);
+                SSF_ASSERT((outcome == SSF_FSR_OUTCOME_OK) || (outcome == SSF_FSR_OUTCOME_DEVICE));
+                fails = (outcome == SSF_FSR_OUTCOME_OK) ? 0 : (fails + 1u);
+                SSF_ASSERT(fails <= 1u);
+            }
+            /* After a Mount every record in the window reads, the newest one last; the one that */
+            /* failed may read as damage, once                                                    */
+            data[0] = (uint8_t)w;
+            SSF_ASSERT(SSFFSRAppend(&vol, data, len, &outcome) ||
+                       SSFFSRAppend(&vol, data, len, &outcome));
+            SSFFSRUnmount(&vol);
+            SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+            SSFFSRReaderInit(&vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+            for (n = 0, fails = 0; ; )
+            {
+                if (SSFFSRReadRecord(&vol, &reader, buf, sizeof(buf), &got, &outcome))
+                {
+                    SSF_ASSERT((got == len) && (memcmp(&buf[1], &data[1], len - 1u) == 0));
+                    last = buf[0];
+                    n++;
+                }
+                else if (outcome == SSF_FSR_OUTCOME_CORRUPT) fails++;
+                else break;
+            }
+            SSF_ASSERT((outcome == SSF_FSR_OUTCOME_END) && (n > 1u) && (fails <= 1u));
+            SSF_ASSERT(last == w);
+            data[0] = 0x5au;
+            SSFFSRUnmount(&vol);
+            _SSFFSRUTSimDeInit();
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests a log with a sector that never erases again (F7-03): every Append, Reset and       */
 /* Format still works, no reader sees a gap, Mount agrees, also after a cut at each op.          */
 /* --------------------------------------------------------------------------------------------- */
@@ -11603,6 +11688,7 @@ void SSFFSRUnitTest(void)
     _SSFFSRUTTornGap();
     _SSFFSRUTOpenLanded();
     _SSFFSRUTBadSector();
+    _SSFFSRUTBadProgram();
     _SSFFSRUTSilentErase();
     _SSFFSRUTOpenBounds();
     _SSFFSRUTHeaderReadFail();

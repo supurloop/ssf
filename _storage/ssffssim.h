@@ -89,7 +89,7 @@ typedef enum
 /* Most read faults one instance arms at once */
 #define SSF_FS_SIM_MAX_READ_FAULTS (8u)
 
-/* Most units SSFFSSimSetBadProgram() marks at once */
+/* Most units SSFFSSimSetBadProgram() and SSFFSSimSetBadProgramKind() mark at once */
 #define SSF_FS_SIM_MAX_BAD_PROGRAM (8u)
 
 /* Sectors SSFFSSimSetBadErase() can mark: those below this */
@@ -151,6 +151,7 @@ typedef struct
     uint32_t weakLen;                  /* 0 if none */
     uint8_t weak[SSF_FS_SIM_MAX_WEAK]; /* A set bit: that bit of the range is weak */
     uint32_t badProgram[SSF_FS_SIM_MAX_BAD_PROGRAM];   /* Units whose every program fails */
+    uint8_t badProgramKind[SSF_FS_SIM_MAX_BAD_PROGRAM];   /* SSFFSSimFail_t: TORN or CLEAN */
     uint8_t badProgramCount;
     uint8_t badReadFill;               /* What the next failed read leaves in dataOut */
     uint8_t *unitMap;                  /* A set bit: that unit was programmed since its erase */
@@ -190,6 +191,7 @@ void SSFFSSimFlipBit(SSFFSSim_t *sim, uint32_t offset, uint8_t bit);
 bool SSFFSSimSetUnreadable(SSFFSSim_t *sim, uint32_t offset);
 bool SSFFSSimSetBadErase(SSFFSSim_t *sim, uint32_t offset);
 bool SSFFSSimSetBadProgram(SSFFSSim_t *sim, uint32_t offset);
+bool SSFFSSimSetBadProgramKind(SSFFSSim_t *sim, uint32_t offset, SSFFSSimFail_t kind);
 bool SSFFSSimSetMarginal(SSFFSSim_t *sim, uint32_t offset, uint8_t bit);
 void SSFFSSimSetMarginalHold(SSFFSSim_t *sim, bool isHeld);
 void SSFFSSimSetWeak(SSFFSSim_t *sim, uint32_t offset, size_t len);

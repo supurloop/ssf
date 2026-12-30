@@ -381,19 +381,23 @@ static void _SSFFSSimReadMarginal(SSFFSSim_t *sim, uint32_t offset, uint8_t *dat
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if any unit marked for failing programs lies in [offset, offset + len).          */
+/* Returns how a program of [offset, offset + len) fails for the marked units in it, or NORMAL.  */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSSimIsBadProgram(const SSFFSSim_t *sim, uint32_t offset, size_t len)
+static SSFFSSimOp_t _SSFFSSimBadProgramOp(const SSFFSSim_t *sim, uint32_t offset, size_t len)
 {
+    /* With units of both kinds in it nothing lands */
+    SSFFSSimOp_t op = SSF_FS_SIM_OP_NORMAL;
     uint8_t i;
 
     SSF_REQUIRE(sim != NULL);
 
     for (i = 0; i < sim->badProgramCount; i++)
     {
-        if ((sim->badProgram[i] >= offset) && ((sim->badProgram[i] - offset) < len)) return true;
+        if ((sim->badProgram[i] < offset) || ((sim->badProgram[i] - offset) >= len)) continue;
+        if (sim->badProgramKind[i] == (uint8_t)SSF_FS_SIM_FAIL_CLEAN) return SSF_FS_SIM_OP_FAIL;
+        op = SSF_FS_SIM_OP_FAIL_TORN;
     }
-    return false;
+    return op;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -711,9 +715,8 @@ bool SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len
     { SSF_REQUIRE((sim->unitMap[i / 8u] & (1u << (i % 8u))) == 0); }
 
     op = _SSFFSSimNextOp(sim);
-    /* Does a unit that fails every program tear this one? A cut, armed failure or power off wins */
-    if ((op == SSF_FS_SIM_OP_NORMAL) && _SSFFSSimIsBadProgram(sim, offset, len))
-    { op = SSF_FS_SIM_OP_FAIL_TORN; }
+    /* A unit that fails every program may fail this one. A cut, armed failure or power off wins */
+    if (op == SSF_FS_SIM_OP_NORMAL) op = _SSFFSSimBadProgramOp(sim, offset, len);
     if (op != SSF_FS_SIM_OP_NORMAL) _SSFFSSimUnitsFault(sim);
     switch (op)
     {
@@ -1161,17 +1164,29 @@ bool SSFFSSimSetWeakErased(SSFFSSim_t *sim, bool isErased)
 /* --------------------------------------------------------------------------------------------- */
 bool SSFFSSimSetBadProgram(SSFFSSim_t *sim, uint32_t offset)
 {
+    return SSFFSSimSetBadProgramKind(sim, offset, SSF_FS_SIM_FAIL_TORN);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* The same, failing as kind: TORN (part landed) or CLEAN (nothing); false if the table is full. */
+/* --------------------------------------------------------------------------------------------- */
+bool SSFFSSimSetBadProgramKind(SSFFSSim_t *sim, uint32_t offset, SSFFSSimFail_t kind)
+{
     uint32_t unit;
+    uint8_t i;
 
     SSF_REQUIRE(sim != NULL);
     SSF_REQUIRE(sim->magic == SSF_FS_SIM_MAGIC);
     SSF_REQUIRE(offset < sim->memSize);
+    SSF_REQUIRE((kind == SSF_FS_SIM_FAIL_TORN) || (kind == SSF_FS_SIM_FAIL_CLEAN));
 
     unit = offset - (offset % (uint32_t)sim->programUnit);
-    if (_SSFFSSimIsBadProgram(sim, unit, sim->programUnit)) return true;
-    if (sim->badProgramCount >= SSF_FS_SIM_MAX_BAD_PROGRAM) return false;
-    sim->badProgram[sim->badProgramCount] = unit;
-    sim->badProgramCount++;
+    /* Is it marked already? Then it takes the new kind */
+    for (i = 0; (i < sim->badProgramCount) && (sim->badProgram[i] != unit); i++) { }
+    if (i >= SSF_FS_SIM_MAX_BAD_PROGRAM) return false;
+    sim->badProgram[i] = unit;
+    sim->badProgramKind[i] = (uint8_t)kind;
+    if (i == sim->badProgramCount) sim->badProgramCount++;
     return true;
 }
 

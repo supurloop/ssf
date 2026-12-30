@@ -867,18 +867,22 @@ T03  Faults. The simulator can produce every class F02 to F07 and every shape F0
      every break of C08. What it cannot produce is listed, and has a targeted test or an argument.
      Listed (ssffssim.md): pages; an op that disturbs another unit or sector; decay by wear or
      time; stale data read as success; a busy program; a failure that lasts, other than an erase
-     that always fails with no effect and a program that always fails torn (F03 "lasting": a
-     program that always reports success and does not land, or always lands and reports failure, or
-     always fails with no effect; an erase that always fails torn, late or without a status.
-     Argument: each kind is produced once at any operation index, the two lasting forms cover a
-     place that fails every time, and a failure armed for an operation wins over them, so a test
-     can mix the kinds on a bad unit or sector; C1-04). A cut erase that clears bits is produced
-     (SSF_FS_SIM_CUT_CLEARS), as are a unit whose programs always fail and a failed program with
-     part of its bits landed. C08 is trapped per unit with SSFFSSimTrackUnits(), which the fuzzers
-     turn on; a unit that reads erased is forgotten at a simulated fault (C08's limit). A failed
-     read writes to the buffer, in both simulators and every time: in turn a pattern, 0xFF and
-     zeros (ssfnandsim: with an ECC result of OK), so every test and fuzzer with a read fault
-     covers it (C9-10; mutants ssffs_C08_badread and ssfnand_NA10_badread).
+     that always fails with no effect and a program that always fails, torn or with no effect (F03
+     "lasting": a program that always reports success and does not land, or always lands and reports
+     failure; an erase that always fails torn, late or without a status. Argument: each kind is
+     produced once at any operation index. A program that does not land is found by its read-back,
+     whatever it reported, and is then handled as one that fails with no effect; one that lands
+     reads back good and costs nothing. An erase that fails is found by its status or by the blank
+     check, and its sector is left out either way. A failure armed for an operation wins over the
+     lasting ones, so a test can mix the kinds on a bad unit or sector; C1-04). With each lasting
+     form of a program, tests check that later writes succeed, not only that no file is lost
+     (amended 2026-12-30, J1-03). A cut erase that clears bits is produced (SSF_FS_SIM_CUT_CLEARS),
+     as are a unit whose programs always fail and a failed program with part of its bits landed. C08
+     is trapped per unit with SSFFSSimTrackUnits(), which the fuzzers turn on; a unit that reads
+     erased is forgotten at a simulated fault (C08's limit). A failed read writes to the buffer, in
+     both simulators and every time: in turn a pattern, 0xFF and zeros (ssfnandsim: with an ECC
+     result of OK), so every test and fuzzer with a read fault covers it (C9-10; mutants
+     ssffs_C08_badread and ssfnand_NA10_badread).
 T04  Cuts. Each call that writes is cut at every operation index it has, in each shape, from each
      state that changes its path (fresh, full, reserve in use, erase in flight, after a failure,
      during recovery), followed by Mount, a full check, and further use.

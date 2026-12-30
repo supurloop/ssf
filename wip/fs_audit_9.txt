@@ -24,8 +24,8 @@ VERDICT
   ssffs: no data loss found. New is that writes stop for good on one bad program unit (J1-01, J1-02).
   ssffsr: only P1 cases are left, each with a weak bit in a header past sectors that failed.
 
-STATUS    2026-12-30: all fixed but J1-03, which needs a new text in T03 and a change of the simulator.
-          No fix but that of J1-01 (AR17) changed the standard.
+STATUS    2026-12-30: all fixed. J1-01 changed AR17 and J1-03 changed T03, both with the owner's approval.
+          The work on J1-03 found J1-04 and J1-05, which are OPEN.
           Seen while fixing, on ssfnand.c as it was: nandfuzz p512s4 mode 33, seed 1300214, says a write found no
           block left. There were 2 cuts since the last acknowledged write, so NP13 asks for 8 blocks beyond the
           sectors, and there are 6. The tester counted one unsure block, not the 2 cuts: a false alarm. It now
@@ -40,6 +40,10 @@ STATUS    2026-12-30: all fixed but J1-03, which needs a new text in T03 and a c
           limit of AR05. p16s512 fail, 4 sectors, seed 6302: a file still OLDER_VERSION after a cut Format.
           A third is corrected: p16s512 decayN, 3 sectors, seed 1400074: an older empty version that reads
           OLDER_VERSION was taken for the new empty one, whose write was cut.
+          Seed 1600001, ssffs.c as committed in 08231ead: p16s512 fail, seed 1600045, is that of seed 6302 again.
+          p16s4k forge, 5 sectors, seed 1600021: Mount gives TOO_MANY_FILES after a forged copy over sector 2,
+          slot 0. By reading the history only, not traced: the forger destroyed a genuine deletion record, so a
+          removed name came back beside 8 files (AS10's limit; an attacker can always erase, N06).
 
 ====================================================================================================
 MEDIUM
@@ -119,6 +123,15 @@ J5-01  P4, LS04 LR09, ssffs.md, ssffsr.md  ssffs, ssffsr: "the buffer is zeroed"
 J1-03  P2, T03  The argument that the simulator's two lasting failures cover a program that never lands is wrong:
        J1-02 is the counterexample.
   Fix: a lasting no-effect program in the simulator, with a check that writes go on. STANDARD: T03.
+  FIXED: SSFFSSimSetBadProgramKind(). Tests of both kinds: _SSFFSUTBadUnit, _SSFFSRUTBadProgram; fsfuzz uses it.
+J1-04  P2 (found with J1-03, OPEN)  ssffs: a slot whose first unit never programs, with nothing landing, stops
+       writes for good on a device that boots often: with fewer than 3 writes a boot every write gives DEVICE.
+       RAM counts the failed tries, two close the sector (J1-02), and a Mount forgets them and finds the place
+       blank. No file is lost, and three writes in one session do go on.
+  Evidence: lead/dbg/ssffs_ut.c, Probe: 4 sectors, slot 1, 1 or 2 writes a boot: 0 of 600 OK.
+J1-05  P2, LR15 (found with J1-03, OPEN)  ssffsr: the same where a record's first program meets such a unit, with
+       one Append a boot. A second Append in the same session goes on.
+  Evidence: lead/dbg/ssffsr_ut.c, Probe: 4 KB sectors, one Append a boot: 189 of 189 fail once it is met.
 J6-01  T01  fs_t01_trace.txt has one line an entry, not one a limit: about ten limits have no test that was found
        (list: s6/report.txt), yet read PINNED or SEE. Tests under other names may exist.
   Fix: one line a limit, GAP or PART where it is so.

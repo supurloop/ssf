@@ -3,6 +3,17 @@ SLOW RUNS OF THE STORAGE TESTS (T12 of wip/fs_fsr_assurance_spec.txt)
 The parts of the evidence for ssffs, ssffsr and ssfnand that no quick run covers. Run them again
 after a change to one of the modules or to a simulator, and replace the entry below.
 
+2026-12-30, after the entry below: ssffssim.c gets a unit whose programs fail with no effect (J1-03),
+            with tests of it (git hash-object: ssffssim.c 45277987; the others as below). Same host.
+            All pass but as said here. The rows below that are not named here stand.
+
+  features.sh: the 51 quick rows of ssffs, ssffsr and their simulator, and fsendure, fsexhaust, fsrexhaust,
+  fsrexhaustp1, fsrendure, nandupperall and thread0. In thread0 SSFSMUnitTest failed a timing check
+  under load (ssfsm_ut.c:1375); alone it passed five times. All the storage tests of the row passed.
+  tools/fsfuzz/run.sh, seed 1600001: 570 jobs, 2 failed, neither by this change: see the STATUS of
+  wip/fs_audit_9.txt. mutants/run.sh for AR01, AR17, LR02, LR04 and LR15: 42, 0 not as expected.
+  Cross targets: the four modes below, 12 pass each.
+
 2026-12-30, the fixes of audit 9 (wip/fs_audit_9.txt; J1-01 to J2-04 were committed before, in c8e727fa
             and db832a45, the rest not yet) (git hash-object: ssffs.c 85ca47d1, ssffsr.c 218bbd65,
             ssfnand.c 12f8f981, ssffssim.c 9922b476, ssfnandsim.c fe067d72, ssfcfg.c 33ef8756). Same

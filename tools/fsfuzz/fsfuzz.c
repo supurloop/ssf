@@ -79,7 +79,6 @@ static bool gFormatResolving;
 static int gFlavour;
 static uint32_t gOp;
 static bool gBadSector;        /* A sector never erases, or a unit never programs, again in this history */
-static uint32_t gDeadUnit = 0xffffffffu; /* Programs over the unit at this offset fail, and nothing lands */
 static void dumpVol(const char *why);
 static const uint8_t *keyOpt(void);
 static size_t keyLen(void);
@@ -279,8 +278,6 @@ bool __wrap_SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, siz
     bool wasOff = gSim.isPoweredOff;
     bool r;
     bool saved = false;
-    /* The dead unit stops the whole program: none of it lands (F03, lasting; J1-02) */
-    if (!wasOff && gDeadUnit >= offset && gDeadUnit < offset + len) return false;
     if (!wasOff && len <= sizeof(gPre) && (size_t)offset + len <= sizeof(gMem))
     { memcpy(gPre, &gMem[offset], len); saved = true; }
     if (!wasOff) slotNote(offset, data, len);
@@ -1509,6 +1506,7 @@ static void inject(void)
     /* (A1-02); the same oracle as with the sector                                         */
     if (gMode == M_FAIL && (gSeed % 4u) == 1u && gOp == 40u + (uint32_t)(gSeed % 97u) && !gBadSector)
     {
+        bool isDead;
         uint32_t bu = (uint32_t)((gSeed * 2654435761ull) % ((uint64_t)gNSec * SS));
         /* Half of them hit a header or the start of a slot, where the volume could stop for good */
         if ((gSeed / 8u) % 2u == 0)
@@ -1519,11 +1517,11 @@ static void inject(void)
             else bu += SSF_FS_HEADER_REGION + ((at % 4u) * SSF_FS_SLOT_REGION);
         }
         bu -= bu % SSF_FS_PROGRAM_UNIT;
-        /* Half fail torn, half with nothing landing */
-        if ((gSeed / 4u) % 2u == 0) (void)SSFFSSimSetBadProgram(&gSim, bu);
-        else gDeadUnit = bu;
+        /* Half fail torn, half with nothing landing (J1-02, J1-03) */
+        isDead = ((gSeed / 4u) % 2u != 0);
+        (void)SSFFSSimSetBadProgramKind(&gSim, bu, isDead ? SSF_FS_SIM_FAIL_CLEAN : SSF_FS_SIM_FAIL_TORN);
         gBadSector = true;
-        tr("the unit at %u never programs again%s", bu, (gDeadUnit == bu) ? ", nothing lands" : "");
+        tr("the unit at %u never programs again%s", bu, isDead ? ", nothing lands" : "");
     }
     if (gMode == M_FAIL)
     {
@@ -1672,7 +1670,6 @@ static void history(void)
     SSFFSSimInit(&gSim, gMem, sizeof(gMem), (uint16_t)gNSec, SS, SSF_FS_PROGRAM_UNIT, gEC);
     SSFFSSimTrackUnits(&gSim, gUnits, sizeof(gUnits));
     gBadSector = false;
-    gDeadUnit = 0xffffffffu;
     memset(simSeed, 0, sizeof(simSeed));
     memcpy(simSeed, &gSeed, sizeof(gSeed));
     SSFFSSimSetSeed(&gSim, simSeed, sizeof(simSeed));

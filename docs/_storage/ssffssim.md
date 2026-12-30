@@ -66,8 +66,9 @@ injects power cuts, device failures, bit decay and read errors.
   fails with no effect. It counts as an op. A cut or an armed failure on the same op wins, with
   its own effect: an armed `LATE` failure erases the sector. The mark holds again on the next op.
 - **Bad units** ([`SSFFSSimSetBadProgram()`](#ssffssimsetbadprogram)): every program that touches
-  a marked unit fails as `SSF_FS_SIM_FAIL_TORN` does, for good; an erase does not mend it. A cut or
-  an armed failure on the same op wins, with its own effect: an armed `LATE` failure programs the
+  a marked unit fails as `SSF_FS_SIM_FAIL_TORN` does, for good; an erase does not mend it. With
+  [`SSFFSSimSetBadProgramKind()`](#ssffssimsetbadprogramkind) it can fail as `SSF_FS_SIM_FAIL_CLEAN`
+  does instead: nothing of the program lands, and the place still reads erased. A cut or an armed failure on the same op wins, with its own effect: an armed `LATE` failure programs the
   unit. The mark holds again on the next op.
 - **Programmed once** ([`SSFFSSimTrackUnits()`](#ssffssimtrackunits)): with a map, a second
   program of a unit between erases of its sector traps, also where the first left the unit reading
@@ -216,6 +217,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 | [`bool SSFFSSimSetUnreadable(sim, offset)`](#ssffssimsetunreadable) | Make a unit fail reads |
 | [`bool SSFFSSimSetBadErase(sim, offset)`](#ssffssimsetbaderase) | Make a sector never erase again |
 | [`bool SSFFSSimSetBadProgram(sim, offset)`](#ssffssimsetbadprogram) | Make every program of a unit fail |
+| [`bool SSFFSSimSetBadProgramKind(sim, offset, kind)`](#ssffssimsetbadprogramkind) | Make every program of a unit fail torn or with no effect |
 | [`bool SSFFSSimSetMarginal(sim, offset, bit)`](#ssffssimsetmarginal) | Make a bit read either way at random |
 | [`void SSFFSSimSetMarginalHold(sim, isHeld)`](#ssffssimsetmarginalhold) | Make marginal bits hold a value for a power cycle |
 | [`void SSFFSSimSetWeak(sim, offset, len)`](#ssffssimsetweak) | Make the programmed bits of a range weak, reading erased |
@@ -657,6 +659,28 @@ an armed failure on the same op wins. Reads and erases still work. Not an op; wo
 |-----------|-----------|------|-------------|
 | `sim` | in-out | `SSFFSSim_t *` | Initialized instance |
 | `offset` | in | `uint32_t` | Byte offset in the device |
+
+**Returns:** `true` if the unit is (now) marked; `false` if `SSF_FS_SIM_MAX_BAD_PROGRAM` (8)
+units are already marked.
+
+<a id="ssffssimsetbadprogramkind"></a>
+
+### [↑](#functions) [`bool SSFFSSimSetBadProgramKind()`](#functions)
+
+```c
+bool SSFFSSimSetBadProgramKind(SSFFSSim_t *sim, uint32_t offset, SSFFSSimFail_t kind);
+```
+
+As [`SSFFSSimSetBadProgram()`](#ssffssimsetbadprogram), with the way the programs fail. With
+`SSF_FS_SIM_FAIL_CLEAN` nothing of a program that touches the unit lands, in its other units
+neither, and it is not counted. A unit already marked takes the new kind. A program that touches
+units of both kinds fails as `SSF_FS_SIM_FAIL_CLEAN`.
+
+| Parameter | Direction | Type | Description |
+|-----------|-----------|------|-------------|
+| `sim` | in-out | `SSFFSSim_t *` | Initialized instance |
+| `offset` | in | `uint32_t` | Byte offset in the device |
+| `kind` | in | `SSFFSSimFail_t` | `SSF_FS_SIM_FAIL_TORN` or `SSF_FS_SIM_FAIL_CLEAN` |
 
 **Returns:** `true` if the unit is (now) marked; `false` if `SSF_FS_SIM_MAX_BAD_PROGRAM` (8)
 units are already marked.

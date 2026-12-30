@@ -1496,6 +1496,11 @@ static void _SSFFSSimUTMoreFaults(size_t pu)
     SSF_ASSERT_TEST(SSFFSSimSetBadProgram(NULL, 0));
     _SSFFSSimUTInit(&sim, pu);
     SSF_ASSERT_TEST(SSFFSSimSetBadProgram(&sim, SSF_FS_SIM_UT_MEM_SIZE));
+    SSF_ASSERT_TEST(SSFFSSimSetBadProgramKind(NULL, 0, SSF_FS_SIM_FAIL_CLEAN));
+    SSF_ASSERT_TEST(SSFFSSimSetBadProgramKind(&sim, SSF_FS_SIM_UT_MEM_SIZE,
+                                              SSF_FS_SIM_FAIL_CLEAN));
+    SSF_ASSERT_TEST(SSFFSSimSetBadProgramKind(&sim, 0, SSF_FS_SIM_FAIL_LATE));
+    SSF_ASSERT_TEST(SSFFSSimSetBadProgramKind(&sim, 0, SSF_FS_SIM_FAIL_SILENT));
 
     /* A torn failure lands part of the bits the op would clear and no other; power stays on */
     SSFFSSimFailKindAt(&sim, 0, SSF_FS_SIM_FAIL_TORN);
@@ -1545,6 +1550,29 @@ static void _SSFFSSimUTMoreFaults(size_t pu)
     SSF_ASSERT(SSFFSSimRead(&sim, 0, buf, 4) == false);
     SSFFSSimPowerOn(&sim);
     SSF_ASSERT(_SSFFSSimUTAllEqual(&_ssfFSSimUTMem[64], 16, 0xffu));
+
+    /* The same unit made to fail with nothing landed, though the table is full; also after an */
+    /* erase, where it is one of many units, and with a torn one in the same program           */
+    SSF_ASSERT(SSFFSSimSetBadProgramKind(&sim, 64, SSF_FS_SIM_FAIL_CLEAN));
+    SSF_ASSERT(SSFFSSimSetBadProgramKind(&sim, 400, SSF_FS_SIM_FAIL_CLEAN) == false);
+    memset(old, 0, sizeof(old));
+    for (i = 0; i < 3u; i++)
+    {
+        SSF_ASSERT(SSFFSSimEraseStart(&sim, 0));
+        SSF_ASSERT(SSFFSSimProgram(&sim, 64, data, 16) == false);
+        SSF_ASSERT(SSFFSSimProgram(&sim, 0, old, 288) == false);
+        SSF_ASSERT(_SSFFSSimUTAllEqual(_ssfFSSimUTMem, SSF_FS_SIM_UT_SECTOR_SIZE, 0xffu));
+        SSF_ASSERT(SSFFSSimProgram(&sim, 80, data, 16));
+    }
+    /* An armed failure wins for one op; then torn again */
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 0));
+    SSFFSSimFailKindAt(&sim, 0, SSF_FS_SIM_FAIL_LATE);
+    SSF_ASSERT(SSFFSSimProgram(&sim, 64, old, 16) == false);
+    SSF_ASSERT(_SSFFSSimUTAllEqual(&_ssfFSSimUTMem[64], 16, 0));
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 0));
+    SSF_ASSERT(SSFFSSimSetBadProgramKind(&sim, 64, SSF_FS_SIM_FAIL_TORN));
+    SSF_ASSERT(SSFFSSimProgram(&sim, 64, old, 16) == false);
+    SSF_ASSERT(_SSFFSSimUTAllEqual(&_ssfFSSimUTMem[64], 16, 0xffu) == false);
     SSFFSSimDeInit(&sim);
 
     /* An erase cut that clears bits sets none; a program cut of that kind is torn */

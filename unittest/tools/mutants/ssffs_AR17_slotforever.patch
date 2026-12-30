@@ -1,0 +1,15 @@
+Control: a slot that takes no program is given back every time: each write and remove tries it again, and gives DEVICE for good.
+Entry: AR17
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -3471,7 +3471,7 @@
+         if (_SSFFSIsSlotErased(vol, i, locOut->slot))
+         {
+             /* Yes, is it the first failure since the erase? */
+-            if ((sec->marks & SSF_FS_MARK_FAILED) == 0)
++            if (true)
+             {
+                 /* Yes, Mount ends the slot area there, so give back its space for a retry */
+                 sec->slotCount--;

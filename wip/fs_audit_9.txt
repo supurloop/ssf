@@ -1,0 +1,137 @@
+AUDIT 9 OF THE _storage MODULES: RE-AUDIT AFTER THE FIXES OF AUDIT 8
+====================================================================================================
+Date:     2026-12-30
+Code:     3dd4ad72 (branch mqtt), frozen copy in /var/tmp/ssf-audit9/src. The reviewers changed no code.
+Standard: wip/fs_fsr_assurance_spec.txt, wip/fs_nand_assurance_spec.txt, claude.ssf, docs/_storage/.
+How:      Six fresh reviewers, one slice each, on a copy without the earlier audits (brief:
+          /var/tmp/ssf-audit9/brief.txt). Slices: 1 ssffs, 2 ssffsr, 3 ssfnand, 4 ssfcfg, simulators and
+          both file systems on ssfnand, 5 security, 6 evidence, tools, documents. Reports and programs:
+          /var/tmp/ssf-audit9/sN/.
+Rechecked by the lead, program run again: J1-01, J1-02, J2-01 to J2-04, J3-01, J5-01, J6-02, J6-06 (exit
+          code only). By reading: J1-03, J6-03. The others are as reported.
+Age:      J1-01, J1-02 and J2-01 to J2-04 were also run on 9e729f22, the code before the fixes of audit 8:
+          all are there too.
+
+COUNTS    High 0   Medium 3   Low 11   Note 1   Info 3
+          Standard: J1-01 needs a line in AR17, J1-03 a corrected argument in T03. J5-01 needs one only if
+          the text is changed and not the code.
+
+VERDICT
+  No finding against the fixes of audit 8 themselves. J2-01 to J2-04 are cases their cure of newer headers
+  past bad sectors (I2-02 to I2-04) does not reach.
+  ssfnand and ssfcfg code: no finding. Security: one Low, a wording against the code; no memory error, no
+  counter block used twice, no forged content accepted.
+  ssffs: no data loss found. New is that writes stop for good on one bad program unit (J1-01, J1-02).
+  ssffsr: only P1 cases are left, each with a weak bit in a header past sectors that failed.
+
+STATUS    2026-12-30: J1-01 and J1-02 fixed. The others are open.
+          The slow rows, the cross targets and the hostile images were not run on the fix yet.
+          Seen while fixing, both on 3dd4ad72 too: fsfuzz reports two histories that are its own false
+          alarms. p16s4k turn, 5 sectors, seed 990088: a cut record read whole at first and lost later, a
+          limit of AR05. p16s512 fail, 4 sectors, seed 6302: a file still OLDER_VERSION after a cut Format.
+
+====================================================================================================
+MEDIUM
+====================================================================================================
+J1-01  Medium, P3, gap (F03 lasting; AR17 names only a failed erase)  ssffs: writes stop for good when one
+       sector takes no header
+  What:   One program unit in the header area of a sector refuses programs; its erase works. Reclaim erases the
+          sector, the header fails, it stays NEEDS_ERASE (_SSFFSWriteHeader, ssffs.c:3190) and every later step
+          picks it first (2981, 5085). Once the active sector is full, every WriteFile and Reclaim returns
+          DEVICE, over Mounts too, and again soon after a Format that returned OK. Each try erases once more.
+          excludedSectors stays 0. Files still read.
+  Evidence: s1/bin/scen3_c 0 0 (4 sectors of 4 KB): 299 of 300 writes DEVICE after each of 3 Mounts; after
+          Format 96 OK, then 204 DEVICE. A sector whose ERASE always fails does not stop the volume.
+  Fix:    Exclude the sector until the next Mount, as for a failed erase, after one more try of the header.
+          s1/mut/fix.c excludes at once: 144 stuck units become 0. STANDARD: AR17 "whose erase or header
+          program failed", and ssffs.md.
+  FIXED: a sector is left out until the next Mount when its header fails after two erases in a row. One failure
+  still costs nothing: on 2 sectors, leaving it out at once would have stopped writes until the next Mount.
+  Test _SSFFSUTBadUnit, mutant AR17_headerforever. AR17 says it (approved 2026-12-30).
+J1-02  Medium, P2, gap (F03 lasting)  ssffs: writes and removes stop for good on one slot that takes no
+       program
+  What:   The first unit of the next free slot refuses programs and nothing of the slot lands. The slot reads
+          erased, so its place is given back (_SSFFSWriteExtent, ssffs.c:3456) and every later WriteFile and
+          Remove tries it again: DEVICE for ever, with other sectors empty. Not if the rest of the slot lands.
+  Evidence: s1/bin/scen3_c 1 0: 298 of 300 writes DEVICE after each of 3 Mounts, 5 of 5 removes, 7100 bytes
+          free; after Format 105 OK, then 195 DEVICE.
+  Fix:    Take no more records into that sector. s1/mut/fix.c does so and leaves 1 stuck slot of 4: not yet
+          understood, so it is not a finished fix.
+  FIXED: the second refusal closes the sector, and reclaim erases it. That was not enough: the bad sector came
+  back with the most erases, was used last, and so became the reserve that every reclaim needs; a bad unit in
+  data did the same. So a sector in which programs failed both before and after its last erase is left out until
+  the next Mount, unless fewer than two others would be left. fsfuzz did not look for this: it now has units
+  where nothing lands, and a check that small writes go on (STUCK). In 1500 fail histories on 4 and 6 sectors
+  the old code stops in 223, the first form of the fix in 65, this one in none.
+  Test _SSFFSUTBadUnit, mutants AR17_slotforever, _notfenced, _datafail, _lasttwo, _oncefenced.
+  AR17 says it (approved 2026-12-30).
+  Left: on 2 sectors one bad unit in a header, or at the start of the first slot, still stops the volume.
+J3-01  Medium by the change control (NA15 refuted), P2, small effect  ssfnand.md: two wear figures too low
+  What:   Both with a boot after every program. PRE_ERASED 2, 40 blocks for 32 sectors rewritten in turn, one
+          task call a program: 2.5 times the mean at 32 pages a block, 3.3 at 64 (3.76 at most); stated 1.7, at
+          most 2. PRE_ERASED 0, two blocks a sector: 1.04 to 1.08 at a mean of 100; stated 1.02.
+  Evidence: s3/h/ws2 40 32 32 1 0 0 1 1 400: 2.465; with 64 pages: 3.330. SEED=2 ws0 40 20 32 1 1 0 1 0 400:
+          1.059 at 100. The other figures hold in about 830 configurations.
+  Fix:    Text only.
+
+====================================================================================================
+LOW
+====================================================================================================
+J2-01  P1, ssffsr.md, LR01  ssffsr: Append erases a newer header past bad sectors once only. If that erase fails
+       once, Append goes on and returns true (ssffsr.c:1891, 1904); when the weak bit reads good, those records
+       are lost.
+  Evidence: s2/bin/t 1: 31 records, then 19. Fix: try the erase a second time.
+J2-02  P1, ssffsr.md  ssffsr: the same in Format (ssffsr.c:2515): OK, and later the old log is back.
+  Evidence: s2/bin/t 2: 19 old records after Format OK. Fix: try the erase a second time.
+J2-03  P1, LR11, ssffsr.md  ssffsr: Format is cut after its new header and before it erases the newer one. Mount
+       does not count that one as newer, because of its start (ssffsr.c:1247, 1266, 2644). Later the old log is
+       back and the new records are gone.
+  Evidence: s2/bin/t 3. Fix: Format erases such headers before its own; drop the start check (s2/mut/fix3.c).
+J2-04  P1, ssffsr.md  ssffsr: the header next to the head reads bad, then good, in one Mount; Mount stops looking
+       (ssffsr.c:1302) and does not see a newer one further on.
+  Evidence: s2/bin/t 4 30: 49 records, then 38. Fix: note it and go on with the loop (s2/mut/fix2.c).
+J5-01  P4, LS04 LR09, ssffs.md, ssffsr.md  ssffs, ssffsr: "the buffer is zeroed" on CORRUPT and AUTH_FAIL, but
+       only the length of the bad file or record is. Bytes past it keep what the caller had there, such as the
+       record read before. Nothing unauthenticated is left.
+  Evidence: s5/b/j1: 80 of 108 bytes past the record. Fix: zero all of bufSize (no standard change), or say "the
+       bytes it would have filled" (STANDARD: LS04, LR09).
+J1-03  P2, T03  The argument that the simulator's two lasting failures cover a program that never lands is wrong:
+       J1-02 is the counterexample.
+  Fix: a lasting no-effect program in the simulator, with a check that writes go on. STANDARD: T03.
+J6-01  T01  fs_t01_trace.txt has one line an entry, not one a limit: about ten limits have no test that was found
+       (list: s6/report.txt), yet read PINNED or SEE. Tests under other names may exist.
+  Fix: one line a limit, GAP or PART where it is so.
+J6-02  Flash sizes in ssffs.md, ssffsr.md and README.md are too low. Measured with tools/stack-usage/ranges.py:
+       ssffs 22213 to 24684 bytes (21.7 to 24.1 KB, stated 21.0 to 23.5); ssffsr 11740 to 14407 (11.5 to 14.1,
+       stated 11.1 to 13.7). ssffsr encryption adds about 2.6 KB, stated 1.5. README's ssfnandsim row is old.
+  Fix: the figures; let fsresources check them.
+J6-03  T11, C13  fsresources does not know SSFHeapAlloc, so heap use through it passes. No module uses it.
+  Fix: add SSFHeap* to its list, and a mutant.
+J6-04  optcheck never reports a dead option that has an #ifndef guard: all 39 storage options. None is dead today.
+  Fix: do not count the option's own guard and range lines.
+J6-05  T02  The unit tests trap at 13 of 83 legal option sets (odd sector size, a record that fills a sector,
+       ssfnand with MAX_PARTS 1, and others). The tests are wrong, not the modules.
+  Fix: size or skip those cases by the options.
+
+====================================================================================================
+NOTE AND INFO
+====================================================================================================
+J3-02  Note, P5  ssfnand.md: Mount reads up to 8 pages, not 1, of a block that holds an old map: 1519 to 4638
+       reads with 1024 blocks. Fix: a sentence.
+J4-01  Info, P1  ssfnandsim traps a program of a free page in two cases its document does not name: after an ERASED
+       read fault, and with correctable errors forced UNCORRECTABLE (ssfnandsim.c:582, 633). Hides nothing.
+J6-06  Info  mutants/run.sh exits 0 when the name matches no patch; by reading, a run killed for memory counts as
+       caught.
+J6-07  Info  doccheck misses a keyless Mount whose arguments are on two lines. No document has one.
+
+RAN CLEAN
+  ssffs 162,000 random histories and 1.58 M decay cases; ssfnand about 9 M histories of an own model; both file
+  systems on ssfnand 60,000 histories; hostile images 39,200 seeds; 5.5 M counter blocks, none twice; 511 mutants, 0
+  not as expected; fsfuzz 570 jobs at a new seed; fsnandcheck 29 of 29 searches, 25 of 25 faults; fsrace,
+  fsresources, fsportcheck.
+
+NOT COVERED
+  Real hardware, cross targets, the full unit suite, the slow rows (nandupperall, exhaustive, endurance), the
+  libFuzzer targets, the fsnandcheck walks. T04, T06 and NT05 were not checked.
+  Weak evidence: Format's erase of leftover headers and one use of _SSFFSNoteLost in ssffs (read only: breaking them
+  was not noticed by reviewer 1's harness), and the voiding of lost slots of ssffs over NAND (reviewer 4's).

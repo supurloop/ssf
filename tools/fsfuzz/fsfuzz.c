@@ -79,10 +79,12 @@ static bool gFormatResolving;
 static int gFlavour;
 static uint32_t gOp;
 static bool gBadSector;        /* A sector never erases, or a unit never programs, again in this history */
+static uint32_t gDeadUnit = 0xffffffffu; /* Programs over the unit at this offset fail, and nothing lands */
 static void dumpVol(const char *why);
 static const uint8_t *keyOpt(void);
 static size_t keyLen(void);
 static int gDevOutcomes;
+static SSFFSOutcome_t gWriteOutcome;     /* Of the last WriteFile */
 static uint8_t gKey[SSF_FS_KEY_SIZE], gWrongKey[SSF_FS_KEY_SIZE];
 /* weak mode */
 static uint8_t gPre[SS];
@@ -277,6 +279,8 @@ bool __wrap_SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, siz
     bool wasOff = gSim.isPoweredOff;
     bool r;
     bool saved = false;
+    /* The dead unit stops the whole program: none of it lands (F03, lasting; J1-02) */
+    if (!wasOff && gDeadUnit >= offset && gDeadUnit < offset + len) return false;
     if (!wasOff && len <= sizeof(gPre) && (size_t)offset + len <= sizeof(gMem))
     { memcpy(gPre, &gMem[offset], len); saved = true; }
     if (!wasOff) slotNote(offset, data, len);
@@ -917,6 +921,7 @@ static void opWrite(int n, uint32_t len, uint32_t seed)
     gOpName = n; gOpNew.exists = true; gOpNew.len = len; gOpNew.seed = seed;
     histAdd(nm, len, seed);
     r = SSFFSWriteFile(&gVol, nm->name, gData, len, &oc);
+    gWriteOutcome = oc;
     gOpName = -1;
     cut = gSim.isPoweredOff;
     if (!cut) gChanges++;
@@ -955,11 +960,18 @@ static void opWrite(int n, uint32_t len, uint32_t seed)
         case SSF_FS_OUTCOME_FULL:
             if (clean && isStrict() && !gCredit && !(len > st.maxWriteBytes || (len == 0 && st.maxWriteBytes == 0)))
             {
-                /* AR17: a sector whose erase this very call found bad leaves a small volume no reserve */
+                /* AR17: a sector whose erase this very call found bad leaves a small volume no reserve; */
+                /* on any volume, one left out as programs in it failed before and after its last erase   */
                 SSFFSStat_t after;
+                bool isFenced = false;
+                for (i = 0; i < gNSec; i++)
+                {
+                    if (gVol.sector[i].state == SSF_FS_SECTOR_EXCLUDED && (gVol.sector[i].marks & SSF_FS_MARK_FAILED) &&
+                        (gVol.sector[i].marks & SSF_FS_MARK_FAILED_BEFORE)) isFenced = true;
+                }
                 SSFFSStat(&gVol, &after);
                 /* AR14: a new name with every index entry in use reclaims for an entry first */
-                fail(((after.excludedSectors > st.excludedSectors) && (gNSec <= 4)) ? "FULLEXCL" :
+                fail(((after.excludedSectors > st.excludedSectors) && (gNSec <= 4 || isFenced)) ? "FULLEXCL" :
                      ((gWasFull && !nm->cur.exists) ? "FULLNAME" : "FULL"),
                      "write %s len %u FULL but maxWriteBytes %zu (excluded %u, then %u)", nm->name, len, st.maxWriteBytes,
                      st.excludedSectors, after.excludedSectors);
@@ -1489,9 +1501,20 @@ static void inject(void)
     if (gMode == M_FAIL && (gSeed % 4u) == 1u && gOp == 40u + (uint32_t)(gSeed % 97u) && !gBadSector)
     {
         uint32_t bu = (uint32_t)((gSeed * 2654435761ull) % ((uint64_t)gNSec * SS));
-        (void)SSFFSSimSetBadProgram(&gSim, bu);
+        /* Half of them hit a header or the start of a slot, where the volume could stop for good */
+        if ((gSeed / 8u) % 2u == 0)
+        {
+            uint32_t at = bu % SS;
+            bu -= at;
+            if ((gSeed / 16u) % 2u == 0) bu += at % SSF_FS_HEADER_REGION;
+            else bu += SSF_FS_HEADER_REGION + ((at % 4u) * SSF_FS_SLOT_REGION);
+        }
+        bu -= bu % SSF_FS_PROGRAM_UNIT;
+        /* Half fail torn, half with nothing landing */
+        if ((gSeed / 4u) % 2u == 0) (void)SSFFSSimSetBadProgram(&gSim, bu);
+        else gDeadUnit = bu;
         gBadSector = true;
-        tr("the unit at %u never programs again", bu);
+        tr("the unit at %u never programs again%s", bu, (gDeadUnit == bu) ? ", nothing lands" : "");
     }
     if (gMode == M_FAIL)
     {
@@ -1585,6 +1608,31 @@ static void opOutage(void)
     else verifyAll(false);
 }
 
+/* One bad sector or unit does not stop a volume of 4 sectors or more: small writes may fail at    */
+/* first, or find it full, but not give DEVICE for ever (AR17; J1-01 and J1-02)                    */
+static void checkGoesOn(void)
+{
+    int n = 0, i, dev = 0;
+    if (!gBadSector || gNSec < 4) return;
+    while (n < gNPool - 1 && !gN[n].cur.exists) n++;
+    if (!gN[n].cur.exists) n = 0;
+    tr("GOES ON");
+    /* A full volume whose reserve is the bad sector has nowhere to reclaim to: make room first */
+    for (i = 0; i < 6 * gNPool; i++)
+    {
+        if ((i % gNPool) == n || !gN[i % gNPool].cur.exists) continue;
+        opRemove(i % gNPool);
+        (void)opReclaim(false);
+    }
+    for (i = 0; i < 40; i++)
+    {
+        opWrite(n, 8u + (uint32_t)(i & 1), (uint32_t)rnd64());
+        dev = (gWriteOutcome == SSF_FS_OUTCOME_DEVICE) ? dev + 1 : 0;
+        (void)opReclaim(false);
+    }
+    if (dev >= 20) { dumpVol("stuck"); fail("STUCK", "the last %d of 40 small writes gave DEVICE", dev); }
+}
+
 static void makeNames(void)
 {
     int i;
@@ -1615,6 +1663,7 @@ static void history(void)
     SSFFSSimInit(&gSim, gMem, sizeof(gMem), (uint16_t)gNSec, SS, SSF_FS_PROGRAM_UNIT, gEC);
     SSFFSSimTrackUnits(&gSim, gUnits, sizeof(gUnits));
     gBadSector = false;
+    gDeadUnit = 0xffffffffu;
     memset(simSeed, 0, sizeof(simSeed));
     memcpy(simSeed, &gSeed, sizeof(gSeed));
     SSFFSSimSetSeed(&gSim, simSeed, sizeof(simSeed));
@@ -1690,6 +1739,7 @@ static void history(void)
     verifyAll(true);
     opPump();
     verifyAll(false);
+    checkGoesOn();
     SSFFSUnmount(&gVol); gMounted = false;
     mountChecked();
     verifyAll(true);

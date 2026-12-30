@@ -173,6 +173,8 @@ typedef struct
 #define SSF_FS_MARK_NO_HEADER (0x08u)        /* Mount read no header: an erase or Format was cut */
 #define SSF_FS_MARK_LEFTOVER (0x10u)         /* Its header may be of a cut Format, whole later */
 #define SSF_FS_MARK_OBSOLETE_OWED (0x20u)    /* Retired; its obsolete units are not programmed */
+#define SSF_FS_MARK_FAILED (0x40u)           /* A program in it failed since its last erase */
+#define SSF_FS_MARK_FAILED_BEFORE (0x80u)    /* One failed between that erase and the one before */
 
 /* Location of one extent: sector index and slot index within it */
 typedef struct

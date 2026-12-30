@@ -10,6 +10,6 @@ Caught-by: unit
      { if (vol->lost[n].sector == i) vol->lost[n].sector = SSF_FS_NO_SECTOR; }
 -    if (sec->eraseCount < 0xfffffffful) sec->eraseCount++;
 +    sec->eraseCount++;
-     sec->marks = 0;
-     sec->slotCount = 0;
-     sec->dataBottom = SSF_FS_SECTOR_SIZE;
+     /* A failed program becomes one before this erase; after another one, both marks stay */
+     if ((sec->marks & SSF_FS_MARK_FAILED) == 0) sec->marks = 0;
+     else if ((sec->marks & SSF_FS_MARK_FAILED_BEFORE) == 0) sec->marks = SSF_FS_MARK_FAILED_BEFORE;

@@ -393,8 +393,10 @@ AR16 [D] Listing is stable
      Refuted by: a skipped, repeated or unordered name.
 
 AR17 [D] Worn sectors are fenced off and reported
-     Shall: a sector whose erase failed is not used until the next Mount, its loss costs no file,
-       and Stat reports it in excludedSectors.
+     Shall: a sector whose erase failed, whose header program failed after two erases in a row, or in
+       which programs failed both before and after its last erase (unless fewer than two others
+       would be left), is not used until the next Mount, its loss costs no file, and Stat reports
+       it in excludedSectors (failed programs: amended 2026-12-30, J1-01, J1-02).
      Under: F03; F06 for the reads named in the limits.
      Limits: on a small volume (2 sectors; seen up to 4 of 512 bytes), writes may return FULL or
        DEVICE until the next Mount. A sector is excluded in the same way, with the same effect,

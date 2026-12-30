@@ -16098,6 +16098,155 @@ static void _SSFFSUTReclaimOutageMarks(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests one program unit that is bad for good (J1-01 and J1-02 of wip/fs_audit_9.txt).     */
+/* In a header: the sector is excluded, not erased by every call, and writes go on, after a      */
+/* Mount too. In data: the same, once it failed before and after an erase. At the start of a     */
+/* slot, with nothing landing: after the second try the sector takes no more records, and the    */
+/* next write goes to another one.                                                               */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTBadUnit(void)
+{
+    const size_t len = SSF_MIN((size_t)SSF_FS_UT_SMALL, (size_t)40u);
+    const uint16_t sectors = (uint16_t)SSF_MIN(SSF_FS_UT_SECTORS, SSF_FS_MAX_SECTORS);
+    SSFFSVol_t vol;
+    SSFFSStat_t stat;
+    SSFFSOutcome_t outcome;
+    size_t got;
+    uint32_t at;
+    uint32_t erases;
+    uint16_t bad;
+    uint16_t k;
+    uint16_t n;
+    uint8_t c;
+    uint8_t boot;
+    bool isRemove;
+    bool more;
+
+    /* Are there too few sectors to go on with one less? */
+    if (sectors < 4u) return;
+
+    /* A unit of each header copy of a sector in use never programs */
+    for (c = 0; c < 2u; c++)
+    {
+        _SSFFSUTFresh(&vol, sectors);
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "a", len, 0, SSF_FS_OUTCOME_OK));
+        bad = vol.activeSector;
+        at = ((uint32_t)bad * SSF_FS_SECTOR_SIZE) + SSF_FS_HEADER_COPY_OFFSET(c);
+        SSF_ASSERT(SSFFSSimSetBadProgram(&_ssfFSUTSim, at));
+        for (boot = 0; boot < 3u; boot++)
+        {
+            erases = vol.sector[bad].eraseCount;
+            /* Enough to reclaim the sector: at most its own failure is seen */
+            for (n = 0; (n < 2000u) && (vol.sector[bad].state != SSF_FS_SECTOR_EXCLUDED); n++)
+            {
+                (void)SSFFSWriteFile(&vol, "a", _SSFFSUTPattern(len, (uint8_t)n), len,
+                                     &outcome);
+                SSF_ASSERT((outcome == SSF_FS_OUTCOME_OK) || (outcome == SSF_FS_OUTCOME_DEVICE) ||
+                           (outcome == SSF_FS_OUTCOME_UNCHANGED));
+            }
+            SSF_ASSERT(vol.sector[bad].state == SSF_FS_SECTOR_EXCLUDED);
+            /* All go on without it, and none erases it again */
+            for (n = 0; n < 200u; n++)
+            {
+                SSF_ASSERT(_SSFFSUTWrite(&vol, "a", len, (uint8_t)n, SSF_FS_OUTCOME_OK));
+                SSF_ASSERT(SSFFSReclaim(&vol, &more, &outcome) ||
+                           (outcome == SSF_FS_OUTCOME_UNCHANGED));
+            }
+            /* It was erased twice, as a header gets a second try */
+            SSF_ASSERT(vol.sector[bad].eraseCount <= (erases + 2u));
+            SSFFSStat(&vol, &stat);
+            SSF_ASSERT((stat.excludedSectors == 1u) && (stat.needsEraseSectors == 0));
+            _SSFFSUTRemount(&vol);
+            _SSFFSUTCheckRead(&vol, "a", len, 199u, SSF_FS_OUTCOME_OK);
+        }
+        SSFFSUnmount(&vol);
+    }
+
+    /* The last unit of a sector, which holds data of its first record, never programs: after a */
+    /* failure before and one after an erase the sector is not used until the next Mount        */
+    _SSFFSUTFresh(&vol, sectors);
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "a", len, 0, SSF_FS_OUTCOME_OK));
+    bad = vol.activeSector;
+    SSF_ASSERT(SSFFSSimSetBadProgram(&_ssfFSUTSim, (((uint32_t)bad + 1u) * SSF_FS_SECTOR_SIZE) -
+                                                   SSF_FS_PROGRAM_UNIT));
+    for (n = 0; (n < 4000u) && (vol.sector[bad].state != SSF_FS_SECTOR_EXCLUDED); n++)
+    {
+        (void)SSFFSWriteFile(&vol, "a", _SSFFSUTPattern(len, (uint8_t)n), len, &outcome);
+        SSF_ASSERT((outcome == SSF_FS_OUTCOME_OK) || (outcome == SSF_FS_OUTCOME_DEVICE) ||
+                   (outcome == SSF_FS_OUTCOME_UNCHANGED));
+        (void)SSFFSReclaim(&vol, &more, &outcome);
+    }
+    SSF_ASSERT((vol.sector[bad].state == SSF_FS_SECTOR_EXCLUDED) &&
+               (vol.sector[bad].slotCount == 0));
+    for (n = 0; n < 200u; n++)
+    { SSF_ASSERT(_SSFFSUTWrite(&vol, "a", len, (uint8_t)n, SSF_FS_OUTCOME_OK)); }
+    _SSFFSUTRemount(&vol);
+    _SSFFSUTCheckRead(&vol, "a", len, 199u, SSF_FS_OUTCOME_OK);
+    SSFFSUnmount(&vol);
+
+    /* On two sectors one is not left out for a slot that fails torn: writes go past it */
+    if (SSF_FS_SECTOR_SIZE >= 1024u)
+    {
+        _SSFFSUTFresh(&vol, 2u);
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "a", len, 0, SSF_FS_OUTCOME_OK));
+        bad = vol.activeSector;
+        SSF_ASSERT(SSFFSSimSetBadProgram(&_ssfFSUTSim,
+                                         (uint32_t)(_SSFFSUTSlotPtr(bad, 1u) - _ssfFSUTMem)));
+        for (n = 0; n < 1000u; n++)
+        {
+            (void)SSFFSWriteFile(&vol, "a", _SSFFSUTPattern(len, (uint8_t)n), len, &outcome);
+            SSF_ASSERT(vol.sector[bad].state != SSF_FS_SECTOR_EXCLUDED);
+        }
+        SSF_ASSERT(vol.sector[bad].eraseCount > 2u);
+        SSFFSUnmount(&vol);
+    }
+
+    /* Slot k of a sector takes no program, for a write and for a remove */
+    for (c = 0; c < 4u; c++)
+    {
+        k = (uint16_t)(c & 1u);
+        isRemove = (c >= 2u);
+        if (isRemove && (k == 0)) continue;
+        _SSFFSUTFresh(&vol, sectors);
+        if (k > 0) SSF_ASSERT(_SSFFSUTWrite(&vol, "a", len, 1, SSF_FS_OUTCOME_OK));
+        for (n = 0; n < 2u; n++)
+        {
+            SSFFSSimFailKindAt(&_ssfFSUTSim, 0, SSF_FS_SIM_FAIL_CLEAN);
+            if (isRemove)
+            {
+                SSF_ASSERT((SSFFSRemove(&vol, "a", &outcome) == false) &&
+                           (outcome == SSF_FS_OUTCOME_DEVICE));
+            }
+            else SSF_ASSERT(_SSFFSUTWrite(&vol, "a", len, 2, SSF_FS_OUTCOME_DEVICE) == false);
+        }
+        SSFFSSimFailAt(&_ssfFSUTSim, SSF_FS_UT_NO_CUT);
+        /* Which sector was it? The one with a slot used and no room */
+        for (bad = 0; bad < sectors; bad++)
+        { if (vol.sector[bad].slotCount == (k + 1u)) break; }
+        SSF_ASSERT(bad < sectors);
+        SSF_ASSERT(vol.sector[bad].dataBottom ==
+                   (SSF_FS_HEADER_REGION + ((k + 1u) * SSF_FS_SLOT_REGION)));
+
+        /* The next change does not touch that slot */
+        if (isRemove) SSF_ASSERT(SSFFSRemove(&vol, "a", &outcome));
+        else SSF_ASSERT(_SSFFSUTWrite(&vol, "a", len, 3, SSF_FS_OUTCOME_OK));
+        SSF_ASSERT(_SSFFSUTSlotPtr(bad, k)[0] == 0xffu);
+        if (isRemove) SSF_ASSERT(SSFFSSize(&vol, "a", &got, &outcome) == false);
+        else _SSFFSUTCheckRead(&vol, "a", len, 3, SSF_FS_OUTCOME_OK);
+        /* Once space is needed, reclaim erases the sector and it is used again: no failure since */
+        for (n = 0; (n < 2000u) && ((vol.sector[bad].eraseCount == 0) ||
+                                    (vol.sector[bad].state != SSF_FS_SECTOR_DATA)); n++)
+        {
+            (void)_SSFFSUTWrite(&vol, "a", len, (uint8_t)n, SSF_FS_OUTCOME_OK);
+            (void)SSFFSReclaim(&vol, &more, &outcome);
+        }
+        SSF_ASSERT(vol.sector[bad].state == SSF_FS_SECTOR_DATA);
+        SSF_ASSERT(vol.sector[bad].eraseCount > 0);
+        SSFFSUnmount(&vol);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests Reclaim on two sectors, one blank and one retired that holds the only header, with */
 /* reads that fail for a while: that header is not erased before the other sector has one.       */
 /* --------------------------------------------------------------------------------------------- */
@@ -16282,6 +16431,7 @@ void SSFFSUnitTest(void)
     _SSFFSUTLostNotData();
     _SSFFSUTTurnsInCall();
     _SSFFSUTReclaimOutageMarks();
+    _SSFFSUTBadUnit();
     _SSFFSUTFormatBothCopies();
     _SSFFSUTOutageLastHeader();
     _SSFFSUTMountCopies();

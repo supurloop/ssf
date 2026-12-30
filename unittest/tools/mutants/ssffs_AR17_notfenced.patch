@@ -1,0 +1,15 @@
+Control: a sector in which programs failed before and after its last erase stays in use.
+Entry: AR17
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -3193,7 +3193,7 @@
+     /* unless fewer than two other sectors would be left                                     */
+     for (n = 0; n < vol->sectorCount; n++)
+     { if ((n != i) && (vol->sector[n].state != SSF_FS_SECTOR_EXCLUDED)) others++; }
+-    isBad = ((sec->marks & SSF_FS_MARK_FAILED) != 0) && (others >= SSF_FS_MIN_SECTORS);
++    isBad = ((sec->marks & SSF_FS_MARK_FAILED) != 0) && false;
+     /* A failed header leaves the sector for reclaim, the first time */
+     sec->state = ((sec->marks & SSF_FS_MARK_FAILED_BEFORE) != 0) ? SSF_FS_SECTOR_EXCLUDED :
+                                                                    SSF_FS_SECTOR_NEEDS_ERASE;

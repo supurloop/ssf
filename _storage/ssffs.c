@@ -3159,6 +3159,9 @@ static bool _SSFFSWriteHeader(SSFFSVol_t *vol, uint16_t i)
     SSFFSHeader_t hdr;
     SSFFSSector_t *sec;
     const uint8_t *recKeyOpt = NULL;
+    uint16_t others = 0;
+    uint16_t n;
+    bool isBad;
 
     SSF_REQUIRE(vol != NULL);
 
@@ -3186,11 +3189,19 @@ static bool _SSFFSWriteHeader(SSFFSVol_t *vol, uint16_t i)
     }
 #endif
 
-    /* A failed header leaves the sector for reclaim */
-    sec->state = SSF_FS_SECTOR_NEEDS_ERASE;
+    /* Did programs fail before and after its last erase? A unit may be bad: it is not used, */
+    /* unless fewer than two other sectors would be left                                     */
+    for (n = 0; n < vol->sectorCount; n++)
+    { if ((n != i) && (vol->sector[n].state != SSF_FS_SECTOR_EXCLUDED)) others++; }
+    isBad = ((sec->marks & SSF_FS_MARK_FAILED) != 0) && (others >= SSF_FS_MIN_SECTORS);
+    /* A failed header leaves the sector for reclaim, the first time */
+    sec->state = ((sec->marks & SSF_FS_MARK_FAILED_BEFORE) != 0) ? SSF_FS_SECTOR_EXCLUDED :
+                                                                   SSF_FS_SECTOR_NEEDS_ERASE;
+    sec->marks |= SSF_FS_MARK_FAILED;
     if (_SSFFSProgramHeaders(vol->ctx, i, &hdr, recKeyOpt) == false) return false;
+    if (isBad) return false;
     sec->state = SSF_FS_SECTOR_DATA;
-    sec->marks = SSF_FS_MARK_PROVEN;
+    sec->marks = SSF_FS_MARK_PROVEN | (sec->marks & SSF_FS_MARK_FAILED_BEFORE);
     sec->slotCount = 0;
     sec->dataBottom = SSF_FS_SECTOR_SIZE;
     sec->liveBytes = 0;
@@ -3221,7 +3232,10 @@ static bool _SSFFSFinishErase(SSFFSVol_t *vol, uint16_t i)
     for (n = 0; n < vol->lostCount; n++)
     { if (vol->lost[n].sector == i) vol->lost[n].sector = SSF_FS_NO_SECTOR; }
     if (sec->eraseCount < 0xfffffffful) sec->eraseCount++;
-    sec->marks = 0;
+    /* A failed program becomes one before this erase; after another one, both marks stay */
+    if ((sec->marks & SSF_FS_MARK_FAILED) == 0) sec->marks = 0;
+    else if ((sec->marks & SSF_FS_MARK_FAILED_BEFORE) == 0) sec->marks = SSF_FS_MARK_FAILED_BEFORE;
+    else sec->marks = SSF_FS_MARK_FAILED | SSF_FS_MARK_FAILED_BEFORE;
     sec->slotCount = 0;
     sec->dataBottom = SSF_FS_SECTOR_SIZE;
     sec->liveBytes = 0;
@@ -3456,12 +3470,20 @@ static bool _SSFFSWriteExtent(SSFFSVol_t *vol, uint16_t i, SSFFSSlot_t *slotInOu
         /* Yes, does the slot still read erased? */
         if (_SSFFSIsSlotErased(vol, i, locOut->slot))
         {
-            /* Yes, Mount ends the slot area there, so give back its space */
-            sec->slotCount--;
-            sec->dataBottom += padded;
+            /* Yes, is it the first failure since the erase? */
+            if ((sec->marks & SSF_FS_MARK_FAILED) == 0)
+            {
+                /* Yes, Mount ends the slot area there, so give back its space for a retry */
+                sec->slotCount--;
+                sec->dataBottom += padded;
+            }
+            /* No, it may refuse for good: no room is left, and reclaim erases the sector */
+            else sec->dataBottom = SSF_FS_HEADER_REGION +
+                                   ((uint32_t)sec->slotCount * SSF_FS_SLOT_REGION);
         }
         /* No, it may read whole later: voided before the next change is answered */
         else _SSFFSNoteLost(vol, i, locOut->slot);
+        sec->marks |= SSF_FS_MARK_FAILED;
         return false;
     }
     if (isSlotOutOpt != NULL) *isSlotOutOpt = true;
@@ -3504,8 +3526,10 @@ static bool _SSFFSWriteExtent(SSFFSVol_t *vol, uint16_t i, SSFFSSlot_t *slotInOu
     {
         /* Yes, the extent counts if its data reads back matching its CRC, as at Mount */
         crc = SSF_CRC32_INITIAL;
-        return _SSFFSCRCData(vol, i, slotInOut->offset, slotInOut->length, &crc) &&
-               (crc == slotInOut->extCRC);
+        if (_SSFFSCRCData(vol, i, slotInOut->offset, slotInOut->length, &crc) &&
+            (crc == slotInOut->extCRC)) return true;
+        sec->marks |= SSF_FS_MARK_FAILED;
+        return false;
     }
 
     /* A verbatim copy is checked as copied: program verify only compares with what was read */

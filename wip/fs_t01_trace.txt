@@ -289,9 +289,15 @@ AR16  Listing is stable
       ssffs_AR16                      _SSFFSUTMountBasic
 AR17  Worn sectors are fenced off and reported
       ssffs_AR17                      _SSFFSUTExcludeTwoReads
+      ssffs_AR17_datafail             _SSFFSUTBadUnit
       ssffs_AR17_formatstop           _SSFFSUTFormat
+      ssffs_AR17_headerforever        _SSFFSUTBadUnit
+      ssffs_AR17_lasttwo              _SSFFSUTBadUnit
       ssffs_AR17_marksonce            _SSFFSUTReclaimOutageMarks
+      ssffs_AR17_notfenced            _SSFFSUTBadUnit
+      ssffs_AR17_oncefenced           _SSFFSUTBadUnit
       ssffs_AR17_shortboots           _SSFFSUTCutLeftovers
+      ssffs_AR17_slotforever          _SSFFSUTBadUnit
       ssffs_AR17_unmarked             _SSFFSUTReclaimOutageMarks
       ssffs_AR17_used                 _SSFFSUTExcludedCopy
 AR18  Counter exhaustion is safe
@@ -623,7 +629,7 @@ AR17 PINNED   _SSFFSUTEraseFailTwo: on 2 sectors a write's erase failing (each k
               sector, and writes return FULL until a remount. _SSFFSUTEraseFailNoHeader (the shape
               tools/fsfuzz found): the other sector left with no header; writes and reclaims return
               DEVICE until a remount. The spec and ssffs.md said DEVICE only; both now say FULL or
-              DEVICE.
+              DEVICE. _SSFFSUTBadUnit: a unit that never programs, in a header, a slot or data.
 AR19 PINNED   _SSFFSUTLostInUse: a good record that reads wrong in all of one Mount's reads is
               voided by the first change, though it reads whole again.
 AR20 PINNED   _SSFFSUTNoAnswer: a header that reads but does not decode gives NOT_FORMATTED.

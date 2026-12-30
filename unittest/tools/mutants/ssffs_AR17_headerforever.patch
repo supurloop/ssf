@@ -1,0 +1,15 @@
+Control: a sector whose header program fails every time is never left out: each reclaim takes it, and writes give DEVICE for good.
+Entry: AR17
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -3195,7 +3195,7 @@
+     { if ((n != i) && (vol->sector[n].state != SSF_FS_SECTOR_EXCLUDED)) others++; }
+     isBad = ((sec->marks & SSF_FS_MARK_FAILED) != 0) && (others >= SSF_FS_MIN_SECTORS);
+     /* A failed header leaves the sector for reclaim, the first time */
+-    sec->state = ((sec->marks & SSF_FS_MARK_FAILED_BEFORE) != 0) ? SSF_FS_SECTOR_EXCLUDED :
++    sec->state = false ? SSF_FS_SECTOR_EXCLUDED :
+                                                                    SSF_FS_SECTOR_NEEDS_ERASE;
+     sec->marks |= SSF_FS_MARK_FAILED;
+     if (_SSFFSProgramHeaders(vol->ctx, i, &hdr, recKeyOpt) == false) return false;

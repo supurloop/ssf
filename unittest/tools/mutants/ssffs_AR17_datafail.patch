@@ -1,0 +1,14 @@
+Control: a failed program of data does not count as a failure of its sector.
+Entry: AR17
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -3528,7 +3528,6 @@
+         crc = SSF_CRC32_INITIAL;
+         if (_SSFFSCRCData(vol, i, slotInOut->offset, slotInOut->length, &crc) &&
+             (crc == slotInOut->extCRC)) return true;
+-        sec->marks |= SSF_FS_MARK_FAILED;
+         return false;
+     }
+ 

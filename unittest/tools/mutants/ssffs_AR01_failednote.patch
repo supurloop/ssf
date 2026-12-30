@@ -4,11 +4,11 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -3384,7 +3384,6 @@ static bool _SSFFSWriteExtent(SSFFSVol_t
-             sec->dataBottom += padded;
+@@ -3482,7 +3482,6 @@
+                                    ((uint32_t)sec->slotCount * SSF_FS_SLOT_REGION);
          }
          /* No, it may read whole later: voided before the next change is answered */
 -        else _SSFFSNoteLost(vol, i, locOut->slot);
+         sec->marks |= SSF_FS_MARK_FAILED;
          return false;
      }
-     if (isSlotOutOpt != NULL) *isSlotOutOpt = true;

@@ -27,8 +27,10 @@
 #            for AR11 or AR19 (deletion lasts; a transient bad read does not become a loss):
 #            the unit tests carry those, and the mutants for them are not caught here at small
 #            counts (A8-10). One fail history in four has a sector that from some step on never
-#            erases and one in four a program unit that never programs (contents hold
-#            from then on; room and outcomes are not judged). Every history checks that no program unit is programmed twice
+#            erases and one in four a program unit that never programs, torn or with
+#            nothing landing, half of them in a header or a slot (contents hold from then on; room
+#            and outcomes are not judged, but on 4 sectors or more small writes must succeed again
+#            at the end, once files are removed: STUCK). Every history checks that no program unit is programmed twice
 #            between erases (C08); in every other one a marginal bit holds its value for a
 #            power cycle
 #            In other configurations than those built here (program unit 8 and 1 KB sectors were
@@ -80,7 +82,8 @@
 # fsfuzz stops accepted below (-i), counted as warnings: ssffs.md documents each behaviour.
 #   TMFBUSY        TOO_MANY_FILES while an erase is in flight
 #   FULLEXCL       FULL on 2 to 4 sectors, when the write itself found a sector's erase failed
-#                  (AR17)
+#                  (AR17); on any number, when it left out a sector in which programs failed both
+#                  before and after its last erase
 #   FULLNAME       FULL within maxWriteBytes for a new name with every index entry in use: the
 #                  reclaim that frees an entry comes first and can leave less room (AR14)
 #   TMFEXCL, TMFPUMPX   with a sector excluded, also after reclaim, until the next Mount

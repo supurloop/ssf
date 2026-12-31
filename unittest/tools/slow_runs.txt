@@ -3,6 +3,31 @@ SLOW RUNS OF THE STORAGE TESTS (T12 of wip/fs_fsr_assurance_spec.txt)
 The parts of the evidence for ssffs, ssffsr and ssfnand that no quick run covers. Run them again
 after a change to one of the modules or to a simulator, and replace the entry below.
 
+2026-12-31, the fixes of audit 11 (wip/fs_audit_11.txt), run before they were committed (git hash-object:
+            ssffs.c 226bb9ee, ssffsr.c a0c8f189, ssfnand.c 12f8f981, ssffssim.c 45277987). Same host. All
+            pass. The rows below that are not named here stand.
+
+  features.sh: all 81 rows of the storage modules in five clones at once, 32 min, the slow ones among them.
+  tools/fsfuzz/run.sh: seed 6300001, 581 jobs, none failed.
+  mutants/run.sh '^ssffs': 473 mutants, 0 not as expected, with the trace.
+  unittest/tools/fuzz/run.sh, native: ssffs 131,043 and ssffsr 271,754 inputs in 300 s each, clean; nine controls, all caught.
+  tools/deadstack (five cores), ctcheck, fsrace, fsresources, fsportcheck, fsbuildcheck, fscontract, optcheck:
+  pass. Cross targets: --ssffs all, --ssffsr all, --nand all: 12 pass each.
+
+2026-12-30, the fixes of audit 10 (wip/fs_audit_10.txt), run before they were committed (git hash-object:
+            ssffs.c 0ed770bb, ssffsr.c e45887af, ssfnand.c 12f8f981, ssffssim.c 45277987). Same host. All
+            pass but as said here. The rows below that are not named here stand.
+
+  features.sh: all 81 rows of the storage modules in six clones at once, 28 min, the slow ones (fsexhaust,
+  fsendure, fsrexhaust, fsrexhaustp1, fsrendure, nandupperall) and thread0 among them. fsrsec512big and
+  fsrsec4kbig failed on a new check of _SSFFSRUTBadRemains that was too strict where a record fills a sector;
+  mended, and every fsr row run again.
+  tools/fsfuzz/run.sh: seed 4100001, 581 jobs, none failed.
+  mutants/run.sh '^ssffs': 460 mutants, 0 not as expected, with the trace; LR15_remains again after the mend.
+  tools/deadstack (five cores, with the builds of 2048 sectors), ctcheck, fsrace, fsresources, fsportcheck,
+  fsbuildcheck, fscontract, optcheck: pass.
+  Cross targets: --ssffs all, --ssffsr all, --nand all: 12 pass each.
+
 2026-12-30, the fixes of J1-04 to J1-06 of audit 9, run before they were committed (git hash-object:
             ssffs.c 6246afd0, ssffsr.c 173651eb, ssfnand.c 12f8f981, ssffssim.c 45277987). Same host.
             All pass but as said here. The rows below that are not named here stand.

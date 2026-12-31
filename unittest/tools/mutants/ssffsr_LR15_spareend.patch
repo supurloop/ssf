@@ -4,8 +4,8 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -2032,9 +2032,6 @@ static SSFFSROutcome_t _SSFFSROpenSector(SSFFSRVol_t *vol, uint64_t streamStart,
-         (passed >= SSF_MIN((uint16_t)(vol->sectorCount - 2u), (uint16_t)SSF_FSR_MAX_PASSED)))
+@@ -2065,9 +2065,6 @@ static SSFFSROutcome_t _SSFFSROpenSector(SSFFSRVol_t *vol, uint64_t streamStart,
+         (_SSFFSRIsLandedAhead(vol) == false))
      {
          /* Yes, the next open starts at the first again, as after a Mount */
 -        vol->spareBase = 0;

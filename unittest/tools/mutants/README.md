@@ -80,13 +80,13 @@ survives is a missing test: write the test, show it failing on the mutant, then 
 
 ## By entry
 
-473 mutants of ssffs and ssffsr cover 74 of the 76 entries. The unit tests catch 448; the
+482 mutants of ssffs and ssffsr cover 74 of the 76 entries. The unit tests catch 457; the
 tools catch 20 more. The last column names the mutants that survive the unit tests; the
 sections after the table say why.
 
 | Entry | Promise | Mutants | Caught | Survive |
 |---|---|---|---|---|
-| C01 | Outcome contract | 13 | 13 |  |
+| C01 | Outcome contract | 14 | 14 |  |
 | C02 | Misuse traps | 12 | 12 |  |
 | C03 | No trap, hang or reset from damage | 4 | 4 |  |
 | C04 | Memory safety against any flash contents | 18 | 17 | `ssffsr_C04_fit` |
@@ -95,7 +95,7 @@ sections after the table say why.
 | C07 | Unmount writes nothing and is optional | 2 | 2 |  |
 | C08 | Flash rules | 16 | 16 |  |
 | C09 | Verified writes | 6 | 6 |  |
-| C10 | Damage does not stop the volume | 13 | 12 | `ssffs_C10_held` |
+| C10 | Damage does not stop the volume | 18 | 17 | `ssffs_C10_held` |
 | C11 | Build and volume compatibility | 6 | 6 |  |
 | C12 | Thread safety | 5 | 3 | `ssffs_C12_size`, `ssffsr_C12_stat` |
 | C13 | No heap, bounded RAM | 6 | 0 | `ssffs_C13_heap`, `ssffs_C13_ssfheap`, `ssffs_C13_static`, `ssffs_C13_stack`, `ssffsr_C13_vla`, `ssffsr_C13_rec` |
@@ -111,10 +111,10 @@ sections after the table say why.
 | AR08 | One decay event damages at most one file | 11 | 11 |  |
 | AR09 | The volume stays mountable | 2 | 2 |  |
 | AR10 | Reclaim loses nothing | 10 | 10 |  |
-| AR11 | Deletion lasts | 29 | 28 | `ssffs_AR05_AR11_noretired` |
+| AR11 | Deletion lasts | 31 | 30 | `ssffs_AR05_AR11_noretired` |
 | AR12 | Format is all or nothing | 16 | 16 |  |
 | AR13 | Too large, too many, too full are refused whole | 2 | 2 |  |
-| AR14 | Space promises hold | 12 | 12 |  |
+| AR14 | Space promises hold | 11 | 11 |  |
 | AR15 | Unchanged write costs nothing | 4 | 4 |  |
 | AR16 | Listing is stable | 1 | 1 |  |
 | AR17 | Worn sectors are fenced off and reported | 21 | 21 |  |
@@ -131,7 +131,7 @@ sections after the table say why.
 | AS08 | No timing leak of secrets through branches | 2 | 0 | `ssffs_AS08_ct`, `ssffs_AS08_tag` |
 | AS09 | Standard constructions | 0 | 0 | No mutant: see below |
 | AS10 | Records and headers are authentic | 20 | 19 | `ssffs_AS10_k_live_unchecked` |
-| LR01 | Durability | 17 | 17 |  |
+| LR01 | Durability | 19 | 19 |  |
 | LR02 | Atomic append | 6 | 6 |  |
 | LR03 | Records read back exactly, in order | 12 | 12 |  |
 | LR04 | Failed append | 4 | 4 |  |

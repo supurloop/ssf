@@ -1,0 +1,15 @@
+Control: Mount fails if names with only a deletion record do not fit in the index (N1-01).
+Entry: C10
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -2644,7 +2644,7 @@ static SSFFSOutcome_t _SSFFSMountIndexFi
+         { vol->sector[i].marks |= SSF_FS_MARK_LEFTOVER; }
+     }
+     memset(vol->entry, 0, sizeof(vol->entry));
+-    return _SSFFSMountIndex(vol, SSF_FS_ENTRY_HAS_CURRENT);
++    return _SSFFSMountIndex(vol, SSF_FS_ENTRY_HAS_CURRENT | SSF_FS_ENTRY_TOMB_NEEDED);
+ }
+ 
+ /* --------------------------------------------------------------------------------------------- */

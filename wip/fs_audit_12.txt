@@ -1,0 +1,86 @@
+AUDIT 12 OF THE _storage MODULES, 2026-12-31
+====================================================================================================
+Code      1e907059 (ssffs.c 226bb9ee, ssffsr.c a0c8f189, ssfnand.c 12f8f981, ssffssim.c 45277987).
+Method    Five reviewers, one after the other, on a frozen copy, without the earlier audits. Programs and full
+          reports: /var/tmp/ssf-audit12/s1 to s5. A reboot cut slice 4; a second reviewer took over its programs
+          and ran them again.
+Rechecked by the lead, program run again: N1-01 to N1-03, N2-01 to N2-04, N4-01, N4-02, N5-03. By reading:
+          N5-05 to N5-07. As reported: N4-03, N5-04.
+Merged    N5-01 is N1-02 (found twice, by separate means). N5-02 is N2-04, graded Low here.
+COUNTS    High 0   Medium 5   Low 7   Info 3
+From the fixes of audit 11: N2-01 (fix of M2-02); N2-04 and N5-04 in part (fix of M2-01).
+
+VERDICT   No single fault loses an acknowledged file or record. No memory error, forged content accepted, counter
+          block used twice, or secret in flash or dead stack. ssfnand.c, ssfcfg.c and the simulators: no finding
+          in the code, the second audit in a row. The Medium ones need two faults or more, or a full index.
+
+STATUS    2026-12-31, committed; wordings approved. The storage modules are frozen for release, under the release
+          rule of decision 28 of wip/fs_fsr_assurance_spec.txt. No more full audits.
+            Fixed       N1-01 (a to c), N1-02, N2-01, N5-03 (the tester and the text)
+            Documented  N1-01 (d), N1-03 (AR11), N2-02, N2-04 (LR01), N2-03 (LR06), N4-01 (AR19)
+            Open        N4-02, N4-03, N5-04 to N5-07. N5-05 is a sentence for ssfnand.md, which is frozen
+          The testers of s1, s2 and s4 are in tools/fsfuzz: fsaudit, fsraudit, fsimage, fsrimage.
+          Review of the changed lines (found in the fix of N1-01, both fixed or documented):
+            D1  Reclaim before the first change after a Mount that left a deletion record out of the full index
+                erased that record: Mount TOO_MANY_FILES for good (263 of 87,516 volumes in that state). FIXED:
+                Reclaim voids first; test _SSFFSUTTombNoEntry, mutant ssffs_C10_reclaimowed. After: 0 of 87,516.
+            D2  The same if that void is itself cut or fails. DOCUMENTED (C10): a marginal bit and three cuts, or
+                two cuts and a device failure. Before the fix of N1-01, Mount failed there already.
+          Stat, a call that must not write, could program a void mark by the fix of N1-02 (fsfuzz outage, seed
+          9300055). FIXED: the release waits for the next write; mutant ssffs_C01_statprograms.
+
+MEDIUM
+N1-01  P2, C10, AR11, AR08  ssffs.c:4006, 6023, 4258: a voided record no longer keeps its name's deletion record.
+       Remove, cut write, Remove again, index full, then a cut erase that lifts the void mark: Mount gives
+       TOO_MANY_FILES for good. Or one decayed void mark: the removed file reads OK again. (d) The same
+       through a voided copy of a reclaim. _SSFFSMountIndexFit only puts it off.
+       Fix: Remove voids only records newer than the deletion record and keeps that (s1/fix.c: a to c, not d).
+       s1/fix2.c, which counts every void record, is not usable.
+N1-02  P2, C10  ssffs.c:4033: one cut write with one weak bit, then Remove, index full: while the bit reads bad the
+       deletion record goes and a new name takes the entry; when it reads right Mount gives TOO_MANY_FILES (169 of
+       3000 trials of N5-01). Fix: void such a slot before the deletion record goes (in s1/fix.c). Keeping the
+       deletion record instead refuses about half of the new names.
+N2-01  P2, LR01, LR05  ssffsr.c:2030, from the fix of M2-02: an open in which every sector fails goes back to the
+       first sector, though a header reported failed landed whole in one that then no longer erases. Records
+       appended later are lost at the next Mount (218 of 264 cases). FIXED: _SSFFSRIsLandedAhead(); test
+       _SSFFSRUTLandedAhead, mutants ssffsr_LR01_landedahead and _landedunread. After: 0 of 264.
+N2-03  P2, LR06, ssffsr.md:164, 220  While programs fail and erases work, each retry of Append after DEVICE erases one
+       more good sector: 8 sectors go from 21 records to 3 in six tries. The document says "try again".
+       Fix: document it, or stop passing sectors when several fail in a row. A limit in LR06 or LR15 if documented.
+N4-01  P2, AR19  ssffs.c:710, 1810: Mount reads the two retirement marks once each. One bad read of each, or one
+       decayed mark and one bad read of the other, and a good sector counts as retired; Reclaim erases it, 8 of
+       8 files lost. Fix: look twice (s4/mut/fix1.c). AR19 should name the marks.
+
+LOW
+N1-03  P2, AR11 Limits, ssffs.md:969  The limit of a Remove that voids in place is too narrow: an erase that fails in
+       part does it too; one retirement unit reading erased is enough; an older version can return; with a full index
+       Mount fails. Fix: the text (standard too), or less of it after N1-01.
+N2-02  P1, ssffsr.c:1974  A read outage that ends at the check after a newer header was looked at leaves the header
+       unexamined; records lost if its weak bit turns (128 of 20,280 outages). Fix: DEVICE when silence was seen.
+N2-04  P1 to P3, LR01, ssffsr.md:110, ssffsr.c:1285  Past two bad sectors, a cut newer header with two weak bits in one
+       field is not noticed; records appended then are lost. Fix: name it in the known limit and in LR01.
+N4-03  P2, T09  tools/deadstack does not work with large options (its stack 256 KB; its reader never ends when
+       the ssffsr record is over SSF_FS_MAX_FILE_SIZE). The modules pass. Fix: size both from the options.
+N5-03  P3, T07  fsfuzz "turn" fails on right code (p1s512, 5 sectors, seed 8100008): an older version read with OK, the
+       limit of decision 23. ssffs.md:145 names only OLDER_VERSION. Fix: accept it; the text.
+N5-04  P4, T05  Three harmful breaks that no test, mutant or fsfuzz sees: _SSFFSMayComeBack looking at the first
+       excluded sector only; _SSFFSRIsNearNext with no wrong bit allowed in either field. Fix: two test cases, three
+       mutants. 26 more breaks survive, no harm shown (s5/report.txt).
+N5-05  P4, W4  ssfnand.md does not say what NA12's new limit says. Fix: one sentence in "Bad blocks".
+
+INFO
+N4-02  P1, LS05, ssffsr.md:442  A record cut before its first program lands is followed by one at the same sequence and
+       position; only the random nonce differs. No practical risk. Fix: name the case in both.
+N5-06  _SSFFSRIsOneBit has no DBC and is not in the list of ssffsr.md:235.
+N5-07  ssffs.c:5953 _SSFFSVoidName does not check f.
+
+TRACED, NO FINDING
+  TOO_MANY_FILES of s4: seed 20034864 takes five bad reads (s1/fix.c cures it); seed 42033610 takes three decay
+  events, not a cut erase as s4/report.txt thinks.
+RAN CLEAN
+  ssffs 1.6 M histories (within N1), ssffsr 6.9 M (within N2 and LR15's limit), ssfnand 105,000 and the file
+  systems on it 74,000, ssfcfg 96,000; about 3.8 M crafted images; 560 mutants, 0 not as expected; fsfuzz 581 jobs.
+  With the fix of N2-01: ssffsr test in four builds, its 55 mutants of LR01, LR05, LR13 and LR15,
+  fsfuzz seed 3100001 with 581 jobs.
+NOT COVERED
+  Real hardware, big endian, cross targets, threads beyond fsrace, two weak bits at once in ssffs.

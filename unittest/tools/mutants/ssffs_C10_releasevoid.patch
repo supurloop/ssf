@@ -1,0 +1,15 @@
+Control: A deletion record goes while a slot that does not read may be an older record (N1-02).
+Entry: C10
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -4043,7 +4043,7 @@ static void _SSFFSReleaseTombs(SSFFSVol_
+                 if ((vol->sector[i].state == SSF_FS_SECTOR_DATA) &&
+                     _SSFFSIsStatusErased(vol, i, k))
+                 {
+-                    if (isDo) _SSFFSVoidSlot(vol, i, k);
++                    if (isDo) continue;
+                     else isOwed = true;
+                 }
+                 continue;

@@ -4,10 +4,10 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -5633,7 +5633,6 @@ static bool _SSFFSRemoveBody(SSFFSVol_t
+@@ -6146,7 +6146,6 @@ static bool _SSFFSRemoveBody(SSFFSVol_t
          {
-             /* Commit in RAM: the entry goes; live bytes counted again, a void slot has no length */
-             memset(ent, 0, sizeof(SSFFSEntry_t));
+             /* Commit in RAM; live bytes counted again, a void slot has no length */
+             _SSFFSVoidCommit(ent);
 -            _SSFFSCountLive(vol);
              _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_OK);
              return true;

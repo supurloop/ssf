@@ -9099,6 +9099,77 @@ static void _SSFFSRUTSpareEnd(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests a header that lands whole though its program failed, in the last sector an open can */
+/* try, which then no longer erases (LR01): the open must not go back to the first sector, whose */
+/* header would be older. What is acknowledged after it is there after the next Mount.           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTLandedAhead(void)
+{
+    const uint32_t last = (SSF_FSR_UT_SECTORS - 1u) * SSF_FSR_SECTOR_SIZE;
+    const size_t len = SSF_FSR_UT_LEN(20u);
+    SSFFSRVol_t vol;
+    SSFFSROutcome_t outcome;
+    uint64_t end;
+    uint32_t landed = 0;
+    uint32_t at;
+    uint16_t i;
+    uint8_t before;
+    uint8_t n;
+    uint8_t isOut;
+
+    _SSFFSRUTFreshVolume(&vol);
+    while (vol.headSequence < (SSF_FSR_UT_SECTORS + 1u))
+    { _SSFFSRUTAppendRec(&vol, SSF_FSR_MAX_RECORD, true); }
+    SSF_ASSERT(vol.head == 0);
+    while (SSFFSSimIsBusy(&_ssfFSRUTSim)) { }
+    SSFFSRUnmount(&vol);
+    memcpy(_ssfFSRUTSnap, _ssfFSRUTMem, sizeof(_ssfFSRUTSnap));
+
+    /* Each operation of the first Appends in turn lands and reports a failure */
+    for (at = 0; at < (4u * 12u * 2u); at++)
+    {
+        before = (uint8_t)(at / 24u);
+        isOut = (uint8_t)(at % 2u);
+        _SSFFSRUTSimInit();
+        memcpy(_ssfFSRUTMem, _ssfFSRUTSnap, sizeof(_ssfFSRUTSnap));
+        SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+        vol.isHeadClosed = true;
+        for (i = 1u; i < (SSF_FSR_UT_SECTORS - 1u); i++)
+        { SSF_ASSERT(SSFFSSimSetBadErase(&_ssfFSRUTSim, (uint32_t)i * SSF_FSR_SECTOR_SIZE)); }
+        for (n = 0; n < before; n++) (void)SSFFSRAppend(&vol, _ssfFSRUTSnap, len, &outcome);
+        SSFFSSimFailKindAt(&_ssfFSRUTSim, (at / 2u) % 12u, SSF_FS_SIM_FAIL_LATE);
+        (void)SSFFSRAppend(&vol, _ssfFSRUTSnap, len, &outcome);
+        SSFFSSimDisarm(&_ssfFSRUTSim);
+        if ((vol.head == 0) &&
+            (SSF_GETU32LE(&_ssfFSRUTMem[last + 16u]) == (vol.headSequence + SSF_FSR_UT_SECTORS - 1u)))
+        { landed++; }
+
+        /* The others are good again, the last sector does not erase from here on */
+        memset(_ssfFSRUTSim.badErase, 0, sizeof(_ssfFSRUTSim.badErase));
+        SSF_ASSERT(SSFFSSimSetBadErase(&_ssfFSRUTSim, last));
+        /* isOut: its header does not read for one more Append */
+        if (isOut != 0) SSF_ASSERT(SSFFSSimSetUnreadable(&_ssfFSRUTSim, last));
+        end = 0;
+        for (n = 0; n < 5u; n++)
+        {
+            if (SSFFSRAppend(&vol, _ssfFSRUTSnap, len, &outcome)) end = vol.endOffset;
+            else SSF_ASSERT(outcome == SSF_FSR_OUTCOME_DEVICE);
+            _ssfFSRUTSim.unreadableCount = 0;
+        }
+        while (SSFFSSimIsBusy(&_ssfFSRUTSim)) { }
+        SSFFSRUnmount(&vol);
+        SSF_ASSERT(_SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_OK));
+        SSF_ASSERT((end == 0) || (vol.endOffset == end));
+        /* And the log goes on */
+        for (n = 0; SSFFSRAppend(&vol, _ssfFSRUTSnap, len, &outcome) == false; n++)
+        { SSF_ASSERT((outcome == SSF_FSR_OUTCOME_DEVICE) && (n < 4u)); }
+        SSFFSRUnmount(&vol);
+    }
+    SSF_ASSERT(landed > 0);
+    _SSFFSRUTSimDeInit();
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests what the documented limits of weak bits and forged bytes cost (K5-07 of            */
 /* wip/fs_audit_10.txt): a record over a weak bit in free space is lost alone (LR01); a header   */
 /* that read erased at one Mount and whole at the next hides what was appended between (LR01);   */
@@ -12152,6 +12223,7 @@ void SSFFSRUnitTest(void)
 #endif /* SSF_FSR_SECTOR_SIZE */
     _SSFFSRUTSpareEnd();
     _SSFFSRUTSpareErased();
+    _SSFFSRUTLandedAhead();
     _SSFFSRUTWeakLimits();
     _SSFFSRUTSilentErase();
     _SSFFSRUTOpenBounds();

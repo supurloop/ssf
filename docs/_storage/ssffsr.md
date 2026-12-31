@@ -107,9 +107,11 @@ encryption. No heap.
   good old header, or read erased, so Mount looks for the newer one past bad sectors in a row too,
   and the next Append erases it first; so does `Format`, before it writes its own header. An erase that
   fails there is tried once more.
-  Known limits: with two bad sectors in a row, a newer header after them that does not read at one
-  Mount and is whole at a later one is not looked for; and one that still reads weak in a sector that
-  no longer erases stays there. Records appended between those Mounts are lost as below.
+  Known limits, each of two faults or more: with two bad sectors in a row, a newer header after them
+  that does not read at one Mount, or has two weak bits in one field, and is whole at a later one is
+  not looked for; one that still reads weak in a sector that no longer erases stays there; and one
+  with a weak bit is not looked for if a read outage ends just as Mount or an open comes to it.
+  Records appended between those Mounts are lost as below.
   Known limit: a newer header that reads wholly erased at one Mount and whole at a later one, every
   bit weak at once, cannot be told from free space. Records appended between those Mounts are lost,
   though `Append` returned `true`.
@@ -162,7 +164,10 @@ encryption. No heap.
   next sector is the one Mount finds from the newest sector back. Past a bad sector, a sector
   header whose read fails is read again at once, with no `DEVICE`.
   With several bad sectors in a row, each call passes one more: `Append` then
-  gives `DEVICE` until it is past them (try again). A cut, or a `DEVICE` return, while an open
+  gives `DEVICE` until it is past them (try again). Known limit: each such failed `Append` can erase
+  one more of the oldest sectors, and its records are lost. While erases work but programs fail (a low
+  supply, say), 8 sectors went from 21 records to 3 in six tries. So limit the retries, and if they
+  all fail wait, or read out what is needed, before more. A cut, or a `DEVICE` return, while an open
   passes a bad sector can leave the oldest sector partly erased: its records read `CORRUPT`
   (`AUTH_FAIL` encrypted), and those the erase took whole are passed with one `CORRUPT`, until
   the next open drops it. Only if the erase took a run of whole records and left bytes after
@@ -647,7 +652,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 11.9–14.5 KB | — | 1.1–2.9 KB | — |
+| 12.2–14.9 KB | — | 1.1–2.9 KB | — |
 
 - **Levers:** low end without encryption and one consumer; high end with encryption and 4.
 - **Peak Stack** is ssffsr's own; add the port's program call. Without encryption the peak is

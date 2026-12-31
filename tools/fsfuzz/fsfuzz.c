@@ -461,6 +461,9 @@ static void verifyName(int n)
         else if (!r && oc == SSF_FS_OUTCOME_NOT_FOUND && (!gTurnOld.exists || !gTurnNew.exists)) nm->cur.exists = false;
         /* A slot that read whole and is lost later may take the file with it (limits of AR05) */
         else if (!r && (oc == SSF_FS_OUTCOME_NOT_FOUND || oc == SSF_FS_OUTCOME_CORRUPT || oc == SSF_FS_OUTCOME_AUTH_FAIL)) { tr("  TURN: %s lost", nm->name); nm->cur.exists = false; }
+        /* Reclaim may have erased what the change covered while it read whole: an older version is */
+        /* left, OK or OLDER_VERSION (decision 23 of the standard)                                 */
+        else if (r && (h = findHist(nm, gBuf, len)) >= 0) { tr("  TURN: %s older", nm->name); nm->cur = nm->hist[h]; }
         else fail("TURN", "%s reads %d %s, neither what it held nor the change cut", nm->name, r, ocName(oc));
         nm->hasAlt = false;
         return;
@@ -502,6 +505,8 @@ static void verifyName(int n)
                      nm->name, ocName(oc), nm->hist[h].len, nm->hist[h].seed, h, nm->nhist,
                      nm->cur.exists ? "exists" : "absent", nm->cur.len, nm->cur.seed);
                 nm->cur = nm->hist[h];
+                /* A cut Format took the newer version: it stays an older one until it is rewritten */
+                if (gFormatResolving && (oc == SSF_FS_OUTCOME_OLDER_VERSION)) nm->olderOk = true;
             }
             else
             {
@@ -981,7 +986,10 @@ static void opWrite(int n, uint32_t len, uint32_t seed)
                 SSFFSStat(&gVol, &after);
                 /* AR14: a new name with every index entry in use reclaims for an entry first */
                 fail(((after.excludedSectors > st.excludedSectors) && (gNSec <= 4 || isFenced)) ? "FULLEXCL" :
-                     ((gWasFull && !nm->cur.exists) ? "FULLNAME" : "FULL"),
+                     ((gWasFull && !nm->cur.exists) ? "FULLNAME" :
+                      /* AR14: a write of just maxWriteBytes, in whole program units (F5-06) */
+                      ((((len + SSF_FS_PROGRAM_UNIT - 1u) / SSF_FS_PROGRAM_UNIT) ==
+                        ((st.maxWriteBytes + SSF_FS_PROGRAM_UNIT - 1u) / SSF_FS_PROGRAM_UNIT)) ? "FULLJUST" : "FULL")),
                      "write %s len %u FULL but maxWriteBytes %zu (excluded %u, then %u)", nm->name, len, st.maxWriteBytes,
                      st.excludedSectors, after.excludedSectors);
             }
@@ -1051,7 +1059,7 @@ static void opWrite(int n, uint32_t len, uint32_t seed)
         /* A try that failed may leave a part of its record, and the next find no room (J1-04) */
         if (failFired || gBadSector || gIsOut) nm->olderOk = true;
         /* So may one that found no room, where a fault left less of it (ssffs.md, FULL) */
-        if ((oc == SSF_FS_OUTCOME_FULL) && gInjected) nm->olderOk = true;
+        if ((oc == SSF_FS_OUTCOME_FULL) && (gInjected || (gSt.fails > 0))) nm->olderOk = true;
     }
     gPumped = false;
     if (cut) recover(); else checkHeaders("WriteFile");

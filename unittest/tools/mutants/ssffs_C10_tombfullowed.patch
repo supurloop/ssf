@@ -1,0 +1,14 @@
+Control: Mount leaves out a name with only a deletion record and does not have its records voided (N1-01).
+Entry: C10
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -2616,7 +2616,6 @@ static SSFFSOutcome_t _SSFFSMountIndex(S
+             if (vol->entry[e].flags & SSF_FS_ENTRY_TOMB_NEEDED)
+             {
+                 memset(&vol->entry[e], 0, sizeof(SSFFSEntry_t));
+-                vol->isLostOwed = true;
+             }
+             else _SSFFSFreeOrSuspect(&vol->entry[e]);
+         }

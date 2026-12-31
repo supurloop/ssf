@@ -1,0 +1,14 @@
+Control: An open goes back to the first sector though a header past it does not read: records are lost.
+Entry: LR01
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2003,7 +2003,6 @@ static SSF_NOINLINE bool _SSFFSRIsLandedAhead(SSFFSRVol_t *vol)
+             isLanded = _SSFFSRIsHeaderOurs(&hdr, j, vol->sectorCount) &&
+                        (hdr.sequence > vol->headSequence);
+         }
+-        else isLanded = isFail;
+     }
+     if (vol->readGuard == SSF_FSR_GUARD_SILENT) isLanded = true;
+     vol->readGuard = SSF_FSR_GUARD_OFF;

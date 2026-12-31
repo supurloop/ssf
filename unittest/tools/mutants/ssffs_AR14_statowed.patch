@@ -4,12 +4,11 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -4957,8 +4957,7 @@ static void _SSFFSStatBody(SSFFSVol_t *v
-     SSF_REQUIRE(vol != NULL);
+@@ -5380,7 +5380,7 @@ static void _SSFFSStatBody(SSFFSVol_t *v
      SSF_REQUIRE(statOut != NULL);
  
--    /* An owed release changes live bytes as the next call's would: Stat sees them after it */
--    _SSFFSReleaseIfOwed(vol);
+     /* An owed release changes live bytes as the next call's would: Stat sees them after it */
+-    _SSFFSReleaseIfOwed(vol, false);
 +    ;
      memset(statOut, 0, sizeof(SSFFSStat_t));
      statOut->minEraseCount = 0xfffffffful;

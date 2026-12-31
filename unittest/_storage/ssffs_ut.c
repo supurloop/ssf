@@ -2025,7 +2025,7 @@ static void _SSFFSUTMountCapacity(void)
     SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome) == false);
     SSF_ASSERT(outcome == SSF_FS_OUTCOME_TOO_MANY_FILES);
 
-    /* Needed tombstones count: limit - 1 files + 1 tombstone mounts, + 2 tombstones does not */
+    /* Limit - 1 files + 1 needed tombstone mount; + 2 too, without the removed names (N1-01) */
     _SSFFSUTFormatted();
     for (n = 0; (n + 1u) < SSF_FS_MAX_FILES; n++)
     {
@@ -2040,8 +2040,12 @@ static void _SSFFSUTMountCapacity(void)
     SSFFSUnmount(&vol);
     _SSFFSUTAddFile(0, "t2", seq++, 1);
     _SSFFSUTAddTomb(1, "t2", seq++);
-    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome) == false);
-    SSF_ASSERT(outcome == SSF_FS_OUTCOME_TOO_MANY_FILES);
+    SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+    SSFFSStat(&vol, &stat);
+    SSF_ASSERT(stat.fileCount == (SSF_FS_MAX_FILES - 1u));
+    _SSFFSUTCheckAbsent(&vol, "t1");
+    _SSFFSUTCheckAbsent(&vol, "t2");
+    SSFFSUnmount(&vol);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3422,18 +3426,18 @@ static void _SSFFSUTLostStaysLost(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Unit tests that a Remove which voids a missing name's records in place frees the entry its    */
-/* deletion record held: with the other entries in use a new name fits at once, with no Mount    */
-/* and no erase (A5-04).                                                                         */
+/* Unit tests that a Remove which voids a missing name's records in place leaves those its       */
+/* deletion record covers, and keeps that record (N1-01): void marks can go, by a cut erase or   */
+/* decay, and the file would be back. With every other entry in use a new name still fits.       */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSUTRemoveMissingFrees(void)
+static void _SSFFSUTRemoveMissingHolds(void)
 {
     SSFFSVol_t vol;
     SSFFSOutcome_t outcome;
     SSFFSStat_t stat;
     const SSFFSEntry_t *ent;
     char name[SSF_FS_NAME_MAX_LEN + 1];
-    SSFFSSimCounters_t counters;
+    SSFFSLoc_t old;
     uint16_t n;
 
     if (SSF_FS_UT_INDEX_FITS(SSF_FS_UT_SECTORS - 1u, 8u) == false) return;
@@ -3446,6 +3450,7 @@ static void _SSFFSUTRemoveMissingFrees(void)
         SSF_ASSERT(_SSFFSUTWrite(&vol, name, 8u, (uint8_t)n, SSF_FS_OUTCOME_OK));
     }
     SSF_ASSERT(_SSFFSUTWrite(&vol, "a", 40, 2, SSF_FS_OUTCOME_OK));
+    old = _SSFFSUTEntry(&vol, "a")->current.ext[0];
     SSF_ASSERT(SSFFSRemove(&vol, "a", NULL));
 
     /* A write of "a" is cut after its slot, before its data */
@@ -3457,18 +3462,16 @@ static void _SSFFSUTRemoveMissingFrees(void)
     SSF_ASSERT((ent != NULL) && ((ent->flags & SSF_FS_ENTRY_OLDER_VERSION) != 0) &&
                ((ent->flags & SSF_FS_ENTRY_TOMB_NEEDED) != 0));
 
-    /* Remove voids its records: the entry is free, and a new name takes it without an erase */
+    /* Remove voids the cut record only; the deletion record stays for the old one */
     SSF_ASSERT(SSFFSRemove(&vol, "a", &outcome) && (outcome == SSF_FS_OUTCOME_NOT_FOUND));
-    SSF_ASSERT(_SSFFSUTEntry(&vol, "a") == NULL);
+    _SSFFSUTCheckStatus(old.sector, old.slot, 0xffu);
+    ent = _SSFFSUTEntry(&vol, "a");
+    SSF_ASSERT((ent != NULL) && (ent->flags == (SSF_FS_ENTRY_IN_USE | SSF_FS_ENTRY_HAS_TOMB |
+                                                SSF_FS_ENTRY_TOMB_NEEDED)));
     SSF_ASSERT(_SSFFSCheckForTest(&vol));
-    SSFFSSimResetCounters(&_ssfFSUTSim);
-    SSF_ASSERT(_SSFFSUTWrite(&vol, "b", 10, 5, SSF_FS_OUTCOME_OK));
-    SSFFSSimGetCounters(&_ssfFSUTSim, &counters);
-    SSF_ASSERT(counters.erases == 0);
-    SSFFSStat(&vol, &stat);
-    SSF_ASSERT(stat.fileCount == SSF_FS_MAX_FILES);
 
-    /* A Mount finds the same */
+    /* A new name fits, and a Mount finds the same */
+    SSF_ASSERT(_SSFFSUTWrite(&vol, "b", 10, 5, SSF_FS_OUTCOME_OK));
     SSFFSUnmount(&vol);
     _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
     _SSFFSUTCheckAbsent(&vol, "a");
@@ -15779,9 +15782,9 @@ static void _SSFFSUTTakeCopies(void)
 
 /* --------------------------------------------------------------------------------------------- */
 /* Unit tests of a Remove that voids in place (see _SSFFSUTRemoveVoid) a file with, in case 0,   */
-/* two copies of its record, or, in case 1, a deletion record older than it, no longer needed    */
-/* once the void is done (C9-08). A void that fails leaves the file whole and gives DEVICE while */
-/* a copy is left.                                                                               */
+/* two copies of its record, or, in case 1, a deletion record older than it, which stays with    */
+/* the record it covers, not void (N1-01; C9-08). A void that fails leaves the file whole and    */
+/* gives DEVICE while a copy is left.                                                            */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSUTRemoveVoidMore(void)
 {
@@ -15819,15 +15822,19 @@ static void _SSFFSUTRemoveVoidMore(void)
             SSF_ASSERT(_SSFFSUTEntry(&vol, "a")->current.sequence == 5u);
             SSF_ASSERT((c == 0u) || (_SSFFSUTEntry(&vol, "a")->flags & SSF_FS_ENTRY_TOMB_NEEDED));
 
-            /* op 2: neither of the two voids fails */
+            /* From op 2 on no void fails; in case 1, which has one void, from op 1 on */
             SSFFSSimFailKindAt(&_ssfFSUTSim, op, SSF_FS_SIM_FAIL_CLEAN);
             ok = SSFFSRemove(&vol, "a", &outcome);
             SSFFSSimFailAt(&_ssfFSUTSim, SSF_FS_UT_NO_CUT);
-            SSF_ASSERT(ok == (op == 2u));
+            SSF_ASSERT(ok == (op >= (2u - c)));
             SSF_ASSERT(outcome == (ok ? SSF_FS_OUTCOME_OK : SSF_FS_OUTCOME_DEVICE));
             if (ok)
             {
-                SSF_ASSERT(_SSFFSUTIsVoided(1, 0) && _SSFFSUTIsVoided(2, 0));
+                SSF_ASSERT((_SSFFSUTIsVoided(1, 0) == (c == 0u)) && _SSFFSUTIsVoided(2, 0));
+                SSF_ASSERT((c == 0u) ? (_SSFFSUTEntry(&vol, "a") == NULL) :
+                           (_SSFFSUTEntry(&vol, "a")->flags ==
+                            (SSF_FS_ENTRY_IN_USE | SSF_FS_ENTRY_HAS_TOMB |
+                             SSF_FS_ENTRY_TOMB_NEEDED)));
                 _SSFFSUTCheckLive(&vol);
             }
             else SSF_ASSERT(SSFFSSize(&vol, "a", &len, NULL));
@@ -16706,6 +16713,125 @@ static void _SSFFSUTVoidLifted(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Unit tests a full index when a cut erase lifted a removed file's void mark and the sector's   */
+/* retirement marks (N1-01): its deletion record is still there but has no entry. Mount works,   */
+/* the file stays gone, and the first change voids the record again.                             */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTTombNoEntry(void)
+{
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    const char *goneStr;
+    char name[8];
+    uint16_t f;
+    uint8_t what;
+    bool more;
+
+    /* Are the files below too many for one sector? */
+    if ((SSF_FS_SECTOR_SIZE < 4096u) || (SSF_FS_MAX_FILES > 32u)) return;
+
+    /* The removed name sorts before the files' (what 0), or after them (1); +2: reclaim is the */
+    /* first call, and must void it too before an erase takes the deletion record              */
+    for (what = 0; what < 4u; what++)
+    {
+        goneStr = ((what & 1u) == 0u) ? "a" : "z";
+        _SSFFSUTFormatted();
+        _SSFFSUTAddFile(1, goneStr, 1, 8);
+        _SSFFSUTAddTomb(0, goneStr, 2);
+        for (f = 0; f < SSF_FS_MAX_FILES; f++)
+        {
+            snprintf(name, sizeof(name), "n%u", (unsigned)f);
+            _SSFFSUTAddFile(0, name, 3u + (uint64_t)f, 8);
+        }
+        SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+        SSF_ASSERT(vol.sector[1].state == SSF_FS_SECTOR_DATA);
+        _SSFFSUTCheckAbsent(&vol, goneStr);
+        for (f = 0; f < SSF_FS_MAX_FILES; f++)
+        {
+            snprintf(name, sizeof(name), "n%u", (unsigned)f);
+            _SSFFSUTCheckSize(&vol, name, 8, SSF_FS_OUTCOME_OK);
+        }
+        _SSFFSUTCheckStatus(1, 0, 0xffu);
+        if (what & 2u)
+        {
+            SSF_ASSERT(SSFFSReclaim(&vol, &more, &outcome));
+            _SSFFSUTCheckStatus(1, 0, 0x00u);
+        }
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "n0", 9, 1, SSF_FS_OUTCOME_OK));
+        _SSFFSUTCheckStatus(1, 0, 0x00u);
+        _SSFFSUTRemount(&vol);
+        _SSFFSUTCheckAbsent(&vol, goneStr);
+        _SSFFSUTCheckSize(&vol, "n0", 9, SSF_FS_OUTCOME_OK);
+        SSFFSUnmount(&vol);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests that a deletion record is not let go before a slot that does not read then, and    */
+/* may be an older record of its name, is void (N1-02): with a weak bit it could read right      */
+/* later, and flash would hold a removed file. Reads fail from read out on in the call that      */
+/* finishes the erase: the release then waits for the write, as Stat may look but not program.   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSUTReleaseVoids(void)
+{
+    SSFFSVol_t vol;
+    SSFFSOutcome_t outcome;
+    SSFFSStat_t stat;
+    SSFFSSimCounters_t counters;
+    uint32_t out;
+    uint16_t owed = 0;
+    bool more;
+
+    for (out = 0; out < 200u; out++)
+    {
+        /* "a": version 1 in retired sector 1; version 2, its data cut, and its removal in 0 */
+        _SSFFSUTFormatted();
+        _SSFFSUTAddFile(1, "a", 1, 8);
+        _SSFFSUTObsoleteUnit(1, 0, true);
+        _SSFFSUTObsoleteUnit(1, 1, true);
+        _SSFFSUTAddFile(0, "a", 2, 8);
+        _SSFFSUTCorruptData(0, 0);
+        _SSFFSUTAddTomb(0, "a", 3);
+        SSF_ASSERT(_SSFFSUTMount(&vol, SSF_FS_UT_SECTORS, &outcome));
+        SSF_ASSERT(vol.sector[1].state == SSF_FS_SECTOR_NEEDS_ERASE);
+        SSF_ASSERT((_SSFFSUTEntry(&vol, "a")->flags & SSF_FS_ENTRY_TOMB_NEEDED) != 0);
+
+        /* The erase of sector 1 is under way when version 2's slot stops reading good */
+        SSFFSSimSetEraseBusy(&_ssfFSUTSim, 100u);
+        SSF_ASSERT(SSFFSReclaim(&vol, &more, &outcome));
+        SSF_ASSERT(vol.sector[1].state == SSF_FS_SECTOR_ERASING);
+        _SSFFSUTCheckStatus(0, 0, 0xffu);
+        _SSFFSUTWeakBit(0, 0, true);
+        SSFFSSimSetEraseBusy(&_ssfFSUTSim, 0);
+        while (SSFFSSimIsBusy(&_ssfFSUTSim)) { }
+        SSFFSSimReadOutageAt(&_ssfFSUTSim, out, SSF_FS_UT_OUTAGE_LASTING);
+        (void)SSFFSReclaim(&vol, &more, &outcome);
+        SSFFSSimReadOutageAt(&_ssfFSUTSim, 0, 0);
+        if (vol.isReleaseOwed)
+        {
+            SSFFSSimResetCounters(&_ssfFSUTSim);
+            SSFFSStat(&vol, &stat);
+            SSFFSSimGetCounters(&_ssfFSUTSim, &counters);
+            SSF_ASSERT((counters.programs == 0) && (counters.erases == 0));
+            /* Released already? Then the void had landed before the outage */
+            if (_SSFFSUTEntry(&vol, "a") == NULL) _SSFFSUTCheckStatus(0, 0, 0x00u);
+            else owed++;
+        }
+        SSF_ASSERT(_SSFFSUTWrite(&vol, "c", 8, 1, SSF_FS_OUTCOME_OK));
+        if (_SSFFSUTEntry(&vol, "a") == NULL) _SSFFSUTCheckStatus(0, 0, 0x00u);
+        else SSF_ASSERT(vol.sector[1].state == SSF_FS_SECTOR_EXCLUDED);
+
+        /* It reads good again: no record */
+        _SSFFSUTWeakBit(0, 0, false);
+        _SSFFSUTRemountRaw(&vol, SSF_FS_UT_SECTORS);
+        _SSFFSUTCheckAbsent(&vol, "a");
+        _SSFFSUTCheckRead(&vol, "c", 8, 1, SSF_FS_OUTCOME_OK);
+        SSFFSUnmount(&vol);
+    }
+    SSF_ASSERT(owed > 0);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Unit tests that no status unit is programmed twice (C08): a void mark a cut left with two     */
 /* bits, one of which reads wrong once in any read of the next Remove (M1-01 of                  */
 /* wip/fs_audit_11.txt); and the data of a lost slot below a deletion record, which is no lost   */
@@ -17051,6 +17177,8 @@ void SSFFSUnitTest(void)
     _SSFFSUTAllTries();
     _SSFFSUTEntryHeld();
     _SSFFSUTVoidLifted();
+    _SSFFSUTTombNoEntry();
+    _SSFFSUTReleaseVoids();
     _SSFFSUTVoidOnce();
     _SSFFSUTWeakLimits();
     _SSFFSUTFormatBothCopies();
@@ -17109,7 +17237,7 @@ void SSFFSUnitTest(void)
     _ssffsTriesForTest = tries;
     _SSFFSUTSettleLost();
     _SSFFSUTLostStaysLost();
-    _SSFFSUTRemoveMissingFrees();
+    _SSFFSUTRemoveMissingHolds();
     _SSFFSUTRemoveWear();
     _SSFFSUTHiddenVoided();
     _SSFFSUTFormatCutFull();

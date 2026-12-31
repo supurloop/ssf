@@ -1,0 +1,15 @@
+Control: Mount leaves out a name in a full index and does not have retired sectors erased first (M1-05).
+Entry: C10
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -2641,7 +2641,7 @@ static SSFFSOutcome_t _SSFFSMountIndexFi
+     for (i = 0; i < vol->sectorCount; i++)
+     {
+         if (vol->sector[i].state == SSF_FS_SECTOR_NEEDS_ERASE)
+-        { vol->sector[i].marks |= SSF_FS_MARK_LEFTOVER; }
++        { vol->sector[i].marks |= 0u; }
+     }
+     memset(vol->entry, 0, sizeof(vol->entry));
+     return _SSFFSMountIndex(vol, SSF_FS_ENTRY_HAS_CURRENT);

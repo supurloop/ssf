@@ -1979,6 +1979,38 @@ static bool _SSFFSREraseNewer(SSFFSRVol_t *vol)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if a header whose program failed may be whole, newer than the head and in place. */
+/* --------------------------------------------------------------------------------------------- */
+static SSF_NOINLINE bool _SSFFSRIsLandedAhead(SSFFSRVol_t *vol)
+{
+    /* Mount would take it for the head, and drop what is appended to a sector opened before it */
+    SSFFSRHeader_t hdr;
+    uint16_t back;
+    uint16_t j;
+    bool isFail;
+    bool isLanded = false;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE((vol->spareBase + 1u) < vol->sectorCount);
+
+    vol->readGuard = SSF_FSR_GUARD_ON;
+    for (back = 1u; (back <= (vol->spareBase + 1u)) && (isLanded == false); back++)
+    {
+        j = (uint16_t)(((uint32_t)vol->head + back) % vol->sectorCount);
+        /* Does it read good, and is it newer? One that does not read may be */
+        if (_SSFFSRReadHeader(vol, vol->ctx, j, &hdr, NULL, &isFail))
+        {
+            isLanded = _SSFFSRIsHeaderOurs(&hdr, j, vol->sectorCount) &&
+                       (hdr.sequence > vol->headSequence);
+        }
+        else isLanded = isFail;
+    }
+    if (vol->readGuard == SSF_FSR_GUARD_SILENT) isLanded = true;
+    vol->readGuard = SSF_FSR_GUARD_OFF;
+    return isLanded;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Opens the next sector, trying a failed one twice, then passing it over as bad.                */
 /* --------------------------------------------------------------------------------------------- */
 static SSFFSROutcome_t _SSFFSROpenSector(SSFFSRVol_t *vol, uint64_t streamStart,
@@ -2027,9 +2059,10 @@ static SSFFSROutcome_t _SSFFSROpenSector(SSFFSRVol_t *vol, uint64_t streamStart,
     }
     /* Did the flash answer, with the count below its limit? */
     if (isAnswering && (vol->spareFails < SSF_FSR_MAX_PASSED)) vol->spareFails++;
-    /* Is none left after a sector whose header program failed? */
+    /* Is none left after a sector whose header program failed, and no such header whole? */
     if (isAnswering && (vol->spareBase > 0) &&
-        (passed >= SSF_MIN((uint16_t)(vol->sectorCount - 2u), (uint16_t)SSF_FSR_MAX_PASSED)))
+        (passed >= SSF_MIN((uint16_t)(vol->sectorCount - 2u), (uint16_t)SSF_FSR_MAX_PASSED)) &&
+        (_SSFFSRIsLandedAhead(vol) == false))
     {
         /* Yes, the next open starts at the first again, as after a Mount */
         vol->spareBase = 0;

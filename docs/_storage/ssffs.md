@@ -120,7 +120,7 @@ encryption; no heap.
   removes are complete when they return. An erase a call started may still be running;
   Unmount does not wait for it, and Mount recovers a cut one like any interrupted reclaim.
 - **Weak bits after a cut:** a record cut in its program may read as lost at one Mount and
-  whole at a later one. The first `WriteFile` or `Remove` after a Mount therefore voids each such
+  whole at a later one. The first `WriteFile`, `Remove` or `Reclaim` after a Mount therefore voids each such
   record on flash, one program unit each, once, before it is answered, `UNCHANGED` and
   `NOT_FOUND` included; so an acknowledged result never loses to it. A record Mount found lost is
   voided even if it reads whole by then (the first two a Mount finds that are not yet void; a cut
@@ -145,10 +145,10 @@ encryption; no heap.
   name, or be programmed over (every bit of the record marginal at once). A cut record or its
   data can also read whole at first, count, and be lost later: the file then reads an older
   version (`OLDER_VERSION`) or is gone, even if a call answered `UNCHANGED` in between or reclaim
-  has erased an older copy. The same goes for a cut deletion record: a removed file can be back
-  (`OK`) after a `Remove` in between answered `NOT_FOUND`. Neither answer writes anything, so
+  has erased an older copy. The same goes for a cut deletion record: a removed file, or an older
+  version of it, can be back (`OK` or `OLDER_VERSION`) after a `Remove` in between answered `NOT_FOUND`. Neither answer writes anything, so
   neither makes a cut record that reads whole any stronger. And a good record that reads wrong through a whole Mount, at least
-  four times in a row, but would read right again is voided by the first change after that Mount:
+  four times in a row, but would read right again is voided by the first change or reclaim after that Mount:
   its version is gone for good. Do not mount before the flash supply is stable. Last, a cut
   program can leave a weak bit in free space that still reads erased, and so can a cut erase in a
   sector that reads blank when `SSFFSFormat()` gives it a header without an erase. A later record may be written there, and
@@ -178,6 +178,9 @@ encryption; no heap.
   erases those. If the old header reads no more later, files stored before the cut are gone. If it
   reads bad at one Mount and good at a later one, flash can hold a name more than the index does,
   and Mount returns `TOO_MANY_FILES` while it reads good.
+  Known limit, two faults: Mount reads each of the two marks once. If one bad read of each says
+  programmed, or one mark has decayed so and the other reads so once, a good sector counts as
+  retired: the next reclaim erases it, and the files in it are gone.
 - <a id="bad-small"></a>**Bad sector on a small volume:** reclaim needs an empty sector, or one
   with room for all that another sector holds. If a sector or program unit that is bad for good
   sits in the only empty sector, and no other has such room, every write returns `FULL`, after
@@ -212,7 +215,7 @@ encryption; no heap.
   | Outcome | Returned by | Meaning |
   |---------|-------------|---------|
   | `OK` | all | Done |
-  | `UNCHANGED` | `WriteFile`, `Reclaim` (true) | Data already stored / nothing reclaimed; no flash activity, except that the first `WriteFile` after a cut may void cut records or erase a sector an erase was cut in |
+  | `UNCHANGED` | `WriteFile`, `Reclaim` (true) | Data already stored / nothing reclaimed; no flash activity, except that the first `WriteFile` or `Reclaim` after a cut may void cut records or erase a sector an erase was cut in |
   | `OLDER_VERSION` | `ReadFile`, `Size` (true) | Newest version unreadable; an earlier one used: the one just before it, or an older one if reclaim has erased that. `Size` reports it once a `ReadFile` or Mount has found the damage. Mount finds it in the newest record's data, and in its slot when one bit of the slot is wrong; with more of the slot wrong or unreadable Mount cannot tell whose record it was, and the earlier version reads `OK`. Until the file is written or removed; a later Mount reports `OK` once reclaim has erased the lost version's records, or once the first write or remove after a Mount has marked a damaged slot void. |
   | `NOT_FOUND` | `ReadFile`, `Size`, `ListNext` (false); `Remove` (true) | No such file (`ListNext`: no more files) |
   | `FULL` | `WriteFile`, `Remove` (false) | No space even after reclaim. A failed `WriteFile` can leave the file reading `OLDER_VERSION`, as Mount would. `Remove` only when a cut, device failure or decay left a record of the file partly marked void (one bit cleared, or its mark unreadable), until reclaim moves that record; Mount does not clear it, and with no erased sector to spare reclaim may not move it until other files are removed or rewritten. Other files' removes are not affected. After an erase failure or a bad read that repeats, until the next Mount: see `DEVICE`. |
@@ -977,12 +980,15 @@ does not stop a delete: reclaim makes room first, waiting for an erase in flight
 it cannot, the file's records are marked void in place, which uses no space and keeps the
 reserve sector empty.
 
-**Limit:** a file removed by marking its records void has no deletion record. If a later erase
-of the sector that holds them is cut so that the void mark and the sector's two retirement
-units read erased again while the record stays whole, the file reads again after the next
-Mount, with the content it had when removed. So does a file whose void mark decays until it does
-not read: a mark that does not read voids nothing, or decay could lose a good file. No room for the deletion records with no erase in
-flight is expected only after a cut or a device failure (it was not seen without one in test).
+**Limit:** a record marked void has no new deletion record (one the name already has stays). If a
+later erase of its sector is cut, or fails in part, so that the void mark and at least one of the
+sector's two retirement units read erased again while the record stays whole, the file reads again
+after the next Mount, with the content it had when removed or an older one; if the index has no
+entry left for it, that Mount fails with `TOO_MANY_FILES` for good. So does a file whose void mark
+decays until it does not read: a mark that does not read voids nothing, or decay could lose a good
+file. It takes two faults: no room for the deletion records with no erase in flight is expected only
+after a cut or a device failure (it was not seen without one in test), and the same goes for a copy
+that a cut or failed reclaim left, which is marked void too.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
@@ -1050,6 +1056,8 @@ exception: when no other sector holds a header (in practice on 2 sectors, after 
 gives one to another sector, which can take a second erase that the call waits for. While an erase
 is still running it only polls `IS_BUSY` and returns `true` with `moreWork` `true`. Call it until
 `moreWork` is `false`. There can be work right after a Mount, on a volume that had none before it.
+The first call after a Mount that found cut records also voids them, one program unit each,
+whatever it returns.
 After a read that failed or returned wrong bytes, a call can find nothing to do (`UNCHANGED`)
 while `moreWork` is `true`: the next call reads again.
 

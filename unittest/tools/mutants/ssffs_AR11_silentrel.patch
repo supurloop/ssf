@@ -4,16 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -3750,11 +3750,7 @@ static void _SSFFSReleaseTombs(SSFFSVol_
+@@ -4058,7 +4058,7 @@ static void _SSFFSReleaseTombs(SSFFSVol_
      isAnswering = (vol->readGuard != SSF_FS_GUARD_SILENT);
      vol->readGuard = SSF_FS_GUARD_OFF;
      /* Did the flash not answer? An older record may be there unread: look again later */
--    if (isAnswering == false)
--    {
--        vol->isReleaseOwed = true;
--        return;
--    }
-+    (void)isAnswering;
-     for (e = 0; e < SSF_FS_MAX_FILES; e++)
+-    if ((isAnswering == false) || isOwed)
++    if (isOwed)
      {
-         ent = &vol->entry[e];
+         vol->isReleaseOwed = true;
+         return;

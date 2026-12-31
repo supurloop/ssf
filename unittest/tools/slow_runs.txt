@@ -3,6 +3,16 @@ SLOW RUNS OF THE STORAGE TESTS (T12 of wip/fs_fsr_assurance_spec.txt)
 The parts of the evidence for ssffs, ssffsr and ssfnand that no quick run covers. Run them again
 after a change to one of the modules or to a simulator, and replace the entry below.
 
+2026-12-31, the fixes of audit 12 (wip/fs_audit_12.txt), run before they were committed (git hash-object:
+            ssffs.c 1adff583, ssffsr.c 12ab86b8, ssfnand.c 12f8f981, ssffssim.c 45277987). Same host. All
+            pass. The rows below that are not named here stand.
+
+  tools/fsfuzz/run.sh, with the testers of audit 12: seeds 9700001 and 9900001, 827 jobs each, none failed.
+  mutants/run.sh '^ssffs': 482 mutants, 0 not as expected, with the trace.
+  tools/deadstack (five cores), ctcheck, fsrace, fsresources, fscontract, fsportcheck,
+  fsbuildcheck, optcheck, namecheck, linkcheck, doccheck: pass.
+  Not run on this code: features.sh, unittest/tools/fuzz, the cross targets.
+
 2026-12-31, the fixes of audit 11 (wip/fs_audit_11.txt), run before they were committed (git hash-object:
             ssffs.c 226bb9ee, ssffsr.c a0c8f189, ssfnand.c 12f8f981, ssffssim.c 45277987). Same host. All
             pass. The rows below that are not named here stand.

@@ -1,0 +1,16 @@
+Control: An open goes back to the first sector though a newer header landed whole: records are lost.
+Entry: LR01
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2061,8 +2061,7 @@ static SSFFSROutcome_t _SSFFSROpenSector(SSFFSRVol_t *vol, uint64_t streamStart,
+     if (isAnswering && (vol->spareFails < SSF_FSR_MAX_PASSED)) vol->spareFails++;
+     /* Is none left after a sector whose header program failed, and no such header whole? */
+     if (isAnswering && (vol->spareBase > 0) &&
+-        (passed >= SSF_MIN((uint16_t)(vol->sectorCount - 2u), (uint16_t)SSF_FSR_MAX_PASSED)) &&
+-        (_SSFFSRIsLandedAhead(vol) == false))
++        (passed >= SSF_MIN((uint16_t)(vol->sectorCount - 2u), (uint16_t)SSF_FSR_MAX_PASSED)))
+     {
+         /* Yes, the next open starts at the first again, as after a Mount */
+         vol->spareBase = 0;

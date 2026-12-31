@@ -62,11 +62,26 @@
 #   mark all the units it drew, as the simulator's table was full: that cut was weaker than its
 #   shape.
 #
+#   The testers of audit 12 (wip/fs_audit_12.txt) run too, on flash and file models of their own, so
+#   that a fault of the simulator or of the model above hides nothing from them:
+#   fsaudit   ssffs histories, with 1 to 8 index entries and sectors of 512 and 1024 bytes, and cut
+#             erases that lift only void and retirement marks. MODE is a sum, listed in fsaudit.c.
+#             Run here: 0 1 3 4 5 9 17 33 64 65 128 257 261 517. Not 32 (outages alone): it fails a
+#             DEVICE that ssffs.md documents, of a sector left out until the next Mount. LIMIT
+#             lines are the limits of AR11, C10 and AR14 (isLimit() in fsaudit.c)
+#   fsraudit  ssffsr histories with weak bits, outages and bad sectors. PROFILE is a sum, listed in
+#             fsraudit.c. Not run here: 0x65 and 0x2065 (outages, bad reads and weak bits at once)
+#             and 0x885 (a bad sector whose header, taken as good, has bits that read either way),
+#             which reach the limits of LR15 and LR10 about once in 15,000 histories
+#   fsimage, fsrimage   crafted volumes of both, with the right key or forged without it; removed
+#             files stay removed, and no counter block is used twice
+#
 # Usage:  ./tools/fsfuzz/run.sh [-s SEED] [-n COUNT] [-j JOBS] [fs | fsr | nand]
 #
 #   -s SEED    first seed, 1 or more (default 1); use a new one to search, the same to repeat
-#   -n COUNT   histories in each ssffs job; ssffsr and ssfnand jobs run three times as many (default
-#              100, about two minutes on 24 processors)
+#   -n COUNT   histories in each ssffs job; ssffsr and ssfnand jobs run three times as many, those
+#              of the testers of audit 12 ten times (default 100, about three minutes on 24
+#              processors)
 #   -j JOBS    jobs at once, builds too (default: the processors)
 #   fs | fsr | nand   only that module (default all)
 #
@@ -80,12 +95,16 @@
 #             default, draws one for each cut) -v
 #   fsrfuzz:  --seed SEED --count 1 --ops OPS --mode MODE -v
 #   nandfuzz: -m MODE -S SEED -n 1 -v (-o STEPS, default 3000)
+#   fsaudit:  -m MODE -S SEED -n 1 -v (-k if the listed command has it)
+#   fsraudit: PROFILE SEED 1 0 v
+#   fsimage, fsrimage: SEED 1 MODE
 #
 # fsfuzz stops accepted below (-i), counted as warnings: ssffs.md documents each behaviour.
 #   TMFBUSY        TOO_MANY_FILES while an erase is in flight
 #   FULLEXCL       FULL on 2 to 4 sectors, when the write itself found a sector's erase failed
 #                  (AR17); on any number, when it left out a sector in which programs failed both
 #                  before and after its last erase
+#   FULLJUST       FULL for a write of just maxWriteBytes, in whole program units (AR14)
 #   FULLNAME       FULL within maxWriteBytes for a new name with every index entry in use: the
 #                  reclaim that frees an entry comes first and can leave less room (AR14)
 #   TMFEXCL, TMFPUMPX   with a sector excluded, also after reclaim, until the next Mount
@@ -156,6 +175,12 @@ common="_storage/ssffssim.c ssfport.c _edc/ssfcrc32.c _crypto/ssfprng.c _crypto/
     _crypto/ssfcrypt.c _crypto/ssfaessiv.c _crypto/ssfaescmac.c _crypto/ssfaesctr.c
     _crypto/ssfhkdf.c _crypto/ssfhmac.c _crypto/ssfsha2.c _crypto/ssfsha1.c _crypto/ssfsha3.c"
 
+# The testers of audit 12 have a port and a flash of their own, and no -Wall
+audit_flags="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined
+    -fno-omit-frame-pointer -w -DSSF_CONFIG_HAVE_OPENSSL=0 -DSSF_CONFIG_ENABLE_UNIT_TESTS=0
+    -DSSF_CONFIG_ENABLE_THREAD_SUPPORT=0"
+audit_common=$(echo "$common" | sed 's|_storage/ssffssim.c ssfport.c||')
+
 # Starts no build past the job limit: each waits for the batch of $jobs before it
 built=0
 slot() {
@@ -187,6 +212,23 @@ fsr() {
         -DSSF_FSR_MAX_CONSUMERS="$5" -DSSF_FSR_ENABLE_ENCRYPTION="$6" \
         -DSSF_FSR_WORK_BUF_SIZE="$7" &
 }
+# audit NAME TESTER MODULE FLAGS...: a tester that includes its module, or MODULE - if it does not
+audit() {
+    name=$1 tester=$2 module=$3
+    shift 3
+    slot
+    # shellcheck disable=SC2086
+    $cc $audit_flags $includes -include tools/fsfuzz/auditport.h "$@" "tools/fsfuzz/$tester.c" \
+        ${module#-} $audit_common -o "$out/${tester}_$name" -lm \
+        > "$out/log/build_${tester}_$name.txt" 2>&1 || : > "$out/log/build_failed" &
+}
+# fsra NAME UNIT ENCRYPTION SECTOR MAX_RECORD CONSUMERS WORK_BUF
+fsra() {
+    audit "$1" fsraudit - -DMODC='"ssffsr.c"' -DSSF_FSR_PROGRAM_UNIT="${2}u" \
+        -DSSF_FSR_ENABLE_ENCRYPTION="$3" -DSSF_FSR_SECTOR_SIZE="${4}ul" \
+        -DSSF_FSR_MAX_RECORD="${5}u" -DSSF_FSR_MAX_CONSUMERS="${6}u" \
+        -DSSF_FSR_WORK_BUF_SIZE="${7}u"
+}
 # nand NAME PAGES_PER_BLOCK PAGE_SIZE SPARE_SIZE SPARE_BLOCKS
 nand() {
     slot
@@ -215,6 +257,28 @@ if [ "$what" = all ] || [ "$what" = fs ]; then
     fs p16s4k -DSSF_FS_PROGRAM_UNIT=16 -DSSF_FS_MAX_FILES=8
     fs p4s1k -DSSF_FS_PROGRAM_UNIT=4 -DSSF_FS_SECTOR_SIZE=1024 -DSSF_FS_MAX_FILES=3 \
         -DSSF_FS_MAX_FILE_SIZE=3000 -DSSF_FS_MIN_EXTENT=32
+    fsa="_storage/ssffs.c -DSSF_FS_MAX_SECTORS=8 -DSSF_FS_MIN_EXTENT=32"
+    # shellcheck disable=SC2086
+    {
+        audit p1f1 fsaudit $fsa -DSSF_FS_SECTOR_SIZE=512 -DSSF_FS_MAX_FILES=1 \
+            -DSSF_FS_MAX_FILE_SIZE=700
+        audit p1f2 fsaudit $fsa -DSSF_FS_SECTOR_SIZE=512 -DSSF_FS_MAX_FILES=2 \
+            -DSSF_FS_MAX_FILE_SIZE=700
+        audit p1f4 fsaudit $fsa -DSSF_FS_SECTOR_SIZE=1024 -DSSF_FS_MAX_FILES=4 \
+            -DSSF_FS_MAX_FILE_SIZE=1500
+        audit p1f8 fsaudit $fsa -DSSF_FS_SECTOR_SIZE=1024 -DSSF_FS_MAX_FILES=8 \
+            -DSSF_FS_MAX_FILE_SIZE=900 -DSSF_FS_WORK_BUF_SIZE=1
+        audit p16f2 fsaudit $fsa -DSSF_FS_SECTOR_SIZE=1024 -DSSF_FS_PROGRAM_UNIT=16 \
+            -DSSF_FS_MAX_FILES=2 -DSSF_FS_MAX_FILE_SIZE=1200
+        audit p16f3e fsaudit $fsa -DSSF_FS_SECTOR_SIZE=1024 -DSSF_FS_PROGRAM_UNIT=16 \
+            -DSSF_FS_MAX_FILES=3 -DSSF_FS_MAX_FILE_SIZE=1200 -DSSF_FS_ENABLE_ENCRYPTION=1
+    }
+    audit p1 fsimage - -DMODULE='"ssffs.c"' -DSSF_FS_ENABLE_ENCRYPTION=1 \
+        -DSSF_FS_SECTOR_SIZE=1024 -DSSF_FS_MAX_FILES=3 -DSSF_FS_MAX_FILE_SIZE=1500 \
+        -DSSF_FS_MIN_EXTENT=64
+    audit p16 fsimage - -DMODULE='"ssffs.c"' -DSSF_FS_ENABLE_ENCRYPTION=1 \
+        -DSSF_FS_SECTOR_SIZE=512 -DSSF_FS_PROGRAM_UNIT=16 -DSSF_FS_MAX_FILES=2 \
+        -DSSF_FS_MAX_FILE_SIZE=700 -DSSF_FS_MIN_EXTENT=32 -DSSF_FS_WORK_BUF_SIZE=16
 fi
 if [ "$what" = all ] || [ "$what" = nand ]; then
     nand p512s4 16 512 16 4
@@ -227,6 +291,17 @@ if [ "$what" = all ] || [ "$what" = fsr ]; then
     fsr c3 1 512 380 1 0 8
     fsr c4 16 4096 1024 1 1 64
     fsr c5 16 512 368 4 0 32
+    fsra p1 1 0 512 100 2 64
+    fsra p1e 1 1 512 100 2 1
+    fsra p4 4 0 512 100 2 4
+    fsra p8 8 0 1024 300 4 128
+    fsra p16 16 0 512 100 2 16
+    fsra p16e 16 1 512 100 2 64
+    audit p1 fsrimage - -DMODULE='"ssffsr.c"' -DSSF_FSR_ENABLE_ENCRYPTION=1 \
+        -DSSF_FSR_SECTOR_SIZE=512 -DSSF_FSR_MAX_RECORD=300 -DSSF_FSR_WORK_BUF_SIZE=8
+    audit p16 fsrimage - -DMODULE='"ssffsr.c"' -DSSF_FSR_ENABLE_ENCRYPTION=1 \
+        -DSSF_FSR_SECTOR_SIZE=4096 -DSSF_FSR_PROGRAM_UNIT=16 -DSSF_FSR_MAX_RECORD=1024 \
+        -DSSF_FSR_MAX_CONSUMERS=4
 fi
 wait
 if [ -e "$out/log/build_failed" ]; then
@@ -236,7 +311,7 @@ if [ -e "$out/log/build_failed" ]; then
 fi
 
 # One line per job: a log name, then the command
-accept=TMFBUSY,TMFEXCL,FULLEXCL,FULLNAME,TMFVOID,TMFOUT,TMFPUMPX,TMFHELD,TMFNOROOM,TMFBADSEC,RMFULL,RMHALFVOID,MAXW,FMTMIX,RESIDUE,STUCKFULL
+accept=TMFBUSY,TMFEXCL,FULLEXCL,FULLNAME,FULLJUST,TMFVOID,TMFOUT,TMFPUMPX,TMFHELD,TMFNOROOM,TMFBADSEC,RMFULL,RMHALFVOID,MAXW,FMTMIX,RESIDUE,STUCKFULL
 list() {
     if [ "$what" = all ] || [ "$what" = nand ]; then
         for b in $nand_names; do for m in 7 17 31 33 79 129 257 545 1055 2063; do
@@ -252,8 +327,27 @@ list() {
             echo "ssffsr_${b}_m$m $out/ssffsr_$b --seed $seed --count $((3 * count))" \
                 "--mode $m"
         done; done
+        for b in p1 p1e p4 p8 p16 p16e; do
+            for m in 0x1 0x3 0x5 0x9 0x11 0x21 0x41 0x81 0x83 0x101 0x203 0x891 0x893 \
+                0x911 0x2001 0x2005 0x2009 0x2011 0x2021 0x2083 0x2101 0x2203 0x2893 0x2911; do
+                echo "fsraudit_${b}_$m $out/fsraudit_$b $m $seed $((10 * count))"
+            done
+        done
+        for b in p1 p16; do for m in 0 1 2 3 4; do
+            echo "fsrimage_${b}_m$m $out/fsrimage_$b $seed $((10 * count)) $m"
+        done; done
     fi
     if [ "$what" = all ] || [ "$what" = fs ]; then
+        for b in p1f1 p1f2 p1f4 p1f8 p16f2 p16f3e; do
+            for m in 0 1 3 4 5 9 17 33 64 65 128 257 261 517; do
+                k=
+                [ "$b" = p16f3e ] && k=" -k"
+                echo "fsaudit_${b}_m$m $out/fsaudit_$b -m $m -S $seed -n $((10 * count))$k"
+            done
+        done
+        for b in p1 p16; do for m in 0 1 2 3; do
+            echo "fsimage_${b}_m$m $out/fsimage_$b $seed $((10 * count)) $m"
+        done; done
         for b in $fs_names; do for m in none cut fail weak decay1 decayN rdfault \
             forge tail turn outage; do
             sizes="2 3 4 5"
@@ -282,7 +376,7 @@ if [ -e "$out/log/failed" ]; then
     failed=$(wc -l < "$out/log/failed")
     while read -r f; do
         echo "[fsfuzz] FAILED: $(head -1 "$f")"
-        grep -E '^FAIL|Assertion|ERROR|runtime error' "$f" | head -5 | cut -c1-240
+        grep -E '^FAIL|^VIOL|^seed |Assertion|ERROR|runtime error' "$f" | head -5 | cut -c1-240
     done < "$out/log/failed"
 fi
 echo "[fsfuzz] seed $seed: $total jobs, $failed failed"

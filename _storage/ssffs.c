@@ -2450,9 +2450,10 @@ static void _SSFFSMountResolve(SSFFSVol_t *vol, SSFFSMountScratch_t *scr)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if nameStr, not in the full index, has a current version or a needed tombstone.  */
+/* Returns true if nameStr, not in the full index, resolves to an entry with any flag of keep.   */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSMountHasKeep(SSFFSVol_t *vol, SSFFSMountScratch_t *scr, const char *nameStr)
+static bool _SSFFSMountHasKeep(SSFFSVol_t *vol, SSFFSMountScratch_t *scr, const char *nameStr,
+                               uint8_t keep)
 {
     SSFFSEntry_t saved;
     bool hasKeep;
@@ -2468,8 +2469,7 @@ static bool _SSFFSMountHasKeep(SSFFSVol_t *vol, SSFFSMountScratch_t *scr, const 
     memset(scr, 0, sizeof(SSFFSMountScratch_t) * SSF_FS_MAX_FILES);
     scr[0].isPending = true;
     _SSFFSMountResolve(vol, scr);
-    hasKeep = ((vol->entry[0].flags &
-                (SSF_FS_ENTRY_HAS_CURRENT | SSF_FS_ENTRY_TOMB_NEEDED)) != 0);
+    hasKeep = ((vol->entry[0].flags & keep) != 0);
     memset(scr, 0, sizeof(SSFFSMountScratch_t) * SSF_FS_MAX_FILES);
     memcpy(&vol->entry[0], &saved, sizeof(saved));
     return hasKeep;
@@ -2517,9 +2517,9 @@ static int16_t _SSFFSFreeEntry(const SSFFSVol_t *vol)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Builds the RAM index; returns OK or TOO_MANY_FILES.                                           */
+/* Builds the RAM index of the names with any entry flag of keep; returns OK or TOO_MANY_FILES.  */
 /* --------------------------------------------------------------------------------------------- */
-static SSFFSOutcome_t _SSFFSMountIndex(SSFFSVol_t *vol)
+static SSFFSOutcome_t _SSFFSMountIndex(SSFFSVol_t *vol, uint8_t keep)
 {
     SSFFSMountScratch_t scr[SSF_FS_MAX_FILES];
     SSFFSSlot_t slot;
@@ -2569,7 +2569,7 @@ static SSFFSOutcome_t _SSFFSMountIndex(SSFFSVol_t *vol)
                 if (largest < 0)
                 {
                     /* Yes, is there nothing to keep? If there is, it takes a suspect's entry */
-                    if (_SSFFSMountHasKeep(vol, scr, slot.name) == false)
+                    if (_SSFFSMountHasKeep(vol, scr, slot.name, keep) == false)
                     {
                         /* Is it a file's record? It may read right later: a change voids it */
                         if ((slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) == 0)
@@ -2610,37 +2610,41 @@ static SSFFSOutcome_t _SSFFSMountIndex(SSFFSVol_t *vol)
         }
         for (e = 0; e < SSF_FS_MAX_FILES; e++)
         {
-            /* Does a pending entry have no current version and no needed tombstone? */
-            if (scr[e].isPending &&
-                ((vol->entry[e].flags &
-                  (SSF_FS_ENTRY_HAS_CURRENT | SSF_FS_ENTRY_TOMB_NEEDED)) == 0))
-            { _SSFFSFreeOrSuspect(&vol->entry[e]); }
+            /* Is the entry an earlier round's, or has it something to keep? */
+            if ((scr[e].isPending == false) || (vol->entry[e].flags & keep)) continue;
+            /* Is a needed tombstone let go? The first call that writes voids its records */
+            if (vol->entry[e].flags & SSF_FS_ENTRY_TOMB_NEEDED)
+            {
+                memset(&vol->entry[e], 0, sizeof(SSFFSEntry_t));
+                vol->isLostOwed = true;
+            }
+            else _SSFFSFreeOrSuspect(&vol->entry[e]);
         }
     } while (isOverflow);
     return SSF_FS_OUTCOME_OK;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Builds the index; if it is too full, without the tombstones only retired sectors need.        */
+/* Builds the index; if it is too full, without the names that have only a tombstone.            */
 /* --------------------------------------------------------------------------------------------- */
 static SSFFSOutcome_t _SSFFSMountIndexFit(SSFFSVol_t *vol)
 {
-    /* A cut erase may lift a void mark, and a tombstone released before would take an entry */
+    /* A cut erase may lift the void mark of a removed file's record: that must not fail Mount */
     SSFFSOutcome_t outcome;
     uint16_t i;
 
     SSF_REQUIRE(vol != NULL);
 
-    outcome = _SSFFSMountIndex(vol);
+    outcome = _SSFFSMountIndex(vol, SSF_FS_ENTRY_HAS_CURRENT | SSF_FS_ENTRY_TOMB_NEEDED);
     if (outcome == SSF_FS_OUTCOME_OK) return outcome;
-    /* Retired sectors are erased before the first change, so none of their records comes back */
+    /* Retired sectors are erased before the first change: a mark lifted in part takes no void */
     for (i = 0; i < vol->sectorCount; i++)
     {
         if (vol->sector[i].state == SSF_FS_SECTOR_NEEDS_ERASE)
         { vol->sector[i].marks |= SSF_FS_MARK_LEFTOVER; }
     }
     memset(vol->entry, 0, sizeof(vol->entry));
-    return _SSFFSMountIndex(vol);
+    return _SSFFSMountIndex(vol, SSF_FS_ENTRY_HAS_CURRENT);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3963,6 +3967,8 @@ static bool _SSFFSIsNameHeld(SSFFSVol_t *vol, const char *nameStr)
 }
 
 static SSFFSOutcome_t _SSFFSVoidName(SSFFSVol_t *vol, int16_t f);
+static bool _SSFFSIsStatusErased(SSFFSVol_t *vol, uint16_t i, uint16_t k);
+static void _SSFFSVoidSlot(SSFFSVol_t *vol, uint16_t i, uint16_t k);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Returns a free entry for a new name, or -1; suspects are checked again and voided for one.    */
@@ -4003,8 +4009,9 @@ static int16_t _SSFFSTakeEntry(SSFFSVol_t *vol)
 /* --------------------------------------------------------------------------------------------- */
 /* After an erase, frees tombstones whose older records are gone from every sector Mount reads.  */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSReleaseTombs(SSFFSVol_t *vol)
+static void _SSFFSReleaseTombs(SSFFSVol_t *vol, bool isDo)
 {
+    /* With isDo false nothing is programmed: a release that needs a void first stays owed */
     bool needed[SSF_FS_MAX_FILES];
     SSFFSSlot_t slot;
     SSFFSEntry_t *ent;
@@ -4013,6 +4020,7 @@ static void _SSFFSReleaseTombs(SSFFSVol_t *vol)
     uint16_t e;
     int16_t f;
     bool isAny = false;
+    bool isOwed = false;
     bool isAnswering;
 
     SSF_REQUIRE(vol != NULL);
@@ -4029,9 +4037,18 @@ static void _SSFFSReleaseTombs(SSFFSVol_t *vol)
         if (_SSFFSMayHoldRecords(vol, i) == false) continue;
         for (k = 0; k < vol->sector[i].slotCount; k++)
         {
-            /* Is the slot unreadable or a tombstone? */
-            if ((_SSFFSReadSlot(vol, i, k, &slot) == false) ||
-                (slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE)) continue;
+            if (_SSFFSReadSlot(vol, i, k, &slot) == false)
+            {
+                /* Any name's older record, if it reads right later: is it to be voided first? */
+                if ((vol->sector[i].state == SSF_FS_SECTOR_DATA) &&
+                    _SSFFSIsStatusErased(vol, i, k))
+                {
+                    if (isDo) _SSFFSVoidSlot(vol, i, k);
+                    else isOwed = true;
+                }
+                continue;
+            }
+            if (slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) continue;
             f = _SSFFSFind(vol, slot.name);
             /* Is it a record older than its name's needed tombstone? */
             if ((f >= 0) && (vol->entry[f].flags & SSF_FS_ENTRY_TOMB_NEEDED) &&
@@ -4041,7 +4058,7 @@ static void _SSFFSReleaseTombs(SSFFSVol_t *vol)
     isAnswering = (vol->readGuard != SSF_FS_GUARD_SILENT);
     vol->readGuard = SSF_FS_GUARD_OFF;
     /* Did the flash not answer? An older record may be there unread: look again later */
-    if (isAnswering == false)
+    if ((isAnswering == false) || isOwed)
     {
         vol->isReleaseOwed = true;
         return;
@@ -4089,7 +4106,7 @@ static bool _SSFFSIsAnyErasing(const SSFFSVol_t *vol)
 /* --------------------------------------------------------------------------------------------- */
 /* Releases the tombstones finished erases freed, if owed and no erase is running.               */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSReleaseIfOwed(SSFFSVol_t *vol)
+static void _SSFFSReleaseIfOwed(SSFFSVol_t *vol, bool isDo)
 {
     /* A read would wait for an erase, and a sector still erasing keeps its tombstones needed */
     SSF_REQUIRE(vol != NULL);
@@ -4098,7 +4115,7 @@ static void _SSFFSReleaseIfOwed(SSFFSVol_t *vol)
     if (vol->isReleaseOwed && (_SSFFSIsAnyErasing(vol) == false))
     {
         vol->isReleaseOwed = false;
-        _SSFFSReleaseTombs(vol);
+        _SSFFSReleaseTombs(vol, isDo);
     }
 }
 
@@ -4122,7 +4139,7 @@ static SSFFSOutcome_t _SSFFSFinishErases(SSFFSVol_t *vol, bool isWait)
         }
         vol->isReleaseOwed = true;
     }
-    _SSFFSReleaseIfOwed(vol);
+    _SSFFSReleaseIfOwed(vol, true);
     return result;
 }
 
@@ -4300,7 +4317,7 @@ static SSFFSOutcome_t _SSFFSEraseStart(SSFFSVol_t *vol, uint16_t v)
     /* No, finish the erase now */
     if (_SSFFSFinishErase(vol, v) == false) return SSF_FS_OUTCOME_DEVICE;
     vol->isReleaseOwed = true;
-    _SSFFSReleaseIfOwed(vol);
+    _SSFFSReleaseIfOwed(vol, true);
     return SSF_FS_OUTCOME_OK;
 }
 
@@ -5363,7 +5380,7 @@ static void _SSFFSStatBody(SSFFSVol_t *vol, SSFFSStat_t *statOut)
     SSF_REQUIRE(statOut != NULL);
 
     /* An owed release changes live bytes as the next call's would: Stat sees them after it */
-    _SSFFSReleaseIfOwed(vol);
+    _SSFFSReleaseIfOwed(vol, false);
     memset(statOut, 0, sizeof(SSFFSStat_t));
     statOut->minEraseCount = 0xfffffffful;
     for (i = 0; i < vol->sectorCount; i++)
@@ -5903,6 +5920,9 @@ static bool _SSFFSIsVoidTarget(SSFFSVol_t *vol, int16_t f, uint16_t i, uint16_t 
     if ((_SSFFSReadSlot(vol, i, k, &slot) == false) ||
         (slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) || (strcmp(slot.name, ent->name) != 0))
     { return false; }
+    /* Does the name's deletion record cover it? That stays, and outlasts a void mark */
+    if ((ent->flags & SSF_FS_ENTRY_TOMB_NEEDED) && (slot.sequence < ent->tombSequence))
+    { return false; }
     /* An extent index from flash is below its slot's count, not the index's */
     if ((slot.sequence != ent->current.sequence) || (slot.extIndex >= SSF_FS_MAX_EXTENTS))
     { group = 1u; }
@@ -6018,6 +6038,24 @@ static SSFFSOutcome_t _SSFFSVoidName(SSFFSVol_t *vol, int16_t f)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Leaves entry ent, its records voided, only its deletion record if needed, else frees it.      */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSVoidCommit(SSFFSEntry_t *ent)
+{
+    SSF_REQUIRE(ent != NULL);
+
+    /* Does a deletion record still cover older records? */
+    if (ent->flags & SSF_FS_ENTRY_TOMB_NEEDED)
+    {
+        /* Yes, it stays until they are erased */
+        memset(&ent->current, 0, sizeof(ent->current));
+        memset(&ent->previous, 0, sizeof(ent->previous));
+        ent->flags = SSF_FS_ENTRY_IN_USE | SSF_FS_ENTRY_HAS_TOMB | SSF_FS_ENTRY_TOMB_NEEDED;
+    }
+    else memset(ent, 0, sizeof(SSFFSEntry_t));
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Answers a Remove of nameStr, which has no current version; f is its entry or -1.              */
 /* --------------------------------------------------------------------------------------------- */
 static SSFFSOutcome_t _SSFFSRemoveMissing(SSFFSVol_t *vol, const char *nameStr, int16_t f)
@@ -6037,14 +6075,7 @@ static SSFFSOutcome_t _SSFFSRemoveMissing(SSFFSVol_t *vol, const char *nameStr, 
     { return SSF_FS_OUTCOME_NOT_FOUND; }
     result = _SSFFSVoidName(vol, f);
     if (result != SSF_FS_OUTCOME_OK) return result;
-    /* A suspect entry only kept the name; any other still holds the name's deletion record */
-    if (ent->flags & SSF_FS_ENTRY_SUSPECT) memset(ent, 0, sizeof(SSFFSEntry_t));
-    else
-    {
-        ent->flags &= (uint8_t)((~SSF_FS_ENTRY_OLDER_VERSION) & 0xFFu);
-        /* No erase is running (_SSFFSVoidName finished them): the scan reads what Mount would */
-        _SSFFSReleaseTombs(vol);
-    }
+    _SSFFSVoidCommit(ent);
     return SSF_FS_OUTCOME_NOT_FOUND;
 }
 
@@ -6113,8 +6144,8 @@ static bool _SSFFSRemoveBody(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_
         result = _SSFFSVoidName(vol, f);
         if (result == SSF_FS_OUTCOME_OK)
         {
-            /* Commit in RAM: the entry goes; live bytes counted again, a void slot has no length */
-            memset(ent, 0, sizeof(SSFFSEntry_t));
+            /* Commit in RAM; live bytes counted again, a void slot has no length */
+            _SSFFSVoidCommit(ent);
             _SSFFSCountLive(vol);
             _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_OK);
             return true;
@@ -6274,7 +6305,13 @@ static bool _SSFFSReclaimBody(SSFFSVol_t *vol, bool *moreWorkOutOpt, SSFFSOutcom
     /* Finish the erases, and release what a mid-write finish freed */
     result = _SSFFSFinishIdle(vol);
 
-    /* Did finishing the erases succeed? */
+    /* Are void marks owed? An erase may take the deletion record of a name with no entry */
+    if ((result != SSF_FS_OUTCOME_DEVICE) && vol->isLostOwed)
+    {
+        if (_SSFFSVoidLost(vol, SSF_FS_NO_SECTOR)) vol->isLostOwed = false;
+        else result = SSF_FS_OUTCOME_DEVICE;
+    }
+    /* Did that succeed? */
     if (result != SSF_FS_OUTCOME_DEVICE)
     {
         /* Yes, then one unit of work, up to its erase start */

@@ -183,7 +183,12 @@ C10  [D] Damage does not stop the volume
        still leave one name more than the index holds. After such an erase (AR05) the old header can
        read bad at one Mount and good at a later one: flash can then hold more names than
        SSF_FS_MAX_FILES, and Mount gives TOO_MANY_FILES while it reads good (added 2026-12-31,
-       K1-04).
+       K1-04). So does a void record that comes back within the limit of AR11, once no deletion
+       record of its name is left, with the index full; that lasts (added 2026-12-31, N1-01, N1-03).
+       A name with only a deletion record does not fail Mount: with the index full it gets no entry,
+       and its older records are voided before the first change or reclaim. If that void is itself cut
+       or fails, a later Mount may give TOO_MANY_FILES, or the removed file be back (added
+       2026-12-31, N1-01).
      Refuted by: Mount false from damage outside sector headers.
 
 C11  [D] Build and volume compatibility
@@ -352,10 +357,13 @@ AR11 [D] Deletion lasts
      Under: F02, F03, F04, F07 (limits of AR05).
      Limits: a Remove that finds no room for its deletion records, even after reclaim and after
        waiting for an erase in flight, voids the file's records in place and writes none (seen
-       only after cuts or device failures). A later erase of their sector, cut so that the void
-       mark and both retirement units read erased again and the record stays whole, brings the
-       file back (C4-01, added 2026-12-26). So does decay of the void mark until it does not read
-       (audit 4 D1-06, added 2026-12-28).
+       only after cuts or device failures); a copy that a cut or failed reclaim left is voided too.
+       Records an older deletion record covers are not voided, and that record stays (amended
+       2026-12-31, N1-01). A later erase of the void record's sector, cut or failed in part so that
+       the void mark and at least one retirement unit read erased again and the record stays whole,
+       brings the file back, or an older version of it (C4-01, added 2026-12-26; amended
+       2026-12-31, N1-03). So does decay of the void mark until it does not read (audit 4 D1-06,
+       added 2026-12-28).
      Refuted by: a removed name that reads or lists again outside that limit; records voided in
        place while an erase is in flight.
 
@@ -395,8 +403,9 @@ AR15 [D] Unchanged write costs nothing
      Shall: writing the stored content again makes no program or erase and returns UNCHANGED,
        unless the file is in fallback; then it is written.
      Under: F01, F04.
-     Limits: the first WriteFile or Remove after a Mount that found lost records voids those not
-       void yet, one program unit each, whatever it returns (AR05).
+     Limits: the first WriteFile, Remove or Reclaim after a Mount that found lost records voids
+       those not void yet, one program unit each, whatever it returns (AR05; Reclaim added
+       2026-12-31, N1-01).
      Refuted by: flash activity with UNCHANGED; UNCHANGED for a file that reads OLDER_VERSION.
 
 AR16 [D] Listing is stable
@@ -447,7 +456,10 @@ AR19 [D] A transient bad read does not become a loss in reclaim, Mount or ReadFi
        decayed, loses no sector.
      Under: F06, F04 with F06 for headers.
      Limits: a good record that reads wrong for all the reads of one Mount (four or more in a row)
-       and then right is voided by the first change after that Mount, as AR05 needs.
+       and then right is voided by the first change after that Mount, as AR05 needs. The two retirement
+       marks of a sector are read once each at Mount: one bad read of each, or of one when the other
+       has decayed, and the sector counts as retired; reclaim then erases it with the files in it
+       (added 2026-12-31, N4-01).
      Refuted by: a file erased after one bad read of an intact record, or of each header copy.
 
 AR20 [D] Flash that does not answer is not a blank volume
@@ -557,7 +569,9 @@ LR01 [D] Durability
        (decision 22). A record written over a weak bit in erased space, as AR01 says (decision 24).
        A newer sector header, cut in its program, that reads wholly erased at one Mount and whole
        at a later one (F07): no read tells it from free space, and what was appended between those
-       Mounts is lost (audit 4 D2-06, added 2026-12-28).
+       Mounts is lost (audit 4 D2-06, added 2026-12-28). The same for a cut newer header past two bad
+       sectors with two weak bits in one field, and for one with a weak bit if a read outage ends
+       just as a call comes to it (added 2026-12-31, N2-04, N2-02).
      Refuted by: an acknowledged record, cursor or reset missing after a cut and Mount.
 
 LR02 [D] Atomic append
@@ -615,6 +629,8 @@ LR06 [D] Bounded, oldest-first loss in the ring
      Shall: opening a sector drops the oldest sector only, and only when the ring is full. The
        volume always keeps at least sectorCount - 2 sectors of records.
      Under: F02, F03.
+     Limits: while programs fail and erases work, each Append that gives DEVICE can cost one more of
+       the oldest sectors (added 2026-12-31, N2-03).
      Refuted by: a newer sector dropped before an older one; less history than that.
 
 LR07 [D] At-least-once service
@@ -1108,6 +1124,12 @@ DECISIONS (the owner's)
     volume it used the key deeper than the end-of-call stack wipe reaches); a blank check as in
     Mount before going on (a failure that left nothing would still cost a sector). Changes LR02,
     LR04, LR05. Finding C6-01 of wip/fs_audit_3.txt.
+28  2026-12-31  The release rule of ssffs and ssffsr. Blocks a release: permanent loss, a removed file back,
+    or Mount failing for good, after one cut or one fault in ordinary use, unless it is a limit
+    accepted here. Documented only: what needs several cuts and a weak bit, or two independent
+    faults. The modules are frozen from the commit of audit 12's fixes; a failing check changes them
+    only if it breaks this rule, by the smallest fix, with a review of the changed lines and the
+    checks it touches run again. No more full audits.
 
 =====================================================================================================
 OUT OF SCOPE

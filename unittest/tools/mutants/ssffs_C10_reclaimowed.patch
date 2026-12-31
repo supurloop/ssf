@@ -1,0 +1,15 @@
+Control: Reclaim before the first change does not void the records of a name Mount left out (N1-01).
+Entry: C10
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -6306,7 +6306,7 @@ static bool _SSFFSReclaimBody(SSFFSVol_t
+     result = _SSFFSFinishIdle(vol);
+ 
+     /* Are void marks owed? An erase may take the deletion record of a name with no entry */
+-    if ((result != SSF_FS_OUTCOME_DEVICE) && vol->isLostOwed)
++    if (false)
+     {
+         if (_SSFFSVoidLost(vol, SSF_FS_NO_SECTOR)) vol->isLostOwed = false;
+         else result = SSF_FS_OUTCOME_DEVICE;

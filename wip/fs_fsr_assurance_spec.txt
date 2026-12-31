@@ -180,7 +180,10 @@ C10  [D] Damage does not stop the volume
      Limits: damage to sector headers is bounded by AR09 and LR10 instead. A file's record whose
        data fails its check and whose name has no index entry, or loses it to a new name, is voided
        (decision 26); a cut in that void, with the record's weak bit reading right later, can
-       still leave one name more than the index holds.
+       still leave one name more than the index holds. After such an erase (AR05) the old header can
+       read bad at one Mount and good at a later one: flash can then hold more names than
+       SSF_FS_MAX_FILES, and Mount gives TOO_MANY_FILES while it reads good (added 2026-12-31,
+       K1-04).
      Refuted by: Mount false from damage outside sector headers.
 
 C11  [D] Build and volume compatibility
@@ -236,6 +239,10 @@ AR01 [D] Durability
        reads 0 (decision 24). A sector header cut at the end of its program can read good in both
        copies at Mount and in neither later (F07): files stored in that sector since are then lost
        (audit 4 D1-05, added 2026-12-28).
+       A cut erase that clears both retirement marks and leaves the rest of the
+       sector whole but weak: Mount takes the old records, not their copies, and reclaim erases the
+       copies. If the old header reads no more later, acknowledged files stored before the cut are
+       lost (added 2026-12-31, K1-03).
      Refuted by: an acknowledged write or remove missing after a cut and Mount.
 
 AR02 [D] Atomic replace
@@ -278,6 +285,10 @@ AR05 [D] Marginal records never win
        rest are voided only if they still read lost at the first change. Both retirement marks of
        a sector cut, by two cuts, weak, and erased at one Mount: changes stored there after it are
        lost if both read programmed later (decision 25).
+       A cut erase that clears both retirement marks and leaves the rest of the
+       sector whole but weak: Mount takes the old records, not their copies, and reclaim erases the
+       copies. If the old header reads no more later, acknowledged files stored before the cut are
+       lost (added 2026-12-31, K1-03).
      Refuted by: an older content or removed file returned outside the limits.
 
 AR06 [D] Damaged content is detected
@@ -372,7 +383,9 @@ AR14 [D] Space promises hold
      Under: F01, F02 (after recovery).
      Limits: maxWriteBytes may be less than possible while a deletion record awaits release, or,
        rarely, more: a write of just that size then gives FULL (F5-06). A
-       new name with every index entry in use may fit less. Remove may give FULL while a cut,
+       new name with every index entry in use, by a deletion record or the name of a cut write too,
+       may fit less, and may start and wait for the erases that free an entry (amended 2026-12-31,
+       M5-06). Remove may give FULL while a cut,
        device failure or decay has left a record of the file partly marked void, or its mark
        unreadable, until reclaim moves it (Mount does not; with no erased sector to spare, maybe
        not until other files go), and DEVICE after an erase failure until the next Mount.
@@ -397,8 +410,9 @@ AR17 [D] Worn sectors are fenced off and reported
        which programs failed both before and after its last erase (unless fewer than two others
        would be left), is not used until the next Mount, its loss costs no file, and Stat reports
        it in excludedSectors (failed programs: amended 2026-12-30, J1-01, J1-02). One unit that
-       never programs, or one sector that never erases, does not stop writes on 4 sectors or more,
-       also with a Mount before each change (amended 2026-12-30, J1-04, J1-06).
+       never programs, or one sector that never erases, does not stop writes, also with a Mount
+       before each change, but for the full volume of the Limits (amended 2026-12-30, J1-04, J1-06,
+       K1-01).
      Under: F03; F06 for the reads named in the limits.
      Limits: on a small volume (2 sectors; seen up to 4 of 512 bytes), writes may return FULL or
        DEVICE until the next Mount. A sector is excluded in the same way, with the same effect,
@@ -409,8 +423,13 @@ AR17 [D] Worn sectors are fenced off and reported
        entry, through Mount and Reclaim: new names can get TOO_MANY_FILES with fewer than
        SSF_FS_MAX_FILES files. Voiding those records in place is not done: a cut in it can let
        one read whole later and fail Mount (amended 2026-12-25, A5-02). A Remove with no room for
-       its deletion records does void in place, though not while a sector is excluded (DEVICE):
-       AR11's limit then applies (C4-01).
+       its deletion records does void in place, though not while an excluded sector may hold a
+       record of the name (DEVICE): AR11's limit then applies (C4-01). If the bad sector is the only
+       empty one and no other has room for all that one of the rest holds, every write gives FULL,
+       after each Mount too. Removing files frees room, except where the sectors are full of
+       deletion records that older records in others still need: then only Format helps. The fewer
+       and smaller the sectors, the likelier: seen on up to 6 of 4 KB and 8 of 1 KB or less, rarely
+       there (K1-01).
      Refuted by: a record placed in an excluded sector; a file lost with it.
 
 AR18 [D] Counter exhaustion is safe

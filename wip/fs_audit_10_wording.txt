@@ -1,6 +1,6 @@
 AUDIT 10: DRAFT CHANGES OF THE FROZEN STANDARDS, FOR APPROVAL (2026-12-30)
 ====================================================================================================
-None of these is in the standards yet. The code, tests and documents already behave and read this way.
+APPROVED by the owner on 2026-12-31 and put in the standards the same day (W4 also as decision D15).
 
 W1  AR17 of wip/fs_fsr_assurance_spec.txt (K1-01)
     a. Shall, last sentence. Now:

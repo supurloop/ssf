@@ -4,7 +4,7 @@ ssfnand: RELIABILITY ASSURANCE SPECIFICATION
 Date       : 2026-12-27, interface at 51dfc127 (branch mqtt)
 Status     : settled 2026-12-27 by decisions D1 to D7 at the end, and frozen (CHANGE CONTROL);
              NA10, NA14, NF06, NP13 and NF03 amended 2026-12-28 by D8 to D12, NA12 2026-12-29 by D13,
-             Combined faults 2026-12-29 by D14.
+             Combined faults 2026-12-29 by D14, NA12 2026-12-31 by D15.
              Nothing is open. No verdict on the code is given here. Where the docs
              or the code differ from an entry, this file is the standard and they are to change.
 Purpose    : what ssffs, ssffsr and the application may rely on when they run on ssfnand, stated so
@@ -199,6 +199,9 @@ NA12 [D] NAND rules
        D13). The spare is never written. No page is programmed in a block whose
        last erase was cut or failed. A factory bad block is never programmed or erased.
      Under: NF02 to NF09.
+     Limits: last erase: one whose failure was reported or can be read. A block that a cut erase,
+       then one that failed and reported success, left reading wholly erased cannot be told from a
+       good one (added 2026-12-31, D15).
      Refuted by: any such port call.
 
 NA13 [D][U7] Reads write nothing
@@ -377,3 +380,6 @@ D13 2026-12-29  Clean erased in NA12 is what NP03 calls erased: all 0xFF with OK
 D14 2026-12-29  An erase of a sector that is already erased writes nothing, so it does not start the count
     of the combined faults again (no NQ entry; H3-04 of wip/fs_audit_7.txt). Not chosen: a map
     written at such an erase: a wear and time cost for two decays with only that between them.
+D15 2026-12-31  The last erase in NA12 is one whose failure was reported or can be read (no NQ entry; K3-06
+    of wip/fs_audit_10.txt). A block that reads wholly erased after a cut erase and then one that
+    failed and reported success cannot be told from a good one.

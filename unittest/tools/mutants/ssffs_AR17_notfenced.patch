@@ -4,8 +4,8 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -3193,7 +3193,7 @@
-     /* unless fewer than two other sectors would be left                                     */
+@@ -3201,7 +3201,7 @@ static bool _SSFFSWriteHeader(SSFFSVol_t *vol, uint16_t i)
+     /* Did programs fail before and after its last erase? Not used, if two others are left */
      for (n = 0; n < vol->sectorCount; n++)
      { if ((n != i) && (vol->sector[n].state != SSF_FS_SECTOR_EXCLUDED)) others++; }
 -    isBad = ((sec->marks & SSF_FS_MARK_FAILED) != 0) && (others >= SSF_FS_MIN_SECTORS);

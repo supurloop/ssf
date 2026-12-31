@@ -57,16 +57,15 @@ extern "C" {
 /* Bytes of dead stack an encrypted volume's calls zero before they return, 0 to not zero any: */
 /* compilers spill key words that no wipe in the source can name. A multiple of 8. It          */
 /* grows with what lies above the frames that hold them: the work buffer, Mount's 24           */
-/* bytes for each file over 32 and the 12 bytes for each extent of a file over 5.              */
+/* bytes for each file over 32, the 12 bytes for each extent of a file over 5 and Stat's 16    */
+/* bytes for each sector over 32.                                                              */
 /* SSF_FS_MAX_EXTENTS is ssffs.h's, derived from the options; it is known where this is used.  */
-/* The default stops at the option's limit, 65536 (about 2,650 files).                         */
 #ifndef SSF_FS_STACK_WIPE_SIZE
-#define SSF_FS_STACK_WIPE_WANT \
+#define SSF_FS_STACK_WIPE_SIZE \
     (2560ul + ((SSF_FS_WORK_BUF_SIZE > 64u) ? (((SSF_FS_WORK_BUF_SIZE - 63u) / 2u) * 8u) : 0u) + \
      ((SSF_FS_MAX_FILES > 32u) ? ((SSF_FS_MAX_FILES - 32u) * 24u) : 0u) + \
+     ((SSF_FS_MAX_SECTORS > 32u) ? ((SSF_FS_MAX_SECTORS - 32u) * 16u) : 0u) + \
      ((SSF_FS_MAX_EXTENTS > 5u) ? ((SSF_FS_MAX_EXTENTS - 5u) * 16u) : 0u))
-#define SSF_FS_STACK_WIPE_SIZE \
-    ((SSF_FS_STACK_WIPE_WANT > 65536ul) ? 65536ul : SSF_FS_STACK_WIPE_WANT)
 #endif
 
 /* 1 to run the decay unit test on every bit of its volume (slow), else 0 */
@@ -132,8 +131,8 @@ extern "C" {
 #if (SSF_FS_ENDURANCE_TEST != 0u) && (SSF_FS_ENDURANCE_TEST != 1u)
 #error SSF_FS_ENDURANCE_TEST must be 0 or 1.
 #endif
-#if (SSF_FS_STACK_WIPE_SIZE > 65536ul) || ((SSF_FS_STACK_WIPE_SIZE % 8u) != 0u)
-#error SSF_FS_STACK_WIPE_SIZE must be 0..65536 and a multiple of 8.
+#if (SSF_FS_STACK_WIPE_SIZE > 4194304ul) || ((SSF_FS_STACK_WIPE_SIZE % 8u) != 0u)
+#error SSF_FS_STACK_WIPE_SIZE must be 0..4194304 and a multiple of 8.
 #endif
 #if (SSF_FS_ENABLE_ENCRYPTION != 0u) && (SSF_FS_ENABLE_ENCRYPTION != 1u)
 #error SSF_FS_ENABLE_ENCRYPTION must be 0 or 1.

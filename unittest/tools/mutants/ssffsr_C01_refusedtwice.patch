@@ -1,0 +1,15 @@
+Control: An Append that no sector takes gives the reason of an open, MISMATCH.
+Entry: C01
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2827,7 +2827,7 @@ static bool _SSFFSRAppendBody(SSFFSRVol_t *vol, const uint8_t *data, size_t data
+         /* Yes, once more, in the next sector. A just opened one is left by the next call */
+         if (_SSFFSROpenSector(vol, vol->streamStart, vol->serviceCursor) != SSF_FSR_OUTCOME_OK)
+         {
+-            _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_DEVICE);
++            _SSFFSRSetOutcome(outcomeOutOpt, SSF_FSR_OUTCOME_MISMATCH);
+             return false;
+         }
+         isOpened = true;

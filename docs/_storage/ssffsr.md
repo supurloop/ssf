@@ -153,6 +153,11 @@ encryption. No heap.
   failed header program the next open erases that header first, then starts at the first sector
   again; if it cannot be erased, the open goes on from there. A bad sector
   costs its room for records and, at each lap, two failed erases in the call that opens past it.
+  If its header is damaged and does not read as blank, each Mount with the head one or two
+  sectors before it takes it for a newer header that a cut stopped, and the next append opens a
+  sector: two sectors are given up nearly empty in each lap, and with 3 sectors every boot that
+  appends opens one, so the log keeps the records of the last one or two boots only and the two good
+  sectors wear faster. Use 4 sectors or more.
   Readers see no gap, also where a bad sector kept a header whose program was reported failed: the
   next sector is the one Mount finds from the newest sector back. Past a bad sector, a sector
   header whose read fails is read again at once, with no `DEVICE`.
@@ -642,7 +647,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 11.6–14.2 KB | — | 1.1–2.9 KB | — |
+| 11.9–14.5 KB | — | 1.1–2.9 KB | — |
 
 - **Levers:** low end without encryption and one consumer; high end with encryption and 4.
 - **Peak Stack** is ssffsr's own; add the port's program call. Without encryption the peak is

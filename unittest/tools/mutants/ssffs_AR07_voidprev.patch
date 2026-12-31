@@ -4,13 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -5846,8 +5846,7 @@
-                     if (_SSFFSIsStatusErased(vol, i, k) == false) result = SSF_FS_OUTCOME_FULL;
+@@ -5994,8 +5994,6 @@ static SSFFSOutcome_t _SSFFSVoidName(SSFFSVol_t *vol, int16_t f)
+                     { result = SSF_FS_OUTCOME_DEVICE; }
                      continue;
                  }
 -                /* An older version may lose slots from here on: it is no longer offered */
 -                vol->entry[f].flags &= (uint8_t)((~SSF_FS_ENTRY_HAS_PREVIOUS) & 0xFFu);
-+                ;
                  memset(status, 0, sizeof(status));
                  /* Did the program fail, the unit not reading back void? */
                  if ((_SSFFSProgramVerify(vol->ctx, SSF_FS_STATUS_OFFSET(i, k), status,

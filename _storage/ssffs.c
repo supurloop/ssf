@@ -2061,7 +2061,8 @@ static SSF_NOINLINE void _SSFFSMountLayout(SSFFSVol_t *vol)
             }
             lostRun = 0;
             slots = k + 1u;
-            isDoubt = false;
+            /* A good file slot lies above all data; a deletion record does not tell */
+            if ((slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) == 0) isDoubt = false;
             /* Does its data lie below all data known to be there? */
             if (((slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) == 0) && (slot.offset < proven))
             {
@@ -2268,7 +2269,8 @@ static void _SSFFSResolveObsolete(SSFFSVol_t *vol, SSFFSMountScratch_t *scr)
     /* A record in an obsolete sector keeps its name's newer tombstone needed until the erase */
     for (i = 0; i < vol->sectorCount; i++)
     {
-        if (vol->sector[i].state != SSF_FS_SECTOR_NEEDS_ERASE) continue;
+        if ((vol->sector[i].state != SSF_FS_SECTOR_NEEDS_ERASE) ||
+            (vol->sector[i].marks & SSF_FS_MARK_LEFTOVER)) continue;
         for (k = 0; k < vol->sector[i].slotCount; k++)
         {
             /* Is the slot unreadable or a tombstone? */
@@ -2616,6 +2618,29 @@ static SSFFSOutcome_t _SSFFSMountIndex(SSFFSVol_t *vol)
         }
     } while (isOverflow);
     return SSF_FS_OUTCOME_OK;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Builds the index; if it is too full, without the tombstones only retired sectors need.        */
+/* --------------------------------------------------------------------------------------------- */
+static SSFFSOutcome_t _SSFFSMountIndexFit(SSFFSVol_t *vol)
+{
+    /* A cut erase may lift a void mark, and a tombstone released before would take an entry */
+    SSFFSOutcome_t outcome;
+    uint16_t i;
+
+    SSF_REQUIRE(vol != NULL);
+
+    outcome = _SSFFSMountIndex(vol);
+    if (outcome == SSF_FS_OUTCOME_OK) return outcome;
+    /* Retired sectors are erased before the first change, so none of their records comes back */
+    for (i = 0; i < vol->sectorCount; i++)
+    {
+        if (vol->sector[i].state == SSF_FS_SECTOR_NEEDS_ERASE)
+        { vol->sector[i].marks |= SSF_FS_MARK_LEFTOVER; }
+    }
+    memset(vol->entry, 0, sizeof(vol->entry));
+    return _SSFFSMountIndex(vol);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -3041,8 +3066,7 @@ static void _SSFFSStepModel(SSFFSSector_t *sectorInOut, uint16_t *activeOut,
     *activeOut = step->active;
 }
 
-/* Tries of one change while programs fail. The longest way to leave a sector out: two at a slot */
-/* that takes no program, two after its erase, one at its next header. One more goes on elsewhere */
+/* Tries of a change while programs fail: two at a slot, two after its erase, a header, one more */
 #define SSF_FS_CHANGE_TRIES (6u)
 #if SSF_CONFIG_FS_UNIT_TEST == 1
 uint8_t _ssffsTriesForTest = SSF_FS_CHANGE_TRIES;   /* 1 shows what one failed try leaves */
@@ -3199,8 +3223,7 @@ static bool _SSFFSWriteHeader(SSFFSVol_t *vol, uint16_t i)
     }
 #endif
 
-    /* Did programs fail before and after its last erase? A unit may be bad: it is not used, */
-    /* unless fewer than two other sectors would be left                                     */
+    /* Did programs fail before and after its last erase? Not used, if two others are left */
     for (n = 0; n < vol->sectorCount; n++)
     { if ((n != i) && (vol->sector[n].state != SSF_FS_SECTOR_EXCLUDED)) others++; }
     isBad = ((sec->marks & SSF_FS_MARK_FAILED) != 0) && (others >= SSF_FS_MIN_SECTORS);
@@ -4270,8 +4293,9 @@ static SSFFSOutcome_t _SSFFSEraseStart(SSFFSVol_t *vol, uint16_t v)
     sec->dataBottom = SSF_FS_SECTOR_SIZE;
     sec->liveBytes = 0;
 
-    /* Did it have a header at Mount, and is the device busy? Without one the erase ends now */
-    if (((sec->marks & SSF_FS_MARK_NO_HEADER) == 0) && SSF_FS_PORT_IS_BUSY(vol->ctx))
+    /* Had it a header at Mount, may a change come first, and is the device busy? */
+    if (((sec->marks & (SSF_FS_MARK_NO_HEADER | SSF_FS_MARK_LEFTOVER)) == 0) &&
+        SSF_FS_PORT_IS_BUSY(vol->ctx))
     { return SSF_FS_OUTCOME_OK; }
     /* No, finish the erase now */
     if (_SSFFSFinishErase(vol, v) == false) return SSF_FS_OUTCOME_DEVICE;
@@ -4281,11 +4305,11 @@ static SSFFSOutcome_t _SSFFSEraseStart(SSFFSVol_t *vol, uint16_t v)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Erases the sectors a cut Format may have left; false on a failure, the sector excluded.       */
+/* Erases sectors that must go before a change; false on a failure, the sector excluded.         */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSEraseLeftovers(SSFFSVol_t *vol)
 {
-    /* A header there that reads good later would end this volume */
+    /* A header that reads good later would end this volume; a record could bring a file back */
     bool isOK = true;
     uint16_t i;
 
@@ -4293,7 +4317,7 @@ static bool _SSFFSEraseLeftovers(SSFFSVol_t *vol)
 
     for (i = 0; i < vol->sectorCount; i++)
     {
-        /* Did the erase of a leftover sector not start? */
+        /* Did the erase of such a sector not start? */
         if (((vol->sector[i].marks & SSF_FS_MARK_LEFTOVER) != 0) &&
             (vol->sector[i].state == SSF_FS_SECTOR_NEEDS_ERASE) &&
             (_SSFFSEraseStart(vol, i) != SSF_FS_OUTCOME_OK)) isOK = false;
@@ -5280,7 +5304,7 @@ bool SSFFSMount(SSFFSVol_t *vol, void *ctxOpt, uint16_t sectorCount, const uint8
     {
         /* Yes, lay out the data sectors and build the index */
         _SSFFSMountLayout(vol);
-        outcome = _SSFFSMountIndex(vol);
+        outcome = _SSFFSMountIndexFit(vol);
         if (outcome == SSF_FS_OUTCOME_OK)
         {
             _SSFFSMountFlagLost(vol);
@@ -5806,8 +5830,7 @@ bool SSFFSWriteFile(SSFFSVol_t *vol, const char *nameStr, const uint8_t *data, s
         /* A second sector that refuses means the flash does, which would cost every sector */
     } while ((result == false) && (bad != SSF_FS_NO_SECTOR) && (vol->refusedSector == bad) &&
              (tries < SSF_FS_TRIES));
-    /* The last try may find no room, but one before it may have left a record that shows later, */
-    /* or the flash does not answer: only DEVICE says so                                         */
+    /* May a try have left a record that shows later, or does the flash not answer? Say DEVICE */
     if ((result == false) && (vol->isUnsure || ((tries > 1u) &&
         (_SSFFSAnswering(vol->ctx, vol->sectorCount) == SSF_FS_NO_SECTOR))))
     { _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_DEVICE); }
@@ -5890,6 +5913,41 @@ static bool _SSFFSIsVoidTarget(SSFFSVol_t *vol, int16_t f, uint16_t i, uint16_t 
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if an excluded sector holds a record of nameStr, or one that cannot be told.     */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSMayComeBack(SSFFSVol_t *vol, const char *nameStr)
+{
+    /* Nothing is voided in such a sector, and the next Mount reads it again */
+    SSFFSSlot_t slot;
+    uint16_t i;
+    uint16_t k;
+
+    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE(nameStr != NULL);
+
+    for (i = 0; i < vol->sectorCount; i++)
+    {
+        if (vol->sector[i].state != SSF_FS_SECTOR_EXCLUDED) continue;
+        /* May a header or record in it count later? Its slots may not have been counted */
+        if (vol->sector[i].marks & SSF_FS_MARK_LEFTOVER) return true;
+        /* A blank check that passed left no slots to look at */
+        for (k = 0; k < vol->sector[i].slotCount; k++)
+        {
+            /* Does the slot read good? */
+            if (_SSFFSReadSlot(vol, i, k, &slot))
+            {
+                /* Yes, is it a file slot of this name? */
+                if (((slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) == 0) &&
+                    (strcmp(slot.name, nameStr) == 0)) return true;
+            }
+            /* No, is it not void either? It may be any file's */
+            else if (_SSFFSIsSlotVoid(vol, i, k) == false) return true;
+        }
+    }
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Removes entry f's file by voiding its records in place: OK, FULL or DEVICE.                   */
 /* --------------------------------------------------------------------------------------------- */
 static SSFFSOutcome_t _SSFFSVoidName(SSFFSVol_t *vol, int16_t f)
@@ -5905,10 +5963,9 @@ static SSFFSOutcome_t _SSFFSVoidName(SSFFSVol_t *vol, int16_t f)
 
     SSF_REQUIRE(vol != NULL);
 
-    /* Finish erases first, and refuse with a sector excluded: Mount could bring a record back */
-    if (_SSFFSFinishErases(vol, true) != SSF_FS_OUTCOME_OK) return SSF_FS_OUTCOME_DEVICE;
-    for (i = 0; i < vol->sectorCount; i++)
-    { if (vol->sector[i].state == SSF_FS_SECTOR_EXCLUDED) return SSF_FS_OUTCOME_DEVICE; }
+    /* Finish erases first; may Mount bring back a record from a sector left out? Then refuse */
+    if ((_SSFFSFinishErases(vol, true) != SSF_FS_OUTCOME_OK) ||
+        _SSFFSMayComeBack(vol, vol->entry[f].name)) return SSF_FS_OUTCOME_DEVICE;
 
     /* Pass 0 checks every target, passes 1 to 3 void; a silent flash must not hide a record */
     vol->readGuard = SSF_FS_GUARD_ON;
@@ -5927,6 +5984,14 @@ static SSFFSOutcome_t _SSFFSVoidName(SSFFSVol_t *vol, int16_t f)
                 {
                     /* Yes, is the status unit unreadable or not erased? Then no room */
                     if (_SSFFSIsStatusErased(vol, i, k) == false) result = SSF_FS_OUTCOME_FULL;
+                    continue;
+                }
+                /* Is it marked, whole or in part, by an earlier void? One program only */
+                if (_SSFFSIsStatusErased(vol, i, k) == false)
+                {
+                    /* Yes, does it not read void again, with the file still whole? */
+                    if ((_SSFFSIsSlotVoid(vol, i, k) == false) && (isGone == false))
+                    { result = SSF_FS_OUTCOME_DEVICE; }
                     continue;
                 }
                 /* An older version may lose slots from here on: it is no longer offered */

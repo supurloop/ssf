@@ -102,9 +102,8 @@ injects power cuts, device failures, bit decay and read errors.
   program (only an erase can be in flight). A cut does not itself leave a marginal bit: mark one
   after it with `SSFFSSimSetMarginal()`, or a range with `SSFFSSimSetWeak()`. A marginal bit at or above offset 2^29 - 1 (a device of
   512 MB) cannot be marked. A failure that lasts, other than a sector whose erase always fails with
-  no effect and a unit whose program always fails torn: a program that always reports success and
-  does not land, one that always lands and reports failure or always fails with no effect, and an
-  erase that always fails torn, late or without a status. Each happens once
+  no effect and a unit whose program always fails, torn or with no effect: a program that always
+  reports success and does not land, one that always lands and reports failure, and an erase that always fails torn, late or without a status. Each happens once
   ([`SSFFSSimFailKindAt()`](#ssffssimfailkindat)), and a test cannot arm it again between the ops of
   one call.
 - **Failed reads write to the buffer**, as a real port may: every read that returns `false` fills
@@ -181,9 +180,9 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 5.6 KB | — | 700–720 B | — |
+| 5.7 KB | — | 700–720 B | — |
 
-- `SSFFSSim_t` is caller-owned: 520 bytes, plus the device memory and the optional
+- `SSFFSSim_t` is caller-owned: 528 bytes, plus the device memory and the optional
   erase-count array (4 bytes per sector).
 
 <a id="api-summary"></a>

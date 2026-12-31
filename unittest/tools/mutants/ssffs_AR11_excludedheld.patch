@@ -1,0 +1,15 @@
+Control: A remove voids in place though a sector left out holds a record of the file.
+Entry: AR11
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -5915,8 +5915,6 @@ static bool _SSFFSMayComeBack(SSFFSVol_t *vol, const char *nameStr)
+             if (_SSFFSReadSlot(vol, i, k, &slot))
+             {
+                 /* Yes, is it a file slot of this name? */
+-                if (((slot.flags & SSF_FS_SLOT_FLAG_TOMBSTONE) == 0) &&
+-                    (strcmp(slot.name, nameStr) == 0)) return true;
+             }
+             /* No, is it not void either? It may be any file's */
+             else if (_SSFFSIsSlotVoid(vol, i, k) == false) return true;

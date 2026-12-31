@@ -953,7 +953,8 @@ static void opWrite(int n, uint32_t len, uint32_t seed)
             nm->olderOk = false;
             if (clean && isStrict() && !gRemoved && len > st.maxWriteBytes)
             { fail("MAXW", "write %s len %u OK but maxWriteBytes was %zu (no removes)", nm->name, len, st.maxWriteBytes); }
-            if (clean && isStrict() && gPumped && gSt.fails == 0 && len <= st.freeBytes && st.freeBytes > 0 && gSim.counters.erases != erases0)
+            /* A new name with every entry in use may first erase to free one (AR14) */
+            if (clean && isStrict() && gPumped && !(gWasFull && !existed) && gSt.fails == 0 && len <= st.freeBytes && st.freeBytes > 0 && gSim.counters.erases != erases0)
             { fail("TIMING", "pumped volume, write %s len %u <= freeBytes %zu started %llu erase(s)", nm->name, len, st.freeBytes,
                    (unsigned long long)(gSim.counters.erases - erases0)); }
         }
@@ -1049,6 +1050,8 @@ static void opWrite(int n, uint32_t len, uint32_t seed)
         if (cut || (oc == SSF_FS_OUTCOME_DEVICE && gIsOut)) { nm->alt = nw; nm->hasAlt = true; nm->olderOk = true; nm->altOlderOk = gIsOut; }
         /* A try that failed may leave a part of its record, and the next find no room (J1-04) */
         if (failFired || gBadSector || gIsOut) nm->olderOk = true;
+        /* So may one that found no room, where a fault left less of it (ssffs.md, FULL) */
+        if ((oc == SSF_FS_OUTCOME_FULL) && gInjected) nm->olderOk = true;
     }
     gPumped = false;
     if (cut) recover(); else checkHeaders("WriteFile");
@@ -1621,29 +1624,45 @@ static void opOutage(void)
 
 /* One bad sector or unit does not stop a volume of 4 sectors or more: small writes may fail at    */
 /* first, or find it full, but not give DEVICE for ever (AR17; J1-01 and J1-02), in half of the    */
-/* histories with a Mount before each (J1-04)                                                      */
+/* histories with a Mount before each (J1-04). Nor FULL (K1-01, K5-03), with files that need no    */
+/* more than half of the sectors but two: STUCK on 8 sectors of 4 KB, where it was never seen;     */
+/* elsewhere it is a rare limit (ssffs.md, AR17; M1-03): STUCKFULL. In half of the histories of    */
+/* few files they all stay, as on a device in use (M5-07)                                          */
 static void checkGoesOn(void)
 {
-    int n = 0, i, dev = 0;
+    int n = 0, i, dev = 0, full = 0;
+    uint32_t live = 0;
+    const uint32_t most = (uint32_t)(gNSec - 2) * (SSF_FS_SECTOR_SIZE / 2u);
     if (!gBadSector || gNSec < 4) return;
     while (n < gNPool - 1 && !gN[n].cur.exists) n++;
     if (!gN[n].cur.exists) n = 0;
     tr("GOES ON");
     /* A full volume whose reserve is the bad sector has nowhere to reclaim to: make room first */
-    for (i = 0; i < 6 * gNPool; i++)
+    for (i = 0; i < gNPool; i++)
+    { if (gN[i].cur.exists) live += gN[i].cur.len + (2u * SSF_FS_SLOT_REGION); }
+    for (i = 0; ((live > most) || ((gSeed / 8u) % 2u == 0)) && (i < 6 * gNPool); i++)
     {
         if ((i % gNPool) == n || !gN[i % gNPool].cur.exists) continue;
         opRemove(i % gNPool);
         (void)opReclaim(false);
     }
+    for (live = 0, i = 0; i < gNPool; i++)
+    { if (gN[i].cur.exists) live += gN[i].cur.len + (2u * SSF_FS_SLOT_REGION); }
     for (i = 0; i < 40; i++)
     {
         if ((gSeed / 4u) % 2u == 0) opRemount();
         opWrite(n, 8u + (uint32_t)(i & 1), (uint32_t)rnd64());
         dev = (gWriteOutcome == SSF_FS_OUTCOME_DEVICE) ? dev + 1 : 0;
+        full = ((gWriteOutcome == SSF_FS_OUTCOME_FULL) && (live <= most)) ? full + 1 : 0;
         (void)opReclaim(false);
     }
-    if (dev >= 20) { dumpVol("stuck"); fail("STUCK", "the last %d of 40 small writes gave DEVICE", dev); }
+    if (dev >= 20) { dumpVol("stuck"); fail("STUCK", "the last %d of 40 small writes gave DEVICE (live %u)", dev, live); }
+    if (full >= 20)
+    {
+        dumpVol("stuck");
+        fail(((gNSec >= 8) && (SSF_FS_SECTOR_SIZE >= 4096u)) ? "STUCK" : "STUCKFULL",
+             "the last %d of 40 small writes gave FULL (live %u)", full, live);
+    }
 }
 
 static void makeNames(void)

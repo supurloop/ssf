@@ -1,0 +1,15 @@
+Control: A header an open wrote with a sequence skipped is not looked for past bad sectors.
+Entry: LR15
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1276,7 +1276,7 @@ static SSF_NOINLINE bool _SSFFSRMayBeNext(SSFFSRVol_t *vol, uint16_t back)
+     expect = vol->headSequence + back;
+     /* One with nothing of its sequence there says no more than an erased header */
+     return (sequence != 0xfffffffful) &&
+-           (((sequence & expect) == expect) || ((sequence & (expect + 1u)) == (expect + 1u)));
++           ((sequence & expect) == expect);
+ }
+ 
+ /* --------------------------------------------------------------------------------------------- */

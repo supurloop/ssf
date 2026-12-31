@@ -1,0 +1,15 @@
+Control: Only the first slot of a retired sector keeps its deletion record needed.
+Entry: AR11
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -2271,7 +2271,7 @@ static void _SSFFSResolveObsolete(SSFFSVol_t *vol, SSFFSMountScratch_t *scr)
+     {
+         if ((vol->sector[i].state != SSF_FS_SECTOR_NEEDS_ERASE) ||
+             (vol->sector[i].marks & SSF_FS_MARK_LEFTOVER)) continue;
+-        for (k = 0; k < vol->sector[i].slotCount; k++)
++        for (k = 0; (k < 1u) && (k < vol->sector[i].slotCount); k++)
+         {
+             /* Is the slot unreadable or a tombstone? */
+             if ((_SSFFSReadSlot(vol, i, k, &slot) == false) ||

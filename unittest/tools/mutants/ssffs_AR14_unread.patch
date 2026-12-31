@@ -4,7 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -5843,7 +5843,9 @@
+@@ -5958,7 +5958,9 @@ static SSFFSOutcome_t _SSFFSVoidName(SSFFSVol_t *vol, int16_t f)
                  if (pass == 0u)
                  {
                      /* Yes, is the status unit unreadable or not erased? Then no room */
@@ -14,4 +14,4 @@ Caught-by: unit
 +                    else if (_SSFFSIsStatusErased(vol, i, k) == false) result = SSF_FS_OUTCOME_FULL;
                      continue;
                  }
-                 /* An older version may lose slots from here on: it is no longer offered */
+                 /* Is it marked, whole or in part, by an earlier void? One program only */

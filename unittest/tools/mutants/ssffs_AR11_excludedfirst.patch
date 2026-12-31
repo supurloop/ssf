@@ -1,0 +1,15 @@
+Control: A remove does not look at sector 0 when that is the one left out.
+Entry: AR11
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -5925,7 +5925,7 @@ static bool _SSFFSMayComeBack(SSFFSVol_t *vol, const char *nameStr)
+     SSF_REQUIRE(vol != NULL);
+     SSF_REQUIRE(nameStr != NULL);
+ 
+-    for (i = 0; i < vol->sectorCount; i++)
++    for (i = 1; i < vol->sectorCount; i++)
+     {
+         if (vol->sector[i].state != SSF_FS_SECTOR_EXCLUDED) continue;
+         /* May a header or record in it count later? Its slots may not have been counted */

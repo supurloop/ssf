@@ -4,10 +4,10 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -5812,8 +5812,7 @@
+@@ -5805,8 +5805,7 @@ bool SSFFSWriteFile(SSFFSVol_t *vol, const char *nameStr, const uint8_t *data, s
+     } while ((result == false) && (bad != SSF_FS_NO_SECTOR) && (vol->refusedSector == bad) &&
               (tries < SSF_FS_TRIES));
-     /* The last try may find no room, but one before it may have left a record that shows later, */
-     /* or the flash does not answer: only DEVICE says so                                         */
+     /* May a try have left a record that shows later, or does the flash not answer? Say DEVICE */
 -    if ((result == false) && (vol->isUnsure || ((tries > 1u) &&
 -        (_SSFFSAnswering(vol->ctx, vol->sectorCount) == SSF_FS_NO_SECTOR))))
 +    if ((result == false) && vol->isUnsure)

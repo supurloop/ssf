@@ -12,6 +12,8 @@
 #                 big: on, at program unit 1, with 128 files and 31 extents a file, which put
 #                 Mount's and WriteFile's key use deeper: the default size must grow with the
 #                 options (A7-01).
+#                 many: on, at program unit 1, with 2048 sectors, whose arrays in Format and Stat
+#                 put their key use deeper (K4-01).
 # Every hit (a secret left on the stack after a public call returns) must be in known.txt, and
 # every line of known.txt must still occur, so a fix shows up as a failure until its line is
 # removed. A missing compiler or qemu-arm is skipped, and said.
@@ -117,6 +119,10 @@ elif [ "$5" = big ]; then
     name="$name big"
     def="$def -DSSF_FS_MAX_FILES=128 -DSSF_FS_MAX_FILE_SIZE=118000 -DSSF_FS_MIN_EXTENT=512"
     size=${WIPE:-}
+elif [ "$5" = many ]; then
+    name="$name many"
+    def="$def -DSSF_FS_MAX_SECTORS=2048"
+    size=${WIPE:-}
 else
     size=${WIPE:-}
 fi
@@ -152,6 +158,7 @@ xargs -P "$jobs" -n 3 sh "$work/deps.sh" < "$work/list"
 while read -r l; do
     for u in 1 16; do echo "$l $u wipe"; echo "$l $u nowipe"; done
     echo "$l 1 big"
+    echo "$l 1 many"
 done < "$work/list" | xargs -P "$jobs" -n 5 sh "$work/one.sh"
 
 bad=0
@@ -169,6 +176,7 @@ for s in "$work"/*.status; do
         echo "FAIL $build: a planted secret was not found"; bad=1
     fi
     if grep "^FAIL" "$b.out"; then bad=1; fi
+    sed -n "s/^NOTE	/note $build: /p" "$b.out" | uniq
     grep "^HIT	" "$b.out" | grep -v "^HIT	planted" | cut -f2,3 | sort > "$b.hits" || true
     grep -v "^#" "$here/known.txt" | awk -F'\t' -v b="$build" '$1 == b { print $2 "\t" $3 }' |
         sort > "$b.known"

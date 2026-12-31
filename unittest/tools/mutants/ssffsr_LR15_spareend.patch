@@ -1,0 +1,16 @@
+Control: After a failed header program with no good sector past it, no open goes back to the first.
+Entry: LR15
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -2032,9 +2032,6 @@ static SSFFSROutcome_t _SSFFSROpenSector(SSFFSRVol_t *vol, uint64_t streamStart,
+         (passed >= SSF_MIN((uint16_t)(vol->sectorCount - 2u), (uint16_t)SSF_FSR_MAX_PASSED)))
+     {
+         /* Yes, the next open starts at the first again, as after a Mount */
+-        vol->spareBase = 0;
+-        vol->isSkipNext = true;
+-        vol->isNewerAfter = true;
+     }
+ 
+     /* Was a sector after the spare tried? It may have been erased: the window as Mount sees it */

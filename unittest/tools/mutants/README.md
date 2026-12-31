@@ -17,7 +17,7 @@ C04).
 ## Running
 
 ```sh
-unittest/tools/mutants/run.sh                 # all 539, about 10 minutes on 24 CPUs
+unittest/tools/mutants/run.sh                 # all 560, about 10 minutes on 24 CPUs
 unittest/tools/mutants/run.sh 'ssffsr_LR14'   # those whose name matches a regex
 ```
 
@@ -80,22 +80,22 @@ survives is a missing test: write the test, show it failing on the mutant, then 
 
 ## By entry
 
-452 mutants of ssffs and ssffsr cover 74 of the 76 entries. The unit tests catch 427; the
+473 mutants of ssffs and ssffsr cover 74 of the 76 entries. The unit tests catch 448; the
 tools catch 20 more. The last column names the mutants that survive the unit tests; the
 sections after the table say why.
 
 | Entry | Promise | Mutants | Caught | Survive |
 |---|---|---|---|---|
-| C01 | Outcome contract | 12 | 12 |  |
+| C01 | Outcome contract | 13 | 13 |  |
 | C02 | Misuse traps | 12 | 12 |  |
 | C03 | No trap, hang or reset from damage | 4 | 4 |  |
 | C04 | Memory safety against any flash contents | 18 | 17 | `ssffsr_C04_fit` |
 | C05 | Mount writes nothing | 2 | 2 |  |
 | C06 | Failed Mount is clean | 2 | 2 |  |
 | C07 | Unmount writes nothing and is optional | 2 | 2 |  |
-| C08 | Flash rules | 13 | 13 |  |
+| C08 | Flash rules | 16 | 16 |  |
 | C09 | Verified writes | 6 | 6 |  |
-| C10 | Damage does not stop the volume | 12 | 11 | `ssffs_C10_held` |
+| C10 | Damage does not stop the volume | 13 | 12 | `ssffs_C10_held` |
 | C11 | Build and volume compatibility | 6 | 6 |  |
 | C12 | Thread safety | 5 | 3 | `ssffs_C12_size`, `ssffsr_C12_stat` |
 | C13 | No heap, bounded RAM | 6 | 0 | `ssffs_C13_heap`, `ssffs_C13_ssfheap`, `ssffs_C13_static`, `ssffs_C13_stack`, `ssffsr_C13_vla`, `ssffsr_C13_rec` |
@@ -103,21 +103,21 @@ sections after the table say why.
 | C15 | Volumes are independent | 4 | 3 | `ssffs_C15_shared` |
 | AR01 | Durability | 8 | 8 |  |
 | AR02 | Atomic replace | 2 | 2 |  |
-| AR03 | A failed change is not made | 4 | 4 |  |
+| AR03 | A failed change is not made | 6 | 6 |  |
 | AR04 | Isolation between files | 2 | 2 |  |
-| AR05 | Marginal records never win | 29 | 28 | `ssffs_AR05_AR11_noretired` |
+| AR05 | Marginal records never win | 30 | 29 | `ssffs_AR05_AR11_noretired` |
 | AR06 | Damaged content is detected | 10 | 10 |  |
 | AR07 | Fallback to the previous version | 7 | 7 |  |
 | AR08 | One decay event damages at most one file | 11 | 11 |  |
 | AR09 | The volume stays mountable | 2 | 2 |  |
 | AR10 | Reclaim loses nothing | 10 | 10 |  |
-| AR11 | Deletion lasts | 24 | 23 | `ssffs_AR05_AR11_noretired` |
+| AR11 | Deletion lasts | 29 | 28 | `ssffs_AR05_AR11_noretired` |
 | AR12 | Format is all or nothing | 16 | 16 |  |
 | AR13 | Too large, too many, too full are refused whole | 2 | 2 |  |
 | AR14 | Space promises hold | 12 | 12 |  |
 | AR15 | Unchanged write costs nothing | 4 | 4 |  |
 | AR16 | Listing is stable | 1 | 1 |  |
-| AR17 | Worn sectors are fenced off and reported | 19 | 19 |  |
+| AR17 | Worn sectors are fenced off and reported | 21 | 21 |  |
 | AR18 | Counter exhaustion is safe | 3 | 3 |  |
 | AR19 | A transient bad read does not become a loss | 11 | 11 |  |
 | AR20 | Flash that does not answer is not a blank volume | 14 | 14 |  |
@@ -131,7 +131,7 @@ sections after the table say why.
 | AS08 | No timing leak of secrets through branches | 2 | 0 | `ssffs_AS08_ct`, `ssffs_AS08_tag` |
 | AS09 | Standard constructions | 0 | 0 | No mutant: see below |
 | AS10 | Records and headers are authentic | 20 | 19 | `ssffs_AS10_k_live_unchecked` |
-| LR01 | Durability | 16 | 16 |  |
+| LR01 | Durability | 17 | 17 |  |
 | LR02 | Atomic append | 6 | 6 |  |
 | LR03 | Records read back exactly, in order | 12 | 12 |  |
 | LR04 | Failed append | 4 | 4 |  |
@@ -143,9 +143,9 @@ sections after the table say why.
 | LR10 | Decay has a bounded reach | 2 | 2 |  |
 | LR11 | Format is all or nothing | 10 | 10 |  |
 | LR12 | Reset is all or nothing | 3 | 3 |  |
-| LR13 | Flash that does not answer is not a blank volume | 10 | 9 | `ssffsr_LR13_noreread` |
+| LR13 | Flash that does not answer is not a blank volume | 11 | 10 | `ssffsr_LR13_noreread` |
 | LR14 | One bad read is not a loss | 20 | 20 |  |
-| LR15 | A lasting bad unit or sector never stops the log | 23 | 23 |  |
+| LR15 | A lasting bad unit or sector never stops the log | 27 | 27 |  |
 | LR16 | The spare is known blank before use | 3 | 3 |  |
 | LR17 | Even wear | 2 | 2 |  |
 | LR18 | Bounded work per call | 2 | 2 |  |
@@ -236,7 +236,7 @@ that a fault in the spec cannot reach.
 - `ssffs_C10_held`: a suspect's entry is taken without the check that a sector waiting for its
   erase, or excluded, still holds the name (FS-45). Since A4-01 the records of the name are
   voided before the entry goes: that voids one in a sector waiting for its erase, and refuses
-  while any sector is excluded, so the entry is not given away in either case.
+  while an excluded sector may hold one, so the entry is not given away in either case.
 - `ssffs_AR05_AR11_noretired`: voiding skips sectors already marked obsolete. That can bring a
   removed file back only after two marginal cuts (FS-32).
 - `ssffs_AS10_k_live_unchecked`: relocation reads a live slot again without its tag. The slot

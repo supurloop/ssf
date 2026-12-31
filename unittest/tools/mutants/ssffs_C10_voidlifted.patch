@@ -1,0 +1,15 @@
+Control: Mount fails if deletion records that only retired sectors need do not fit in the index.
+Entry: C10
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -2632,7 +2632,7 @@ static SSFFSOutcome_t _SSFFSMountIndexFit(SSFFSVol_t *vol)
+     SSF_REQUIRE(vol != NULL);
+ 
+     outcome = _SSFFSMountIndex(vol);
+-    if (outcome == SSF_FS_OUTCOME_OK) return outcome;
++    if (outcome != SSF_FS_OUTCOME_FULL) return outcome;
+     /* Retired sectors are erased before the first change, so none of their records comes back */
+     for (i = 0; i < vol->sectorCount; i++)
+     {

@@ -76,9 +76,9 @@ case_ ssffs ok -DSSF_FS_ENABLE_ENCRYPTION=0
 case_ ssffs "SSF_FS_ENABLE_ENCRYPTION must be" -DSSF_FS_ENABLE_ENCRYPTION=2
 case_ ssffs ok -DSSF_FS_STACK_WIPE_SIZE=0
 case_ ssffs ok -DSSF_FS_STACK_WIPE_SIZE=8
-case_ ssffs ok -DSSF_FS_STACK_WIPE_SIZE=65536
+case_ ssffs ok -DSSF_FS_STACK_WIPE_SIZE=4194304
 case_ ssffs "SSF_FS_STACK_WIPE_SIZE must be" -DSSF_FS_STACK_WIPE_SIZE=12
-case_ ssffs "SSF_FS_STACK_WIPE_SIZE must be" -DSSF_FS_STACK_WIPE_SIZE=65544
+case_ ssffs "SSF_FS_STACK_WIPE_SIZE must be" -DSSF_FS_STACK_WIPE_SIZE=4194312
 # Derived: extents of the largest file at 512-byte sectors; the 24-bit index length
 case_ ssffs ok -DSSF_FS_SECTOR_SIZE=512 -DSSF_FS_MAX_FILE_SIZE=9469
 case_ ssffs "SSF_FS_MAX_EXTENTS (derived from the options) must be at most 32" \

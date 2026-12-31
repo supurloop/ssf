@@ -1,0 +1,15 @@
+Control: Mount does not look for a newer header in the window's span: records appended then are lost.
+Entry: LR01
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1329,7 +1329,7 @@ static bool _SSFFSRMountIsMisread(SSFFSRVol_t *vol, SSFFSRHeader_t *h)
+     {
+         /* Is it in the window's span, passed over there, and not what an open just wrote? */
+         if ((back >= (uint16_t)(vol->sectorCount - _SSFFSRWindowBack(vol))) &&
+-            ((_SSFFSRMayBeNext(vol, back) == false) || (_SSFFSRIsNearNext(vol, back) == false)))
++            (back > 0))
+         { continue; }
+         j = (uint16_t)((vol->head + back) % vol->sectorCount);
+         if (isFar && (_SSFFSRMayBeNext(vol, back) == false)) continue;

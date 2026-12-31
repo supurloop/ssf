@@ -1,0 +1,15 @@
+Control: A remove that failed in all its tries drops the file.
+Entry: AR03
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -6158,6 +6158,8 @@ bool SSFFSRemove(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_t *outcomeOu
+     } while ((result == false) && (bad != SSF_FS_NO_SECTOR) && (vol->refusedSector == bad) &&
+              (tries < SSF_FS_TRIES));
+     /* Whatever the last try found, one before it may have left a deletion record */
++    if ((result == false) && (tries > 1u) && (_SSFFSFind(vol, nameStr) >= 0))
++    { vol->entry[_SSFFSFind(vol, nameStr)].flags &= (uint8_t)~SSF_FS_ENTRY_HAS_CURRENT; }
+     if ((result == false) && (tries > 1u)) _SSFFSSetOutcome(outcomeOutOpt, SSF_FS_OUTCOME_DEVICE);
+     SSF_FS_WIPE_STACK(vol->encrypted);
+     SSF_FS_THREAD_SYNC_RELEASE(vol);

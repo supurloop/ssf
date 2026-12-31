@@ -4,7 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -1288,7 +1288,7 @@
+@@ -1324,7 +1324,7 @@ static bool _SSFFSRMountIsMisread(SSFFSRVol_t *vol, SSFFSRHeader_t *h)
      SSF_REQUIRE((vol != NULL) && (h != NULL));
  
      vol->isNewerAfter = false;
@@ -12,4 +12,4 @@ Caught-by: unit
 +    max = SSF_MIN((uint16_t)(vol->sectorCount - 1u), (uint16_t)(2u));
      for (back = 1u; back <= max; back++)
      {
-         j = (uint16_t)((vol->head + back) % vol->sectorCount);
+         /* Is it in the window's span, passed over there, and not what an open just wrote? */

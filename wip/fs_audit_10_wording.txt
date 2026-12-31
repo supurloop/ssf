@@ -1,0 +1,41 @@
+AUDIT 10: DRAFT CHANGES OF THE FROZEN STANDARDS, FOR APPROVAL (2026-12-30)
+====================================================================================================
+None of these is in the standards yet. The code, tests and documents already behave and read this way.
+
+W1  AR17 of wip/fs_fsr_assurance_spec.txt (K1-01)
+    a. Shall, last sentence. Now:
+         "One unit that never programs, or one sector that never erases, does not stop writes on 4
+         sectors or more, also with a Mount before each change (amended 2026-12-30, J1-04, J1-06)."
+       New (redrafted 2026-12-31 after M1-03 of audit 11: no sector count is a safe threshold):
+         "One unit that never programs, or one sector that never erases, does not stop writes, also
+         with a Mount before each change, but for the full volume of the Limits (amended
+         2026-12-30, J1-04, J1-06, K1-01)."
+    b. Limits, added at the end:
+         "If the bad sector is the only empty one and no other has room for all that one of the
+         rest holds, every write gives FULL, after each Mount too. Removing files frees room,
+         except where the sectors are full of deletion records that older records in others still
+         need: then only Format helps. The fewer and smaller the sectors, the likelier: seen on up to 6
+         of 4 KB and 8 of 1 KB or less, rarely there (K1-01)."
+    c. Limits. Now: "A Remove with no room for its deletion records does void in place, though not
+       while a sector is excluded (DEVICE): AR11's limit then applies (C4-01)."
+       New: "..., though not while an excluded sector may hold a record of the name (DEVICE): ..."
+
+W2  AR01 and AR05, Limits, added (K1-03)
+         "A cut erase that clears both retirement marks and leaves the rest of the sector whole but
+         weak: Mount takes the old records, not their copies, and reclaim erases the copies. If the
+         old header reads no more later, acknowledged files stored before the cut are lost."
+
+W3  C10, Limits, added (K1-04)
+         "After such an erase (AR05) the old header can read bad at one Mount and good at a later
+         one: flash can then hold more names than SSF_FS_MAX_FILES, and Mount gives TOO_MANY_FILES
+         while it reads good."
+
+W4  NA12 of wip/fs_nand_assurance_spec.txt, Limits, new (K3-06)
+         "Last erase: one whose failure was reported or can be read. A block that a cut erase, then
+         one that failed and reported success, left reading wholly erased cannot be told from a
+         good one."
+
+W5  AR14 of wip/fs_fsr_assurance_spec.txt, Limits (M5-06 of audit 11)
+    Now: "A new name with every index entry in use may fit less."
+    New: "A new name with every index entry in use, by a deletion record or the name of a cut write
+         too, may fit less, and may start and wait for the erases that free an entry."

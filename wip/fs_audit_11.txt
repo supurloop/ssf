@@ -1,0 +1,78 @@
+AUDIT 11 OF THE _storage MODULES, 2026-12-30/31
+====================================================================================================
+Code      01ba0ea1 with the fixes of audit 10, not committed (ssffs.c 0ed770bb, ssffsr.c e45887af,
+          ssfnand.c 12f8f981, ssffssim.c 45277987).
+Method    Five reviewers, one after the other, on a frozen copy, without the earlier audits. Programs and full
+          reports: /var/tmp/ssf-audit11/s1 to s5.
+Rechecked by the lead, program run again: M1-01, M1-02, M2-01, M2-02, M2-03, M3-01. The others are as
+          reported.
+Merged    M5-01 is in M1-03, M5-10 in M3-01 and M3-02.
+COUNTS    High 0   Medium 1 (a document)   Low 15   Info 5
+From the fixes of audit 10: M2-01 (code); M1-03, M3-01 to M3-03 (documents); M5-03, M5-04 (tests).
+
+VERDICT   No loss of an acknowledged file or record in the random runs beyond stated limits, no memory error,
+          no counter block used twice, no forged content accepted. The one loss is M2-01, a constructed
+          case. ssfnand.c, ssfcfg.c and the simulators: no finding.
+
+STATUS    2026-12-31: all handled in the working tree, not committed. Code, tests, tools and documents fixed.
+          M5-06 also needs a sentence in AR14: W5 of wip/fs_audit_10_wording.txt, for approval.
+          M5-11: tests for the spareBase index, the second sequence and the lost slots forgotten; the last
+          argument of ssffs.c:842 makes a difference only at generation 2^32 - 1; the comparisons (>= for >)
+          stay without a test.
+          M1-05 was found while the fixes were checked, and is fixed too.
+
+MEDIUM
+M3-01  P3, ssfnand.md:677  The second copy of AppStorageRecover() (reference of SSFNANDIsRemountNeeded) does not
+       look at excludedSectors: after an outage it returns false, and writes stay FULL or DEVICE until a
+       reboot (24 % of one-outage histories at 2 sectors, 14 % at 3, 2 % at 4, 0.2 % at 5).
+       Fix: one function only, and "2 or 3 sectors" in Usage becomes "a small volume".
+
+LOW, code
+M1-01  P2, C08  ssffs.c:5925: only pass 0 of _SSFFSVoidName checks that a status unit is erased. After a cut
+       void mark one wrong bit in a later pass programs that unit again. Fix: check in every pass; DEVICE in doubt.
+M1-02  P2, C08  ssffs.c:2064: a good deletion record ends the doubt about a lost slot's data, and a data unit
+       of 0xFF is programmed twice. Fix: only a file slot ends it.
+M2-01  P1, LR01  ssffsr.c:1297, from the fix of K2-01: a newer header, cut and with a weak bit, in a sector that
+       the lap before passed over is not looked at (5 sectors or more). Records appended then are lost: 0 of 12
+       read, 12 without the check. Fix: in the span go on if the header may be the next one but for one bit.
+M2-02  P2, LR15  ssffsr.c:1964: a short erase fault, then a sector that dies in its open: DEVICE until the next
+       Mount though two sectors work. Fix: start at the first sector again when none is left after spareBase.
+M2-03  P2, LR15  ssffsr.c:1294: one bad sector with a damaged header, 3 sectors: each boot with an Append opens
+       a sector (2000 against 57). With 4 or more two sectors are given up a lap, not documented.
+M1-05  P1, C10, F02 alone  (found by the lead on 2026-12-31, not in the counts above; also in 01ba0ea1) A cut erase
+       can lift the void mark of a removed file's record while its sector stays retired. The deletion record,
+       released before, is needed again; with the index full of files Mount gives TOO_MANY_FILES at each boot, for
+       good. 2 of 1.31 million histories, with SSF_FS_MAX_FILES 1. Fix: Mount then does without it, and those
+       sectors are erased before the first change.
+M4-01  P2, AS06  ssffs_opt.h:71, 137: ssffs.md asks for a larger stack wipe above 2,600 files or 3,900 sectors,
+       and the option refuses more than 65536. Fix: raise the limit.
+
+LOW, documents, standards
+M1-03  P2, AR17, ssffs.md, W1a  "None of 5, 6 or 8 sectors" is false: with one lasting bad unit or sector, a
+       volume can stay FULL also there, more rarely (5 x 1 KB about 1 in 1,000; 5 x 4 KB about 1 in 2,000; 8 x 512
+       bytes about 1 in 10,000; other harness: up to 1 %). Never seen on 8 of 4 KB. Fix: say rare. W1a redrafted.
+M3-02  P3, ssfnand.md:205  Recover false can mean that nothing is mounted; the next call then traps. Say so.
+M3-03  P2, ssfnand.md:220  An outage can leave 3 sectors FULL with none left out (5 of 560,000). Mount once anyway.
+M5-06  P2, AR14 (STANDARD)  Index full, one entry held by the name of a cut write: a write that fits freeBytes
+       starts an erase after Reclaim is done. A limit is missing.
+
+LOW, tests, tools
+M4-02  T09  tools/deadstack fails falsely with an ssffsr work buffer of 336 bytes or more, or records of 32.
+M5-02  The read guard of _SSFFSREraseIfNewer (ssffsr.c:1915, 1920) has no test; without it records are lost.
+M5-03  _SSFFSResolveObsolete is tested for slot 0 only.
+M5-04  _SSFFSMayComeBack is not tested with sector 0 left out.
+M5-05  T01 trace: a false line for C08; no lines for some limits of LR05, LR07 and AR17.
+
+INFO
+M1-04  P1, three fault classes  _SSFFSMayComeBack says no for a leftover sector whose erase fails: a file voided in
+       place can come back. Fix: one line, true on SSF_FS_MARK_LEFTOVER.
+M5-07  fsfuzz finds M1-03 too seldom.   M5-08  fsfuzz: OLDER after a FULL write is a false alarm.
+M5-09  One trace row, one argument of mutants/README.md and the date of the image fuzzers are stale.
+M5-11  Other lines no unit test holds, the spareBase index among them; no harm shown.
+
+RAN CLEAN
+  ssffs 20 M histories; ssffsr 232,000; ssfnand 273,000 and the file systems on it 850,000; ssfcfg 8,000;
+  simulators 7.6 M checks; 4.6 M crafted images and 131 M counter blocks; 547 mutants, 0 not as expected;
+  fsfuzz 581 jobs, 2 failed (M5-06, M5-08); fsnandcheck; the tools of slow_runs.txt.
+NOT COVERED
+  Real hardware, big endian, threads beyond fsrace, more than 8 sectors, encrypted volumes over ssfnand.

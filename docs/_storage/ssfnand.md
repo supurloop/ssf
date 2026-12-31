@@ -57,7 +57,8 @@ no heap.
 - **If that newest page fails first**, programs and erases return `false`, reads of other data go
   on, and [`SSFNANDIsRemountNeeded()`](#ssfnandisremountneeded) returns `true`: unmount the volumes
   and the layer and mount them again ([Usage](#usage)). The page is then gone or reads again, and
-  what was there before it stands. The upper volumes report this only as `DEVICE` on every write.
+  what was there before it stands. The upper volumes do not name it: each write returns
+  `DEVICE`, or, from `ssffs` once it has left sectors out, `FULL` or `TOO_MANY_FILES`.
   Only a program, an erase or the scrub of [`SSFNANDTask()`](#ssfnandtask) sets it: between the
   mount and the first of them, an upper read of that page can return `DEVICE` first.
 - **Spare blocks:** a cut or a port outage while the map or a sector is being written can keep 2
@@ -204,16 +205,21 @@ void AppStorageIdle(void)
     if (_appIsUp) (void)SSFNANDTask(&_appNand);
 }
 
-/* After an ssffs or ssffsr call returned DEVICE or FULL: if the layer asks for it, mounts all */
-/* three again. Returns true if the call is worth trying again.                                    */
-bool AppStorageRecover(void)
+/* After an ssffs or ssffsr call returned DEVICE, or (isFull) FULL or TOO_MANY_FILES with files */
+/* that should fit: mounts all three again if that can help. Returns true if the call is worth   */
+/* trying again, once. On false look at _appIsUp: if it is false nothing is mounted. Use no      */
+/* volume then, and call this again, later, until it returns true.                               */
+bool AppStorageRecover(bool isFull)
 {
     SSFFSOutcome_t fs;
     SSFFSROutcome_t fsr;
+    SSFFSStat_t stat;
 
     if (_appIsUp)
     {
-        if (SSFNANDIsRemountNeeded(&_appNand) == false) return false;
+        SSFFSStat(&_appFS, &stat);
+        if ((isFull == false) && (stat.excludedSectors == 0) &&
+            (SSFNANDIsRemountNeeded(&_appNand) == false)) return false;
         SSFFSUnmount(&_appFS);
         SSFFSRUnmount(&_appFSR);
         SSFNANDUnmount(&_appNand);
@@ -223,9 +229,18 @@ bool AppStorageRecover(void)
 }
 ```
 
-Call `AppStorageRecover()` whenever an upper write, remove or append returns `DEVICE`, or `FULL` with files that should fit: after a
-power cut that left the newest page marginal, every program and erase fails until this remount
-([Notes](#notes)), and trying the upper call again does not clear it.
+Call `AppStorageRecover()` whenever an upper write, remove or append returns `DEVICE`,
+or `FULL` or `TOO_MANY_FILES` with files that should fit, and try the call once more if it
+returns `true`:
+
+- After a power cut that left the newest page marginal, every program and erase fails until this
+  remount ([Notes](#notes)), and trying the upper call again does not clear it.
+- An outage of the flash can leave a small `ssffs` volume (seen with up to 5 sectors) returning
+  `DEVICE` or `FULL` in the same way, though the layer asks for nothing. Rarely (seen with 3
+  sectors) it is `FULL` with no sector left out, so the example mounts again after each such
+  `FULL`.
+- If the outage still lasts, the Mount fails too, and no volume is mounted until a later
+  `AppStorageRecover()` returns `true`: a call on one traps. No data is lost.
 
 Each upper module calls the layer through its port macros, with its `_ENABLE_STORAGE_SIM`
 option set to `0`. The simplest build is one wrapper file per module, compiled in place of the
@@ -648,7 +663,7 @@ bool SSFNANDIsRemountNeeded(SSFNAND_t *nand);
 
 Tells why programs and erases fail: the newest log page read at Mount and has failed since, as a
 page a power cut left marginal can, or one that decays ([Notes](#notes)). Check it when an upper
-module returns `DEVICE` or `FULL`. Rare: the page must fail between the mount and the first write. A program, an erase or the task's scrub
+module returns `DEVICE`, `FULL` or `TOO_MANY_FILES`. Rare: the page must fail between the mount and the first write. A program, an erase or the task's scrub
 sets it, a read does not: after `DEVICE` from an upper read with this still `false`, try a write or mount again.
 
 | Parameter | Direction | Type | Description |
@@ -658,28 +673,8 @@ sets it, a read does not: after `DEVICE` from an upper read with this still `fal
 **Returns:** `true` if every program and erase fails until the upper volumes and `nand` are
 unmounted and mounted again; else `false`.
 
-<!-- doccheck: include ssfnand.h ssffs.h ssffsr.h -->
-```c
-extern SSFNAND_t appNand;
-extern SSFFSVol_t appFS;
-extern SSFFSRVol_t appFSR;
-/* Mounts all three or none, see Usage */
-bool AppStorageInit(SSFFSOutcome_t *fsOut, SSFFSROutcome_t *fsrOut);
-
-/* After an upper call returned DEVICE, with all three mounted; true if it is worth trying   */
-/* again. On false after the unmounts nothing is mounted: call AppStorageInit() until true. */
-bool AppStorageRecover(void)
-{
-    SSFFSOutcome_t fs;
-    SSFFSROutcome_t fsr;
-
-    if (SSFNANDIsRemountNeeded(&appNand) == false) return false;
-    SSFFSUnmount(&appFS);
-    SSFFSRUnmount(&appFSR);
-    SSFNANDUnmount(&appNand);
-    return AppStorageInit(&fs, &fsr);
-}
-```
+`AppStorageRecover()` in [Usage](#usage) shows what to do then, and in the cases in which this
+returns `false` and a new mount helps all the same.
 
 <a id="ssfnandtask"></a>
 

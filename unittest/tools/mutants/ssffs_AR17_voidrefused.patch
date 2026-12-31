@@ -1,0 +1,15 @@
+Control: A remove does not void in place while any sector is left out: a full volume stays full.
+Entry: AR17
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -5944,6 +5944,8 @@ static SSFFSOutcome_t _SSFFSVoidName(SSFFSVol_t *vol, int16_t f)
+     /* Finish erases first; may Mount bring back a record from a sector left out? Then refuse */
+     if ((_SSFFSFinishErases(vol, true) != SSF_FS_OUTCOME_OK) ||
+         _SSFFSMayComeBack(vol, vol->entry[f].name)) return SSF_FS_OUTCOME_DEVICE;
++    for (i = 0; i < vol->sectorCount; i++)
++    { if (vol->sector[i].state == SSF_FS_SECTOR_EXCLUDED) return SSF_FS_OUTCOME_DEVICE; }
+ 
+     /* Pass 0 checks every target, passes 1 to 3 void; a silent flash must not hide a record */
+     vol->readGuard = SSF_FS_GUARD_ON;

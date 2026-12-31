@@ -1,0 +1,136 @@
+AUDIT 10 OF THE _storage MODULES: RE-AUDIT AFTER THE FIXES OF AUDIT 9
+====================================================================================================
+Date:     2026-12-30
+Code:     01ba0ea1 (branch mqtt), frozen copy in /var/tmp/ssf-audit10/src. No code was changed.
+Standard: wip/fs_fsr_assurance_spec.txt, wip/fs_nand_assurance_spec.txt, claude.ssf, docs/_storage/.
+How:      Five fresh reviewers, one after the other, one slice each, on a copy without the earlier audits
+          (brief: /var/tmp/ssf-audit10/brief.txt). Slices: 1 ssffs, 2 ssffsr, 3 ssfnand, ssfcfg, simulators
+          and both file systems on ssfnand, 4 security, 5 evidence, tools, documents. Reports and programs:
+          /var/tmp/ssf-audit10/sN/.
+Rechecked by the lead, program run again: K1-01 (both programs), K1-02, K1-03, K2-01, K3-01, K3-02, K3-04,
+          K4-01 (Format, Cortex-M0+). The others are as reported.
+Merged:   K5-01 is K1-01, found twice. K5-04 is in K3-01, K5-05 in K3-03, K5-06 in K3-05.
+
+COUNTS    High 0   Medium 4   Low 8   Info 4
+          Standard: K1-01 refutes a sentence of AR17 added today, which needs a fix or a limit. K1-03 needs a
+          limit or a fix. K3-06 is wording of NA12. K5-07 perhaps T01.
+
+VERDICT
+  No loss of an acknowledged file or record inside the fault classes of its entry, no false OK, no memory
+  error, no counter block used twice, no forged content accepted.
+  The retry of audit 9 gave true outcomes in 15.4 M cases, but has one fault of its own: K3-01, over ssfnand.
+  It made K1-01 rarer and did not end it.
+
+STATUS    2026-12-30: all 16 handled in the working tree; the standards wait for approval of the wordings in
+          wip/fs_audit_10_wording.txt (W1 to W4). Runs: unittest/tools/slow_runs.txt.
+  K1-01   FIXED: _SSFFSVoidName refuses only while a sector left out may hold a record of the name
+          (_SSFFSMayComeBack). ar17_stop: 35, 18, 29, 10 of 600 stopped at 4, 5, 6, 8 sectors before; 1, 0, 0,
+          0 now. LEFT, documented in ssffs.md: the bad sector is the only empty one and no other has room; at
+          4 sectors of 4 KB 7 of 1200 damaged volumes, none at 5 to 8; 512 bytes also at 5 and 6. W1.
+  K2-01   FIXED: _SSFFSRMountIsMisread leaves out the sectors of the window. k1_4096 8 2 keeps 460, was 6.
+  K3-01   DOCUMENTED, not in code: DEVICE for TOO_MANY_FILES was tried and taken back, as it also hid a true
+          TOO_MANY_FILES at every boot (_SSFFSUTEntryHeld). ssfnand.md: recover on TOO_MANY_FILES too.
+  K4-01   FIXED: 16 bytes for each sector over 32; tools/deadstack has a build of 2048 sectors and a Stat case.
+  K1-02   DOCUMENTED (ssffs.md, TOO_MANY_FILES row).   K1-03, K1-04  DOCUMENTED (ssffs.md); W2, W3.
+  K3-02   FIXED in the example: AppStorageRecover() also mounts again on excludedSectors.
+  K3-03, K3-04, K3-05  DOCUMENTED (ssffssim.md, ssfcfg.md, sizes measured again).   K3-06  W4.
+  K5-02   FIXED: _SSFFSUTAllTries and four mutants.   K5-03  FIXED: FULL counts as STUCK, and jobs of 8
+          sectors; the code before the fix fails 2 of 471 jobs.
+  K5-07   FIXED: _SSFFSUTWeakLimits, _SSFFSRUTWeakLimits, _SSFFSUTHiddenVoided; the trace has GAP 0.
+  K5-08   FIXED.
+
+====================================================================================================
+MEDIUM
+====================================================================================================
+K1-01  Medium, P3, AR17, ssffs.md (also K5-01)  ssffs: one bad unit or never-erasing sector can still stop
+       every write (FULL) and nearly every Remove (DEVICE) for good, on 4 to 8 sectors of 4 KB
+  What:   The bad sector becomes the only empty one while the others are full, each with some live data. Each
+          call leaves it out, then no reclaim step is possible, and _SSFFSVoidName (ssffs.c:5911) refuses while
+          a sector is excluded. A Mount leads back to the same place. Only Format ends it. Files still read.
+          Not seen where SSFFSReclaim() is run until moreWork is false after each change (4 KB, 4 to 8
+          sectors, small files).
+  Evidence: s5/mine/ar17_stop.c, a unit where nothing lands, 25 small files, a Mount before each change, no
+          Reclaim, 600 histories: 35 stopped at 4 sectors, 29 at 6, 10 at 8. s1/h/dead.c, larger files, a bad
+          header unit: 19 of 4523 volumes at 4 sectors, 2 of 5808 at 6, 0 of 5993 at 8; 0 of 2282 when sized by
+          the formula of ssffs.md, without cuts.
+  Age:    Older than the fixes of audit 9: ar17_stop on 24341b98 gives 181, 177 and 196.
+  Fix:    _SSFFSVoidName goes on unless the excluded sector itself holds records of the name. In a copy
+          (s1/h/src_fix) dead volumes fell from 44 to 1 of 31,400; not checked further. Writes still give FULL
+          until a file is removed: AR17 needs that as a limit.
+K2-01  Medium, P2, LR15, ssffsr.md  ssffsr: remains of a header in a sector that no longer erases can close the
+       head at every boot
+  What:   The erase failed with most cells erased. The remains pass for a header an open may have left
+          (_SSFFSRMountIsMisread, ssffsr.c:1293; _SSFFSRMayBeNext, 1253), so each boot uses up one sector. A
+          log written a little per boot keeps about its last sectorCount - 2 boots; records not serviced by
+          then are dropped, and wear rises. Every call returns OK.
+  Evidence: s2/bin/k1_4096 8 2: 6 records kept, 706 where the old header is whole (8 1). With random remains 14
+          to 18 of 40 seeds at 90 to 97 % of the cells erased, none at 60 % or less.
+  Age:    The same on 24341b98 and 3dd4ad72.
+  Fix:    In that loop stop at back >= sectorCount - _SSFFSRWindowBack(vol). In a copy: 460 kept, 480,000
+          histories clean. No standard change.
+K3-01  Medium, P3, ssfnand.md, ssffs.md (also K5-04)  ssffs on ssfnand: the first write after a cut can give
+       TOO_MANY_FILES while the layer needs a new mount
+  What:   The newest page is marginal, the index full, the name new. The tries leave the sector out and end at
+          TOO_MANY_FILES. The documents call the recovery on DEVICE or FULL only, so the application stays
+          stuck until another write or a restart. No data is lost.
+  Evidence: s3/h/tmf2.c: 368 of 699 cases; 366 went right after the remount. lead/h: 7 of 1851 cuts.
+  Age:    From the retry of audit 9: 0 of 1851 on 24341b98.
+  Fix:    WriteFile gives DEVICE when a sector refused in the call and the outcome is TOO_MANY_FILES. And
+          ssfnand.md:60 still says that only DEVICE shows. No standard change.
+K4-01  Medium, P2, AS06, T09, ssffs.md  ssffs: the default stack wipe ignores SSF_FS_MAX_SECTORS, so key
+       material stays in dead stack with many sectors
+  What:   Format has 1 byte and Stat 16 bytes a sector on the stack above the key use. The 2560 bytes wiped
+          then end too early. AES state words are left; with clang on Cortex-M0+ round-key words too.
+  Evidence: DEFS=-DSSF_FS_MAX_SECTORS=2048 CORES=m0plus tools/deadstack/run.sh: new hits after Format; passes at
+          32. Stat, after a cut write and a read outage: from 128 sectors. No hit at 64.
+  Fix:    16 bytes a sector over 32 in the default; name the option in ssffs.md; a build with many sectors and
+          the Stat case in tools/deadstack. No standard change.
+
+====================================================================================================
+LOW
+====================================================================================================
+K1-02  P2, ssffs.md  ssffs, 2 sectors: a read outage in a reclaim, or cuts with weak bits, can make every write
+       FULL for good, with all files removed too. ssffs.md says removing a file helps.
+  Evidence: s1/h/m_clean -m 5 -S 9335 -I 465155 -n 1. Never with 3 sectors or more.
+  Fix: say that Format may be the only way, name the causes, recommend 3 sectors or more.
+K1-03  P1, gap (F02 with F07)  ssffs: a cut erase that clears both retirement marks and leaves the rest whole but
+       weak: Mount prefers the old records to the good copies, reclaim erases the copies, and acknowledged files
+       are gone once the old header stops reading. AR11 has this case for a removed file only.
+  Evidence: s1/h/edge, case A. Fix: name it as a limit beside C4-01 (STANDARD), or prefer the copy.
+K1-04  P1, gap  ssffs: the same kind of cut can make Mount give TOO_MANY_FILES. 2 of 40,000 random histories; a
+       constructed one did not show it. Fix: with K1-03.
+K3-02  P2, ssfnand.md  An outage in a write leaves a volume of 2 or 3 sectors FULL after the flash is back.
+       AppStorageRecover() does nothing, as the layer asks for no mount. ssffs.md has the remedy, ssfnand.md not.
+  Evidence: s3/h/outg.c: 2428 of 32,160 outages at 2 sectors, 280 at 3, 0 at 4 and 8.
+  Fix: the example mounts again also when SSFFSStat() shows excludedSectors.
+K3-03  P1 (also K5-05)  ssffssim.md:104 lists "always fails with no effect" as not modelled; it is.
+K3-04  P2, gap  ssfcfg on an ssfnand partition traps in SSFNANDProgram() (ssfnand.c:1932) after an erase start
+       that failed: 30 of 280 outages (s3/h/cfgn.c). No document warns.
+  Fix: ssfcfg.md: after a failed erase the port drops programs until the next erase succeeds.
+K5-02  P3, T04, T05  The unit tests do not check what a failed call leaves at the shipped 6 tries: a failed
+       Remove that drops the file (AR03), and AR17's "two others" guard, can be broken unseen. fsfuzz finds the
+       first only. The module is right in both.
+  Fix: run those tests at 1 and at 6 tries; four mutants (s5/report.txt: k, g, p, f).
+K5-03  P3, T07  fsfuzz's STUCK check counts only DEVICE, so it accepts the lasting FULL of K1-01.
+  Fix: fail when small writes stay FULL while the live bytes fit well in the sectors left.
+
+====================================================================================================
+INFO
+====================================================================================================
+K3-05  (also K5-06)  Stale sizes: SSFFSSim_t is 528 bytes, not 520; flash of ssffs, ssffsr and ssffssim is 0.1 to
+       0.2 KB over the documents.
+K3-06  NA12's wording cannot be met after a cut erase followed by one that fails silently. STANDARD: wording.
+K5-07  T01: the trace itself lists 8 observable limits with no test (GAP).
+K5-08  claude.ssf: inline comments of more than one line at ssffs.c:3044, 3202, 5809 and ssffsr.c:1279.
+
+RAN CLEAN
+  ssffs 189,600 random histories (ASan, UBSan) and 15.4 M single-fault outcomes; ssffsr about 1.3 M histories;
+  ssfnand 308,000 and the file systems on it about 420,000; crafted images on all four modules; 5.5 M counter
+  blocks, none twice; 539 mutants, 0 not as expected; fsfuzz 570 jobs; 11 option rows; ctcheck, deadstack (default
+  options), fsrace, fsresources, fsportcheck, fsbuildcheck, optcheck, doccheck, linkcheck.
+
+NOT COVERED
+  Real hardware, cross targets, the slow rows, the libFuzzer targets, fsnandcheck beyond its fault run, big endian,
+  more than 8 sectors of ssffs under faults, decay under ssfnand's own harness. T06, T08, NT02 not checked.
+  Weak evidence: breaks no reviewer's harness noticed: ssffs, a bad sector not left out at a header write; ssfnand,
+  the remount flag never set, a held block freed, and the header length check.

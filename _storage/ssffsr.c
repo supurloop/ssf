@@ -1248,6 +1248,14 @@ static SSF_NOINLINE bool _SSFFSRMayBeNewer(SSFFSRVol_t *vol, uint16_t i)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if at most one bit of v is set.                                                  */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSRIsOneBit(uint32_t v)
+{
+    return (v & (v - 1u)) == 0;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if the header back sectors after the head may be the one an open left there.     */
 /* --------------------------------------------------------------------------------------------- */
 static SSF_NOINLINE bool _SSFFSRMayBeNext(SSFFSRVol_t *vol, uint16_t back)
@@ -1272,12 +1280,39 @@ static SSF_NOINLINE bool _SSFFSRMayBeNext(SSFFSRVol_t *vol, uint16_t back)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if that header differs in one bit at most from what an open writes there.        */
+/* --------------------------------------------------------------------------------------------- */
+static SSF_NOINLINE bool _SSFFSRIsNearNext(SSFFSRVol_t *vol, uint16_t back)
+{
+    /* Judged by the sequence, and by the version, flags and program unit together */
+    uint8_t raw[SSF_FSR_HEADER_SIZE];
+    uint32_t sequence;
+    uint32_t expect;
+    uint32_t fixed;
+    uint32_t at;
+
+    SSF_REQUIRE((vol != NULL) && (back < vol->sectorCount));
+
+    at = SSF_FSR_SECTOR_OFFSET(((uint32_t)vol->head + back) % vol->sectorCount);
+    if (_SSFFSRReadAgain(vol, vol->ctx, at, raw, sizeof(raw)) == false) return false;
+    fixed = SSF_FSR_FORMAT_VERSION | ((uint32_t)SSF_FSR_PROGRAM_UNIT << 16) |
+            (vol->encrypted ? ((uint32_t)SSF_FSR_HEADER_FLAG_ENCRYPTED << 8) : 0u);
+    /* An open may have set the skip flag; how many it passed is not compared */
+    fixed ^= SSF_GETU32LE(&raw[4]) & (0x00ffffffu ^ ((uint32_t)SSF_FSR_HEADER_FLAG_SKIP << 8));
+    sequence = SSF_GETU32LE(&raw[16]);
+    expect = vol->headSequence + back;
+    return _SSFFSRIsOneBit(fixed) &&
+           (_SSFFSRIsOneBit(sequence ^ expect) || _SSFFSRIsOneBit(sequence ^ (expect + 1u)));
+}
+
+static uint16_t _SSFFSRWindowBack(const SSFFSRVol_t *vol);
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if a header after the head is newer; closes the head if one was cut or decayed.  */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSRMountIsMisread(SSFFSRVol_t *vol, SSFFSRHeader_t *h)
 {
-    /* An open passes over bad sectors, which may hold good old headers, or erased ones. After   */
-    /* the sector past an erased one only what an open could have written there counts           */
+    /* An open passes over bad sectors, whose headers may be good old ones, or erased */
     uint16_t max;
     uint16_t back;
     uint16_t j;
@@ -1292,8 +1327,13 @@ static bool _SSFFSRMountIsMisread(SSFFSRVol_t *vol, SSFFSRHeader_t *h)
     max = SSF_MIN((uint16_t)(vol->sectorCount - 1u), (uint16_t)(SSF_FSR_MAX_PASSED + 1u));
     for (back = 1u; back <= max; back++)
     {
+        /* Is it in the window's span, passed over there, and not what an open just wrote? */
+        if ((back >= (uint16_t)(vol->sectorCount - _SSFFSRWindowBack(vol))) &&
+            ((_SSFFSRMayBeNext(vol, back) == false) || (_SSFFSRIsNearNext(vol, back) == false)))
+        { continue; }
         j = (uint16_t)((vol->head + back) % vol->sectorCount);
         if (isFar && (_SSFFSRMayBeNext(vol, back) == false)) continue;
+        /* Past the sector after an erased one only what an open could have written counts */
         if (wasBlank) isFar = true;
         /* Does the header read good? */
         if (_SSFFSRReadHeader(vol, vol->ctx, j, h, NULL, NULL))
@@ -1987,6 +2027,15 @@ static SSFFSROutcome_t _SSFFSROpenSector(SSFFSRVol_t *vol, uint64_t streamStart,
     }
     /* Did the flash answer, with the count below its limit? */
     if (isAnswering && (vol->spareFails < SSF_FSR_MAX_PASSED)) vol->spareFails++;
+    /* Is none left after a sector whose header program failed? */
+    if (isAnswering && (vol->spareBase > 0) &&
+        (passed >= SSF_MIN((uint16_t)(vol->sectorCount - 2u), (uint16_t)SSF_FSR_MAX_PASSED)))
+    {
+        /* Yes, the next open starts at the first again, as after a Mount */
+        vol->spareBase = 0;
+        vol->isSkipNext = true;
+        vol->isNewerAfter = true;
+    }
 
     /* Was a sector after the spare tried? It may have been erased: the window as Mount sees it */
     if (isAnswering && (passed > 0))

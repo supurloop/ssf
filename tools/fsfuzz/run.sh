@@ -30,9 +30,11 @@
 #            erases and one in four a program unit that never programs, torn or with
 #            nothing landing, half of them in a header or a slot (contents hold from then on; room
 #            and outcomes are not judged, but on 4 sectors or more small writes must succeed again
-#            at the end, once files are removed: STUCK). Every history checks that no program unit is programmed twice
-#            between erases (C08); in every other one a marginal bit holds its value for a
-#            power cycle
+#            at the end, half the time once files are removed: STUCK; FULL counts there on 8
+#            sectors of 4 KB, with files that need at most half of the sectors but two; on fewer
+#            or smaller ones it is a rare limit, STUCKFULL, accepted). Every history
+#            checks that no program unit is programmed twice between erases (C08); in every other
+#            one a marginal bit holds its value for a power cycle
 #            In other configurations than those built here (program unit 8 and 1 KB sectors were
 #            tried) two documented results can fail a history: FULL at maxWriteBytes with a
 #            deletion record waiting for release (AR14), and OLDER after a cut Format that left
@@ -107,6 +109,8 @@
 #                  of the file's record or left it unreadable (FS-44), until reclaim can move
 #                  it (FS-36 limit)
 #   MAXW           maxWriteBytes is an estimate
+#   STUCKFULL      with one sector or unit bad for good, small writes stay FULL (AR17, ssffs.md);
+#                  on 8 sectors of 4 KB it fails, as STUCK
 #   FMTMIX         a cut Format that had to erase a sector with files (SSFFSFormat())
 #   RESIDUE        zeros left past the length after an OLDER_VERSION read
 # A decayN history on 2 sectors also ends, as a pass, at a Mount NOT_FORMATTED or DEVICE when decay
@@ -232,7 +236,7 @@ if [ -e "$out/log/build_failed" ]; then
 fi
 
 # One line per job: a log name, then the command
-accept=TMFBUSY,TMFEXCL,FULLEXCL,FULLNAME,TMFVOID,TMFOUT,TMFPUMPX,TMFHELD,TMFNOROOM,TMFBADSEC,RMFULL,RMHALFVOID,MAXW,FMTMIX,RESIDUE
+accept=TMFBUSY,TMFEXCL,FULLEXCL,FULLNAME,TMFVOID,TMFOUT,TMFPUMPX,TMFHELD,TMFNOROOM,TMFBADSEC,RMFULL,RMHALFVOID,MAXW,FMTMIX,RESIDUE,STUCKFULL
 list() {
     if [ "$what" = all ] || [ "$what" = nand ]; then
         for b in $nand_names; do for m in 7 17 31 33 79 129 257 545 1055 2063; do
@@ -252,11 +256,15 @@ list() {
     if [ "$what" = all ] || [ "$what" = fs ]; then
         for b in $fs_names; do for m in none cut fail weak decay1 decayN rdfault \
             forge tail turn outage; do
-            for s in 2 3 4 5; do for e in 0 1; do
+            sizes="2 3 4 5"
+            [ "$m" = fail ] && sizes="$sizes 8"     # Lasting FULL is judged there (STUCK)
+            for s in $sizes; do for e in 0 1; do
                 [ "$b$e" = p1s512ne1 ] && continue
                 [ "$m$e" = forge0 ] && continue
+                n=$count
+                [ "$s" = 8 ] && n=$((8 * count))    # A volume that stops is rare
                 echo "ssffs_${b}_${m}_s${s}_e$e $out/ssffs_$b -m $m -s $s -e $e -S $seed" \
-                    "-n $count -o 300 -i $accept -d $out/log"
+                    "-n $n -o 300 -i $accept -d $out/log"
             done; done
         done; done
     fi

@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -3923,7 +3923,7 @@ static SSFFSOutcome_t _SSFFSEraseStart(S
+@@ -4294,7 +4294,7 @@ static SSFFSOutcome_t _SSFFSEraseStart(SSFFSVol_t *vol, uint16_t v)
      sec->liveBytes = 0;
  
-     /* Did it have a header at Mount, and is the device busy? Without one the erase ends now */
--    if (((sec->marks & SSF_FS_MARK_NO_HEADER) == 0) && SSF_FS_PORT_IS_BUSY(vol->ctx))
-+    if (SSF_FS_PORT_IS_BUSY(vol->ctx))
+     /* Had it a header at Mount, may a change come first, and is the device busy? */
+-    if (((sec->marks & (SSF_FS_MARK_NO_HEADER | SSF_FS_MARK_LEFTOVER)) == 0) &&
++    if ((true) &&
+         SSF_FS_PORT_IS_BUSY(vol->ctx))
      { return SSF_FS_OUTCOME_OK; }
      /* No, finish the erase now */
-     if (_SSFFSFinishErase(vol, v) == false) return SSF_FS_OUTCOME_DEVICE;

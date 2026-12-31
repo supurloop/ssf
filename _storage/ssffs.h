@@ -171,7 +171,7 @@ typedef struct
 #define SSF_FS_MARK_RETIRING (0x02u)         /* One obsolete unit programmed at Mount */
 #define SSF_FS_MARK_SOURCE (0x04u)           /* Excluded as an unreadable source: records count */
 #define SSF_FS_MARK_NO_HEADER (0x08u)        /* Mount read no header: an erase or Format was cut */
-#define SSF_FS_MARK_LEFTOVER (0x10u)         /* Its header may be of a cut Format, whole later */
+#define SSF_FS_MARK_LEFTOVER (0x10u)         /* Erased before a change; may count later if not */
 #define SSF_FS_MARK_OBSOLETE_OWED (0x20u)    /* Retired; its obsolete units are not programmed */
 #define SSF_FS_MARK_FAILED (0x40u)           /* A program in it failed since its last erase */
 #define SSF_FS_MARK_FAILED_BEFORE (0x80u)    /* One failed between that erase and the one before */

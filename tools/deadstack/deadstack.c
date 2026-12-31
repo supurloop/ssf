@@ -59,14 +59,19 @@
 #define DS_STACK (256u * 1024u)
 #define DS_PAINT (0xa7a7a7a7a7a7a7a7ull)
 #define DS_TABLE (1ul << 20)                 /* Open-addressing table of needles, a power of 2 */
-#define DS_DATA (3000u)
+#define DS_FILE (3000u)
+#define DS_DATA (17000u)                    /* Most bytes of a file or record here */
 #define DS_WORDS (1ul << 17)                 /* Table of 32-bit words, a power of 2 */
-#define DS_LOG (4096u)                       /* Most AES blocks in one call */
+#define DS_LOG (16384u)                      /* Most AES blocks in one call */
 #define DS_RUNS (2u)                         /* Passes, each with its own secrets */
 #define DS_CALLS (48u)                       /* Most scanned calls in one pass */
 /* Single words count only if the modules wipe the stack at the end of each call */
 #define DS_IS_STRICT ((SSF_FS_STACK_WIPE_SIZE > 0u) && (SSF_FSR_STACK_WIPE_SIZE > 0u))
-#define DS_RECORD ((SSF_FSR_MAX_RECORD < 300u) ? SSF_FSR_MAX_RECORD : 300u)
+/* A record longer than the work buffer takes two programs, if the options allow one */
+#define DS_LONG ((SSF_FSR_WORK_BUF_SIZE > 236u) ? (SSF_FSR_WORK_BUF_SIZE + 64u) : 300u)
+#define DS_RECORD ((SSF_FSR_MAX_RECORD < DS_LONG) ? SSF_FSR_MAX_RECORD : DS_LONG)
+#define DS_IS_SPLIT (SSF_FSR_RECORD_SIZE(DS_RECORD, SSF_FSR_ENC_CHECK_SIZE) > \
+                     SSF_FSR_WORK_BUF_SIZE)
 
 /* What a needle is a window of */
 typedef enum
@@ -574,7 +579,7 @@ static void _DSFsMount(void)
 static void _DSFsMountBadKey(void)
 { (void)SSFFSMount(&_dsFs, &_dsFsSim, DS_SECTORS, _dsBadKey, 32, &_dsFsOut); }
 static void _DSFsWrite(void)
-{ (void)SSFFSWriteFile(&_dsFs, "a", _dsData, DS_DATA, &_dsFsOut); }
+{ (void)SSFFSWriteFile(&_dsFs, "a", _dsData, DS_FILE, &_dsFsOut); }
 static void _DSFsWriteSmall(void)
 { (void)SSFFSWriteFile(&_dsFs, "a", _dsData, 37, &_dsFsOut); }
 static void _DSFsRead(void)
@@ -632,6 +637,71 @@ static void _DSFill(uint8_t *buf, size_t n, uint32_t *x)
         *x = (*x * 1103515245u) + 12345u;
         buf[i] = (uint8_t)(*x >> 16);
     }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Works on the volume until a deletion record waits for its release while a sector has a slot   */
+/* lost to a cut, then scans Stat, which does the release (K4-01); returns false if it never is. */
+/* --------------------------------------------------------------------------------------------- */
+static bool _DSStatOwed(uint32_t x)
+{
+    char name[3] = "f0";
+    unsigned int n;
+    unsigned int i;
+    bool isTomb;
+    bool isLost;
+
+    SSFFSUnmount(&_dsFs);
+    _DSFsFormat();
+    _DSFsMount();
+    for (n = 0; n < 60000u; n++)
+    {
+        SSFFSSimSetEraseBusy(&_dsFsSim, 3);
+        x = (x * 1103515245u) + 12345u;
+        name[1] = (char)('0' + ((x >> 16) % 5u));
+        switch ((x >> 20) % 9u)
+        {
+        case 0: case 1: case 2: case 3:
+            if (((x >> 26) % 4u) == 0)
+            { SSFFSSimReadOutageAt(&_dsFsSim, (x >> 3) % 200u, 1u + ((x >> 11) % 60u)); }
+            (void)SSFFSWriteFile(&_dsFs, name, _dsData, 1u + ((x >> 9) % 2900u), &_dsFsOut);
+            break;
+        case 4: case 5:
+            (void)SSFFSRemove(&_dsFs, name, &_dsFsOut);
+            break;
+        case 6:
+            (void)SSFFSReclaim(&_dsFs, &_dsMore, &_dsFsOut);
+            break;
+        case 7:
+            if (((x >> 25) % 8u) != 0) break;
+            SSFFSSimCutAt(&_dsFsSim, (x >> 28) % 3u, SSF_FS_SIM_CUT_TORN);
+            for (i = 0; i < 4u; i++)
+            { (void)SSFFSWriteFile(&_dsFs, name, _dsData, 500u + i, &_dsFsOut); }
+            SSFFSSimPowerOn(&_dsFsSim);
+            memset(&_dsFs, 0, sizeof(_dsFs));
+            _DSFsMount();
+            if (_dsFsOut != SSF_FS_OUTCOME_OK) return false;
+            break;
+        default:
+            break;
+        }
+        SSFFSSimDisarm(&_dsFsSim);
+        for (isTomb = false, i = 0; i < SSF_FS_MAX_FILES; i++)
+        { if (_dsFs.entry[i].flags & SSF_FS_ENTRY_TOMB_NEEDED) isTomb = true; }
+        for (isLost = false, i = 0; i < DS_SECTORS; i++)
+        {
+            if (_dsFs.sector[i].state == SSF_FS_SECTOR_ERASING) isTomb = false;
+            if ((_dsFs.sector[i].slotCount > 0) &&
+                ((_dsFs.sector[i].marks & SSF_FS_MARK_PROVEN) == 0)) isLost = true;
+        }
+        if ((_dsFs.isReleaseOwed == false) || (isTomb == false) || (isLost == false)) continue;
+        _DSRun("ssffs Stat with a release owed", _DSFsStat);
+        /* Did it use the key? If not the scan proves nothing: go on, that call not counted */
+        if ((DS_IS_STRICT == false) || (_dsBlocks != 0)) return true;
+        _dsCalls--;
+        memset(&_dsCall[_dsCalls], 0, sizeof(_dsCall[0]));
+    }
+    return false;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -722,6 +792,7 @@ static void _DSPass(uint32_t x)
     if (_dsFsOut != SSF_FS_OUTCOME_AUTH_FAIL) printf("FAIL\tssffs ReadFile not AUTH_FAIL\n");
     _dsFs.sivKey[0] ^= 1u;
     _DSRun("ssffs Remove", _DSFsRemove);
+    if (_DSStatOwed(x) == false) printf("FAIL\tssffs Stat with a release owed: none found\n");
     _DSRun("ssffs Unmount", _DSFsUnmount);
     _DSRun("ssffs Mount wrong key", _DSFsMountBadKey);
 
@@ -730,11 +801,15 @@ static void _DSPass(uint32_t x)
     _DSRun("ssffsr Append", _DSFsrAppend);
     /* An Append whose second program fails: the record is then checked against its tag below */
     /* the writer's frames, and the head goes on after it (C6-01)                             */
-    SSFFSSimFailKindAt(&_dsFsrSim, 1, SSF_FS_SIM_FAIL_TORN);
-    _DSRun("ssffsr Append failed", _DSFsrAppend);
-    if ((_dsFsrOut != SSF_FSR_OUTCOME_DEVICE) || _dsFsr.isHeadClosed ||
-        (_dsFsr.isLastTorn == false))
-    { printf("FAIL\tssffsr Append failed: the head did not go on\n"); }
+    if (DS_IS_SPLIT)
+    {
+        SSFFSSimFailKindAt(&_dsFsrSim, 1, SSF_FS_SIM_FAIL_TORN);
+        _DSRun("ssffsr Append failed", _DSFsrAppend);
+        if ((_dsFsrOut != SSF_FSR_OUTCOME_DEVICE) || _dsFsr.isHeadClosed ||
+            (_dsFsr.isLastTorn == false))
+        { printf("FAIL\tssffsr Append failed: the head did not go on\n"); }
+    }
+    else printf("NOTE\tssffsr Append failed: not run, the work buffer holds a whole record\n");
     _DSRun("ssffsr ReaderInit", _DSFsrReaderInit);
     _DSRun("ssffsr ReadRecord", _DSFsrRead);
     _DSFsrReaderInit();

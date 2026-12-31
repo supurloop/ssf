@@ -1,0 +1,14 @@
+Control: A write that failed in all its tries gives one sequence number back.
+Entry: AR03
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -5804,6 +5804,7 @@ bool SSFFSWriteFile(SSFFSVol_t *vol, const char *nameStr, const uint8_t *data, s
+         /* A second sector that refuses means the flash does, which would cost every sector */
+     } while ((result == false) && (bad != SSF_FS_NO_SECTOR) && (vol->refusedSector == bad) &&
+              (tries < SSF_FS_TRIES));
++    if ((result == false) && (tries > 1u)) vol->nextSequence--;
+     /* May a try have left a record that shows later, or does the flash not answer? Say DEVICE */
+     if ((result == false) && (vol->isUnsure || ((tries > 1u) &&
+         (_SSFFSAnswering(vol->ctx, vol->sectorCount) == SSF_FS_NO_SECTOR))))

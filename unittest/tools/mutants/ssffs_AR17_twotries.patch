@@ -4,10 +4,10 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -3043,7 +3043,7 @@
+@@ -3042,7 +3042,7 @@ static void _SSFFSStepModel(SSFFSSector_t *sectorInOut, uint16_t *activeOut,
+ }
  
- /* Tries of one change while programs fail. The longest way to leave a sector out: two at a slot */
- /* that takes no program, two after its erase, one at its next header. One more goes on elsewhere */
+ /* Tries of a change while programs fail: two at a slot, two after its erase, a header, one more */
 -#define SSF_FS_CHANGE_TRIES (6u)
 +#define SSF_FS_CHANGE_TRIES (2u)
  #if SSF_CONFIG_FS_UNIT_TEST == 1

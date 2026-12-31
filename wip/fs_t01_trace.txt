@@ -630,6 +630,9 @@ C10  SEE      AR09, LR10 (sector headers).
 C10  PINNED   No limit: _SSFFSUTVoidLifted, a full index and a void mark that a cut erase lifted.
 C10  PINNED   The void of a hidden file's record cut, its weak bit right later: one name more than
               the index holds (decision 26): _SSFFSUTHiddenVoided.
+C10  GAP      After a cut erase that clears both retirement marks (AR05), the old header bad at one
+              Mount and good later: TOO_MANY_FILES while it reads good (K1-04): no test.
+              _SSFFSUTVoidLifted has a retired sector, marks whole.
 C11  PINNED   _SSFFSUTMountSectors: Format over sectors of another format version gives OK, Mount
               still MISMATCH. NOT OBS in one build: an ssffsr volume of larger sectors.
 C12  NOT OBS  Preconditions on the caller (P07, P08) and locks not taken; no behaviour to pin.
@@ -640,6 +643,7 @@ AR01 PINNED   An acknowledged change over a weak bit in erased space, lost later
               _SSFFSUTWeakLimits.
 AR01 PART     A header good in both copies at Mount and in neither later (D1-05):
               _SSFFSUTMountHeaderCopies shows what it costs, the sector; not files stored between.
+AR01 SEE      AR05 (a cut erase that clears both retirement marks, K1-03).
 AR03 PINNED   _SSFFSUTDeviceLanded, _SSFFSUTWriteFaults: after DEVICE the file reads its previous
               content with OLDER_VERSION, before and after a remount.
 AR03 PART     DEVICE, and the change shows at a later Mount (A8-09, I1-07): _SSFFSUTFailedSettled
@@ -657,6 +661,9 @@ AR05 PART     A cut record whole at first and lost later (decision 23): _SSFFSUT
 AR05 PINNED   More than two records lost at one Mount (A4-02): _SSFFSUTWeakLimits.
 AR05 PINNED   Both retirement marks weak and erased at one Mount (decision 25): _SSFFSUTWeakLimits.
               _SSFFSUTRetireCut has one weak at a time, which loses nothing.
+AR05 GAP      A cut erase that clears both retirement marks, the rest whole but weak: the copies
+              erased, then the old header lost (K1-03): no test. _SSFFSUTWeakLimits has both marks
+              erased, but by cuts in the retirement, and they read programmed later.
 AR06 PINNED   _SSFFSUTDecay (every bit of sector 0's header and slots, seeded flips elsewhere; every
               bit with SSF_FS_EXHAUSTIVE_UNIT_TEST): a read gives an earlier version whole or fails.
               The 1 in 2^32 odds: NOT OBS.
@@ -688,6 +695,9 @@ AR14 PINNED   _SSFFSUTMaxWriteTomb: 60 seeded writes and removes on 4 sectors; i
               written, also after a remount, until another file's removal frees room (fsfuzz:
               RMHALFVOID). A write of just maxWriteBytes that gives FULL (F5-06): seen by
               tools/fsfuzz only, no unit test.
+AR14 PART     A new name with every entry in use, by a deletion record or the name of a cut write
+              too, that fits less or starts an erase (M5-06): tools/fsfuzz accepts the FULL
+              (FULLNAME) and leaves the erase out of its TIMING check; no unit test forces them.
 AR15 PINNED   _SSFFSUTSettleLost: the first call after the Mount voids the lost record, once.
 AR17 PINNED   _SSFFSUTEntryHeld: an entry held by a deletion record while a sector is left out gives
               TOO_MANY_FILES until it erases. _SSFFSUTExcludedVoid: a Remove with no room gives DEVICE
@@ -698,6 +708,9 @@ AR17 PINNED   _SSFFSUTEraseFailTwo: on 2 sectors a write's erase failing (each k
               tools/fsfuzz found): the other sector left with no header; writes and reclaims return
               DEVICE until a remount. The spec and ssffs.md said DEVICE only; both now say FULL or
               DEVICE. _SSFFSUTBadUnit: a unit that never programs, in a header, a slot or data.
+AR17 PART     The bad sector the only empty one and no room in another: FULL after each Mount too
+              (K1-01): seen by tools/fsfuzz (STUCKFULL, accepted but on 8 sectors of 4 KB), no unit
+              test. That only Format helps when deletion records fill the sectors: no test.
 AR19 PINNED   _SSFFSUTLostInUse: a good record that reads wrong in all of one Mount's reads is
               voided by the first change, though it reads whole again.
 AR20 PINNED   _SSFFSUTNoAnswer: a header that reads but does not decode gives NOT_FORMATTED.
@@ -807,4 +820,4 @@ N13  NOT OBS  Outside the module's reach.
 N14  SEE      C03, C04 (fuzzers, ASan builds).
 N15  NOT OBS  Cache timing of a part; ctcheck traces instructions only.
 
-PINNED 53, PART 7, GAP 0, NOT OBS 10, SEE 8.
+PINNED 53, PART 9, GAP 2, NOT OBS 10, SEE 9.

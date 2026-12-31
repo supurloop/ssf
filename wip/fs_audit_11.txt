@@ -14,8 +14,9 @@ VERDICT   No loss of an acknowledged file or record in the random runs beyond st
           no counter block used twice, no forged content accepted. The one loss is M2-01, a constructed
           case. ssfnand.c, ssfcfg.c and the simulators: no finding.
 
-STATUS    2026-12-31: all handled in the working tree, not committed. Code, tests, tools and documents fixed.
-          M5-06 also needs a sentence in AR14: W5 of wip/fs_audit_10_wording.txt, for approval.
+STATUS    2026-12-31: all handled, committed (1e907059). Code, tests, tools and documents fixed.
+          M5-06 also needed a sentence in AR14: W5 of wip/fs_audit_10_wording.txt, approved and committed
+          the same day (4b9338fe), with W1a as redrafted for M1-03.
           M5-11: tests for the spareBase index, the second sequence and the lost slots forgotten; the last
           argument of ssffs.c:842 makes a difference only at generation 2^32 - 1; the comparisons (>= for >)
           stay without a test.

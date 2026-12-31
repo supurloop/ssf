@@ -21,8 +21,9 @@ VERDICT
   The retry of audit 9 gave true outcomes in 15.4 M cases, but has one fault of its own: K3-01, over ssfnand.
   It made K1-01 rarer and did not end it.
 
-STATUS    2026-12-30: all 16 handled in the working tree; the standards wait for approval of the wordings in
-          wip/fs_audit_10_wording.txt (W1 to W4). Runs: unittest/tools/slow_runs.txt.
+STATUS    2026-12-30: all 16 handled, committed 2026-12-31 (1e907059). The wordings for the standards (W1 to
+          W4 of wip/fs_audit_10_wording.txt) were approved and committed 2026-12-31 (4b9338fe).
+          Runs: unittest/tools/slow_runs.txt.
   K1-01   FIXED: _SSFFSVoidName refuses only while a sector left out may hold a record of the name
           (_SSFFSMayComeBack). ar17_stop: 35, 18, 29, 10 of 600 stopped at 4, 5, 6, 8 sectors before; 1, 0, 0,
           0 now. LEFT, documented in ssffs.md: the bad sector is the only empty one and no other has room; at
@@ -36,7 +37,8 @@ STATUS    2026-12-30: all 16 handled in the working tree; the standards wait for
   K3-03, K3-04, K3-05  DOCUMENTED (ssffssim.md, ssfcfg.md, sizes measured again).   K3-06  W4.
   K5-02   FIXED: _SSFFSUTAllTries and four mutants.   K5-03  FIXED: FULL counts as STUCK, and jobs of 8
           sectors; the code before the fix fails 2 of 471 jobs.
-  K5-07   FIXED: _SSFFSUTWeakLimits, _SSFFSRUTWeakLimits, _SSFFSUTHiddenVoided; the trace has GAP 0.
+  K5-07   FIXED: _SSFFSUTWeakLimits, _SSFFSRUTWeakLimits, _SSFFSUTHiddenVoided; the trace had GAP 0.
+          With the limits of W2 and W3 it has GAP 2 since 2026-12-31: K1-03 (AR05) and K1-04 (C10).
   K5-08   FIXED.
 
 ====================================================================================================

@@ -11,7 +11,13 @@ after a change to one of the modules or to a simulator, and replace the entry be
   mutants/run.sh '^ssffs': 482 mutants, 0 not as expected, with the trace.
   tools/deadstack (five cores), ctcheck, fsrace, fsresources, fscontract, fsportcheck,
   fsbuildcheck, optcheck, namecheck, linkcheck, doccheck: pass.
-  Not run on this code: features.sh, unittest/tools/fuzz, the cross targets.
+  Release checks (decision 28), on e1dcaa28, the same files, in clones of it, 53 min:
+  the full unit suite and the four other storage programs, alone: pass (ssfmqttc skipped its round trips
+  to the public broker, unreachable).
+  features.sh: all 81 rows of the storage modules in five clones at once, the slow ones among them, thread0 alone.
+  unittest/tools/fuzz/run.sh, native: ssffs 145,828 and ssffsr 247,760 inputs in 300 s each, clean; nine controls, all caught.
+  Cross targets: --ssffs all, --ssffsr all, --nand all: 12 pass each.
+  Not run: anything on real hardware.
 
 2026-12-31, the fixes of audit 11 (wip/fs_audit_11.txt), run before they were committed (git hash-object:
             ssffs.c 226bb9ee, ssffsr.c a0c8f189, ssfnand.c 12f8f981, ssffssim.c 45277987). Same host. All

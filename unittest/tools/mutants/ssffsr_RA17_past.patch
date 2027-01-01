@@ -1,0 +1,15 @@
+Control: Service takes an offset past the end of the log.
+Entry: RA17
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1119,7 +1119,7 @@ bool SSFFSRService(SSFFSRVol_t *vol, uin
+     SSF_FSR_THREAD_SYNC_ACQUIRE(vol);
+     end = _SSFFSREnd(vol);
+     SSF_FSR_THREAD_SYNC_RELEASE(vol);
+-    SSF_REQUIRE(throughOffset <= end);
++    (void)end;
+ 
+     SSF_FSR_THREAD_SYNC_ACQUIRE(vol);
+     /* Does it raise the cursor? A cursor never moves back (RR08) */

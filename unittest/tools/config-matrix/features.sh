@@ -208,8 +208,8 @@
 #   fssimunread1, fssimunread255  SSF_FS_SIM_MAX_UNREADABLE 1 and 255, its ends; these rows run
 #                only the ssffssim test
 #
-# ssffsr options at their edges (wip/stream_plan.txt 23, SS-V04); these rows run the ssffsr and
-# ssffssim tests, which scale with the options (S39). The main build sets program unit 16, 4 KB
+# ssffsr options at their edges; these rows run the ssffsr and
+# ssffssim tests, which scale with the options. The main build sets program unit 16, 4 KB
 # sectors and 1024-byte records on the ninja file's cflags line; the ssffsr-p1 program covers
 # the defaults (program unit 1, 64 KB sectors, 4096-byte records):
 #
@@ -266,7 +266,6 @@
 # run only when named. slow_runs.txt beside this directory has the last results:
 #
 #   fsrexhaust, fsrexhaustp1   the decay test of ssffsr on every bit, in 4 KB sectors (64 KB: over 50 min)
-#   fsrendure    the endurance test of ssffsr, with the wear report
 #   nandupperall  ssffs and ssffsr on ssfnand with a fault at every NAND operation (NUP_STRIDE 1)
 #
 # The curve / RSA-size combinations and crypto profiles of run.sh (which needs MSBuild on
@@ -424,7 +423,7 @@ fsr64kp8|SSF_FSR_PROGRAM_UNIT=8 SSF_FSR_SECTOR_SIZE=65536 SSF_FSR_MAX_RECORD=409
 fsr64kp16|SSF_FSR_PROGRAM_UNIT=16 SSF_FSR_SECTOR_SIZE=65536 SSF_FSR_MAX_RECORD=4096
 fsrsec512|SSF_FSR_SECTOR_SIZE=512 SSF_FSR_MAX_RECORD=100
 fsrsec512big|SSF_FSR_SECTOR_SIZE=512 SSF_FSR_MAX_RECORD=200
-fsrsec4kbig|SSF_FSR_SECTOR_SIZE=4096 SSF_FSR_PROGRAM_UNIT=1 SSF_FSR_MAX_RECORD=3944
+fsrsec4kbig|SSF_FSR_SECTOR_SIZE=4096 SSF_FSR_PROGRAM_UNIT=1 SSF_FSR_MAX_RECORD=3956
 fsrsec512r1|SSF_FSR_SECTOR_SIZE=512 SSF_FSR_PROGRAM_UNIT=8 SSF_FSR_MAX_RECORD=1
 fsrodd|SSF_FSR_SECTOR_SIZE=4099 SSF_FSR_PROGRAM_UNIT=1 SSF_FSR_MAX_RECORD=1000
 fsrsec5000|SSF_FSR_SECTOR_SIZE=5000 SSF_FSR_PROGRAM_UNIT=8 SSF_FSR_MAX_RECORD=1000
@@ -457,7 +456,6 @@ nandupper4|SSF_FS_PROGRAM_UNIT=4 SSF_FSR_PROGRAM_UNIT=4
 nandupper8|SSF_FS_PROGRAM_UNIT=8 SSF_FSR_PROGRAM_UNIT=8
 fsrexhaust|SSF_FSR_EXHAUSTIVE_UNIT_TEST=1
 fsrexhaustp1|SSF_FSR_PROGRAM_UNIT=1 SSF_FSR_EXHAUSTIVE_UNIT_TEST=1
-fsrendure|SSF_FSR_ENDURANCE_TEST=1
 nandupperall|NUP_STRIDE=1
 nandparts255|SSF_NAND_MAX_PARTS=255
 nandcw1|SSF_NAND_SIM_MAX_CODEWORDS=1
@@ -560,7 +558,7 @@ _opt_header() {
 }
 
 want="$*"
-slow=" fsrexhaust fsrexhaustp1 fsrendure nandupperall "   # Not in a run of all
+slow=" fsrexhaust fsrexhaustp1 nandupperall "   # Not in a run of all
 fail=0
 # A row name that is not in the table would be skipped, and the run would pass without it
 for name in $want; do
@@ -657,7 +655,7 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
     case "$name" in
         thread0)  progs="ssffs-p1 ssffsr-p1 ssfnand-upper-p16 ssfnand-upper-p1" ;;
         fsenc0) progs="ssffs-p1" ;;
-        fsrenc0|fsrendure)  progs="ssffsr-p1" ;;
+        fsrenc0)  progs="ssffsr-p1" ;;
         nandupperall) progs="ssfnand-upper-p16 ssfnand-upper-p1" ;;
         fsrcons4) progs="ssffsr-p1 ssfnand-upper-p16" ;;
         nandpre0|nandupper*) progs="ssfnand-upper-p16" ;;
@@ -669,7 +667,7 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
                  vt="$vt SSFFSRUnitTest" ;;
         cfg*) vt="SSFCfgUnitTest" ;;
         fssim*) vt="SSFFSSimUnitTest" ;;
-        fsrexhaust*|fsrendure) vt="SSFFSRUnitTest" ;;
+        fsrexhaust*) vt="SSFFSRUnitTest" ;;
         fsr*) vt="$FSR_TESTS" ;;
         fs*) vt="$FS_TESTS" ;;
         nandupper*) vt="" ;;

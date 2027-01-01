@@ -1,0 +1,15 @@
+Control: An Append whose program failed returns true.
+Entry: RA01
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -797,7 +797,7 @@ static SSF_NOINLINE bool _SSFFSRWriteRec
+     _SSFFSRPut(crc, w.crc, sizeof(crc));
+     _SSFFSRWriterPut(&w, crc, sizeof(crc), NULL, false);
+     _SSFFSRWriterFlush(&w);
+-    return w.isGood;
++    return true;
+ }
+ 
+ /* --------------------------------------------------------------------------------------------- */

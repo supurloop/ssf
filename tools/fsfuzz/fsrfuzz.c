@@ -1,8 +1,21 @@
 /* --------------------------------------------------------------------------------------------- */
 /* fsrfuzz: random histories of ssffsr calls on ssffssim, each result checked against a model of */
-/* what the log may hold. Built and run by tools/fsfuzz/run.sh, which lists the options. The     */
-/* library is unmodified; the linker wraps SSFAESCTRBegin() to check that no (key, counter       */
-/* block) is used twice, and the simulator's program and erase to see which op a cut hit.        */
+/* what the log may hold (wip/ssffsr_standard.txt). Built and run by tools/fsfuzz/run.sh, which  */
+/* lists the options. The module is unmodified; the linker wraps the simulator's program and     */
+/* erase so that the model sees which sector an erase was tried on and where a cut op was.       */
+/*                                                                                               */
+/* Modes:                                                                                        */
+/*   1  cuts of every shape, none with weak bits (RF01)                                          */
+/*   2  cuts, and programs and erases that fail and say so (RF04); one history in four has a     */
+/*      sector or a unit that is bad for good from some step on (RN08)                           */
+/*   3  cuts and decay: a flipped bit or a unit that no longer reads (RF05). Records of a sector */
+/*      that was hit may be lost; no other record may be (RA03)                                  */
+/*   4  all of these at any time, bits of a cut op that read either way, reads that fail or      */
+/*      return a wrong bit. Safety only: nothing returned that was not appended, no cursor that  */
+/*      Service never got, no trap, no bad access                                                */
+/* In modes 1 and 2 every acknowledged record that the ring has not given up is read, in order,  */
+/* each cursor is the last acknowledged one or one of a failed Service after it (RN05), and a    */
+/* Mount succeeds. In modes 1 to 3 no program unit is programmed twice between erases.           */
 /* --------------------------------------------------------------------------------------------- */
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,1430 +23,793 @@
 #include <string.h>
 #include <stdint.h>
 #include <stdbool.h>
-#include <time.h>
 #include "ssfport.h"
 #include "ssffsr.h"
 #include "ssffssim.h"
-#include "ssfaesctr.h"
+#include "ssfprng.h"
 #define FSC_WRAP_FSR
-#include "../../unittest/_storage/fs_contract.h"   /* Every call checked against its doc row (C01) */
+#include "../../unittest/_storage/fs_contract.h"   /* Every call checked against its doc row */
 
-#define RA   ((uint32_t)SSF_FSR_RECORD_AREA)
-#define SS   ((uint32_t)SSF_FSR_SECTOR_SIZE)
-#define PU   ((uint32_t)SSF_FSR_PROGRAM_UNIT)
+#define SS ((uint32_t)SSF_FSR_SECTOR_SIZE)
+#define PU ((uint32_t)SSF_FSR_PROGRAM_UNIT)
 #define MAXREC ((uint32_t)SSF_FSR_MAX_RECORD)
-#define NCONS ((int)SSF_FSR_MAX_CONSUMERS)
-#define MAXSECT 6
+#define NCONS ((uint8_t)SSF_FSR_MAX_CONSUMERS)
+#define MAXSECT (6u)
 #define ENC_BUILD (SSF_FSR_ENABLE_ENCRYPTION == 1)
+#define MAXRECS (100000u)
+#define MAXVALS (20000u)
 
-/* Modes */
-#define M_CLEAN 1   /* cuts only */
-#define M_FAIL  2   /* cuts + program/erase failures */
-#define M_EXACT 3   /* cuts + single decay events judged by blast radius */
-#define M_CHAOS 4   /* everything, safety checks only */
+#define M_CUTS (1)
+#define M_FAILS (2)
+#define M_DECAY (3)
+#define M_ALL (4)
 
-/* ------------------------------------------------------------------------------------------ */
-static uint64_t g_seed; static int g_mode = M_CLEAN; static bool g_verbose; static long g_opNo;
+#define R_ACKED (1u)                   /* Append returned true */
+#define R_MAYBE (2u)                   /* Append failed or was cut: read, or one CORRUPT */
+#define R_DEAD (3u)                    /* Before the last Format: never read again (RA09) */
+
+typedef struct
+{
+    uint64_t off;                      /* Its offset if acknowledged */
+    uint16_t len;
+    uint8_t state;
+    bool isFree;                       /* Not owed: its sector was given up, erased or hit */
+} Rec_t;
+
+static uint64_t g_seed;
 static uint64_t g_rng;
-static uint8_t *g_mem; static uint8_t *g_units; static SSFFSSim_t g_sim; static SSFFSRVol_t g_vol; static bool g_mounted;
-static uint16_t g_n;
-static bool g_done; static bool g_failed; static bool g_inDecay; static bool g_everUnenc; static bool g_lastLenient = true; static bool g_strictCur; static bool g_strictDD;
+static int g_mode = M_CUTS;
+static bool g_verbose;
+static long g_op;
+static long g_ops = 400;
+static uint8_t g_mem[MAXSECT * SSF_FSR_SECTOR_SIZE];
+static uint8_t g_units[((MAXSECT * SSF_FSR_SECTOR_SIZE) / SSF_FSR_PROGRAM_UNIT / 8u) + 1u];
+static SSFFSSim_t g_sim;
+static SSFFSRVol_t g_vol;
+static bool g_isMounted;
+static uint16_t g_n;                   /* Sectors */
+static bool g_isKeyed;
+static uint8_t g_key[SSF_FSR_KEY_SIZE];
+static uint8_t g_salt[SSF_FSR_SALT_SIZE];
+static bool g_isDone;
+static bool g_isOver;                  /* No volume can be made: the history ends */
 
-/* stats */
-static uint64_t s_hist, s_ops, s_cuts, s_failsFired, s_mounts, s_appOk, s_appFail, s_opens, s_enc,
-                s_decay, s_verifies, s_resets, s_formats, s_svc, s_recsRead, s_pendLanded,
-                s_mountFailNF, s_mountFailKey, s_mountFailDev, s_doubleDev, s_wrongKeyChk,
-                s_corrupt, s_authfail, s_lost, s_movedNoRec, s_lastNotEnd, s_keySingle, s_corruptNoMove, s_resetLanded, s_fmtLanded, s_blastLost, s_softCur,
-                s_badSect;
+/* The model */
+static Rec_t *g_rec;
+static uint32_t g_recCount;
+static uint32_t g_recLive;             /* The first record of this Format */
+static uint64_t g_cur[SSF_FSR_CURSOR_SLOTS];       /* The last cursor seen or acknowledged */
+static uint64_t *g_val[SSF_FSR_CURSOR_SLOTS];      /* Every offset given to Service */
+static uint32_t g_valCount[SSF_FSR_CURSOR_SLOTS];
+static uint32_t g_valAcked[SSF_FSR_CURSOR_SLOTS];  /* Index in g_val of the last acknowledged */
+static uint32_t g_events;              /* Cuts and failed calls of this Format: bad records */
+static bool g_isHit[MAXSECT];          /* Decay in this sector since its last erase */
+static bool g_isHeader[MAXSECT];       /* A header written and not erased since */
+static bool g_isBad;                   /* A sector or unit is bad for good */
+static bool g_isFlaky;                 /* Weak bits or read faults were used: mode 4 */
+static SSFFSRReader_t g_reader[SSF_FSR_CURSOR_SLOTS];
+static uint64_t g_start;               /* The last startOffset of this mount */
+static uint64_t g_end;
+static uint32_t g_cutOff;              /* The last program or erase: where */
+static uint32_t g_cutLen;
+static uint8_t g_data[SSF_FSR_MAX_RECORD];
+static uint8_t g_buf[SSF_FSR_MAX_RECORD];
+static uint8_t *g_seen;
 
-#define TR_N 400
-static char g_tr[TR_N][200]; static long g_trc;
+static uint64_t s_hist, s_appends, s_appendFails, s_cuts, s_fails, s_mounts, s_reads, s_services;
+static uint64_t s_corrupt, s_lost, s_decays, s_formats, s_opens, s_maybeRead, s_mountFails;
+
+/* --------------------------------------------------------------------------------------------- */
+/* Trace and failure                                                                             */
+/* --------------------------------------------------------------------------------------------- */
+#define TR_N (300)
+static char g_tr[TR_N][160];
+static long g_trCount;
+
 static void T(const char *fmt, ...)
 {
-    va_list ap; char *p = g_tr[g_trc % TR_N];
-    int k = snprintf(p, 200, "%ld: ", g_opNo);
-    va_start(ap, fmt); vsnprintf(p + k, 200 - (size_t)k, fmt, ap); va_end(ap);
-    if (g_verbose) { printf("%s\n", p); fflush(stdout); }
-    g_trc++;
-}
-static void DumpTrace(void)
-{
-    long i, from = (g_trc > TR_N) ? g_trc - TR_N : 0;
-    if (g_verbose) return;
-    printf("--- last %ld trace lines ---\n", g_trc - from);
-    for (i = from; i < g_trc; i++) printf("%s\n", g_tr[i % TR_N]);
-}
-static void Config(void)
-{
-    printf("config: PU=%u SS=%u MAXREC=%u CONS=%d ENC=%d WORK=%u n=%u mode=%d seed=%llu op=%ld\n",
-           PU, SS, MAXREC, NCONS, (int)ENC_BUILD, (unsigned)SSF_FSR_WORK_BUF_SIZE, g_n, g_mode,
-           (unsigned long long)g_seed, g_opNo);
-}
-#define FAIL(...) do { g_failed = true; printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); \
-    Config(); DumpTrace(); fflush(stdout); exit(2); } while (0)
-#define CHECK(c, ...) do { if (!(c)) FAIL(__VA_ARGS__); } while (0)
+    va_list ap;
+    char *p = g_tr[g_trCount % TR_N];
+    int k = snprintf(p, 160, "%ld: ", g_op);
 
-/* An outcome outside the call's doc row, or one that disagrees with the result (C01) */
+    va_start(ap, fmt);
+    vsnprintf(p + k, 160u - (size_t)k, fmt, ap);
+    va_end(ap);
+    if (g_verbose) { printf("%s\n", p); fflush(stdout); }
+    g_trCount++;
+}
+
+static void Fail(const char *fmt, ...)
+{
+    va_list ap;
+    long i;
+
+    printf("FAIL: ");
+    va_start(ap, fmt);
+    vprintf(fmt, ap);
+    va_end(ap);
+    printf("\nseed %llu mode %d op %ld: PU=%u SS=%u MAXREC=%u CONS=%u ENC=%d WORK=%u n=%u "
+           "keyed=%d\n",
+           (unsigned long long)g_seed, g_mode, g_op, PU, SS, MAXREC, (unsigned)NCONS,
+           (int)ENC_BUILD, (unsigned)SSF_FSR_WORK_BUF_SIZE, (unsigned)g_n, (int)g_isKeyed);
+    for (i = (g_trCount > TR_N) ? (g_trCount - TR_N) : 0; (g_verbose == false) && (i < g_trCount);
+         i++) printf("%s\n", g_tr[i % TR_N]);
+    fflush(stdout);
+    g_isDone = true;
+    exit(2);
+}
+#define CHECK(c, ...) do { if (!(c)) Fail(__VA_ARGS__); } while (0)
+
 static void FSContractFail(const char *call, bool result, int outcome)
 {
-    FAIL("CONTRACT %s returned %s with outcome %d, not in its doc row", call,
+    Fail("CONTRACT %s returned %s with outcome %d, not in its doc row", call,
          result ? "true" : "false", outcome);
 }
+
 static void AtExit(void)
 {
-    if (g_done || g_failed) return;
-    printf("FAIL: exit without completion (library or simulator assert above?)\n");
-    Config(); DumpTrace(); fflush(stdout);
+    if (g_isDone) return;
+    printf("FAIL: exit without completion (an assert of the module or the simulator?)\n");
+    printf("seed %llu mode %d op %ld\n", (unsigned long long)g_seed, g_mode, g_op);
+    fflush(stdout);
 }
 
 static uint64_t R64(void)
 {
-    g_rng ^= g_rng >> 12; g_rng ^= g_rng << 25; g_rng ^= g_rng >> 27;
-    return g_rng * 2685821657736338717ull;
-}
-static uint32_t rnd(uint32_t n) { return n ? (uint32_t)((R64() >> 20) % n) : 0; }
-static uint64_t Mix(uint64_t x)
-{ x ^= x >> 33; x *= 0xff51afd7ed558ccdull; x ^= x >> 33; x *= 0xc4ceb9fe1a85ec53ull; x ^= x >> 33;
-  return x; }
-
-/* ------------------------------------------------------------------------------------------ */
-/* Payloads: a function of serial and length                                                  */
-static void Gen(uint32_t serial, uint16_t len, uint8_t *out)
-{
-    uint64_t s = Mix(g_seed * 0x9E3779B97F4A7C15ull + serial) | 1u; uint16_t i;
-    for (i = 0; i < len; i++) { s ^= s << 13; s ^= s >> 7; s ^= s << 17; out[i] = (uint8_t)(s >> 24); }
-}
-static bool Match(uint32_t serial, uint16_t len, const uint8_t *buf, size_t blen)
-{
-    static uint8_t tmp[65536];
-    if (blen != len) return false;
-    Gen(serial, len, tmp);
-    return memcmp(tmp, buf, len) == 0;
-}
-static uint32_t FSize(uint32_t len, bool enc)
-{ uint32_t c = enc ? 24u : 4u; return ((8u + len + c + PU - 1u) / PU) * PU; }
-
-/* ------------------------------------------------------------------------------------------ */
-/* Model                                                                                      */
-typedef struct { uint64_t off; uint32_t serial; uint32_t fsize; long openIdx; uint32_t pos;
-                 uint16_t len; uint16_t sector; bool lost; bool seen; } Rec;
-#define MAXRECS 200000
-static Rec *g_recs; static long g_first, g_nrec;
-static uint32_t g_serial;
-static uint64_t g_cur[4];                 /* model cursors */
-static long g_openCount; static uint16_t g_prevHead; static long g_sectOpen[MAXSECT];
-static uint64_t g_prevStart, g_prevEnd, g_maxEnd;
-/* A failed Append or Service moved the end past its record, and no record was written since: */
-/* the next Mount may end the log before that record, at g_backFloor or above (LR04's limit)   */
-static bool g_backOk; static uint64_t g_backFloor;
-static void BackNote(uint64_t endBefore)
-{
-    SSFFSRStat_t st;
-    SSFFSRStat(&g_vol, &st);
-    if ((st.endOffset > endBefore) && !g_backOk) { g_backOk = true; g_backFloor = endBefore; }
-}
-
-typedef struct { uint32_t serial; uint16_t len; } PApp;
-static PApp g_pApp[4096]; static int g_npApp;          /* since last mount */
-static PApp *g_everP; static int g_nEverP, g_capEverP;  /* all history (modes 3,4) */
-typedef struct { int c; uint64_t through; } PSvc;
-static PSvc g_pSvc[4096]; static int g_npSvc;
-static bool g_pReset; static uint64_t g_pResetFloor;
-typedef struct { bool active; int key; uint64_t threshold; } PFmt;
-static PFmt g_pf;
-static int g_silentOut;
-static bool g_isBad;                      /* Sector g_badSect never erases again (F7-03) */
-static uint16_t g_badSect;
-static bool g_fmtHurt;                    /* A Format that failed may have passed one over */
-
-/* keys */
-static uint8_t g_keys[3][32]; static int g_key = -1;     /* -1 = unencrypted */
-static uint8_t g_lastSalt[16]; static bool g_keyHistoryMixed; static int g_prevKey = -2;
-static uint32_t g_mountCtr;
-
-/* ever acked: offset -> (serial, len), multimap */
-typedef struct { uint64_t off; uint32_t serial; uint16_t len; bool used; } EA;
-#define EA_CAP (1u << 17)
-static EA *g_ea;
-static void EAAdd(uint64_t off, uint32_t serial, uint16_t len)
-{
-    uint32_t h = (uint32_t)Mix(off) & (EA_CAP - 1u);
-    while (g_ea[h].used) h = (h + 1u) & (EA_CAP - 1u);
-    g_ea[h].used = true; g_ea[h].off = off; g_ea[h].serial = serial; g_ea[h].len = len;
-}
-static bool EAMatch(uint64_t off, const uint8_t *buf, size_t len)
-{
-    uint32_t h = (uint32_t)Mix(off) & (EA_CAP - 1u);
-    for (; g_ea[h].used; h = (h + 1u) & (EA_CAP - 1u))
-    { if ((g_ea[h].off == off) && Match(g_ea[h].serial, g_ea[h].len, buf, len)) return true; }
-    return false;
-}
-static void EverPAdd(uint32_t serial, uint16_t len)
-{
-    if (g_nEverP == g_capEverP)
-    { g_capEverP = g_capEverP ? g_capEverP * 2 : 1024;
-      g_everP = realloc(g_everP, (size_t)g_capEverP * sizeof(PApp)); }
-    g_everP[g_nEverP].serial = serial; g_everP[g_nEverP].len = len; g_nEverP++;
-}
-static bool EverPMatch(const uint8_t *buf, size_t len)
-{
-    int i;
-    for (i = g_nEverP - 1; i >= 0; i--)
-    { if ((g_everP[i].len == len) && Match(g_everP[i].serial, g_everP[i].len, buf, len)) return true; }
-    return false;
-}
-/* cursor history (modes 3,4) */
-static uint64_t *g_ch[4]; static int g_nch[4], g_capch[4];
-static void CHAdd(int c, uint64_t v)
-{
-    if (g_nch[c] == g_capch[c])
-    { g_capch[c] = g_capch[c] ? g_capch[c] * 2 : 256;
-      g_ch[c] = realloc(g_ch[c], (size_t)g_capch[c] * sizeof(uint64_t)); }
-    g_ch[c][g_nch[c]++] = v;
-}
-static bool CHHas(int c, uint64_t v)
-{ int i; for (i = g_nch[c] - 1; i >= 0; i--) { if (g_ch[c][i] == v) return true; } return false; }
-
-static long LowerBound(uint64_t off)
-{
-    long lo = g_first, hi = g_nrec;
-    while (lo < hi) { long mid = (lo + hi) / 2; if (g_recs[mid].off < off) lo = mid + 1; else hi = mid; }
-    return lo;
-}
-static bool Strict(void) { return (g_mode == M_CLEAN) || (g_mode == M_FAIL); }
-
-/* ------------------------------------------------------------------------------------------ */
-/* Nonce recorder: every (key, counter block) the library starts a CTR stream with in a write */
-static bool g_inWrite;
-typedef struct { uint8_t key[32]; uint8_t iv[16]; bool used; } NE;
-#define NE_CAP (1u << 16)
-static NE *g_ne; static uint32_t g_nne;
-void __real_SSFAESCTRBegin(SSFAESCTRContext_t *ctx, const uint8_t *key, size_t keyLen,
-                           const uint8_t *iv);
-void __wrap_SSFAESCTRBegin(SSFAESCTRContext_t *ctx, const uint8_t *key, size_t keyLen,
-                           const uint8_t *iv)
-{
-    if (g_inWrite)
+    g_rng += 0x9e3779b97f4a7c15ull;
     {
-        uint64_t hh = 1469598103934665603ull; uint32_t h; int i; uint64_t a = 0, b;
-        uint64_t w = (MAXREC + 15u) / 16u + 1u;
-        CHECK(keyLen == 32, "CTR key length %zu", keyLen);
-        for (i = 0; i < 32; i++) hh = (hh ^ key[i]) * 1099511628211ull;
-        for (i = 0; i < 8; i++) hh = (hh ^ iv[i]) * 1099511628211ull;
-        for (i = 8; i < 16; i++) a = (a << 8) | iv[i];
-        h = (uint32_t)Mix(hh) & (NE_CAP - 1u);
-        for (; g_ne[h].used; h = (h + 1u) & (NE_CAP - 1u))
-        {
-            if ((memcmp(g_ne[h].key, key, 32) != 0) || (memcmp(g_ne[h].iv, iv, 8) != 0)) continue;
-            b = 0; for (i = 8; i < 16; i++) b = (b << 8) | g_ne[h].iv[i];
-            CHECK(((a - b) >= w) && ((b - a) >= w),
-                  "NONCE REUSE: counter block seq/pos %02x%02x%02x%02x/%02x%02x%02x%02x nonce "
-                  "%016llx vs %016llx under one key", iv[0], iv[1], iv[2], iv[3], iv[4], iv[5],
-                  iv[6], iv[7], (unsigned long long)a, (unsigned long long)b);
-        }
-        CHECK(g_nne < NE_CAP / 2u, "nonce table full");
-        g_ne[h].used = true; memcpy(g_ne[h].key, key, 32); memcpy(g_ne[h].iv, iv, 16); g_nne++;
-        s_enc++;
+        uint64_t z = g_rng;
+        z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
+        z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
+        return z ^ (z >> 31);
     }
-    __real_SSFAESCTRBegin(ctx, key, keyLen, iv);
 }
+static uint32_t Rnd(uint32_t n) { return (n != 0) ? (uint32_t)((R64() >> 20) % n) : 0; }
 
-/* ------------------------------------------------------------------------------------------ */
-static const char *OC(SSFFSROutcome_t o)
+/* Record id's payload: the id, then bytes that depend on the id and the place */
+static void Gen(uint32_t id, uint16_t len, uint8_t *out)
 {
-    static const char *n[] = { "OK", "UNCHANGED", "END", "BUF_TOO_SMALL", "LOST", "CORRUPT",
-                               "AUTH_FAIL", "DEVICE", "NOT_FORMATTED", "MISMATCH", "KEY" };
-    return ((int)o >= 0 && (int)o < 11) ? n[o] : "?";
-}
-static bool Off(void) { return g_sim.isPoweredOff; }
+    uint32_t x = (id * 2654435761u) + 0x1234567u;
+    uint16_t i;
 
-/* The program or erase the last cut hit with some effect; length 0 if none */
-static uint32_t g_cutOff, g_cutLen;
+    for (i = 0; i < len; i++)
+    {
+        x = (x * 1103515245u) + 12345u;
+        out[i] = (i < 4u) ? (uint8_t)(id >> (8u * i)) : (uint8_t)(x >> 16);
+    }
+}
+
+static uint32_t Phys(uint64_t off) { return (uint32_t)((off / SS) % g_n); }
+
+/* --------------------------------------------------------------------------------------------- */
+/* The simulator's program and erase, wrapped: where the last op was, and what an erase frees.   */
+/* --------------------------------------------------------------------------------------------- */
 bool __real_SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len);
 bool __wrap_SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len);
 bool __wrap_SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len)
 {
-    bool wasOff = Off(), ok = __real_SSFFSSimProgram(ctx, offset, data, len);
-    if (!wasOff && Off() && (g_sim.cutKind != SSF_FS_SIM_CUT_CLEAN))
-    { g_cutOff = offset; g_cutLen = (uint32_t)len; }
-    return ok;
+    g_cutOff = offset;
+    g_cutLen = (uint32_t)len;
+    return __real_SSFFSSimProgram(ctx, offset, data, len);
 }
+
 bool __real_SSFFSSimEraseStart(void *ctx, uint32_t offset);
 bool __wrap_SSFFSSimEraseStart(void *ctx, uint32_t offset);
 bool __wrap_SSFFSSimEraseStart(void *ctx, uint32_t offset)
 {
-    bool wasOff = Off(), ok = __real_SSFFSSimEraseStart(ctx, offset);
-    if (!wasOff && Off() && (g_sim.cutKind != SSF_FS_SIM_CUT_CLEAN)) { g_cutOff = offset; g_cutLen = SS; }
-    return ok;
-}
-static bool Enc(void) { return g_vol.encrypted; }
+    uint32_t p = offset / SS;
+    uint32_t i;
+    bool isErased;
 
-/* Reader context with model position */
-typedef struct { SSFFSRReader_t r; uint64_t known; int devRun; bool valid; bool gap; } RC;
-
-/* Sector opens a record outlives: a bad sector next to open costs one more, the one after it */
-static long MaxAge(void)
-{ return (long)(g_n - 2) - ((g_isBad && (g_badSect == ((g_vol.head + 1u) % g_n))) ? 1 : 0); }
-
-/* Past a bad sector an open erases the oldest one while its records still show; cut there, they  */
-/* may be damaged. From idx, the first model record that is not one of those                     */
-static bool Aged(long i) { return (g_openCount - g_recs[i].openIdx) > MaxAge(); }
-static long SkipAged(const RC *rc, long idx)
-{ while (rc->gap && (idx < g_nrec) && Aged(idx)) idx++; return idx; }
-typedef struct { uint64_t off; long midx; uint16_t len; uint32_t pserial; } Got;
-static Got *g_got; static long g_ngot;
-static uint8_t g_buf[65536]; static SSFFSRReader_t g_rb;
-
-static void RCInit(RC *rc, SSFFSRFrom_t from, uint8_t c)
-{
-    SSFFSRReaderInit(&g_vol, &rc->r, from, c);
-    rc->known = SSFFSRTell(&rc->r); rc->devRun = 0; rc->valid = true; rc->gap = false;
-}
-
-/* One ReadRecord with checks. atMount: an unknown trailing record may be a pending append.  */
-static SSFFSROutcome_t StepRead(RC *rc, Got *g, bool atMount)
-{
-    SSFFSRStat_t st; SSFFSROutcome_t oc; size_t len; uint64_t t0, t1; bool ok;
-    size_t expectLen = 0; size_t bs; uint8_t *b; long idx; int guard = 0;
-
-    for (;;)
+    /* Whatever becomes of it, the records of this sector are no longer owed */
+    for (i = g_recLive; i < g_recCount; i++)
     {
-        CHECK(++guard < 20, "reader makes no progress (BUF_TOO_SMALL/DEVICE loop)");
-        t0 = SSFFSRTell(&rc->r); g_rb = rc->r;
-        bs = (expectLen || rnd(4)) ? MAXREC : (rnd(3) ? rnd(MAXREC) : 0);
-        b = bs ? malloc(bs) : NULL;
-        if (bs) memset(b, 0xA5, bs);
-        len = 0xdeadu; oc = SSF_FSR_OUTCOME_MAX;
-        ok = SSFFSRReadRecord(&g_vol, &rc->r, b, bs, &len, &oc);
-        t1 = SSFFSRTell(&rc->r);
-        CHECK(ok == (oc == SSF_FSR_OUTCOME_OK), "ReadRecord ret %d outcome %s", ok, OC(oc));
-        if (oc == SSF_FSR_OUTCOME_BUF_TOO_SMALL)
+        if ((g_rec[i].state != R_DEAD) && (Phys(g_rec[i].off) == p)) g_rec[i].isFree = true;
+    }
+    g_isHeader[p] = false;
+    g_cutOff = offset;
+    g_cutLen = SS;
+    isErased = __real_SSFFSSimEraseStart(ctx, offset);
+    if (isErased) g_isHit[p] = false;
+    return isErased;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks                                                                                        */
+/* --------------------------------------------------------------------------------------------- */
+static bool IsStrict(void) { return (g_mode == M_CUTS) || (g_mode == M_FAILS); }
+
+/* Reads a record with reader; returns its id, or UINT32_MAX with the outcome if none was read */
+static uint32_t ReadOne(SSFFSRReader_t *reader, SSFFSROutcome_t *outcome)
+{
+    size_t len = 0;
+    uint32_t id;
+
+    memset(g_buf, 0x77, sizeof(g_buf));
+    if (SSFFSRReadRecord(&g_vol, reader, g_buf, sizeof(g_buf), &len, outcome) == false)
+    {
+        /* With a key no damage of flash gives AUTH_FAIL: the CRC is checked first */
+        CHECK(*outcome != SSF_FSR_OUTCOME_AUTH_FAIL, "AUTH_FAIL, and nothing was forged");
+        CHECK(*outcome != SSF_FSR_OUTCOME_BUF_TOO_SMALL, "BUF_TOO_SMALL with a full buffer");
+        if (*outcome == SSF_FSR_OUTCOME_CORRUPT) s_corrupt++;
+        if (*outcome == SSF_FSR_OUTCOME_LOST) s_lost++;
+        return UINT32_MAX;
+    }
+    s_reads++;
+    CHECK(len >= 4u, "a record of %u bytes, none was appended", (unsigned)len);
+    id = (uint32_t)g_buf[0] | ((uint32_t)g_buf[1] << 8) | ((uint32_t)g_buf[2] << 16) |
+         ((uint32_t)g_buf[3] << 24);
+    CHECK((id >= g_recLive) && (id < g_recCount) && (g_rec[id].state != R_DEAD),
+          "record %u read, which is not of this log", (unsigned)id);
+    CHECK(len == g_rec[id].len, "record %u read with %u bytes, appended with %u", (unsigned)id,
+          (unsigned)len, (unsigned)g_rec[id].len);
+    Gen(id, g_rec[id].len, g_data);
+    CHECK(memcmp(g_buf, g_data, len) == 0, "record %u read with other content", (unsigned)id);
+    if (g_rec[id].state == R_MAYBE) s_maybeRead++;
+    return id;
+}
+
+/* Reads the whole log and checks it against the model, and the cursors */
+static void Verify(const char *when)
+{
+    SSFFSRReader_t reader;
+    SSFFSRStat_t stat;
+    SSFFSROutcome_t outcome;
+    uint64_t cursor;
+    uint64_t owedFrom = UINT64_MAX;
+    uint32_t last = UINT32_MAX;
+    uint32_t corrupt = 0;
+    uint32_t guard;
+    uint32_t id;
+    uint32_t i;
+    uint8_t c;
+
+    SSFFSRStat(&g_vol, &stat);
+    CHECK((stat.startOffset <= stat.endOffset) && (stat.sectorCount == g_n) &&
+          (stat.encrypted == g_isKeyed) &&
+          ((stat.endOffset - stat.startOffset) <= ((uint64_t)g_n * SS)), "%s: Stat %llu to %llu",
+          when, (unsigned long long)stat.startOffset, (unsigned long long)stat.endOffset);
+    memset(g_seen, 0, g_recCount);
+    for (i = g_recLive; i < g_recCount; i++)
+    {
+        if ((g_rec[i].state == R_ACKED) && (g_rec[i].isFree == false) &&
+            (g_rec[i].off >= stat.startOffset) && (g_rec[i].off < owedFrom))
+        { owedFrom = g_rec[i].off; }
+    }
+    SSFFSRReaderInit(&g_vol, &reader, SSF_FSR_FROM_OLDEST, 0);
+    CHECK(SSFFSRTell(&reader) == stat.startOffset, "%s: a reader from the oldest not at the start",
+          when);
+    for (guard = 0; guard < (MAXRECS + 100u); guard++)
+    {
+        id = ReadOne(&reader, &outcome);
+        if (id == UINT32_MAX)
         {
-            size_t i;
-            CHECK((len > bs) && (len <= MAXREC) && (t1 >= t0), "BUF_TOO_SMALL len %zu bs %zu", len, bs);
-            if (t1 != t0) s_movedNoRec++;
-            for (i = 0; i < bs; i++) CHECK(b[i] == 0xA5, "BUF_TOO_SMALL touched the buffer");
-            CHECK(expectLen == 0, "BUF_TOO_SMALL with a full-size buffer");
-            expectLen = len; free(b);
+            if (outcome == SSF_FSR_OUTCOME_END) break;
+            /* Bad records of a sector that was being given up do not count */
+            if ((outcome == SSF_FSR_OUTCOME_CORRUPT) && (SSFFSRTell(&reader) > owedFrom))
+            { corrupt++; }
+            CHECK((outcome != SSF_FSR_OUTCOME_LOST) || (IsStrict() == false),
+                  "%s: LOST for a reader from the oldest", when);
             continue;
         }
-        if (oc == SSF_FSR_OUTCOME_DEVICE)
-        {
-            free(b);
-            CHECK(!Strict() || (g_sim.unreadableCount > 0), "ReadRecord DEVICE without any read fault");
-            CHECK((t1 >= t0) && (len == 0), "DEVICE moved the reader back or gave a length");
-            if (t1 != t0) s_movedNoRec++;
-            rc->devRun++;
-            if (rc->devRun == 2) { s_doubleDev++; T("  DOUBLE DEVICE from one reader at tell %llu", (unsigned long long)t1);
-                                   CHECK(!g_strictDD, "two DEVICE in a row from one reader"); }
-            CHECK(rc->devRun < 6, "ReadRecord DEVICE %d times in a row", rc->devRun);
-            continue;
-        }
-        rc->devRun = 0;
-        break;
+        /* Order, and none twice (RA05). A bad read at Mount can break the order (RN11) */
+        CHECK(g_seen[id] == 0, "%s: record %u read twice", when, (unsigned)id);
+        CHECK(g_isFlaky || (last == UINT32_MAX) || (id > last), "%s: record %u read after %u",
+              when, (unsigned)id, (unsigned)last);
+        g_seen[id] = 1u;
+        last = id;
     }
-    SSFFSRStat(&g_vol, &st);
-    if (oc == SSF_FSR_OUTCOME_OK)
-    {
-        uint32_t fs = FSize((uint32_t)len, Enc());
-        CHECK((len >= 1) && (len <= bs), "OK with len %zu bufSize %zu", len, bs);
-        CHECK(t1 >= t0 + fs, "OK moved the reader by %llu < record size %u",
-              (unsigned long long)(t1 - t0), fs);
-        if (expectLen && (g_mode != M_CHAOS))
-        { CHECK(len == expectLen, "length query said %zu, read gave %zu", expectLen, len); }
-        g->off = t1 - fs; g->len = (uint16_t)len; g->midx = -1; g->pserial = 0;
-        s_recsRead++;
-        if (Strict())
-        {
-            idx = LowerBound(rc->known);
-            while (rc->gap && (idx < g_nrec) && (g_recs[idx].off < g->off) && Aged(idx)) idx++;
-            if ((idx < g_nrec) && (g_recs[idx].off == g->off))
-            {
-                CHECK(Match(g_recs[idx].serial, g_recs[idx].len, b, len),
-                      "WRONG BYTES: record at offset %llu (serial %u len %u) read back len %zu "
-                      "different", (unsigned long long)g->off, g_recs[idx].serial,
-                      g_recs[idx].len, len);
-                g->midx = idx;
-            }
-            else
-            {
-                int i; bool isP = false;
-                /* not the next model record: skipped one, or unknown */
-                CHECK(idx == g_nrec, "SKIP/REORDER: reader at known %llu returned offset %llu, "
-                      "model's next is offset %llu serial %u", (unsigned long long)rc->known,
-                      (unsigned long long)g->off, (unsigned long long)g_recs[idx].off,
-                      g_recs[idx].serial);
-                for (i = 0; i < g_npApp; i++)
-                { if (Match(g_pApp[i].serial, g_pApp[i].len, b, len))
-                  { isP = true; g->pserial = g_pApp[i].serial; } }
-                CHECK(atMount && isP, "UNKNOWN RECORD: offset %llu len %zu after the model's last "
-                      "record (atMount %d, pending match %d)", (unsigned long long)g->off, len,
-                      atMount, isP);
-            }
-        }
-        else
-        {
-            CHECK(EAMatch(g->off, b, len) || EverPMatch(b, len),
-                  "WRONG BYTES (decay): offset %llu len %zu matches no record ever appended there",
-                  (unsigned long long)g->off, len);
-            idx = LowerBound(g->off);
-            if ((idx < g_nrec) && (g_recs[idx].off == g->off) &&
-                Match(g_recs[idx].serial, g_recs[idx].len, b, len)) g->midx = idx;
-        }
-        rc->known = t1;
-    }
-    else if (oc == SSF_FSR_OUTCOME_END)
-    {
-        CHECK((t1 >= t0) && (len == 0), "END moved the reader back");
-        if (t1 != t0) s_movedNoRec++;
-        CHECK(t1 >= st.endOffset, "END before the end: tell %llu end %llu",
-              (unsigned long long)t1, (unsigned long long)st.endOffset);
-        if (Strict())
-        { CHECK(SkipAged(rc, LowerBound(rc->known)) == g_nrec, "MISSING: END but model has record at offset "
-                "%llu serial %u not returned (reader known %llu)",
-                (unsigned long long)g_recs[LowerBound(rc->known)].off,
-                g_recs[LowerBound(rc->known)].serial, (unsigned long long)rc->known); }
-    }
-    else if (oc == SSF_FSR_OUTCOME_LOST)
-    {
-        s_lost++;
-        CHECK((t1 > t0) && (t1 == st.startOffset) && (len == 0), "LOST: tell %llu -> %llu start %llu",
-              (unsigned long long)t0, (unsigned long long)t1, (unsigned long long)st.startOffset);
-        rc->known = t1;
-    }
-    else if ((oc == SSF_FSR_OUTCOME_CORRUPT) || (oc == SSF_FSR_OUTCOME_AUTH_FAIL))
-    {
-        if (oc == SSF_FSR_OUTCOME_CORRUPT) s_corrupt++; else s_authfail++;
-        rc->gap = true;
-        CHECK(len == 0, "%s with len %zu", OC(oc), len);
-        if (t1 == t0) s_corruptNoMove++;
-        CHECK((t1 > t0) || (g_rb.sector != rc->r.sector) || (g_rb.pos != rc->r.pos), "%s did not move the reader (tell %llu): before: sector %u pos %u seq %u "
-              "posValid %d sectorEnd %llu readFailed %d failAt %u; after: sector %u pos %u posValid %d; "
-              "vol head %u headStart %llu headPos %u start %llu end %llu oldestSeq %u win %u",
-              OC(oc), (unsigned long long)t0, g_rb.sector, g_rb.pos, g_rb.sequence, g_rb.isPosValid,
-              (unsigned long long)g_rb.sectorEnd, g_rb.isReadFailed, g_rb.readFailAt, rc->r.sector,
-              rc->r.pos, rc->r.isPosValid, g_vol.head, (unsigned long long)g_vol.headStart,
-              g_vol.headPos, (unsigned long long)g_vol.startOffset,
-              (unsigned long long)g_vol.endOffset, g_vol.oldestSequence, g_vol.windowCount);
-        CHECK(t1 <= st.endOffset, "%s moved past the end", OC(oc));
-        CHECK((oc == SSF_FSR_OUTCOME_CORRUPT) || Enc(), "AUTH_FAIL on an unencrypted volume");
-        /* strict modes: known not advanced, so a skipped model record is caught at next OK/END */
-    }
-    else FAIL("ReadRecord outcome %s", OC(oc));
-    free(b);
-    return oc;
-}
+    CHECK(guard < (MAXRECS + 100u), "%s: the log does not end", when);
+    CHECK(SSFFSRTell(&reader) == stat.endOffset, "%s: a reader at END not at the end", when);
 
-/* Reads from a fresh reader to END into g_got */
-static void ReadAll(SSFFSRFrom_t from, uint8_t c, bool atMount)
-{
-    RC rc; Got g; SSFFSROutcome_t oc; long guard = 0; long i;
-    long maxIter = (long)g_n * (long)(SS / PU) + 64;
-
-    for (i = g_first; i < g_nrec; i++) g_recs[i].seen = false;
-    RCInit(&rc, from, c);
-    g_ngot = 0;
-    for (;;)
+    /* Nothing acknowledged is missing but what its sector's erase or a hit excuses (RA01, RA03) */
+    for (i = g_recLive; (g_mode != M_ALL) && (i < g_recCount); i++)
     {
-        CHECK(++guard < maxIter, "reader never reaches END (%ld reads)", guard);
-        oc = StepRead(&rc, &g, atMount);
-        if (oc == SSF_FSR_OUTCOME_END) break;
-        if (oc == SSF_FSR_OUTCOME_OK)
-        {
-            if (g_ngot > 0) CHECK(g.off > g_got[g_ngot - 1].off, "offsets not increasing");
-            if (g.midx >= 0) g_recs[g.midx].seen = true;
-            g_got[g_ngot++] = g;
-        }
+        if ((g_rec[i].state != R_ACKED) || g_rec[i].isFree || (g_seen[i] != 0)) continue;
+        if (g_rec[i].off < stat.startOffset) continue;
+        Fail("%s: record %u at %llu, acknowledged, is not read (start %llu end %llu)", when,
+             (unsigned)i, (unsigned long long)g_rec[i].off, (unsigned long long)stat.startOffset,
+             (unsigned long long)stat.endOffset);
     }
-}
+    /* Each cut or failed call leaves one bad record at most (RN02) */
+    CHECK((IsStrict() == false) || (corrupt <= g_events),
+          "%s: %u CORRUPT after %u cuts and failures", when, (unsigned)corrupt,
+          (unsigned)g_events);
 
-static void TrackHead(void)
-{
-    uint16_t d = (uint16_t)((g_vol.head + g_n - g_prevHead) % g_n);
-    if (d) { g_openCount += d; s_opens += d; g_sectOpen[g_vol.head] = g_openCount; if (g_silentOut == 1) g_silentOut = 0; }
-    g_prevHead = g_vol.head;
-}
-
-static void CheckCursorsEqualModel(const char *why)
-{
-    int c;
+    /* Cursors (RA07) */
     for (c = 0; c < NCONS; c++)
-    { CHECK(SSFFSRServiceTell(&g_vol, (uint8_t)c) == g_cur[c], "%s: cursor %d is %llu, model %llu",
-            why, c, (unsigned long long)SSFFSRServiceTell(&g_vol, (uint8_t)c),
-            (unsigned long long)g_cur[c]); }
-}
-
-static void ClearModelToEmpty(uint64_t start)
-{
-    int c;
-    g_first = g_nrec;
-    for (c = 0; c < 4; c++) { g_cur[c] = start; CHAdd(c, start); }
-}
-
-/* Full check of the mounted volume against the model. */
-static void Verify(bool atMount)
-{
-    SSFFSRStat_t st; long k, i, m; int c; RC rc; Got g; SSFFSROutcome_t oc;
-
-    s_verifies++;
-    SSFFSRStat(&g_vol, &st);
-    CHECK(st.startOffset <= st.endOffset, "start %llu > end %llu", (unsigned long long)st.startOffset,
-          (unsigned long long)st.endOffset);
-    CHECK(st.sectorCount == g_n, "stat sector count");
-    CHECK(st.encrypted == (g_key >= 0), "stat encrypted %d key %d", st.encrypted, g_key);
-
-    if (Strict())
     {
-        CHECK(st.endOffset >= ((atMount && g_backOk) ? g_backFloor : g_prevEnd),
-              "end went backwards: %llu < %llu", (unsigned long long)st.endOffset,
-              (unsigned long long)g_prevEnd);
-        CHECK(st.startOffset >= g_prevStart, "start went backwards");
-        ReadAll(SSF_FSR_FROM_OLDEST, 0, atMount);
-        /* exactness: every model record at or after start, in order; at most one pending extra */
-        k = m = LowerBound(st.startOffset);
-        for (i = 0; i < g_ngot; i++)
+        cursor = SSFFSRServiceTell(&g_vol, c);
+        if (cursor == g_cur[c]) continue;
+        for (i = IsStrict() ? (g_valAcked[c] + 1u) : 0; i < g_valCount[c]; i++)
         {
-            if (g_got[i].midx < 0) break;
-            while ((g_got[i].midx > m + i) && Aged(m + i)) m++;
-            CHECK(g_got[i].midx == m + i, "model index %ld expected %ld", g_got[i].midx, m + i);
+            if (g_val[c][i] == cursor) break;
         }
-        while ((m + i < g_nrec) && Aged(m + i)) m++;
-        CHECK(m + i == g_nrec, "MISSING: %ld model records from offset %llu not returned",
-              g_nrec - (m + i), (unsigned long long)g_recs[m + i].off);
-        if (i < g_ngot)
-        {
-            CHECK(i == g_ngot - 1, "%ld unknown trailing records", g_ngot - i);
-            CHECK(g_nrec < MAXRECS, "model full");
-            /* a pending append landed: it is the last record in the head */
-            g_recs[g_nrec].off = g_got[i].off; g_recs[g_nrec].serial = g_got[i].pserial;
-            g_recs[g_nrec].len = g_got[i].len; g_recs[g_nrec].fsize = FSize(g_got[i].len, Enc());
-            g_recs[g_nrec].openIdx = g_openCount; g_recs[g_nrec].sector = g_vol.head;
-            g_recs[g_nrec].pos = g_vol.headPos - g_recs[g_nrec].fsize; g_recs[g_nrec].lost = false;
-            CHECK(g_got[i].off + g_recs[g_nrec].fsize == st.endOffset, "landed record not at the end");
-            EAAdd(g_got[i].off, g_got[i].pserial, g_got[i].len);
-            g_nrec++; s_pendLanded++;
-            T("  pending append serial %u landed at %llu", g_got[i].pserial,
-              (unsigned long long)g_got[i].off);
-        }
-        /* retention: records in the newest n-1 sectors must not have been dropped */
-        for (i = g_first; i < k; i++)
-        { CHECK(g_fmtHurt || ((g_openCount - g_recs[i].openIdx) > MaxAge()),
-                "DROPPED EARLY: record offset %llu serial %u, %ld sector opens old, n %u, start %llu",
-                (unsigned long long)g_recs[i].off, g_recs[i].serial,
-                g_openCount - g_recs[i].openIdx, g_n, (unsigned long long)st.startOffset); }
-        g_first = k;
-        /* cursors */
-        for (c = 0; c < NCONS; c++)
-        {
-            uint64_t v = SSFFSRServiceTell(&g_vol, (uint8_t)c); bool okc = (v == g_cur[c]);
-            if (atMount) { int j; for (j = 0; j < g_npSvc; j++)
-                           { if ((g_pSvc[j].c == c) && (g_pSvc[j].through == v) && (v > g_cur[c]))
-                               okc = true; } }
-            CHECK(okc, "CURSOR: consumer %d at %llu, model %llu (atMount %d, %d pending services)",
-                  c, (unsigned long long)v, (unsigned long long)g_cur[c], atMount, g_npSvc);
-            g_cur[c] = v;
-            CHECK(v <= st.endOffset, "cursor past the end");
-        }
-        /* FROM_LAST: the newest record, else END. One that a cut erase past a bad sector damaged, */
-        /* which ReadAll() did not get either, may be passed over for the newest that reads        */
-        m = g_nrec - 1;
-        while ((m >= g_first) && Aged(m) && (g_recs[m].seen == false)) m--;
-        RCInit(&rc, SSF_FSR_FROM_LAST, 0);
-        rc.known = (m >= g_first) ? g_recs[m].off : st.endOffset;
-        rc.gap = (m != (g_nrec - 1));
-        oc = StepRead(&rc, &g, false);
-        if (m != (g_nrec - 1))
-        { CHECK(((oc == SSF_FSR_OUTCOME_OK) && (g.midx == m)) || (oc == SSF_FSR_OUTCOME_CORRUPT) ||
-                (oc == SSF_FSR_OUTCOME_AUTH_FAIL) || ((oc == SSF_FSR_OUTCOME_END) && (m < g_first)),
-                "FROM_LAST past a damaged record gave %s", OC(oc)); }
-        else if (g_nrec > g_first)
-        { CHECK((oc == SSF_FSR_OUTCOME_OK) && (g.midx == g_nrec - 1),
-                "FROM_LAST gave %s, model's newest is offset %llu", OC(oc),
-                (unsigned long long)g_recs[g_nrec - 1].off); }
-        else
-        {
-            if ((oc != SSF_FSR_OUTCOME_END) && g_lastLenient)
-            {   /* finding F1: counted, tolerated so the run goes on */
-                CHECK((oc == SSF_FSR_OUTCOME_CORRUPT) || (oc == SSF_FSR_OUTCOME_AUTH_FAIL), "FROM_LAST empty: %s", OC(oc));
-                s_lastNotEnd++; T("  F1: FROM_LAST on a log with no data record gave %s", OC(oc));
-                oc = StepRead(&rc, &g, false);
-            }
-            CHECK(oc == SSF_FSR_OUTCOME_END, "FROM_LAST on an empty log gave %s", OC(oc));
-        }
-        /* FROM_SERVICE: first record at or after max(cursor, start) */
-        for (c = 0; c < NCONS; c++)
-        {
-            int guard = 0;
-            RCInit(&rc, SSF_FSR_FROM_SERVICE, (uint8_t)c);
-            CHECK(rc.known == g_cur[c], "FROM_SERVICE reader not at the cursor");
-            do { oc = StepRead(&rc, &g, false); CHECK(++guard < 64, "service reader stuck"); }
-            while ((oc != SSF_FSR_OUTCOME_OK) && (oc != SSF_FSR_OUTCOME_END));
-        }
-    }
-    else
-    {
-        ReadAll(SSF_FSR_FROM_OLDEST, 0, atMount);
-        if ((g_mode == M_EXACT) && !g_inDecay)
-        {
-            /* between decay events: nothing the model holds may go missing */
-            k = LowerBound(st.startOffset);
-            for (i = g_first; i < k; i++)
-            { CHECK(g_fmtHurt || ((g_openCount - g_recs[i].openIdx) > MaxAge()),
-                    "DROPPED EARLY (exact): record offset %llu serial %u, %ld opens old, n %u",
-                    (unsigned long long)g_recs[i].off, g_recs[i].serial,
-                    g_openCount - g_recs[i].openIdx, g_n); }
-            g_first = k;
-            for (i = g_first; i < g_nrec; i++)
-            { CHECK(g_recs[i].seen || Aged(i), "MISSING (exact): record offset %llu serial %u len %u sector %u "
-                    "pos %u not returned", (unsigned long long)g_recs[i].off, g_recs[i].serial,
-                    g_recs[i].len, g_recs[i].sector, g_recs[i].pos); }
-        }
-        for (c = 0; c < NCONS; c++)
-        {
-            uint64_t v = SSFFSRServiceTell(&g_vol, (uint8_t)c);
-            CHECK(v <= st.endOffset, "cursor %d past the end", c);
-            if (!CHHas(c, v) && (v != st.endOffset)) { s_softCur++; T("  soft: cursor %d at %llu not in history", c, (unsigned long long)v);
-              CHECK(!g_strictCur, "cursor %d at %llu was never requested (end %llu start %llu)", c, (unsigned long long)v, (unsigned long long)st.endOffset, (unsigned long long)st.startOffset); }
-            g_cur[c] = v;
-        }
-        ReadAll(SSF_FSR_FROM_OLDEST, 0, atMount);   /* twice: a second pass must be as safe */
-    }
-    if (atMount) { g_npApp = 0; g_npSvc = 0; g_pReset = false; g_backOk = false; }
-    g_prevStart = st.startOffset; g_prevEnd = st.endOffset;
-    if (st.endOffset > g_maxEnd) g_maxEnd = st.endOffset;
-}
-
-/* mode 3: every model record not in the blast set must have been returned by the last ReadAll */
-static void CheckPresentExceptBlast(const char *when)
-{
-    long i;
-    for (i = g_first; i < g_nrec; i++)
-    {
-        CHECK(g_recs[i].seen || g_recs[i].lost || Aged(i),
-              "DECAY BLAST: %s: record offset %llu serial %u len %u (sector %u pos %u) lost but "
-              "outside the damage's documented reach", when, (unsigned long long)g_recs[i].off,
-              g_recs[i].serial, g_recs[i].len, g_recs[i].sector, g_recs[i].pos);
+        CHECK((i < g_valCount[c]) || ((IsStrict() == false) && (cursor == 0)),
+              "%s: client %u cursor %llu, the model has %llu", when, (unsigned)c,
+              (unsigned long long)cursor, (unsigned long long)g_cur[c]);
+        CHECK((IsStrict() == false) || (cursor > g_cur[c]), "%s: client %u cursor went back", when,
+              (unsigned)c);
+        T("cursor %u is %llu (was %llu)", (unsigned)c, (unsigned long long)cursor,
+          (unsigned long long)g_cur[c]);
+        g_cur[c] = cursor;
+        if (i < g_valCount[c]) g_valAcked[c] = i;
     }
 }
 
-/* ------------------------------------------------------------------------------------------ */
-static void Seed(uint8_t *seed)
+/* After a call that returned: the ends of the log never go back within a mount */
+static void Ends(void)
 {
-    uint64_t a = Mix(g_seed ^ (0xabcdef12345ull * (++g_mountCtr))), b = Mix(a + 77u); size_t i;
-    for (i = 0; i < SSF_FSR_SEED_SIZE; i++) seed[i] = (uint8_t)(((i < 8) ? a : b) >> (8u * (i & 7u)));
+    SSFFSRStat_t stat;
+
+    SSFFSRStat(&g_vol, &stat);
+    CHECK((stat.startOffset >= g_start) && (stat.endOffset >= g_end),
+          "the log went back: %llu to %llu",
+          (unsigned long long)stat.startOffset, (unsigned long long)stat.endOffset);
+    g_start = stat.startOffset;
+    g_end = stat.endOffset;
 }
-/* true if g_vol is zero but for its mount count, which outlives Unmount */
-static bool VolCleared(void)
+
+/* --------------------------------------------------------------------------------------------- */
+/* Format, Mount                                                                                 */
+/* --------------------------------------------------------------------------------------------- */
+static void Forget(void)
 {
-    SSFFSRVol_t v = g_vol; size_t i;
-    v.mountId = 0;
-    for (i = 0; i < sizeof(v); i++) { if (((const uint8_t *)&v)[i] != 0) return false; }
-    return true;
-}
-static uint32_t g_outAt, g_outLen;   /* Reads failing in the next Mount: the first, how many */
-static bool MountKey(int key, SSFFSROutcome_t *oc)
-{
-    uint8_t seed[SSF_FSR_SEED_SIZE]; bool ok; uint32_t id = g_vol.mountId;
-    Seed(seed);
-    if (g_outLen > 0) SSFFSSimReadOutageAt(&g_sim, g_outAt, g_outLen);
-    ok = SSFFSRMount(&g_vol, &g_sim, g_n, (key >= 0) ? g_keys[key] : NULL, (key >= 0) ? 32u : 0u,
-                     (key >= 0) ? seed : NULL, oc);
-    if (g_outLen > 0)
+    uint32_t i;
+    uint8_t c;
+
+    for (i = g_recLive; i < g_recCount; i++) g_rec[i].state = R_DEAD;
+    g_recLive = g_recCount;
+    for (c = 0; c < SSF_FSR_CURSOR_SLOTS; c++)
     {
-        /* Reads failed for a while in Mount: DEVICE, or a volume with nothing lost (LR13) */
-        g_sim.readOutageCount = 0; g_outLen = 0;
-        T("  mount with reads failing from +%u: %s", g_outAt, OC(*oc));
-        CHECK(ok || (g_mode == M_CHAOS) || (*oc == SSF_FSR_OUTCOME_DEVICE) ||
-              (*oc == SSF_FSR_OUTCOME_KEY),
-              "Mount in an outage gave %s", OC(*oc));
-        if (!ok && (*oc == SSF_FSR_OUTCOME_DEVICE)) return MountKey(key, oc);
+        g_cur[c] = 0;
+        g_valCount[c] = 0;
+        g_valAcked[c] = 0;
+        g_val[c][g_valCount[c]++] = 0;
     }
-    CHECK(ok == (*oc == SSF_FSR_OUTCOME_OK), "Mount ret %d outcome %s", ok, OC(*oc));
-    CHECK(g_vol.mountId == (id + (ok ? 1u : 0u)), "Mount count %u, was %u", g_vol.mountId, id);
-    if (!ok) { CHECK(VolCleared(), "failed Mount left vol not zeroed"); }
-    s_mounts++;
-    return ok;
+    g_events = 0;
 }
+
+/* Formats until it returns true, with no fault; from then on nothing of the old log is found. */
+/* With a sector bad for good it may never: the history ends there                              */
+static void FormatFresh(const char *why)
+{
+    SSFFSROutcome_t outcome;
+    uint32_t tries;
+
+    SSFFSSimPowerOn(&g_sim);
+    SSFFSSimDisarm(&g_sim);
+    for (tries = 0; tries < 3u; tries++)
+    {
+        if (SSFFSRFormat(&g_sim, g_n, g_isKeyed ? g_key : NULL, g_isKeyed ? sizeof(g_key) : 0,
+                         g_isKeyed ? g_salt : NULL, &outcome)) break;
+        CHECK(g_isBad, "%s: Format failed with no fault", why);
+    }
+    s_formats++;
+    T("format (%s)%s", why, (tries < 3u) ? "" : " failed");
+    Forget();
+    memset(g_isHeader, 0, sizeof(g_isHeader));
+    g_isHeader[0] = true;
+    g_isOver = (tries == 3u);
+}
+
 static void Unmount(void)
 {
-    if (!g_mounted) return;
-    SSFFSRUnmount(&g_vol);
-    CHECK(VolCleared(), "Unmount left vol not zeroed");
-    g_mounted = false;
-}
-static void InitDevice(void)
-{
-    memset(&g_sim, 0, sizeof(g_sim)); g_isBad = false;
-    SSFFSSimInit(&g_sim, g_mem, (size_t)MAXSECT * SS, g_n, SS, PU, NULL);
-    SSFFSSimTrackUnits(&g_sim, g_units, ((size_t)MAXSECT * SS / PU + 7u) / 8u);   /* C08, per unit */
-    { uint8_t sd[SSF_PRNG_ENTROPY_SIZE]; uint64_t a = Mix(g_seed + 5u); size_t i;
-      for (i = 0; i < sizeof(sd); i++) sd[i] = (uint8_t)(a >> (8u * (i & 7u)));
-      SSFFSSimSetSeed(&g_sim, sd, sizeof(sd)); }
-    /* Every other seed a marginal bit holds one value for a power cycle (A1-06) */
-    SSFFSSimSetMarginalHold(&g_sim, (g_seed & 1u) == 0);
-}
-static bool FormatKey(int key, bool reuseSalt, SSFFSROutcome_t *oc)
-{
-    uint8_t salt[16]; int i; bool ok;
-    if (!reuseSalt) { for (i = 0; i < 16; i++) g_lastSalt[i] = (uint8_t)R64(); }
-    memcpy(salt, g_lastSalt, 16);
-    ok = SSFFSRFormat(&g_sim, g_n, (key >= 0) ? g_keys[key] : NULL, (key >= 0) ? 32u : 0u,
-                      (key >= 0) ? salt : NULL, oc);
-    CHECK(ok == (*oc == SSF_FSR_OUTCOME_OK), "Format ret %d outcome %s", ok, OC(*oc));
-    s_formats++;
-    return ok;
+    if (g_isMounted) SSFFSRUnmount(&g_vol);
+    g_isMounted = false;
 }
 
-static void FreshVolume(const char *why);
-
-/* wrong-key probes on the unmounted volume; read only */
-static void WrongKeyProbe(void)
+/* Mounts; returns false if there is no volume to go on with */
+static bool Mount(void)
 {
-    SSFFSROutcome_t oc; int other;
-    if (!ENC_BUILD || Off()) return;
-    s_wrongKeyChk++;
-    other = (g_key == 2) ? 1 : 2;       /* key 2 / 1 never formats unless it is g_key */
-    if (other == g_key) other = 0;
-    if (MountKey(other, &oc)) FAIL("WRONG KEY mounted (volume key %d, tried %d)", g_key, other);
-    if (Strict()) CHECK(oc == SSF_FSR_OUTCOME_KEY, "wrong key gave %s", OC(oc));
-    if (g_key >= 0)
+    static const SSFFSRVol_t zero;
+    SSFFSROutcome_t outcome = SSF_FSR_OUTCOME_OK;
+    const uint8_t *key = g_isKeyed ? g_key : NULL;
+    size_t keyLen = g_isKeyed ? sizeof(g_key) : 0;
+    uint32_t p;
+    uint8_t c;
+    bool isAny = false;
+
+    Unmount();
+    SSFFSSimPowerOn(&g_sim);
+    if ((g_mode == M_ALL) && (Rnd(6u) == 0))
     {
-        if (MountKey(-1, &oc))
-        {   /* under decay an older unencrypted generation may become the newest header */
-            if (Strict() || !g_everUnenc) FAIL("encrypted volume mounted without a key");
-            SSFFSRUnmount(&g_vol);
+        SSFFSSimReadOutageAt(&g_sim, Rnd(2u * g_n), 1u + Rnd(3u));
+        g_isFlaky = true;
+    }
+    s_mounts++;
+    if (SSFFSRMount(&g_vol, &g_sim, g_n, key, keyLen, &outcome) == false)
+    {
+        SSFFSSimDisarm(&g_sim);
+        s_mountFails++;
+        T("mount failed, outcome %d", (int)outcome);
+        CHECK(memcmp(&g_vol, &zero, sizeof(zero)) == 0,
+              "a failed Mount left the volume object set");
+        CHECK((outcome == SSF_FSR_OUTCOME_NOT_FORMATTED) || (outcome == SSF_FSR_OUTCOME_DEVICE),
+              "Mount with the right key and build: outcome %d", (int)outcome);
+        /* No header that was written and not erased or hit since may be left (RA04) */
+        for (p = 0; p < g_n; p++) isAny = isAny || (g_isHeader[p] && (g_isHit[p] == false));
+        CHECK((IsStrict() == false) || g_isBad, "Mount failed after cuts and failures alone");
+        CHECK((g_mode != M_DECAY) || (isAny == false), "Mount failed with a whole header left");
+        if (g_mode == M_ALL)
+        {
+            /* Once more, with every read answering */
+            if (SSFFSRMount(&g_vol, &g_sim, g_n, key, keyLen, &outcome)) goto mounted;
         }
-        if (Strict()) CHECK(oc == SSF_FSR_OUTCOME_KEY, "no key gave %s", OC(oc));
+        return false;
     }
-    if ((g_prevKey != -2) && (g_prevKey != g_key) && Strict())
+mounted:
+    SSFFSSimDisarm(&g_sim);
+    g_isMounted = true;
+    g_start = 0;
+    g_end = 0;
+    Ends();
+    for (c = 0; c < NCONS; c++) SSFFSRReaderInit(&g_vol, &g_reader[c], SSF_FSR_FROM_SERVICE, c);
+    Verify("after Mount");
+    for (c = 0; c < NCONS; c++)
     {
-        if (MountKey(g_prevKey, &oc)) FAIL("OLD KEY mounted after reformat (old %d new %d)", g_prevKey, g_key);
-        CHECK(oc == SSF_FSR_OUTCOME_KEY, "old key gave %s", OC(oc));
+        CHECK(SSFFSRTell(&g_reader[c]) >= g_cur[c], "a reader from the cursor of %u is below it",
+              (unsigned)c);
+    }
+    return true;
+}
+
+static void MountOrFormat(void)
+{
+    if (g_isOver || Mount()) return;
+    FormatFresh("no volume");
+    if (g_isOver) return;
+    if (Mount() == false)
+    {
+        CHECK(g_isBad, "Mount failed after a Format");
+        g_isOver = true;
     }
 }
 
-static RC g_tail;
-/* Mounts (after PowerOn if cut), resolves pendings, verifies. */
-static void MountAndVerify(void)
+/* Another key is refused, and so is none, or one where none was given (RA16) */
+static void WrongKey(void)
 {
-    SSFFSROutcome_t oc; SSFFSRStat_t st; bool ok; int c; bool landed = false;
+    SSFFSROutcome_t outcome = SSF_FSR_OUTCOME_OK;
+    uint8_t key[SSF_FSR_KEY_SIZE];
+    bool isNone = g_isKeyed && (Rnd(2u) == 0);
 
-    if (Off()) SSFFSSimPowerOn(&g_sim);
-    memset(&g_vol, 0, sizeof(g_vol)); g_mounted = false; g_tail.valid = false;
-    if (!g_pf.active && (rnd(8) == 0)) WrongKeyProbe();
-    ok = MountKey(g_key, &oc);
-    if (!ok && g_pf.active && (g_pf.key != g_key) && (oc == SSF_FSR_OUTCOME_KEY))
+    if ((ENC_BUILD == 0) || (IsStrict() == false) || g_isBad) return;
+    Unmount();
+    memcpy(key, g_key, sizeof(key));
+    key[Rnd(sizeof(key))] ^= (uint8_t)(1u << Rnd(8u));
+    CHECK((SSFFSRMount(&g_vol, &g_sim, g_n, isNone ? NULL : key, isNone ? 0 : sizeof(key),
+                       &outcome) == false) && (outcome == SSF_FSR_OUTCOME_KEY),
+          "Mount with another key: outcome %d", (int)outcome);
+    T("another key refused");
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Faults                                                                                        */
+/* --------------------------------------------------------------------------------------------- */
+static bool g_wasFailArmed;
+
+/* Before a call that writes: perhaps a cut or a failure in one of its next ops */
+static void Arm(void)
+{
+    g_wasFailArmed = false;
+    if (Rnd(100u) < 10u)
     {
-        ok = MountKey(g_pf.key, &oc);
-        if (ok) { g_prevKey = g_key; g_key = g_pf.key; landed = true; g_keyHistoryMixed = true; }
+        SSFFSSimCutAt(&g_sim, Rnd(6u), (SSFFSSimCut_t)Rnd((uint32_t)SSF_FS_SIM_CUT_MAX));
     }
-    if (!ok)
+    else if ((g_mode != M_CUTS) && (g_mode != M_DECAY) && (Rnd(100u) < 8u))
     {
-        if (Strict()) FAIL("MOUNT FAILED: %s (key %d, pending format %d key %d)", OC(oc), g_key,
-                           g_pf.active, g_pf.key);
-        if (oc == SSF_FSR_OUTCOME_NOT_FORMATTED) s_mountFailNF++;
-        else if (oc == SSF_FSR_OUTCOME_KEY)
-        { s_mountFailKey++;
-          if (!(g_keyHistoryMixed || g_pf.active)) s_keySingle++;
-          CHECK(g_keyHistoryMixed || g_pf.active || (g_key >= 0), "KEY from an unkeyed Mount, no keyed volume ever formatted"); }
-        else if (oc == SSF_FSR_OUTCOME_DEVICE) s_mountFailDev++;
-        else FAIL("Mount gave %s under decay", OC(oc));
-        T("  mount failed %s: fresh volume", OC(oc));
-        g_pf.active = false;
-        FreshVolume("mount failed under decay");
+        /* Not SILENT: the simulator cannot run an erase that did nothing and says it did */
+        static const SSFFSSimFail_t kinds[3] =
+        { SSF_FS_SIM_FAIL_CLEAN, SSF_FS_SIM_FAIL_LATE, SSF_FS_SIM_FAIL_TORN };
+        SSFFSSimFailKindAt(&g_sim, Rnd(6u), kinds[Rnd(3u)]);
+        g_wasFailArmed = true;
+    }
+}
+
+/* After it: returns true if a cut took the power, with the device on again */
+static bool WasCut(void)
+{
+    uint32_t i;
+
+    if (g_sim.isPoweredOff == false)
+    {
+        if (g_wasFailArmed && (g_sim.isFailArmed == false)) s_fails++;
+        return false;
+    }
+    s_cuts++;
+    g_events++;
+    SSFFSSimPowerOn(&g_sim);
+    SSFFSSimDisarm(&g_sim);
+    T("cut at %u + %u", (unsigned)g_cutOff, (unsigned)g_cutLen);
+    if ((g_mode == M_ALL) && (Rnd(2u) == 0) && (g_cutLen > 0))
+    {
+        /* Bits of the cut op that read either way (RN04) */
+        g_isFlaky = true;
+        for (i = 0; i < (1u + Rnd(3u)); i++)
+        { (void)SSFFSSimSetMarginal(&g_sim, g_cutOff + Rnd(g_cutLen), (uint8_t)Rnd(8u)); }
+    }
+    return true;
+}
+
+/* Was a failure of the call just made one that a fault explains? */
+static void Explained(const char *call)
+{
+    g_events++;
+    CHECK(g_isBad || (g_wasFailArmed && (g_sim.isFailArmed == false)),
+          "%s returned DEVICE with no fault", call);
+    SSFFSSimDisarm(&g_sim);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Ops                                                                                           */
+/* --------------------------------------------------------------------------------------------- */
+static void OpAppend(void)
+{
+    SSFFSROutcome_t outcome;
+    Rec_t *rec = &g_rec[g_recCount];
+    uint64_t newest = g_vol.newest;
+    uint32_t len = (Rnd(4u) == 0) ? (MAXREC - Rnd(SSF_MIN(MAXREC - 3u, 8u))) :
+                   (4u + Rnd(SSF_MIN(MAXREC - 3u, 120u)));
+    bool isAdded;
+
+    if (g_recCount >= MAXRECS) return;
+    Gen(g_recCount, (uint16_t)len, g_data);
+    memset(rec, 0, sizeof(*rec));
+    rec->len = (uint16_t)len;
+    rec->state = R_MAYBE;
+    rec->off = ((g_vol.newest + 1u) * (uint64_t)SS);   /* Unknown yet; not in a sector that is */
+    rec->isFree = true;
+    g_recCount++;
+    Arm();
+    isAdded = SSFFSRAppend(&g_vol, g_data, len, &outcome);
+    if (WasCut())
+    {
+        s_appendFails++;
+        T("append %u len %u: cut", (unsigned)(g_recCount - 1u), (unsigned)len);
+        MountOrFormat();
         return;
     }
-    g_mounted = true;
-    SSFFSRStat(&g_vol, &st);
-    T("  mounted: head %u seq %u start %llu end %llu closed %d torn %d skip %d win %u", g_vol.head,
-      g_vol.headSequence, (unsigned long long)st.startOffset, (unsigned long long)st.endOffset,
-      g_vol.isHeadClosed, g_vol.isHeadTorn, g_vol.isSkipNext, g_vol.windowCount);
-    if (g_pf.active)
+    if (isAdded == false)
     {
-        if (!landed) landed = (st.startOffset >= g_pf.threshold);
-        if (landed && (g_key != g_pf.key)) FAIL("format landed but old key %d mounts", g_key);
-        g_pf.active = false;
+        s_appendFails++;
+        T("append %u len %u: DEVICE", (unsigned)(g_recCount - 1u), (unsigned)len);
+        Explained("Append");
+        Ends();
+        return;
     }
-    if (landed)
-    {
-        s_fmtLanded++;
-        T("  format landed");
-        CHECK(st.startOffset == st.endOffset, "new volume not empty");
-        if (Strict()) CHECK(st.startOffset >= g_maxEnd, "FORMAT: offsets restarted below old end");
-        ClearModelToEmpty(st.startOffset);
-        g_prevHead = g_vol.head; g_openCount++; g_sectOpen[g_vol.head] = g_openCount;
-        g_npApp = g_npSvc = 0; g_pReset = false;
-        g_prevStart = st.startOffset; g_prevEnd = st.endOffset;
-        for (c = 0; c < NCONS; c++)
-        { CHECK(SSFFSRServiceTell(&g_vol, (uint8_t)c) == st.startOffset, "new volume cursor"); }
-    }
-    else if (g_mode != M_CHAOS)
-    {
-        TrackHead();
-        if (g_pReset && (st.startOffset == st.endOffset) && (st.startOffset >= g_pResetFloor) &&
-            (LowerBound(st.startOffset) == g_nrec))
-        {
-            bool all = true;
-            for (c = 0; c < NCONS; c++)
-            { if (SSFFSRServiceTell(&g_vol, (uint8_t)c) != st.startOffset) all = false; }
-            if (all) { T("  pending reset landed"); s_resetLanded++; ClearModelToEmpty(st.startOffset); }
-        }
-    }
-    else { g_prevHead = g_vol.head; }
-    Verify(true);
+    SSFFSSimDisarm(&g_sim);
+    s_appends++;
+    Ends();
+    rec->state = R_ACKED;
+    rec->off = g_end - SSF_FSR_RECORD_SIZE(len, g_isKeyed ? SSF_FSR_ENC_TAIL_SIZE :
+                                                            SSF_FSR_PLAIN_TAIL_SIZE);
+    /* In a sector that decay has hit the record is not owed (RN04, RN06) */
+    rec->isFree = g_isHit[Phys(rec->off)];
+    CHECK((rec->off / SS) == g_vol.newest, "the record is not in the newest sector");
+    if (g_vol.newest != newest) { s_opens++; g_isHeader[Phys(rec->off)] = true; }
+    T("append %u len %u at %llu", (unsigned)(g_recCount - 1u), (unsigned)len,
+      (unsigned long long)rec->off);
 }
 
-static void FreshVolume(const char *why)
+/* A client reads some records and perhaps releases them */
+static void OpClient(void)
 {
-    SSFFSROutcome_t oc; int tries;
-    T("fresh volume (%s)", why);
-    Unmount();
-    for (tries = 0; tries < 3; tries++)
+    SSFFSROutcome_t outcome;
+    uint64_t newest = g_vol.newest;
+    uint64_t through;
+    uint64_t programs;
+    uint32_t n = 1u + Rnd(6u);
+    uint8_t c = (uint8_t)Rnd(NCONS);
+    bool isDone;
+
+    while (n-- != 0)
     {
-        if (Off()) SSFFSSimPowerOn(&g_sim);
-        if (tries == 2) { InitDevice(); T("  device re-initialised"); }
-        if (FormatKey(g_key, false, &oc)) break;
-        CHECK(!Strict(), "Format failed %s", OC(oc));
+        if ((ReadOne(&g_reader[c], &outcome) == UINT32_MAX) && (outcome == SSF_FSR_OUTCOME_END))
+        { break; }
     }
-    CHECK(tries < 3, "Format fails on a new device: %s", OC(oc));
-    memset(&g_vol, 0, sizeof(g_vol));
-    CHECK(MountKey(g_key, &oc), "Mount after Format: %s", OC(oc));
-    g_mounted = true;
+    if (Rnd(3u) != 0) return;
+    through = SSFFSRTell(&g_reader[c]);
+    if (g_valCount[c] >= MAXVALS) return;
+    g_val[c][g_valCount[c]++] = through;
+    Arm();
+    programs = g_sim.counters.programs;
+    isDone = SSFFSRService(&g_vol, c, through, &outcome);
+    if (WasCut())
     {
-        SSFFSRStat_t st; SSFFSRStat(&g_vol, &st);
-        CHECK(st.startOffset == st.endOffset, "new volume not empty");
-        ClearModelToEmpty(st.startOffset);
-        g_prevHead = g_vol.head; g_openCount++; g_sectOpen[g_vol.head] = g_openCount;
-        g_npApp = g_npSvc = 0; g_pReset = false; g_pf.active = false;
-        g_prevStart = st.startOffset; g_prevEnd = st.endOffset;
-        if (st.endOffset > g_maxEnd) g_maxEnd = st.endOffset;
+        T("service %u through %llu: cut", (unsigned)c, (unsigned long long)through);
+        MountOrFormat();
+        return;
     }
-    Verify(true);
-}
-
-/* ------------------------------------------------------------------------------------------ */
-/* Op bookkeeping                                                                             */
-static bool g_failArmedBefore;
-static void OpBegin(void) { g_failArmedBefore = g_sim.isFailArmed; if (g_silentOut == 2) g_silentOut = 1; }
-static bool FailFired(void)
-{
-    bool f = g_failArmedBefore && !g_sim.isFailArmed;
-    if (f) { s_failsFired++; if (g_sim.failKind == SSF_FS_SIM_FAIL_SILENT) g_silentOut = 2; }
-    return f;
-}
-/* May this op have failed without a power cut? */
-static void CheckFailAllowed(const char *op, bool fired, SSFFSROutcome_t oc, bool isTask)
-{
-    if (Off()) return;
-    if (isTask && g_isBad && (oc == SSF_FSR_OUTCOME_DEVICE)) return;   /* Its erase-ahead */
-    if (g_mode == M_CLEAN) FAIL("%s failed (%s) with no fault injected", op, OC(oc));
-    if (g_mode == M_FAIL)
-    { CHECK(fired || (isTask && g_silentOut), "%s failed (%s) though no injected failure fired", op,
-            OC(oc)); }
-    CHECK(oc == SSF_FSR_OUTCOME_DEVICE, "%s failed with %s", op, OC(oc));
-}
-static void AfterCut(void)
-{
-    s_cuts++;
-    T("  POWER CUT (kind %d)", (int)g_sim.cutKind);
-    if ((g_mode == M_CHAOS) && (g_cutLen > 0) && rnd(2))
+    if (isDone == false)
     {
-        /* F07: bits of the op that was cut read either way at random until rewritten */
-        uint32_t n = 1 + rnd(8), at;
-        for (; n > 0; n--)
-        {
-            at = g_cutOff + rnd(g_cutLen);
-            if (SSFFSSimSetMarginal(&g_sim, at, (uint8_t)rnd(8)))
-            { T("CHAOS marginal bit (each read) at %u", at); s_decay++; }
-        }
+        T("service %u through %llu: DEVICE", (unsigned)c, (unsigned long long)through);
+        Explained("Service");
+        CHECK(SSFFSRServiceTell(&g_vol, c) == g_cur[c], "a failed Service moved the cursor");
+        Ends();
+        return;
     }
-    g_cutLen = 0;
-    MountAndVerify();
-}
-
-static uint16_t PickLen(void)
-{
-    uint32_t r = rnd(100), l;
-    if (r < 8) l = 1;
-    else if (r < 16) l = MAXREC;
-    else if (r < 21) l = MAXREC - 1u;
-    else if (r < 27) l = 1u + rnd(PU + 2u);
-    else if (r < 60) l = 1u + rnd(48);
-    else if (r < 75) l = (SS - RA) / 2u - 40u + rnd(48);
-    else l = 1u + rnd(MAXREC);
-    if (l < 1) l = 1;
-    if (l > MAXREC) l = MAXREC;
-    return (uint16_t)l;
-}
-
-static void OpAppend(bool light)
-{
-    static uint8_t data[65536]; uint16_t len = PickLen(); uint32_t serial = ++g_serial;
-    SSFFSROutcome_t oc = SSF_FSR_OUTCOME_MAX; SSFFSRStat_t st; bool ok, fired; uint32_t fs;
-    uint64_t endBefore;
-
-    Gen(serial, len, data);
-    SSFFSRStat(&g_vol, &st); endBefore = st.endOffset;
-    OpBegin();
-    g_inWrite = true;
-    ok = SSFFSRAppend(&g_vol, data, len, &oc);
-    g_inWrite = false;
-    fired = FailFired();
-    T("Append serial %u len %u -> %s%s", serial, len, OC(oc), Off() ? " [off]" : "");
-    CHECK(ok == (oc == SSF_FSR_OUTCOME_OK), "Append ret %d outcome %s", ok, OC(oc));
-    fs = FSize(len, Enc());
-    if (ok)
+    SSFFSSimDisarm(&g_sim);
+    s_services++;
+    /* Unchanged costs nothing (RA10) */
+    CHECK((outcome != SSF_FSR_OUTCOME_UNCHANGED) || (g_sim.counters.programs == programs),
+          "a Service that changed nothing wrote");
+    CHECK((outcome == SSF_FSR_OUTCOME_UNCHANGED) == (through <= g_cur[c]),
+          "Service through %llu over %llu: outcome %d", (unsigned long long)through,
+          (unsigned long long)g_cur[c], (int)outcome);
+    if (through > g_cur[c])
     {
-        s_appOk++;
-        SSFFSRStat(&g_vol, &st);
-        TrackHead();
-        CHECK(g_nrec < MAXRECS, "model full");
-        g_recs[g_nrec].off = st.endOffset - fs; g_recs[g_nrec].serial = serial;
-        g_recs[g_nrec].len = len; g_recs[g_nrec].fsize = fs; g_recs[g_nrec].openIdx = g_openCount;
-        g_recs[g_nrec].sector = g_vol.head; g_recs[g_nrec].pos = g_vol.headPos - fs;
-        g_recs[g_nrec].lost = false;
-        if (Strict() || (g_mode == M_EXACT))
-        { CHECK((g_nrec == g_first) || (g_recs[g_nrec].off > g_recs[g_nrec - 1].off),
-                "append offset not above the last record"); }
-        if (Strict()) CHECK(g_recs[g_nrec].off >= g_prevEnd, "append below the previous end");
-        EAAdd(g_recs[g_nrec].off, serial, len);
-        g_nrec++;
-        g_prevEnd = st.endOffset; if (st.endOffset > g_maxEnd) g_maxEnd = st.endOffset;
-        g_backOk = false;
-        /* confidentiality: the plaintext must not be on flash */
-        if (Enc() && (len >= 16) && (rnd(4) == 0))
-        {
-            size_t i, lim = (size_t)g_n * SS - 16u;
-            for (i = 0; i <= lim; i++)
-            { if ((g_mem[i] == data[0]) && (memcmp(&g_mem[i], data, 16) == 0))
-                FAIL("PLAINTEXT ON FLASH at %zu (serial %u)", i, serial); }
-        }
+        g_cur[c] = through;
+        g_valAcked[c] = g_valCount[c] - 1u;
+    }
+    CHECK(SSFFSRServiceTell(&g_vol, c) == g_cur[c], "ServiceTell is not what Service took");
+    Ends();
+    if (g_vol.newest != newest) { s_opens++; g_isHeader[g_vol.newest % g_n] = true; }
+    T("service %u through %llu", (unsigned)c, (unsigned long long)through);
+}
+
+/* A bit flips, or a unit no longer reads (RF05): the sector's records are no longer owed */
+static void OpDecay(void)
+{
+    uint32_t at = Rnd((uint32_t)g_n * SS);
+    uint32_t p = at / SS;
+    uint32_t i;
+
+    /* Mostly where something is: headers, and the sectors of the log */
+    if (Rnd(3u) == 0) at = (p * SS) + Rnd(SSF_FSR_HEADER_SIZE + 64u);
+    for (i = g_recLive; i < g_recCount; i++)
+    {
+        if ((g_rec[i].state != R_DEAD) && (Phys(g_rec[i].off) == p)) g_rec[i].isFree = true;
+    }
+    g_isHit[p] = true;
+    s_decays++;
+    /* The simulator keeps count of few erased bytes with a flipped bit */
+    if ((Rnd(4u) == 0) ||
+        ((g_mem[at] == 0xffu) && (g_sim.decayedCount >= SSF_FS_SIM_MAX_DECAYED)))
+    {
+        (void)SSFFSSimSetUnreadable(&g_sim, at - (at % PU));
+        T("decay: unit at %u unreadable", (unsigned)at);
     }
     else
     {
-        s_appFail++;
-        CheckFailAllowed("Append", fired, oc, false);
-        CHECK(g_npApp < 4096, "pending full");
-        g_pApp[g_npApp].serial = serial; g_pApp[g_npApp].len = len; g_npApp++;
-        EverPAdd(serial, len);
-        if (!Off()) { TrackHead(); BackNote(endBefore); }
+        SSFFSSimFlipBit(&g_sim, at, (uint8_t)Rnd(8u));
+        T("decay: bit at %u", (unsigned)at);
     }
-    if (Off()) { AfterCut(); return; }
-    if (!light && Strict()) CheckCursorsEqualModel("after Append");
 }
 
-static void OpService(void)
+/* From some step on a sector never erases, or a unit never programs (RN08) */
+static void OpBad(void)
 {
-    RC rc; Got g; SSFFSROutcome_t oc = SSF_FSR_OUTCOME_MAX; uint8_t c = (uint8_t)rnd((uint32_t)NCONS);
-    uint64_t through, endBefore; uint32_t k, how = rnd(10); bool ok, fired; SSFFSRStat_t st;
+    uint32_t p = Rnd(g_n);
 
-    if (how < 6) { RCInit(&rc, SSF_FSR_FROM_SERVICE, c);
-                   for (k = rnd(6); k > 0; k--) { if (StepRead(&rc, &g, false) == SSF_FSR_OUTCOME_END) break; } }
-    else if (how < 8) RCInit(&rc, SSF_FSR_FROM_END, 0);
-    else if (how < 9) { RCInit(&rc, SSF_FSR_FROM_OLDEST, 0);
-                        for (k = rnd(12); k > 0; k--) { if (StepRead(&rc, &g, false) == SSF_FSR_OUTCOME_END) break; } }
-    else RCInit(&rc, SSF_FSR_FROM_LAST, 0);
-    through = SSFFSRTell(&rc.r);
-    CHAdd(c, through);
-    SSFFSRStat(&g_vol, &st); endBefore = st.endOffset;
-    OpBegin();
-    g_inWrite = true;
-    ok = SSFFSRService(&g_vol, c, through, &oc);
-    g_inWrite = false;
-    fired = FailFired();
-    s_svc++;
-    T("Service c%u through %llu (cursor %llu) -> %s%s", c, (unsigned long long)through,
-      (unsigned long long)g_cur[c], OC(oc), Off() ? " [off]" : "");
-    if (ok)
-    {
-        CHECK((oc == SSF_FSR_OUTCOME_OK) || (oc == SSF_FSR_OUTCOME_UNCHANGED), "Service true %s", OC(oc));
-        if (Strict() || (g_mode == M_EXACT))
-        {
-            CHECK((oc == SSF_FSR_OUTCOME_OK) == (through > g_cur[c]), "Service %s: through %llu model "
-                  "cursor %llu", OC(oc), (unsigned long long)through, (unsigned long long)g_cur[c]);
-        }
-        if (oc == SSF_FSR_OUTCOME_OK)
-        { CHECK(SSFFSRServiceTell(&g_vol, c) == through, "ServiceTell after Service"); g_cur[c] = through;
-          g_backOk = false; }
-        TrackHead();
-        SSFFSRStat(&g_vol, &st); g_prevEnd = st.endOffset; if (st.endOffset > g_maxEnd) g_maxEnd = st.endOffset;
-    }
-    else
-    {
-        CheckFailAllowed("Service", fired, oc, false);
-        CHECK(g_npSvc < 4096, "pending full");
-        g_pSvc[g_npSvc].c = c; g_pSvc[g_npSvc].through = through; g_npSvc++;
-        if (!Off()) { TrackHead(); CHECK(SSFFSRServiceTell(&g_vol, c) == g_cur[c] || !Strict(),
-                                         "failed Service moved the cursor"); BackNote(endBefore); }
-    }
-    if (Off()) { AfterCut(); return; }
-    if (Strict()) CheckCursorsEqualModel("after Service");
-}
-
-static void OpReset(void)
-{
-    SSFFSROutcome_t oc = SSF_FSR_OUTCOME_MAX; SSFFSRStat_t st; bool ok, fired; int c;
-    bool wasEmpty, wasClosed = g_vol.isHeadClosed; uint64_t floor;
-
-    SSFFSRStat(&g_vol, &st);
-    floor = st.endOffset;
-    wasEmpty = (st.startOffset == st.endOffset);
-    for (c = 0; c < 4; c++) { if (g_vol.serviceCursor[c] != st.endOffset) wasEmpty = false; }
-    for (c = 0; c < 4; c++) { CHAdd(c, st.endOffset); CHAdd(c, g_vol.headStart + (SS - RA)); }
-    OpBegin();
-    g_inWrite = true;
-    ok = SSFFSRReset(&g_vol, &oc);
-    g_inWrite = false;
-    fired = FailFired();
-    s_resets++;
-    T("Reset -> %s%s", OC(oc), Off() ? " [off]" : "");
-    if (ok)
-    {
-        SSFFSRStat(&g_vol, &st);
-        CHECK((oc == SSF_FSR_OUTCOME_OK) || (oc == SSF_FSR_OUTCOME_UNCHANGED), "Reset true %s", OC(oc));
-        CHECK((oc == SSF_FSR_OUTCOME_UNCHANGED) ? wasEmpty : (!wasEmpty || wasClosed),
-              "Reset %s but wasEmpty %d wasClosed %d", OC(oc), wasEmpty, wasClosed);
-        /* no failed append from before it may be read after it (F7-01) */
-        if (Strict()) g_npApp = 0;
-        CHECK(st.startOffset == st.endOffset, "Reset left records");
-        CHECK(st.endOffset >= floor, "Reset moved the end back");
-        TrackHead();
-        if (oc == SSF_FSR_OUTCOME_OK)
-        {
-            g_backOk = false;
-            ClearModelToEmpty(st.startOffset);
-            for (c = 0; c < NCONS; c++)
-            { CHECK(SSFFSRServiceTell(&g_vol, (uint8_t)c) == st.endOffset, "Reset cursor %d", c); }
-        }
-        g_prevStart = st.startOffset; g_prevEnd = st.endOffset;
-        if (st.endOffset > g_maxEnd) g_maxEnd = st.endOffset;
-    }
-    else
-    {
-        CheckFailAllowed("Reset", fired, oc, false);
-        g_pReset = true; g_pResetFloor = floor;
-        if (!Off()) TrackHead();
-    }
-    if (Off()) { AfterCut(); return; }
-    if (Strict()) CheckCursorsEqualModel("after Reset");
-}
-
-static void OpTask(void)
-{
-    SSFFSROutcome_t oc = SSF_FSR_OUTCOME_MAX; bool more = true, ok = true, fired; int guard = 0;
-    bool loop = (rnd(2) == 0);
-    OpBegin();
-    do {
-        ok = SSFFSRTask(&g_vol, &more, &oc);
-        CHECK(++guard < 100, "Task never finishes");
-        if (ok) CHECK((oc == SSF_FSR_OUTCOME_OK) || (oc == SSF_FSR_OUTCOME_UNCHANGED), "Task true %s", OC(oc));
-        else CHECK(!more, "Task false with moreWork");
-        if (more) CHECK(oc == SSF_FSR_OUTCOME_OK, "Task moreWork with %s", OC(oc));
-    } while (loop && ok && more);
-    fired = FailFired();
-    T("Task%s -> %s more %d", loop ? " loop" : "", OC(oc), more);
-    if (!ok) { CheckFailAllowed("Task", fired, oc, true); g_silentOut = 0; }
-    if (Off()) AfterCut();
-}
-
-static void OpTailRead(void)
-{
-    Got g; uint32_t k; SSFFSROutcome_t oc = SSF_FSR_OUTCOME_MAX;
-    if (!g_tail.valid) RCInit(&g_tail, (SSFFSRFrom_t)rnd(4), (uint8_t)rnd((uint32_t)NCONS));
-    for (k = 1 + rnd(8); k > 0; k--)
-    { oc = StepRead(&g_tail, &g, false); if (oc == SSF_FSR_OUTCOME_END) break; }
-    T("TailRead -> %s tell %llu", OC(oc), (unsigned long long)SSFFSRTell(&g_tail.r));
-    if (rnd(40) == 0) g_tail.valid = false;
-}
-
-static void OpRemount(void)
-{
-    T("Unmount+Mount");
-    Unmount();
-    if ((g_mode != M_CLEAN) && (rnd(3) == 0))
-    { g_outAt = rnd(2) ? rnd(12) : rnd(120); g_outLen = 1u + (rnd(2) ? rnd(6) : rnd(200)); }
-    g_tail.valid = false;
-    MountAndVerify();
+    g_isBad = true;
+    if (Rnd(2u) == 0) (void)SSFFSSimSetBadErase(&g_sim, p * SS);
+    else (void)SSFFSSimSetBadProgram(&g_sim, (p * SS) + ((Rnd(SS / PU)) * PU));
+    T("sector %u bad", (unsigned)p);
 }
 
 static void OpFormat(void)
 {
-    SSFFSROutcome_t oc; int key; bool reuse = false, ok, fired; uint64_t hs;
+    SSFFSROutcome_t outcome;
+    bool isFormatted;
 
-    /* a fresh read-only Mount gives the flash's true head start for the landed test */
-    Unmount(); g_tail.valid = false;
-    MountAndVerify();
-    if (!g_mounted) return;
-    hs = g_vol.headStart;
     Unmount();
-    key = ENC_BUILD ? ((int)rnd(3) - 1) : -1;      /* -1, 0, 1 */
-    if (ENC_BUILD && (key == g_key) && (key >= 0) && (rnd(3) == 0)) reuse = true;
-    g_pf.active = true; g_pf.key = key; g_pf.threshold = hs + SS;
-    if (key < 0) g_everUnenc = true;
-    { int c; for (c = 0; c < 4; c++) CHAdd(c, hs + SS); }
-    if (key != g_key) g_keyHistoryMixed = true;
-    OpBegin();
-    ok = FormatKey(key, reuse, &oc);
-    fired = FailFired();
-    T("Format key %d%s -> %s%s", key, reuse ? " (same salt)" : "", OC(oc), Off() ? " [off]" : "");
-    if (!ok) CheckFailAllowed("Format", fired, oc, false);
-    if (Off()) s_cuts++;
-    /* Past a bad sector it erases older sectors before its header lands */
-    g_fmtHurt = g_isBad && !ok;
-    MountAndVerify();
-    g_fmtHurt = false;
-    if (ok && g_mounted && Strict())
+    Arm();
+    isFormatted = SSFFSRFormat(&g_sim, g_n, g_isKeyed ? g_key : NULL,
+                               g_isKeyed ? sizeof(g_key) : 0, g_isKeyed ? g_salt : NULL, &outcome);
+    if (WasCut() || (isFormatted == false))
     {
-        SSFFSRStat_t st; SSFFSRStat(&g_vol, &st);
-        CHECK((g_first == g_nrec) && (st.startOffset == st.endOffset) && (g_key == key),
-              "Format returned true but the old volume mounts");
-    }
-}
-
-/* ------------------------------------------------------------------------------------------ */
-/* Decay                                                                                      */
-static void Blast(uint32_t a, uint32_t b)   /* damaged flash bytes [a, b) */
-{
-    uint16_t s = (uint16_t)(a / SS); uint32_t pa = a % SS, pb = pa + (b - a); long i;
-    long dist = g_openCount - g_sectOpen[s]; bool inRing = (dist >= 0) && (dist <= (long)(g_n - 2));
-    bool killLater = false; bool inData = false;
-
-    if (s >= g_n) return;
-    if (pa < RA)
-    {
-        if (!inRing) return;
-        /* sector header: the head loses its records; a window sector loses itself and older */
-        for (i = g_first; i < g_nrec; i++)
-        {
-            if (s == g_vol.head) { if (g_recs[i].openIdx == g_sectOpen[s]) g_recs[i].lost = true; }
-            else if (g_recs[i].openIdx <= g_sectOpen[s]) g_recs[i].lost = true;
-        }
-        if (pb <= RA) return;
-        pa = RA;
-    }
-    for (i = g_first; i < g_nrec; i++)
-    {
-        Rec *r = &g_recs[i];
-        if ((r->sector != s) || (r->openIdx != g_sectOpen[s])) continue;
-        if ((pa < r->pos + r->fsize) && (pb > r->pos))
-        {
-            r->lost = true; inData = true;
-            if (pa < r->pos + 8u) killLater = true;              /* its record header */
-            if (pb > r->pos + r->fsize) killLater = true;        /* runs into what follows */
-        }
-    }
-    if (!inData) killLater = true;       /* service record, gap or tail: unknown structure */
-    if (killLater)
-    {
-        for (i = g_first; i < g_nrec; i++)
-        { Rec *r = &g_recs[i];
-          if ((r->sector == s) && (r->openIdx == g_sectOpen[s]) && (r->pos + r->fsize > pa)) r->lost = true; }
-    }
-}
-
-static uint32_t PickDecayAddr(void)
-{
-    uint16_t s; uint32_t p, r = rnd(100);
-    if (r < 40) s = g_vol.head;
-    else if (r < 80) s = (uint16_t)((g_vol.head + g_n - 1u - rnd(g_n - 1u)) % g_n);
-    else s = (uint16_t)rnd(g_n);
-    r = rnd(100);
-    if (r < 25) p = rnd(RA);
-    else if ((r < 60) && (g_nrec > g_first))
-    {   /* inside a model record */
-        Rec *rec = &g_recs[g_first + (long)rnd((uint32_t)(g_nrec - g_first))];
-        s = rec->sector; p = rec->pos + rnd(rec->fsize);
-    }
-    else if ((r < 80) && (s == g_vol.head)) p = RA + rnd(g_vol.headPos - RA + 16u);
-    else p = rnd(SS);
-    if (p >= SS) p = SS - 1u;
-    return (uint32_t)s * SS + p;
-}
-
-static void OpDecayExact(void)
-{
-    SSFFSROutcome_t oc; bool more = true; int guard = 0; uint32_t addr; long i; uint8_t bit;
-    bool unread = (rnd(100) < 30); long lostN = 0;
-
-    /* quiescent: RAM as flash (a failed sector open may have landed), no erase in flight */
-    Unmount(); MountAndVerify();
-    if (!g_mounted) return;
-    while (more && SSFFSRTask(&g_vol, &more, &oc)) { CHECK(++guard < 100, "Task never finishes"); }
-    SSFFSSimIsBusy(&g_sim);
-    if (g_sim.isErasing) return;
-    Verify(false);
-    addr = PickDecayAddr(); bit = (uint8_t)rnd(8);
-    for (i = g_first; i < g_nrec; i++) g_recs[i].lost = false;
-    if (unread)
-    {
-        uint32_t u = addr - (addr % PU);
-        if (SSFFSSimSetUnreadable(&g_sim, addr) == false) return;
-        Blast(u, u + PU);
-        T("DECAY unreadable unit at %u (sector %u pos %u) head %u", u, u / SS, u % SS, g_vol.head);
+        /* A part of the old log, or nothing (RN07): formatted again */
+        T("format: cut or failed");
+        if (isFormatted == false) SSFFSSimDisarm(&g_sim);
+        FormatFresh("after a Format that did not end");
     }
     else
     {
-        if (g_sim.decayedCount >= SSF_FS_SIM_MAX_DECAYED) return;
-        SSFFSSimFlipBit(&g_sim, addr, bit);
-        Blast(addr, addr + 1u);
-        T("DECAY flip bit %u at %u (sector %u pos %u) head %u headPos %u", bit, addr, addr / SS,
-          addr % SS, g_vol.head, g_vol.headPos);
+        SSFFSSimDisarm(&g_sim);
+        s_formats++;
+        Forget();
+        memset(g_isHeader, 0, sizeof(g_isHeader));
+        g_isHeader[0] = true;
+        T("format");
     }
-    s_decay++;
-    g_tail.valid = false;
-    /* in this mount */
-    ReadAll(SSF_FSR_FROM_OLDEST, 0, false);
-    CheckPresentExceptBlast("same mount");
-    /* after a remount */
+    MountOrFormat();
+}
+
+static void History(void)
+{
+    uint8_t simSeed[SSF_PRNG_ENTROPY_SIZE];
+    uint32_t r;
+    uint8_t c;
+    long badAt = -1;
+
+    memset(g_mem, 0xff, sizeof(g_mem));
+    g_n = (uint16_t)(SSF_FSR_MIN_SECTORS + Rnd(MAXSECT - SSF_FSR_MIN_SECTORS + 1u));
+    g_isKeyed = ENC_BUILD && (Rnd(3u) != 0);
+    for (r = 0; r < sizeof(g_key); r++) g_key[r] = (uint8_t)R64();
+    for (r = 0; r < sizeof(g_salt); r++) g_salt[r] = (uint8_t)R64();
+    SSFFSSimInit(&g_sim, g_mem, (size_t)g_n * SS, g_n, SS, PU, NULL);
+    for (r = 0; r < sizeof(simSeed); r++) simSeed[r] = (uint8_t)R64();
+    SSFFSSimSetSeed(&g_sim, simSeed, sizeof(simSeed));
+    if (g_mode != M_ALL) SSFFSSimTrackUnits(&g_sim, g_units, sizeof(g_units));
+    memset(&g_vol, 0, sizeof(g_vol));
+    g_isMounted = false;
+    g_isBad = false;
+    g_isOver = false;
+    g_isFlaky = false;
+    memset(g_isHit, 0, sizeof(g_isHit));
+    g_recCount = 0;
+    g_recLive = 0;
+    for (c = 0; c < SSF_FSR_CURSOR_SLOTS; c++) g_valCount[c] = 0;
+    FormatFresh("new");
+    CHECK((g_isOver == false) && Mount(), "Mount of a new volume failed");
+    if (((g_mode == M_FAILS) || (g_mode == M_ALL)) && (Rnd(4u) == 0)) badAt = (long)Rnd(g_ops);
+
+    for (g_op = 0; g_op < g_ops; g_op++)
+    {
+        if (g_op == badAt) OpBad();
+        if (g_isMounted == false) MountOrFormat();
+        if (g_isOver || (g_isMounted == false)) break;
+        r = Rnd(100u);
+        if (r < 60u) OpAppend();
+        else if (r < 82u) OpClient();
+        else if (r < 88u) Verify("in RAM");
+        else if (r < 94u) { T("remount"); MountOrFormat(); }
+        else if (r < 95u) { WrongKey(); if (g_isMounted == false) MountOrFormat(); }
+        else if (r < 96u) OpFormat();
+        else if ((g_mode == M_DECAY) || (g_mode == M_ALL)) OpDecay();
+    }
+    if (g_isMounted) Verify("at the end");
     Unmount();
-    g_inDecay = true;
-    MountAndVerify();     /* may end in a fresh volume: then the model is empty */
-    g_inDecay = false;
-    if (!g_mounted) return;
-    ReadAll(SSF_FSR_FROM_OLDEST, 0, false);
-    CheckPresentExceptBlast("after remount");
-    /* resync: survivors only, ring distances from the mounted head */
-    {
-        long w = g_first;
-        for (i = g_first; i < g_nrec; i++)
-        {
-            if (!g_recs[i].seen) { lostN++; continue; }
-            g_recs[w] = g_recs[i]; w++;
-        }
-        g_nrec = w; s_blastLost += (uint64_t)lostN;
-        g_openCount += 100;
-        for (i = 0; i < g_n; i++) g_sectOpen[i] = g_openCount - (long)((g_vol.head + g_n - (uint16_t)i) % g_n);
-        for (i = g_first; i < g_nrec; i++) g_recs[i].openIdx = g_sectOpen[g_recs[i].sector];
-        g_prevHead = g_vol.head;
-        T("  decay: %ld model records lost, %ld remain", lostN, g_nrec - g_first);
-    }
-}
-
-/* marginal bits: a flip that reads back as it was some ops later */
-typedef struct { uint32_t addr; uint8_t bit; long due; bool on; } Marg;
-static Marg g_marg[8];
-static void MarginalTick(void)
-{
-    int i;
-    for (i = 0; i < 8; i++)
-    {
-        if (g_marg[i].on && (g_opNo >= g_marg[i].due))
-        {
-            g_marg[i].on = false;
-            if (g_sim.decayedCount < SSF_FS_SIM_MAX_DECAYED)
-            { SSFFSSimFlipBit(&g_sim, g_marg[i].addr, g_marg[i].bit);
-              T("CHAOS marginal bit at %u flips back", g_marg[i].addr); }
-        }
-    }
-}
-static void OpDecayChaos(void)
-{
-    uint32_t addr = PickDecayAddr(), r = rnd(100);
-    if (r < 20)
-    {
-        int i; uint8_t bit = (uint8_t)rnd(8);
-        if (rnd(2)) addr = (addr / SS) * SS + rnd(RA);        /* half of them in a sector header */
-        for (i = 0; i < 8; i++) { if (!g_marg[i].on) break; }
-        if ((i < 8) && (g_sim.decayedCount < SSF_FS_SIM_MAX_DECAYED))
-        { SSFFSSimFlipBit(&g_sim, addr, bit); g_marg[i].on = true; g_marg[i].addr = addr;
-          g_marg[i].bit = bit; g_marg[i].due = g_opNo + 1 + (long)rnd(12);
-          T("CHAOS marginal flip at %u (sector %u pos %u) until op %ld", addr, addr / SS, addr % SS, g_marg[i].due); s_decay++; }
-    }
-    else if (r < 45)
-    { if (g_sim.decayedCount < SSF_FS_SIM_MAX_DECAYED)
-      { SSFFSSimFlipBit(&g_sim, addr, (uint8_t)rnd(8)); T("CHAOS flip at %u", addr); s_decay++; } }
-    else if (r < 60) { if (SSFFSSimSetUnreadable(&g_sim, addr)) { T("CHAOS unreadable at %u", addr); s_decay++; } }
-    else if ((r < 85) || getenv("NOFLIP")) { SSFFSSimReadFaultAt(&g_sim, addr, rnd(3), SSF_FS_SIM_READ_FAULT_FAIL);
-                       T("CHAOS read fault FAIL at %u", addr); s_decay++; }
-    else { (void)SSFFSSimReadFaultAdd(&g_sim, addr, rnd(3), SSF_FS_SIM_READ_FAULT_FLIP, (uint8_t)rnd(8));
-           T("CHAOS read fault FLIP at %u", addr); s_decay++; }
-}
-
-/* exact mode: a transient read failure must lose nothing */
-static void OpReadFaultExact(void)
-{
-    uint32_t addr = PickDecayAddr();
-    SSFFSSimReadFaultAt(&g_sim, addr, rnd(2), SSF_FS_SIM_READ_FAULT_FAIL);
-    T("READ FAULT (transient FAIL) at %u (sector %u pos %u)", addr, addr / SS, addr % SS);
-    s_decay++;
-}
-
-/* ------------------------------------------------------------------------------------------ */
-/* A unit that never programs, or with 4 sectors or more a sector that never erases, does not stop */
-/* the log, also with a Mount before each Append (LR15; J1-05, J1-06). The model is done with: only the outcomes count                                 */
-static void GoesOn(void)
-{
-    static uint8_t d[40];
-    SSFFSROutcome_t oc; uint32_t at, i, run = 0; bool isDead = (rnd(2) == 0), isBoots = (rnd(3) != 0);
-
-    if (!g_mounted || (g_mode == M_CHAOS)) return;
-    SSFFSSimDisarm(&g_sim);
-    /* The next record's place, or one of the first in any sector */
-    if (rnd(2) && (g_vol.headPos < SS)) at = ((uint32_t)g_vol.head * SS) + g_vol.headPos;
-    else at = (rnd(g_n) * SS) + SSF_FSR_RECORD_AREA + rnd(64);
-    at -= at % SSF_FSR_PROGRAM_UNIT;
-    if ((g_n >= 4u) && !g_isBad && (rnd(3) == 0))
-    {
-        at -= at % SS;
-        if (!SSFFSSimSetBadErase(&g_sim, at)) return;
-        T("GOES ON: the sector at %u never erases again", at);
-    }
-    else if (!SSFFSSimSetBadProgramKind(&g_sim, at, isDead ? SSF_FS_SIM_FAIL_CLEAN : SSF_FS_SIM_FAIL_TORN)) return;
-    T("GOES ON: the unit at %u never programs again%s%s", at, isDead ? ", nothing lands" : "",
-      isBoots ? ", a Mount before each Append" : "");
-    for (i = 0; i < 60; i++)
-    {
-        if (isBoots)
-        {
-            Unmount();
-            g_mounted = MountKey(g_key, &oc);
-            CHECK(g_mounted, "GOES ON: Mount gave %s", OC(oc));
-        }
-        (void)SSFFSRAppend(&g_vol, d, (SSF_FSR_MAX_RECORD < sizeof(d)) ? SSF_FSR_MAX_RECORD : sizeof(d), &oc);
-        run = (oc == SSF_FSR_OUTCOME_OK) ? 0 : (run + 1u);
-        CHECK(run <= 4u, "STUCK: %u Appends in a row gave %s", run, OC(oc));
-    }
-}
-
-static void History(uint64_t seed, long nops)
-{
-    long i; int c; uint32_t r; bool cuts = true;
-    /* One history in four loses a sector for good; drawn apart, so the others keep their runs */
-    uint64_t badDraw = Mix(seed + 0xbadul); long badAt = -1;
-
-    g_seed = seed; g_rng = Mix(seed) | 1u; g_opNo = 0; g_trc = 0;
-    R64(); R64();
-    g_n = (uint16_t)((rnd(10) < 5) ? 3 : (3 + rnd(MAXSECT - 2)));
-    memset(g_ea, 0, sizeof(EA) * EA_CAP); memset(g_ne, 0, sizeof(NE) * NE_CAP); g_nne = 0;
-    g_nrec = g_first = 0; g_serial = 0; g_npApp = g_npSvc = 0; g_nEverP = 0; g_pReset = false;
-    g_pf.active = false; g_silentOut = 0; g_openCount = 0; g_maxEnd = 0; g_mountCtr = 0;
-    g_prevStart = g_prevEnd = 0; g_backOk = false; g_keyHistoryMixed = false; g_prevKey = -2; g_tail.valid = false;
-    for (c = 0; c < 4; c++) g_nch[c] = 0;
-    for (c = 0; c < MAXSECT; c++) g_sectOpen[c] = -1000000;
-    for (c = 0; c < 3; c++) { for (i = 0; i < 32; i++) g_keys[c][i] = (uint8_t)R64(); }
-    g_key = ENC_BUILD ? ((int)rnd(3) - 1) : -1;
-    if (g_key > 1) g_key = 1;
-    g_mounted = false; g_cutLen = 0; memset(g_marg, 0, sizeof(g_marg));
-    InitDevice();
-    g_everUnenc = (g_key < 0);
-    if ((badDraw & 3u) == 0) badAt = (long)((badDraw >> 8) % (uint64_t)((nops / 2) + 1));
-    T("history seed %llu n %u key %d", (unsigned long long)seed, g_n, g_key);
-    FreshVolume("start");
-
-    for (i = 0; i < nops; i++)
-    {
-        g_opNo = i + 1; s_ops++;
-        if (i == badAt)
-        {
-            uint32_t s = (uint32_t)((badDraw >> 40) % g_n);
-            (void)SSFFSSimSetBadErase(&g_sim, s * SS); g_isBad = true; s_badSect++;
-            g_badSect = (uint16_t)s;
-            T("sector %u never erases again", s);
-        }
-        if (g_mode == M_CHAOS) MarginalTick();
-        if (!g_mounted) { FreshVolume("not mounted"); continue; }
-        r = rnd(1000);
-        if (r < 430) OpAppend(false);
-        else if (r < 470) { uint32_t k = 5 + rnd(60); T("burst %u", k);
-                            while (k-- && g_mounted) { OpAppend(true); } }
-        else if (r < 570) OpTailRead();
-        else if (r < 690) OpService();
-        else if (r < 705) OpReset();
-        else if (r < 765) OpTask();
-        else if (r < 800) OpRemount();
-        else if (r < 810) OpFormat();
-        else if (r < 830) { uint32_t p = rnd(4); SSFFSSimSetEraseBusy(&g_sim, p); T("EraseBusy %u", p); }
-        else if (r < 880)
-        {
-            if (cuts)
-            { uint32_t k = rnd(3) ? rnd(8) : rnd(40); SSFFSSimCut_t kind = (SSFFSSimCut_t)rnd((uint32_t)SSF_FS_SIM_CUT_MAX);
-              SSFFSSimCutAt(&g_sim, k, kind); T("arm cut at %u kind %d", k, (int)kind); }
-        }
-        else if (r < 895)
-        {
-            SSFFSSimCut_t kind = (SSFFSSimCut_t)rnd((uint32_t)SSF_FS_SIM_CUT_MAX);
-            T("CutNow kind %d (erasing %d)", (int)kind, g_sim.isErasing);
-            if (g_sim.isErasing && (kind != SSF_FS_SIM_CUT_CLEAN)) { g_cutOff = g_sim.busyOffset; g_cutLen = SS; }
-            SSFFSSimCutNow(&g_sim, kind); g_tail.valid = false; AfterCut();
-        }
-        else if (r < 940)
-        {
-            if ((g_mode == M_FAIL) || (g_mode == M_CHAOS))
-            { uint32_t k = rnd(3) ? rnd(8) : rnd(30); SSFFSSimFail_t kind = (SSFFSSimFail_t)rnd((uint32_t)SSF_FS_SIM_FAIL_MAX);
-              (void)FailFired; SSFFSSimFailKindAt(&g_sim, k, kind); T("arm fail at %u kind %d", k, (int)kind); }
-            else if (g_mode == M_EXACT) { if (rnd(3) == 0) OpReadFaultExact(); }
-        }
-        else if (r < 975)
-        {
-            if (g_mode == M_EXACT) OpDecayExact();
-            else if (g_mode == M_CHAOS) OpDecayChaos();
-            else Verify(false);
-        }
-        else { if ((g_mode == M_CHAOS) && rnd(2)) OpDecayChaos(); Verify(false); }
-        if (!g_mounted) continue;
-        if (Off()) { g_tail.valid = false; AfterCut(); }
-    }
-    g_opNo = nops + 1;
-    if (g_mounted) { Verify(false); Unmount(); }
-    MountAndVerify();
-    GoesOn();
-    Unmount();
-    /* A cut that found the simulator's table of unreadable units full was weaker than asked */
-    CHECK(g_sim.counters.unreadableDropped == 0, "DROPPED: %llu unreadable marks of cuts dropped",
-          (unsigned long long)g_sim.counters.unreadableDropped);
+    CHECK((g_sim.counters.unreadableDropped == 0), "DROPPED: a cut marked fewer units than drawn");
+    SSFFSSimDeInit(&g_sim);
     s_hist++;
 }
 
 int main(int argc, char **argv)
 {
-    uint64_t seed = 1; long count = 1, nops = 600; int i; double secs = 0; time_t t0 = time(NULL);
-    long done = 0;
+    uint64_t seed = 1;
+    uint64_t count = 100;
+    uint64_t h;
+    int i;
+    uint8_t c;
 
     for (i = 1; i < argc; i++)
     {
-        if (!strcmp(argv[i], "--seed")) seed = strtoull(argv[++i], NULL, 0);
-        else if (!strcmp(argv[i], "--count")) count = atol(argv[++i]);
-        else if (!strcmp(argv[i], "--ops")) nops = atol(argv[++i]);
-        else if (!strcmp(argv[i], "--mode")) g_mode = atoi(argv[++i]);
-        else if (!strcmp(argv[i], "--secs")) secs = atof(argv[++i]);
-        else if (!strcmp(argv[i], "-v")) g_verbose = true;
-        else if (!strcmp(argv[i], "--strict-last")) g_lastLenient = false;
-        else if (!strcmp(argv[i], "--strict-dd")) g_strictDD = true;
-        else if (!strcmp(argv[i], "--strict-cur")) g_strictCur = true;
-        else { printf("usage: --seed S --count N --ops K --mode 1..4 --secs T -v\n"); return 3; }
+        if ((strcmp(argv[i], "--seed") == 0) && ((i + 1) < argc))
+        { seed = strtoull(argv[++i], NULL, 0); }
+        else if ((strcmp(argv[i], "--count") == 0) && ((i + 1) < argc))
+        { count = strtoull(argv[++i], NULL, 0); }
+        else if ((strcmp(argv[i], "--ops") == 0) && ((i + 1) < argc)) g_ops = atol(argv[++i]);
+        else if ((strcmp(argv[i], "--mode") == 0) && ((i + 1) < argc)) g_mode = atoi(argv[++i]);
+        else if (strcmp(argv[i], "-v") == 0) g_verbose = true;
+        else { fprintf(stderr, "usage: %s [--seed S] [--count N] [--ops OPS] [--mode 1..4] [-v]\n",
+                       argv[0]); return 2; }
     }
+    if ((g_mode < M_CUTS) || (g_mode > M_ALL) || (g_ops < 1)) return 2;
+    g_rec = calloc(MAXRECS, sizeof(Rec_t));
+    g_seen = calloc(MAXRECS, 1u);
+    for (c = 0; c < SSF_FSR_CURSOR_SLOTS; c++) g_val[c] = calloc(MAXVALS, sizeof(uint64_t));
+    if ((g_rec == NULL) || (g_seen == NULL)) return 2;
     atexit(AtExit);
-    g_mem = malloc((size_t)MAXSECT * SS);
-    g_units = malloc(((size_t)MAXSECT * SS / PU + 7u) / 8u);
-    g_recs = malloc(sizeof(Rec) * MAXRECS); g_got = malloc(sizeof(Got) * MAXRECS);
-    g_ea = malloc(sizeof(EA) * EA_CAP); g_ne = malloc(sizeof(NE) * NE_CAP);
-    for (done = 0; done < count; done++)
+    for (h = 0; h < count; h++)
     {
-        if ((secs > 0) && (difftime(time(NULL), t0) >= secs)) break;
-        /* ops per history vary with the seed */
-        History(seed + (uint64_t)done, nops / 2 + (long)(Mix(seed + (uint64_t)done) % (uint64_t)(nops + 1)));
+        g_seed = seed + h;
+        g_rng = (g_seed * 0x2545f4914f6cdd1dull) ^ ((uint64_t)g_mode << 56);
+        g_trCount = 0;
+        History();
     }
-    g_done = true;
-    printf("PASS PU=%u SS=%u MAXREC=%u CONS=%d ENC=%d WORK=%u mode=%d seeds=%llu..%llu histories=%llu "
-           "ops=%llu cuts=%llu failsFired=%llu mounts=%llu appendOk=%llu appendFail=%llu opens=%llu "
-           "svc=%llu resets=%llu formats=%llu verifies=%llu recsRead=%llu pendLanded=%llu "
-           "resetLanded=%llu fmtLanded=%llu encStreams=%llu decay=%llu blastLost=%llu "
-           "mountFail(NF/KEY/DEV)=%llu/%llu/%llu doubleDEVICE=%llu softCur=%llu wrongKeyProbes=%llu "
-           "gaps(CORRUPT/AUTH/LOST)=%llu/%llu/%llu END/BUF_TOO_SMALL-moved=%llu F1-lastNotEnd=%llu KEY-with-one-key=%llu CORRUPT-tell-unchanged=%llu badSectors=%llu\n",
-           PU, SS, MAXREC, NCONS, (int)ENC_BUILD, (unsigned)SSF_FSR_WORK_BUF_SIZE, g_mode,
-           (unsigned long long)seed, (unsigned long long)(seed + (uint64_t)done - 1u),
-           (unsigned long long)s_hist, (unsigned long long)s_ops, (unsigned long long)s_cuts,
-           (unsigned long long)s_failsFired, (unsigned long long)s_mounts,
-           (unsigned long long)s_appOk, (unsigned long long)s_appFail, (unsigned long long)s_opens,
-           (unsigned long long)s_svc, (unsigned long long)s_resets, (unsigned long long)s_formats,
-           (unsigned long long)s_verifies, (unsigned long long)s_recsRead,
-           (unsigned long long)s_pendLanded, (unsigned long long)s_resetLanded,
-           (unsigned long long)s_fmtLanded, (unsigned long long)s_enc, (unsigned long long)s_decay,
-           (unsigned long long)s_blastLost, (unsigned long long)s_mountFailNF,
-           (unsigned long long)s_mountFailKey, (unsigned long long)s_mountFailDev,
-           (unsigned long long)s_doubleDev, (unsigned long long)s_softCur,
-           (unsigned long long)s_wrongKeyChk, (unsigned long long)s_corrupt,
-           (unsigned long long)s_authfail, (unsigned long long)s_lost, (unsigned long long)s_movedNoRec, (unsigned long long)s_lastNotEnd, (unsigned long long)s_keySingle, (unsigned long long)s_corruptNoMove,
-           (unsigned long long)s_badSect);
+    g_isDone = true;
+    printf("pass: mode %d, %llu histories from seed %llu: %llu appends (%llu failed or cut), %llu "
+           "opens, %llu cuts, %llu failures, %llu mounts (%llu failed), %llu formats, %llu reads, "
+           "%llu services, %llu CORRUPT, %llu LOST, %llu decays, %llu unacknowledged records "
+           "read\n",
+           g_mode, (unsigned long long)s_hist, (unsigned long long)seed,
+           (unsigned long long)s_appends, (unsigned long long)s_appendFails,
+           (unsigned long long)s_opens, (unsigned long long)s_cuts, (unsigned long long)s_fails,
+           (unsigned long long)s_mounts, (unsigned long long)s_mountFails,
+           (unsigned long long)s_formats, (unsigned long long)s_reads,
+           (unsigned long long)s_services, (unsigned long long)s_corrupt,
+           (unsigned long long)s_lost, (unsigned long long)s_decays,
+           (unsigned long long)s_maybeRead);
     return 0;
 }

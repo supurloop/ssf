@@ -1,0 +1,20 @@
+Control: Stat runs without the lock.
+Entry: RA18
+Caught-by: fsrace
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -942,13 +942,11 @@ void SSFFSRStat(SSFFSRVol_t *vol, SSFFSR
+     SSF_REQUIRE(vol->magic == SSF_FSR_INIT_MAGIC);
+     SSF_REQUIRE(statOut != NULL);
+ 
+-    SSF_FSR_THREAD_SYNC_ACQUIRE(vol);
+     memset(statOut, 0, sizeof(SSFFSRStat_t));
+     statOut->startOffset = SSF_FSR_FIRST(vol->oldest);
+     statOut->endOffset = _SSFFSREnd(vol);
+     statOut->sectorCount = vol->sectorCount;
+     statOut->encrypted = vol->encrypted;
+-    SSF_FSR_THREAD_SYNC_RELEASE(vol);
+ }
+ 
+ /* --------------------------------------------------------------------------------------------- */

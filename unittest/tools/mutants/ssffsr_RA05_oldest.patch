@@ -1,0 +1,15 @@
+Control: Opening a sector over the oldest one does not move the start of the log.
+Entry: RA05, RR06
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -727,7 +727,7 @@ static SSF_NOINLINE bool _SSFFSROpen(SSF
+     vol->isClosed = true;
+     /* The sector to erase held the sequence one ring below: the log starts after it from now */
+     if ((seq >= vol->sectorCount) && (vol->oldest < ((seq - vol->sectorCount) + 1u)))
+-    { vol->oldest = (seq - vol->sectorCount) + 1u; }
++    { }
+     if (SSF_FSR_PORT_ERASE(vol->ctx, _SSFFSRSectorAt(vol, seq)) == false) return false;
+     _SSFFSRHeaderEncode(vol, seq, hdr);
+     memset(&w, 0, sizeof(w));

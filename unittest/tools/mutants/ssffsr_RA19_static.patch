@@ -1,0 +1,15 @@
+Control: The blank check keeps its buffer in static RAM.
+Entry: RA19
+Caught-by: fsresources
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -511,7 +511,7 @@ static SSFFSRStep_t _SSFFSRRecBody(const
+ /* --------------------------------------------------------------------------------------------- */
+ static SSF_NOINLINE bool _SSFFSRIsBlank(const SSFFSRVol_t *vol, uint64_t seq, uint32_t pos)
+ {
+-    uint8_t work[SSF_FSR_WORK_BUF_SIZE];
++    static uint8_t work[SSF_FSR_WORK_BUF_SIZE];
+     uint32_t n;
+ 
+     SSF_REQUIRE(vol != NULL);

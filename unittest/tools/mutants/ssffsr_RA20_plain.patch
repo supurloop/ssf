@@ -1,0 +1,15 @@
+Control: The payload of a record with a key is written as it is.
+Entry: RA20
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -786,7 +786,7 @@ static SSF_NOINLINE bool _SSFFSRWriteRec
+ #endif
+     _SSFFSRWriterPut(&w, &hdr[0], 4, NULL, true);
+     _SSFFSRWriterPut(&w, &hdr[4], 4, NULL, false);
+-    _SSFFSRWriterPut(&w, data, len, ctrOpt, true);
++    _SSFFSRWriterPut(&w, data, len, NULL, true);
+ #if SSF_FSR_ENABLE_ENCRYPTION == 1
+     if (vol->encrypted)
+     {

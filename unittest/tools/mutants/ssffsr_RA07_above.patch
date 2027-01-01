@@ -1,0 +1,16 @@
+Control: A service record whose cursor is above its own place is used.
+Entry: RA07, RR08
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -559,8 +559,7 @@ static void _SSFFSRWalkNewest(SSFFSRVol_
+         {
+             value = _SSFFSRGet(svc, sizeof(svc));
+             /* Is the cursor not above its own record, and above the one known (RR08)? */
+-            if ((value <= ((vol->newest * SSF_FSR_SECTOR_SIZE) + pos)) &&
+-                (value > vol->cursor[rec.client])) vol->cursor[rec.client] = value;
++            if (value > vol->cursor[rec.client]) vol->cursor[rec.client] = value;
+         }
+         pos += rec.size;
+     }

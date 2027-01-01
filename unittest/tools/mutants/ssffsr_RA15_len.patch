@@ -1,0 +1,16 @@
+Control: A data record longer than the build's largest is taken.
+Entry: RA15, RR04
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -425,8 +425,7 @@ static SSFFSRStep_t _SSFFSRRecHead(const
+     /* Is it a data record of a length Append takes, or a service record of a client? */
+     if (recOut->type == SSF_FSR_REC_TYPE_DATA)
+     {
+-        if ((recOut->length < 1u) || (recOut->length > SSF_FSR_MAX_RECORD) ||
+-            (recOut->client != 0)) return SSF_FSR_STEP_REST;
++        if ((recOut->length < 1u) || (recOut->client != 0)) return SSF_FSR_STEP_REST;
+     }
+     else if ((recOut->type != SSF_FSR_REC_TYPE_SERVICE) ||
+              (recOut->length != SSF_FSR_SERVICE_LEN) || (recOut->client >= SSF_FSR_CURSOR_SLOTS))

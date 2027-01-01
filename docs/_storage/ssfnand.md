@@ -178,7 +178,7 @@ bool AppStorageInit(SSFFSOutcome_t *fsOut, SSFFSROutcome_t *fsrOut)
     if (SSFNANDMount(&_appNand, appNandDev, &_appGeo, _appParts, 2) == false) return false;
     if (SSFFSMount(&_appFS, SSFNANDGetPart(&_appNand, 0), 8, NULL, 0, fsOut))
     {
-        _appIsUp = SSFFSRMount(&_appFSR, SSFNANDGetPart(&_appNand, 1), 16, NULL, 0, NULL, fsrOut);
+        _appIsUp = SSFFSRMount(&_appFSR, SSFNANDGetPart(&_appNand, 1), 16, NULL, 0, fsrOut);
         if (_appIsUp) return true;
         SSFFSUnmount(&_appFS);
     }
@@ -239,8 +239,7 @@ option set to `0`. The simplest build is one wrapper file per module, compiled i
 module's `.c`. It sets the option before any SSF header, includes `ssfnand.h`, defines the
 macros, then includes the module. The unit tests build both modules this way
 ([`ssfnand_ssffs.c`](../../unittest/_storage/ssfnand_ssffs.c)). ssffsr's is the same with
-`SSF_FSR_` and `ssffsr.c`, but that it has two macros for the erase: `SSF_FSR_PORT_ERASE_START` is
-`SSFNANDEraseStart` and `SSF_FSR_PORT_IS_BUSY` is `SSFNANDIsBusy`.
+`SSF_FSR_` and `ssffsr.c`.
 
 <!-- doccheck: skip a whole source file: the option must precede ssfport.h -->
 ```c

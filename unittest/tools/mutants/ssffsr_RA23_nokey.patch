@@ -1,0 +1,14 @@
+Control: A key is taken for a volume without one, and none for one with.
+Entry: RA23
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -616,7 +616,6 @@ static SSFFSROutcome_t _SSFFSRFind(SSFFS
+     memcpy(vol->salt, &best[64], SSF_FSR_SALT_SIZE);
+     _SSFFSRBuildEncode(vol, hdr);
+     if (memcmp(hdr, best, SSF_FSR_BUILD_SIZE) != 0) return SSF_FSR_OUTCOME_MISMATCH;
+-    if (vol->encrypted != (keyOpt != NULL)) return SSF_FSR_OUTCOME_KEY;
+ #if SSF_FSR_ENABLE_ENCRYPTION == 1
+     if (keyOpt != NULL)
+     {

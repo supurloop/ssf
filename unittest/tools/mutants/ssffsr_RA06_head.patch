@@ -1,0 +1,14 @@
+Control: The CRC of a record header is not checked.
+Entry: RA06, RR04
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -417,7 +417,6 @@ static SSFFSRStep_t _SSFFSRRecHead(const
+     if (SSF_FSR_PORT_READ(vol->ctx, _SSFFSRSectorAt(vol, seq) + pos, hdr, sizeof(hdr)) == false)
+     { return SSF_FSR_STEP_REST; }
+     if (_SSFFSRIsAll(hdr, sizeof(hdr), SSF_FSR_ERASED)) return SSF_FSR_STEP_END;
+-    if (_SSFFSRGet(&hdr[4], 4) != SSFCRC32(hdr, 4, SSF_CRC32_INITIAL)) return SSF_FSR_STEP_REST;
+     memcpy(recOut->raw, hdr, sizeof(recOut->raw));
+     recOut->length = (uint16_t)_SSFFSRGet(&hdr[0], 2);
+     recOut->type = hdr[2];

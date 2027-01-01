@@ -1,0 +1,17 @@
+Control: A reader from a cursor is not walked to a record start.
+Entry: RA05, RR10
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -986,8 +986,8 @@ static void _SSFFSRPlace(const SSFFSRVol
+     SSF_REQUIRE((vol != NULL) && (reader != NULL));
+ 
+     target = (uint32_t)(reader->offset % SSF_FSR_SECTOR_SIZE);
+-    while ((pos < target) && (_SSFFSRRecHead(vol, seq, pos, &rec) == SSF_FSR_STEP_WHOLE))
+-    { pos += rec.size; }
++    pos = target;
++    (void)rec;
+     /* Do the records end below the place? Then the reader goes on after this sector */
+     if (pos < target) reader->offset = _SSFFSRAfter(vol, seq);
+     else reader->offset = (seq * SSF_FSR_SECTOR_SIZE) + pos;

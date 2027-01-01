@@ -1,0 +1,15 @@
+Control: Format returns true though an erase failed.
+Entry: RA09
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -867,7 +867,7 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t
+     }
+     _SSFFSRClearVol(&vol);
+     SSF_FSR_WIPE_STACK(keyOpt != NULL);
+-    return _SSFFSRResult(outcomeOutOpt, isGood ? SSF_FSR_OUTCOME_OK : SSF_FSR_OUTCOME_DEVICE);
++    return _SSFFSRResult(outcomeOutOpt, SSF_FSR_OUTCOME_OK);
+ }
+ 
+ /* --------------------------------------------------------------------------------------------- */

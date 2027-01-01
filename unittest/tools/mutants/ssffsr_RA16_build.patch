@@ -1,0 +1,14 @@
+Control: A volume of another geometry or version is mounted.
+Entry: RA16
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -615,7 +615,6 @@ static SSFFSROutcome_t _SSFFSRFind(SSFFS
+     memcpy(vol->kcv, &best[56], SSF_FSR_KCV_SIZE);
+     memcpy(vol->salt, &best[64], SSF_FSR_SALT_SIZE);
+     _SSFFSRBuildEncode(vol, hdr);
+-    if (memcmp(hdr, best, SSF_FSR_BUILD_SIZE) != 0) return SSF_FSR_OUTCOME_MISMATCH;
+     if (vol->encrypted != (keyOpt != NULL)) return SSF_FSR_OUTCOME_KEY;
+ #if SSF_FSR_ENABLE_ENCRYPTION == 1
+     if (keyOpt != NULL)

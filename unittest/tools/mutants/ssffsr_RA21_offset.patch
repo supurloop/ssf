@@ -1,0 +1,15 @@
+Control: The tag of a record does not cover its offset.
+Entry: RA21
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -291,7 +291,7 @@ static void _SSFFSRAssociated(uint64_t o
+ {
+     SSF_REQUIRE((raw != NULL) && (adOut != NULL));
+ 
+-    _SSFFSRPut(&adOut[0], offset, 8);
++    _SSFFSRPut(&adOut[0], 0, 8);
+     memcpy(&adOut[8], raw, 4);
+ }
+ #endif /* SSF_FSR_ENABLE_ENCRYPTION */

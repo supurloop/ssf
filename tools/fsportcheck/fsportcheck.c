@@ -4,8 +4,8 @@
 /* fsportcheck.c                                                                                 */
 /* Checks an ssffs or ssffsr port on real flash (spec T14). Build it as the module is built,     */
 /* with the same options and port macros; with SSF_FSPC_FOR_FSR 1 it checks the SSF_FSR_PORT_    */
-/* macros at ssffsr's geometry, else the SSF_FS_PORT_ macros at ssffs's, whose erase returns     */
-/* when it is done: no IS_BUSY, and what follows an erase needs no wait.                         */
+/* macros at ssffsr's geometry, else the SSF_FS_PORT_ macros at ssffs's. An erase returns when   */
+/* it is done: there is no IS_BUSY, and what follows an erase needs no wait.                     */
 /*                                                                                               */
 /* BSD-3-Clause License                                                                          */
 /* Copyright 2026 Supurloop Software LLC                                                         */
@@ -47,13 +47,13 @@
 #define SSF_FSPC_SECTOR_SIZE ((uint32_t)SSF_FSR_SECTOR_SIZE)
 #define SSF_FSPC_PROGRAM_UNIT ((uint32_t)SSF_FSR_PROGRAM_UNIT)
 #if !defined(SSF_FSR_PORT_READ) || !defined(SSF_FSR_PORT_PROGRAM) || \
-    !defined(SSF_FSR_PORT_ERASE_START) || !defined(SSF_FSR_PORT_IS_BUSY)
-#error Define the four SSF_FSR_PORT_ macros, as for ssffsr on the target.
+    !defined(SSF_FSR_PORT_ERASE)
+#error Define the three SSF_FSR_PORT_ macros, as for ssffsr on the target.
 #endif
 #define SSF_FSPC_READ(ctx, offset, buf, len) SSF_FSR_PORT_READ(ctx, offset, buf, len)
 #define SSF_FSPC_PROGRAM(ctx, offset, data, len) SSF_FSR_PORT_PROGRAM(ctx, offset, data, len)
-#define SSF_FSPC_ERASE_START(ctx, offset) SSF_FSR_PORT_ERASE_START(ctx, offset)
-#define SSF_FSPC_IS_BUSY(ctx) SSF_FSR_PORT_IS_BUSY(ctx)
+#define SSF_FSPC_ERASE_START(ctx, offset) SSF_FSR_PORT_ERASE(ctx, offset)
+#define SSF_FSPC_IS_BUSY(ctx) ((void)(ctx), false)
 #else
 #define SSF_FSPC_SECTOR_SIZE ((uint32_t)SSF_FS_SECTOR_SIZE)
 #define SSF_FSPC_PROGRAM_UNIT ((uint32_t)SSF_FS_PROGRAM_UNIT)

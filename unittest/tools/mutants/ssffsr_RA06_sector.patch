@@ -1,0 +1,15 @@
+Control: A reader does not check the header of a sector it comes to.
+Entry: RA06, RR10
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1023,7 +1023,7 @@ static SSFFSROutcome_t _SSFFSRRead(const
+         if ((pos <= SSF_FSR_HEADER_SIZE) || (reader->isPlaced == false))
+         {
+             /* Is the sector not in the log? */
+-            if (_SSFFSRIsSectorGood(vol, seq) == false)
++            if (false)
+             {
+                 reader->offset = _SSFFSRAfter(vol, seq);
+                 reader->isPlaced = true;

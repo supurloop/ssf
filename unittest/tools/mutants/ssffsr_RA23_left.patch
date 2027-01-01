@@ -1,0 +1,14 @@
+Control: A failed Mount leaves derived keys in the volume object.
+Entry: RA23, RR03
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -892,7 +892,6 @@ bool SSFFSRMount(SSFFSRVol_t *vol, void
+     /* Did Mount fail? Then no key material is left behind */
+     if (outcome != SSF_FSR_OUTCOME_OK)
+     {
+-        _SSFFSRClearVol(vol);
+         return _SSFFSRResult(outcomeOutOpt, outcome);
+     }
+     SSF_FSR_THREAD_SYNC_INIT(vol);

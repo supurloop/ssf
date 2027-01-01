@@ -32,16 +32,18 @@ Cases (the name selects it on the command line):
                                  volume, set up outside the measured call.
   fs-rewrite                     SSFFSWriteFile of a file's content again (UNCHANGED).
   fsr-mount, fsr-append,         SSFFSRMount, SSFFSRAppend, SSFFSRReadRecord on an encrypted
-  fsr-read                       volume; each secret is a key, a payload and a Mount seed.
+  fsr-read                       volume; each secret is a key and a payload.
   fsr-forged                     SSFFSRReadRecord of a record whose stored tag matches the true
-                                 one up to a byte that differs per secret (spec LS09).
+                                 one up to a byte that differs per secret, its CRC rewritten as
+                                 a forger would (RA25 of wip/ssffsr_standard.txt).
   fs-forged-dir                  SSFFSMount over two halves whose directory tag is forged that
                                  way, CRC rewritten (HA24 of wip/ssffs_standard.txt).
   fs-forged-data                 SSFFSReadFile over stored data forged in both halves with its
                                  CRC-32 kept, so that only the SIV check fails (HA24).
-  fsr-forged-head,               SSFFSRMount over a forged head header; a reader's first read
-  fsr-forged-header,             through a forged header of an older sector; SSFFSRMount over a
-  fsr-forged-mount               forged last record. CRCs rewritten as a forger would (LS09).
+  fsr-forged-head,               SSFFSRMount over a forged header of the newest sector; a
+  fsr-forged-header,             reader's first read through a forged header of the oldest;
+  fsr-forged-mount               SSFFSRMount over a forged cursor record, the one kind Mount
+                                 opens with the key. CRCs rewritten as a forger would (RA25).
                                  The CTR counter blocks of the storage cases are public, stored
                                  on flash, but follow from the secrets; ssfaesctr's increment
                                  takes a longer path when the low byte carries. The driver uses

@@ -111,19 +111,16 @@ static void _RaceFSOpen(RaceFS_t *fs, bool isKeyed)
 /* --------------------------------------------------------------------------------------------- */
 /* Formats and mounts an ssffsr volume over a fresh simulator.                                   */
 /* --------------------------------------------------------------------------------------------- */
-static void _RaceFSROpen(RaceFSR_t *fsr, bool isKeyed, uint8_t id)
+static void _RaceFSROpen(RaceFSR_t *fsr, bool isKeyed)
 {
     static const uint8_t salt[SSF_FSR_SALT_SIZE] = { 0xa5u };
-    uint8_t seed[SSF_FSR_SEED_SIZE];
     const uint8_t *key = isKeyed ? _raceKey : NULL;
     size_t keyLen = isKeyed ? sizeof(_raceKey) : 0;
 
-    memset(seed, id + 1, sizeof(seed));
     SSFFSSimInit(&fsr->sim, fsr->mem, sizeof(fsr->mem), RACE_FSR_SECTORS, SSF_FSR_SECTOR_SIZE,
                  SSF_FSR_PROGRAM_UNIT, NULL);
     SSF_ASSERT(SSFFSRFormat(&fsr->sim, RACE_FSR_SECTORS, key, keyLen, isKeyed ? salt : NULL, NULL));
-    SSF_ASSERT(SSFFSRMount(&fsr->vol, &fsr->sim, RACE_FSR_SECTORS, key, keyLen,
-                           isKeyed ? seed : NULL, NULL));
+    SSF_ASSERT(SSFFSRMount(&fsr->vol, &fsr->sim, RACE_FSR_SECTORS, key, keyLen, NULL));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -187,7 +184,7 @@ static void _RaceFSWork(SSFFSVol_t *vol, uint8_t id)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* ssffsr: every public call on vol. Only thread 0 resets, and only once.                        */
+/* ssffsr: every public call on vol.                                                             */
 /* --------------------------------------------------------------------------------------------- */
 static void _RaceFSRWork(SSFFSRVol_t *vol, uint8_t id)
 {
@@ -198,7 +195,6 @@ static void _RaceFSRWork(SSFFSRVol_t *vol, uint8_t id)
     SSFFSRStat_t stat;
     SSFFSROutcome_t outcome;
     size_t len;
-    bool isMore;
     uint32_t r;
     uint32_t k;
 
@@ -219,8 +215,6 @@ static void _RaceFSRWork(SSFFSRVol_t *vol, uint8_t id)
         SSFFSRStat(vol, &stat);
         (void)SSFFSRServiceTell(vol, 0);
         if ((r % 7u) == 6u) (void)SSFFSRService(vol, 0, SSFFSRTell(&reader), NULL);
-        if ((id == 0) && (r == (RACE_ROUNDS / 2u))) SSF_ASSERT(SSFFSRReset(vol, NULL));
-        (void)SSFFSRTask(vol, &isMore, NULL);
     }
 }
 
@@ -274,7 +268,7 @@ static void *_RaceOwn(void *arg)
     }
     else
     {
-        _RaceFSROpen(a->fsr, a->isKeyed, a->id);
+        _RaceFSROpen(a->fsr, a->isKeyed);
         _RaceFSRWork(&a->fsr->vol, a->id);
         _RaceClose(NULL, a->fsr);
     }
@@ -289,7 +283,7 @@ int main(void)
 
     /* Phase 1 (C12): workers and a watcher share one volume of each module */
     _RaceFSOpen(&_raceFS[0], true);
-    _RaceFSROpen(&_raceFSR[0], true, 0);
+    _RaceFSROpen(&_raceFSR[0], true);
     _raceWorking = RACE_THREADS;
     for (i = 0; i <= RACE_THREADS; i++)
     {

@@ -134,7 +134,6 @@ typedef struct
     uint32_t recCount;
     uint32_t recOldest;
     uint32_t rng;
-    uint8_t seed[SSF_FSR_SEED_SIZE];
     uint32_t i;                        /* Stream op, a remount */
     uint32_t ops;                      /* NAND program/erase ops before it; UINT32_MAX: none */
 } NUPSnap_t;
@@ -155,7 +154,6 @@ static const SSFNANDPartConfig_t _nupParts[2] =
 };
 static const uint8_t _nupKey[SSF_FS_KEY_SIZE] = { 0x4e, 0x41, 0x4e, 0x44, 1, 2, 3, 4, 5, 6 };
 static const uint8_t _nupSalt[SSF_FS_SALT_SIZE] = { 0x5a, 0x17 };
-static uint8_t _nupSeed[SSF_FSR_SEED_SIZE];
 static bool _nupIsKeyed;
 static uint32_t _nupRng;
 
@@ -169,6 +167,7 @@ static uint32_t _nupRecOldest;
 static uint8_t _nupData[SSF_MAX(NUP_FILE_MAX, SSF_FSR_MAX_RECORD)];
 static uint8_t _nupBuf[SSF_MAX(NUP_FILE_MAX, SSF_FSR_MAX_RECORD)];
 static bool _nupIsCut;                 /* A cut happened in this run: one torn record may remain */
+static bool _nupIsBack;                /* An append failed in this run: old records may be back */
 static bool _nupIsAcked;               /* The last stream op's call into its module returned true */
 static uint32_t _nupSegOps;            /* NAND programs and erases from snapshot A to B */
 static uint32_t _nupSegReads;          /* NAND page reads from snapshot A to B */
@@ -257,9 +256,8 @@ static bool _NUPTryMount(SSFFSOutcome_t *fo, SSFFSROutcome_t *ro)
     if (SSFNANDMount(&_nupNand, &_nupSim, &geo, _nupParts, 2) == false) return false;
     if (SSFFSMount(&_nupFS, SSFNANDGetPart(&_nupNand, 0), NUP_FS_SECTORS, key, keyLen, fo))
     {
-        _nupSeed[0]++;
         if (SSFFSRMount(&_nupFSR, SSFNANDGetPart(&_nupNand, 1), NUP_FSR_SECTORS, key, keyLen,
-                        _nupIsKeyed ? _nupSeed : NULL, ro)) return true;
+                        ro)) return true;
         SSFFSUnmount(&_nupFS);
     }
     SSFNANDUnmount(&_nupNand);
@@ -378,7 +376,11 @@ static void _NUPCheckRecords(bool isAlt)
         SSF_ASSERT((outcome == SSF_FSR_OUTCOME_OK) && (recLen >= 4u));
         seq = (uint32_t)_nupBuf[0] | ((uint32_t)_nupBuf[1] << 8) | ((uint32_t)_nupBuf[2] << 16) |
               ((uint32_t)_nupBuf[3] << 24);
-        if (next == UINT32_MAX) { SSF_ASSERT(seq >= _nupRecOldest); _nupRecOldest = seq; }
+        if (next == UINT32_MAX)
+        {
+            SSF_ASSERT(_nupIsBack || (seq >= _nupRecOldest));
+            _nupRecOldest = seq;
+        }
         else SSF_ASSERT(seq == next);
         SSF_ASSERT((seq < _nupRecCount) || (isAlt && (seq == _nupRecCount)));
         SSF_ASSERT(recLen == _nupRecLen[seq]);
@@ -476,12 +478,19 @@ static bool _NUPRunOp(uint32_t i, const NUPOp_t *op)
         _nupRecLen[_nupRecCount] = op->len;
         isOK = SSFFSRAppend(&_nupFSR, _nupData, op->len, &ro);
         if (isOK) _nupRecCount++;
-        else SSF_ASSERT(ro == SSF_FSR_OUTCOME_DEVICE);
+        else
+        {
+            SSF_ASSERT(ro == SSF_FSR_OUTCOME_DEVICE);
+            /* A failed open has given up the oldest sector in RAM; if its erase did nothing */
+            /* the next Mount finds the sector's records again                               */
+            _nupIsBack = true;
+        }
         _nupIsAcked = isOK;
         return isOK;
     case NUP_FSR_TASK:
-        _nupIsAcked = SSFFSRTask(&_nupFSR, NULL, NULL);
-        return _nupIsAcked;
+        /* ssffsr has no task: the op stays in the stream, which keeps its other ops as they were */
+        _nupIsAcked = true;
+        return true;
     case NUP_NAND_TASK: (void)SSFNANDTask(&_nupNand); return true;
     default: _NUPMount(); return true;
     }
@@ -522,7 +531,6 @@ static void _NUPSave(NUPSnap_t *snap, uint8_t *mem, uint32_t i, uint32_t ops)
     snap->recCount = _nupRecCount;
     snap->recOldest = _nupRecOldest;
     snap->rng = _nupRng;
-    memcpy(snap->seed, _nupSeed, sizeof(_nupSeed));
     snap->i = i;
     snap->ops = ops;
 }
@@ -543,8 +551,8 @@ static void _NUPRestore(const NUPSnap_t *snap, const uint8_t *mem)
     _nupRecCount = snap->recCount;
     _nupRecOldest = snap->recOldest;
     _nupRng = snap->rng;
-    memcpy(_nupSeed, snap->seed, sizeof(_nupSeed));
     _nupIsCut = false;
+    _nupIsBack = false;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -889,9 +897,11 @@ static bool _NUPRunComeAndGo(uint32_t rel, uint32_t lag, uint8_t mode)
 /* --------------------------------------------------------------------------------------------- */
 /* A read outage (SSFNANDSimReadFailAt): count page reads fail from read rel of the segment. The */
 /* op it strikes returns true or DEVICE, a mount true or DEVICE, never a damaged volume          */
-/* (ssffs.md and ssffsr.md, flash that stops answering). When reads answer again nothing is      */
-/* lost: all reads as the model, at once and after a remount, a failed op as before or after it  */
-/* (ssffs.md and ssffsr.md, DEVICE). Returns false if the outage did not begin.                  */
+/* (ssffs.md, flash that stops answering). To ssffsr a sector whose header does not read is a    */
+/* lost one (wip/ssffsr_standard.txt RD6, RN): its Mount may return true with an older end, or   */
+/* NOT_FORMATTED, and the volume is mounted again before anything is written. When reads answer  */
+/* again nothing is lost: all reads as the model, at once and after a remount, a failed op as    */
+/* before or after it. Returns false if the outage did not begin.                                */
 /* --------------------------------------------------------------------------------------------- */
 static bool _NUPRunOutage(uint32_t rel, uint32_t count)
 {
@@ -912,7 +922,8 @@ static bool _NUPRunOutage(uint32_t rel, uint32_t count)
         if (op.kind == NUP_REMOUNT)
         {
             isOK = _NUPTryMount(&fo, &ro);
-            SSF_ASSERT(isOK || ((ro == SSF_FSR_OUTCOME_DEVICE) &&
+            SSF_ASSERT(isOK || (((ro == SSF_FSR_OUTCOME_DEVICE) ||
+                                 (ro == SSF_FSR_OUTCOME_NOT_FORMATTED)) &&
                                 ((fo == SSF_FS_OUTCOME_DEVICE) || (fo == SSF_FS_OUTCOME_OK) ||
                                  (fo == SSF_FS_OUTCOME_DEGRADED))));
         }
@@ -924,6 +935,7 @@ static bool _NUPRunOutage(uint32_t rel, uint32_t count)
             isFired = true;
             SSFNANDSimReadFailAt(&_nupSim, 0, 0);
             end = SSF_MIN(NUP_OPS, i + 1u + NUP_TAIL);
+            if (isOK && (op.kind == NUP_REMOUNT)) _NUPMount();
             if (isOK) { _NUPCheck(); continue; }
 
             /* A failed append may have left part of its record */

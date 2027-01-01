@@ -1,0 +1,14 @@
+Control: BUF_TOO_SMALL moves the reader past the record.
+Entry: RR10
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1049,6 +1049,7 @@ static SSFFSROutcome_t _SSFFSRRead(const
+         if ((rec.type == SSF_FSR_REC_TYPE_DATA) && (rec.length > bufSize))
+         {
+             *recordLenOut = rec.length;
++            reader->offset += rec.size;
+             return SSF_FSR_OUTCOME_BUF_TOO_SMALL;
+         }
+         step = SSF_FSR_STEP_WHOLE;

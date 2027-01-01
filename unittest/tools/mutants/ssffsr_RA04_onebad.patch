@@ -1,0 +1,15 @@
+Control: Mount gives up at the first sector that is not of the volume.
+Entry: RA04, RR03
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -633,7 +633,7 @@ static SSFFSROutcome_t _SSFFSRFind(SSFFS
+         if (SSF_FSR_PORT_READ(vol->ctx, (uint32_t)i * (uint32_t)SSF_FSR_SECTOR_SIZE, hdr,
+                               sizeof(hdr)) == false) continue;
+         isRead = true;
+-        if (_SSFFSRIsOfVolume(vol, hdr, i) == false) continue;
++        if (_SSFFSRIsOfVolume(vol, hdr, i) == false) return SSF_FSR_OUTCOME_NOT_FORMATTED;
+         seq = _SSFFSRGet(&hdr[16], 8);
+         if ((isAny == false) || (seq > vol->newest))
+         {

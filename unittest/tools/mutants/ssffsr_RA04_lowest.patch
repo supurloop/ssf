@@ -1,0 +1,15 @@
+Control: Mount takes the sector with the lowest sequence as the newest.
+Entry: RA04, RR03
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -635,7 +635,7 @@ static SSFFSROutcome_t _SSFFSRFind(SSFFS
+         isRead = true;
+         if (_SSFFSRIsOfVolume(vol, hdr, i) == false) continue;
+         seq = _SSFFSRGet(&hdr[16], 8);
+-        if ((isAny == false) || (seq > vol->newest))
++        if ((isAny == false) || (seq < vol->newest))
+         {
+             vol->newest = seq;
+             memcpy(best, hdr, sizeof(best));

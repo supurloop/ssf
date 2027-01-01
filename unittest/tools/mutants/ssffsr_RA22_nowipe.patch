@@ -1,0 +1,14 @@
+Control: A record that failed its tag stays in the caller's buffer.
+Entry: RA22
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -502,7 +502,6 @@ static SSFFSRStep_t _SSFFSRRecBody(const
+     }
+ #endif
+     /* Nothing that did not pass its checks stays in the caller's buffer */
+-    if ((step != SSF_FSR_STEP_WHOLE) && (bufOpt != NULL)) _SSFFSRWipe(bufOpt, rec->length);
+     return step;
+ }
+ 

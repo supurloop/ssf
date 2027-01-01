@@ -1,0 +1,15 @@
+Control: A record is not padded to the program unit.
+Entry: RA12, RR02
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -671,7 +671,7 @@ static void _SSFFSRWriterFlush(SSFFSRWri
+     SSF_REQUIRE(w != NULL);
+ 
+     if (w->fill == 0) return;
+-    n = SSF_FSR_ROUND_UP_PU(w->fill);
++    n = w->fill;
+     SSF_ASSERT(n <= sizeof(w->work));
+     memset(&w->work[w->fill], 0, n - w->fill);
+     /* After a program that failed no more are made */

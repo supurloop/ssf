@@ -1,0 +1,14 @@
+Control: After a failed program the sector takes more records.
+Entry: RA12, RR07
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -818,7 +818,6 @@ static SSFFSROutcome_t _SSFFSRAdd(SSFFSR
+     /* Did a program fail? Then the sector takes no more: what is there now is not known */
+     if (_SSFFSRWriteRecord(vol, type, client, data, len) == false)
+     {
+-        vol->isClosed = true;
+         return SSF_FSR_OUTCOME_DEVICE;
+     }
+     vol->pos += size;

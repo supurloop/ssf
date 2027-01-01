@@ -1,0 +1,14 @@
+Control: The end of the sequence is not checked.
+Entry: RR11
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -720,7 +720,6 @@ static SSF_NOINLINE bool _SSFFSROpen(SSF
+     SSF_REQUIRE(vol != NULL);
+ 
+     /* Is the sequence used up (RR11)? */
+-    if (vol->newest >= SSF_FSR_MAX_SEQUENCE) return false;
+     seq = vol->newest + 1u;
+     /* The sector before takes no more records: a header for this one may be on flash even if */
+     /* the open fails, and Mount would then not look for cursors behind it                    */

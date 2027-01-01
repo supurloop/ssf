@@ -1,0 +1,15 @@
+Control: A record that fails its tag reads as KEY, outside ReadRecord's row.
+Entry: RA17
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1061,7 +1061,7 @@ static SSFFSROutcome_t _SSFFSRRead(const
+         /* A service record is passed without a word */
+         if (rec.type != SSF_FSR_REC_TYPE_DATA) continue;
+         if (step == SSF_FSR_STEP_BAD) return SSF_FSR_OUTCOME_CORRUPT;
+-        if (step == SSF_FSR_STEP_AUTH) return SSF_FSR_OUTCOME_AUTH_FAIL;
++        if (step == SSF_FSR_STEP_AUTH) return SSF_FSR_OUTCOME_KEY;
+         *recordLenOut = rec.length;
+         return SSF_FSR_OUTCOME_OK;
+     }

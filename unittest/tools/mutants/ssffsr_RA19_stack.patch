@@ -1,0 +1,15 @@
+Control: The record check takes 4 KB more of stack.
+Entry: RA19
+Caught-by: fsresources
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -445,7 +445,7 @@ static SSFFSRStep_t _SSFFSRRecBody(const
+                                    const SSFFSRRec_t *rec, uint8_t *bufOpt)
+ {
+     uint8_t work[SSF_FSR_WORK_BUF_SIZE];
+-    uint8_t tail[SSF_FSR_MAX_TAIL_SIZE];
++    uint8_t tail[SSF_FSR_MAX_TAIL_SIZE + 4096u];
+ #if SSF_FSR_ENABLE_ENCRYPTION == 1
+     SSFAESSIVAD_t ad;
+     uint8_t adBuf[SSF_FSR_AD_SIZE];

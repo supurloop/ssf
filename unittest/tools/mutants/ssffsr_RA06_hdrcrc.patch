@@ -1,0 +1,17 @@
+Control: The CRC of a sector header is not checked.
+Entry: RA06, RR03
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -347,9 +347,7 @@ static bool _SSFFSRIsCandidate(const uin
+ {
+     SSF_REQUIRE(hdr != NULL);
+ 
+-    return (_SSFFSRGet(&hdr[SSF_FSR_HEADER_CRC_AT], 4) ==
+-            SSFCRC32(hdr, SSF_FSR_HEADER_CRC_AT, SSF_CRC32_INITIAL)) &&
+-           (_SSFFSRGet(&hdr[0], 4) == SSF_FSR_HEADER_MAGIC) &&
++    return (_SSFFSRGet(&hdr[0], 4) == SSF_FSR_HEADER_MAGIC) &&
+            (_SSFFSRGet(&hdr[16], 8) <= SSF_FSR_MAX_SEQUENCE);
+ }
+ 

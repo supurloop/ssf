@@ -1,29 +1,25 @@
-Control: Reads repeat until two copies agree, trapping after three: C03 under F07; mode 2 aborts.
+Control: A record header is read until two copies agree, trapping after three: mode 2 aborts.
 Harness: ssffsr
 Expect: SSF assertion .*\(accidental damage\)
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -340,8 +340,21 @@
- 
-     /* Was the flash seen not to answer? Nothing more is asked of it */
-     if ((volOpt != NULL) && (volOpt->readGuard == SSF_FSR_GUARD_SILENT)) return false;
--    if (SSF_FSR_PORT_READ(ctx, offset, buf, len)) return true;
-+    if (SSF_FSR_PORT_READ(ctx, offset, buf, len))
+@@ -416,6 +416,18 @@
+     /* Does the header not read? That counts as damage (RR09) */
+     if (SSF_FSR_PORT_READ(vol->ctx, _SSFFSRSectorAt(vol, seq) + pos, hdr, sizeof(hdr)) == false)
+     { return SSF_FSR_STEP_REST; }
 +    {
-+        uint8_t again[64];
++        uint8_t again[SSF_FSR_REC_HDR_SIZE];
 +        uint8_t tries = 0;
 +
-+        while ((len <= sizeof(again)) && SSF_FSR_PORT_READ(ctx, offset, again, len) &&
-+               (memcmp(again, buf, len) != 0))
++        while (SSF_FSR_PORT_READ(vol->ctx, _SSFFSRSectorAt(vol, seq) + pos, again,
++                                 sizeof(again)) && (memcmp(again, hdr, sizeof(hdr)) != 0))
 +        {
-+            memcpy(buf, again, len);
++            memcpy(hdr, again, sizeof(hdr));
 +            tries++;
 +            SSF_ASSERT(tries < 3u);
 +        }
-+        return true;
 +    }
-     /* Is there no volume to tell an outage from a bad place for? */
-     if ((volOpt == NULL) || (volOpt->readGuard != SSF_FSR_GUARD_ON)) return false;
-     /* Does the flash answer? */
-     if (_SSFFSRIsAnswering(ctx, volOpt->sectorCount))
+     if (_SSFFSRIsAll(hdr, sizeof(hdr), SSF_FSR_ERASED)) return SSF_FSR_STEP_END;
+     if (_SSFFSRGet(&hdr[4], 4) != SSFCRC32(hdr, 4, SSF_CRC32_INITIAL)) return SSF_FSR_STEP_REST;
+     memcpy(recOut->raw, hdr, sizeof(recOut->raw));

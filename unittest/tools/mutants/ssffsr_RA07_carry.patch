@@ -1,0 +1,15 @@
+Control: The cursors are not carried into the header of a new sector.
+Entry: RA07, RR08
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -326,7 +326,7 @@ static void _SSFFSRHeaderEncode(const SS
+     _SSFFSRBuildEncode(vol, hdrOut);
+     _SSFFSRPut(&hdrOut[16], seq, 8);
+     for (i = 0; i < SSF_FSR_CURSOR_SLOTS; i++)
+-    { _SSFFSRPut(&hdrOut[24u + (8u * i)], vol->cursor[i], 8); }
++    { _SSFFSRPut(&hdrOut[24u + (8u * i)], 0, 8); }
+     memcpy(&hdrOut[56], vol->kcv, SSF_FSR_KCV_SIZE);
+     memcpy(&hdrOut[64], vol->salt, SSF_FSR_SALT_SIZE);
+ #if SSF_FSR_ENABLE_ENCRYPTION == 1

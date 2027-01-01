@@ -3,6 +3,24 @@ SLOW RUNS OF THE STORAGE TESTS (T12 of wip/fs_fsr_assurance_spec.txt)
 The parts of the evidence for ssffs, ssffsr and ssfnand that no quick run covers. Run them again
 after a change to one of the modules or to a simulator, and replace the entry below.
 
+2027-01-01, the new ssffsr of a strict ring (wip/ssffsr_standard.txt), run before it was committed (git
+            hash-object: ssffsr.c 9d90dfb5, ssffssim.c 76901947). Same host. All pass. The rows below on
+            ssffsr are of the one before it. fsrendure is gone: the ring is strict, and the quick test
+            counts the erases of each sector.
+
+  features.sh was not run; each of its ssffsr rows was built and run by hand with the same options
+  (gcc -O2, ssffsr_p1_main.c): the 21 quick ones in under 15 s each, fsrexhaust 90 s, fsrexhaustp1 107 s.
+  mutants/run.sh: the 61 of ssffsr and the 46 of ssffs, with the trace, 0 not as expected; tools/fsrace,
+  fsresources, deadstack and ctcheck catch theirs.
+  tools/fsfuzz/run.sh: fsr with seeds 8100001 (-n 300) and 8200001 (-n 3000, 180,000 histories), fs -n 50.
+  unittest/tools/fuzz/run.sh, native: ssffsr 101,688 inputs in 120 s, clean; its 4 controls caught.
+  Cross targets: --ssffsr all and --nand all, 12 pass each. ssffsr-p1, ssfnand-upper at program units 16
+  and 1; the unit test also under ASan and UBSan at five geometries.
+  tools/deadstack (host and 4 Cortex-M cores), ctcheck, fsrace, fsresources, fscontract, fsbuildcheck,
+  fsportcheck, linkcheck, namecheck, optcheck, doccheck: pass.
+  Not run: the full unit suite (built only). Nothing ran on real hardware. Three controls of ssffs in
+  unittest/tools/fuzz/controls (ssffs_crc_loop, ssffs_crc_trap, ssffs_length) no longer apply to ssffs.c.
+
 2027-01-01, ssfnand takes programs across sectors (D16), ssffs no longer splits at them (git hash-object: ssfnand.c
             f1b17b63, ssffs.c b3c6dea4, ssffssim.c 76901947). Same host. All pass.
 

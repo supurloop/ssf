@@ -1,0 +1,14 @@
+Control: A record that ends past its sector is taken.
+Entry: RA15, RR04
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -434,7 +434,6 @@ static SSFFSRStep_t _SSFFSRRecHead(const
+     tailSize = vol->encrypted ? SSF_FSR_ENC_TAIL_SIZE : SSF_FSR_PLAIN_TAIL_SIZE;
+     recOut->size = SSF_FSR_RECORD_SIZE((uint32_t)recOut->length, tailSize);
+     /* Does it end past its sector? */
+-    if (recOut->size > (SSF_FSR_SECTOR_SIZE - pos)) return SSF_FSR_STEP_REST;
+     return SSF_FSR_STEP_WHOLE;
+ }
+ 

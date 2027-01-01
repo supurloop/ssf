@@ -1,0 +1,14 @@
+Control: Append ends without the stack wipe.
+Entry: RA24
+Caught-by: deadstack
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -928,7 +928,6 @@ bool SSFFSRAppend(SSFFSRVol_t *vol, cons
+ 
+     SSF_FSR_THREAD_SYNC_ACQUIRE(vol);
+     outcome = _SSFFSRAdd(vol, SSF_FSR_REC_TYPE_DATA, 0, data, (uint16_t)dataLen);
+-    SSF_FSR_WIPE_STACK(vol->encrypted);
+     SSF_FSR_THREAD_SYNC_RELEASE(vol);
+     return _SSFFSRResult(outcomeOutOpt, outcome);
+ }

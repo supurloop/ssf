@@ -1,0 +1,16 @@
+Control: A sector a ring or more below the newest counts as the oldest.
+Entry: RR01, RR03
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -646,9 +646,6 @@ static SSFFSROutcome_t _SSFFSRFind(SSFFS
+     if (isAny == false)
+     { return isRead ? SSF_FSR_OUTCOME_NOT_FORMATTED : SSF_FSR_OUTCOME_DEVICE; }
+     /* A sector a ring or more below the newest is not of the log (RR01) */
+-    if ((vol->newest >= vol->sectorCount) &&
+-        (vol->oldest < ((vol->newest - vol->sectorCount) + 1u)))
+-    { vol->oldest = (vol->newest - vol->sectorCount) + 1u; }
+     for (c = 0; c < SSF_FSR_CURSOR_SLOTS; c++)
+     {
+         value = _SSFFSRGet(&best[24u + (8u * c)], 8);

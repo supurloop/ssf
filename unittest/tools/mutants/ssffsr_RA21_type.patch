@@ -1,0 +1,16 @@
+Control: The tag of a record does not cover its length, type and client.
+Entry: RA21
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -292,7 +292,8 @@ static void _SSFFSRAssociated(uint64_t o
+     SSF_REQUIRE((raw != NULL) && (adOut != NULL));
+ 
+     _SSFFSRPut(&adOut[0], offset, 8);
+-    memcpy(&adOut[8], raw, 4);
++    memset(&adOut[8], 0, 4);
++    (void)raw;
+ }
+ #endif /* SSF_FSR_ENABLE_ENCRYPTION */
+ 

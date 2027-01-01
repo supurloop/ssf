@@ -297,17 +297,18 @@ behavior either side hits on adversarial input also surfaces as an abort.
   `SSFINIGObjPrint` writes must be read back and print the same.
 - `fuzz_ssffs` and `fuzz_ssffsr` — the [`ssffs`](../../../docs/_storage/ssffs.md) file system
   and the [`ssffsr`](../../../docs/_storage/ssffsr.md) record log on hostile and damaged flash
-  images (spec C03 and C04 in `wip/fs_fsr_assurance_spec.txt`, HA14 in `wip/ssffs_standard.txt`). Byte 0 modulo 3 picks the
+  images (HA14 in `wip/ssffs_standard.txt`, RA15 in `wip/ssffsr_standard.txt`). Byte 0 modulo 3 picks the
   mode, byte 1 one of four genuine images (encrypted or not, lightly or heavily used). 0: the
   data repeated over the volume. 1: a genuine image with 3-byte xor records, and, if byte 2
   bit 0 is set, every directory CRC (ssffs) or header and record CRC recomputed, so forged fields
   pass. 2: a
   short history on a genuine image with one power cut or device failure, then decay, a bad
   read or a read outage; after a cut, 1 to 8 bits of the cut op may also read either way at
-  random on every read (spec F07). Every public call then runs, with the key and without, and Mount
+  random on every read. For ssffsr the failure is one that the device reports: the module does
+  not read back what it wrote. Every public call then runs, with the key and without, and Mount
   again. Any ASan or UBSan report, or a flash read, program or erase outside the volume,
   aborts, as does a call whose result and outcome are not in its doc Returns row
-  (`unittest/_storage/fs_contract.h`, spec C01). On a mode 2 image any SSF assertion, or an
+  (`unittest/_storage/fs_contract.h`). On a mode 2 image any SSF assertion, or an
   input using more than 2 s of CPU, aborts too. On a crafted image (0, 1) these are allowed:
   each is counted by place and the counts are printed at exit. `FUZZ_FS_DEFS` adds build
   defines, for example a program unit of 16.
@@ -482,7 +483,12 @@ RSS 454 MB).
 `fuzz_ssffs` on the ssffs of two mirrored halves (2026-12-31; native clang): 28,409 inputs in 60 s,
 0 aborts, 0 time-outs.
 
-`fuzz_ssffsr`, and `fuzz_ssffs` on the ssffs before that one (2026-12-20; same host, clang 23
+`fuzz_ssffsr` on the ssffsr of a strict ring (2027-01-01; native clang): 53,430 inputs in 60 s, 0
+aborts, no allowed stop. Its four controls are caught in 60 s each: `ssffsr_contract` on the
+seeds, `ssffsr_crc_trap` in 16 inputs, `ssffsr_marginal` in 69, `ssffsr_svc` in 26,529, and on
+the seeds once the input that found it was added to them.
+
+`fuzz_ssffsr` and `fuzz_ssffs` on the modules before those (2026-12-20; same host, clang 23
 native): no finding. The
 only allowed stop is the simulator refusing a program over bytes that are not erased, on
 crafted ssffs images. Three runs of 50 s each at program unit 1, and two at 16: 34,000 to
@@ -510,7 +516,8 @@ a name) each abort within 2,800 inputs.
 `unittest/tools/fuzz/seed_ssffs/` and `unittest/tools/fuzz/seed_ssffsr/` hold `m<mode>_i<image>`:
 per image a raw input, three CRC-fixed patches, and a history with a torn cut and one kind of
 damage. `seed_ssffs/m2_i0_torn` leaves a directory torn by the cut, so the CRC controls are caught on
-the seeds at once rather than when the fuzzer finds one.
+the seeds at once rather than when the fuzzer finds one. `seed_ssffsr/m1_i3_svc` forges a service
+record in the newest sector, for the `ssffsr_svc` control.
 
 `unittest/tools/fuzz/seed_tlv/` holds items with fields of one, two and four bytes, a repeated
 tag and a value cut short; `unittest/tools/fuzz/seed_ini/` each line kind, both line ends, a

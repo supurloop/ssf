@@ -1,15 +1,15 @@
-Control: A record failing authentication reads as KEY, outside ReadRecord's row: spec C01.
+Control: A record failing authentication reads as KEY, outside ReadRecord's row.
 Harness: ssffsr
 Expect: not in its doc row
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -2505,7 +2505,7 @@
-         if (vol->encrypted)
-         {
-             /* Yes, a record that cannot be read is CORRUPT; one failing its tag is AUTH_FAIL */
--            if (isGood) outcome = SSF_FSR_OUTCOME_AUTH_FAIL;
-+            if (isGood) outcome = SSF_FSR_OUTCOME_KEY;
- 
-             /* Was it read? */
-             if (isGood)
+@@ -1062,7 +1062,7 @@
+         /* A service record is passed without a word */
+         if (rec.type != SSF_FSR_REC_TYPE_DATA) continue;
+         if (step == SSF_FSR_STEP_BAD) return SSF_FSR_OUTCOME_CORRUPT;
+-        if (step == SSF_FSR_STEP_AUTH) return SSF_FSR_OUTCOME_AUTH_FAIL;
++        if (step == SSF_FSR_STEP_AUTH) return SSF_FSR_OUTCOME_KEY;
+         *recordLenOut = rec.length;
+         return SSF_FSR_OUTCOME_OK;
+     }

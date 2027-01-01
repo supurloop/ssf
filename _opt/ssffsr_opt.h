@@ -27,13 +27,13 @@ extern "C" {
 #define SSF_FSR_MAX_RECORD          (4096u)
 #endif
 
-/* Stack buffer used for chunked flash reads and copies, bytes; at most 15872, the largest whose */
+/* Stack work buffer, and the longest program, bytes; at most 15872, the largest whose            */
 /* SSF_FSR_STACK_WIPE_SIZE default is within that option's limit                                 */
 #ifndef SSF_FSR_WORK_BUF_SIZE
 #define SSF_FSR_WORK_BUF_SIZE       (64u)
 #endif
 
-/* Consumers whose service cursors each volume tracks */
+/* Clients with a cursor of their own, 1 to 4; the format has room for 4 in every build */
 #ifndef SSF_FSR_MAX_CONSUMERS
 #define SSF_FSR_MAX_CONSUMERS       (1u)
 #endif
@@ -54,8 +54,7 @@ extern "C" {
 #if SSF_FSR_ENABLE_STORAGE_SIM == 0
 /* bool SSF_FSR_PORT_READ(void *ctx, uint32_t offset, uint8_t *buf, size_t len)            */
 /* bool SSF_FSR_PORT_PROGRAM(void *ctx, uint32_t offset, const uint8_t *data, size_t len)  */
-/* bool SSF_FSR_PORT_ERASE_START(void *ctx, uint32_t offset): false on failure             */
-/* bool SSF_FSR_PORT_IS_BUSY(void *ctx): true while erasing; READ/PROGRAM wait             */
+/* bool SSF_FSR_PORT_ERASE(void *ctx, uint32_t offset): returns when done, false if failed */
 #endif
 
 /* Bytes of dead stack an encrypted volume's calls zero before they return, 0 to not zero any: */
@@ -71,10 +70,6 @@ extern "C" {
 #define SSF_FSR_EXHAUSTIVE_UNIT_TEST (0u)
 #endif
 
-/* 1 to run the long endurance unit test and print its report (slow), else 0 */
-#ifndef SSF_FSR_ENDURANCE_TEST
-#define SSF_FSR_ENDURANCE_TEST (0u)
-#endif
 
 /* Volume lock: one mutex per mounted volume, held for each whole call; empty without thread */
 /* support. The member is declared only with thread support.                                 */
@@ -123,9 +118,6 @@ extern "C" {
 #endif
 #if (SSF_FSR_EXHAUSTIVE_UNIT_TEST != 0u) && (SSF_FSR_EXHAUSTIVE_UNIT_TEST != 1u)
 #error SSF_FSR_EXHAUSTIVE_UNIT_TEST must be 0 or 1.
-#endif
-#if (SSF_FSR_ENDURANCE_TEST != 0u) && (SSF_FSR_ENDURANCE_TEST != 1u)
-#error SSF_FSR_ENDURANCE_TEST must be 0 or 1.
 #endif
 
 #ifdef __cplusplus

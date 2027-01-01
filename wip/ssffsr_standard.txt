@@ -1,0 +1,512 @@
+=====================================================================================================
+ssffsr (STRICT RING): STANDARD
+=====================================================================================================
+Date       : 2027-01-01, branch mqtt
+Status     : APPROVED by the owner 2027-01-01, the RQ entries included. The code is written; the
+             AMENDMENTS at the end were decided the same day, and the text is changed for them.
+Purpose    : what the new ssffsr is, what it promises and what it does not. The code, the docs and the
+             tests are judged against this file; where they differ, they are to change.
+Replaces   : every entry of wip/fs_fsr_assurance_spec.txt (the old spec) as far as ssffsr goes.
+Goal       : least complexity. No logic for very rare events. A power cut or a fault may cost the
+             records in the sector it hits; the records in the other sectors stay readable, and Mount
+             stays reliable.
+Ids        : stable. Never renumber; add at the end of a group, mark a dropped one WITHDRAWN.
+
+  RD  owner's decisions     RF  fault classes     RN  declared limits
+  RQ  choices decided       RR  design rules      RT  test evidence
+  RP  preconditions         RA  assurances
+
+Terms      : sequence  the number of a sector open, from 0 at Format, one more at each open
+             log       the sectors Mount accepts (RR03), and those opened since
+             newest    the log sector with the highest sequence; the only one written
+             open      the newest sector takes more records;  closed  it takes none (RR05)
+             offset    of a record: sequence x sector size + its position in the sector
+             client    one of up to 4 consumers, each with a service cursor
+             cursor    an offset; the client has released every record before it
+             whole     a record whose header and check are both good
+Typical    : 64 KB sectors, a region of 1 MB: 16 sectors.
+
+=====================================================================================================
+RD  OWNER'S DECISIONS (2027-01-01)
+=====================================================================================================
+RD1  A record in the newest sector that is neither whole nor blank closes the sector: the rest of it
+     is given up and the next Append opens another. Not chosen: going on after the damage; fixed
+     slots.
+RD2  Service cursors live in the log: a small record at each Service, and a copy of all cursors in
+     each sector header. Not chosen: two mirrored sectors outside the ring; headers only.
+RD3  The call that needs a new sector erases it, writes its header, then its record. No spare sector
+     kept erased, no background work, no SSFFSRTask. Two sectors are the least.
+RD4  A failed erase, program or read is reported and nothing works around it: no sector is passed
+     over, nothing is written elsewhere, weak bits are not looked for.
+RD5  AES-256-SIV for each record, as in ssffs, with AES-256-CMAC on sector headers. No nonce, no
+     random numbers, no seed at Mount. Encryption stays a compile-time option; a volume is encrypted
+     only if a key is given to Format.
+RD6  One header for each sector. A sector whose header is bad is left out; readers get LOST once and
+     go on. Mount fails only with no good header, a wrong key or another geometry.
+RD7  Format erases every sector and starts again at offset 0 with all cursors 0. SSFFSRReset is
+     removed.
+RD8  SSF_FSR_FROM_LAST is left out. Its number stays reserved, so that it can come back without a
+     change of format. 4 client slots in the format.
+RD9  This standard first; then the code replaces ssffsr in place, with new tests. The old code and
+     the old tests are deleted, not ported.
+RD10 Kept from the old ssffsr: the ring drops its oldest sector when full, released or not; a record
+     never spans sectors; a damaged record in an older sector costs that record, a damaged record
+     header the rest of its sector.
+
+=====================================================================================================
+RR  DESIGN RULES
+=====================================================================================================
+RR01 Ring. The sector with sequence s is sector s mod sectorCount, always. Sector 0 holds sequence 0
+     after Format. Nothing else decides where a sector's records lie, so an offset names its sector
+     and its place without a table.
+
+RR02 Sector. A header at its start (below), then records, each padded with zeros to the program
+     unit, without gaps. The first record is at byte 112. The records end at the first record header
+     that reads all erased, or at the end of the sector.
+
+RR03 Mount. Reads the header of every sector in two rounds (1 and 3), and writes nothing.
+       1  Headers with a good CRC and magic are candidates. None: NOT_FORMATTED, or DEVICE if no
+          header could be read at all (AM4).
+       2  The candidate with the highest sequence decides. Another format version, sector size,
+          program unit or sector count: MISMATCH. Key missing, key given for an unencrypted volume,
+          or another key check value: KEY. The keys are derived from its salt.
+       3  A sector is of the volume if its header is a candidate, has the deciding header's
+          version, geometry, flags, key check value and salt, its sequence mod sectorCount is its
+          own index, and, with a key, its tag is good. The newest is the one of them with the
+          highest sequence, which may be above the deciding one (AM8). The log is those less than
+          sectorCount below the newest. No such sector: NOT_FORMATTED, or DEVICE if no header
+          could be read at all.
+       4  The newest sector is walked (RR04), to find where the records end and the cursors.
+     There is no other recovery code, and no state kept for each sector in RAM.
+
+RR04 Walk. The one routine that steps through a sector's records; Mount and every reader use it.
+     At each place, in this order:
+       header all erased, or less than a header left     the records of this sector end here
+       header CRC bad, type unknown, or length past
+       the sector end                                    bad; the rest of the sector is given up
+       check bad (CRC-32; with a key the tag too,
+       where the payload is opened)                      bad; the walk goes on after the record
+       else                                              whole
+
+RR05 Open or closed. At Mount the newest sector is open if its walk met no bad record and every byte
+     after its records reads erased; else it is closed. A program that reports failure closes it
+     (RR07). A closed sector never opens again. The end of the log is then
+     the start of the next sector's records.
+
+RR06 Opening a sector (Append or Service, when the record does not fit or the newest is closed).
+       1  erase sector (newest + 1) mod sectorCount     <- in a full ring this drops the oldest
+       2  program its header: sequence newest + 1, all cursors as they are in RAM
+     If a step reports failure the call returns DEVICE and the newest sector is closed, so nothing
+     more is written into it (AM3): the next call starts again at 1. A sector that step 1 is to
+     drop leaves the log in RAM before its erase (AM7). A cut before the end of 2 leaves a sector
+     that is not in the log (RR03.3). Nothing is read back (RQ1).
+
+RR07 Writing a record. Header, payload, check, padding, programmed in order in pieces of the work
+     buffer. Nothing is read back (RQ1). A program that reports failure returns DEVICE and closes
+     the sector (RR05). Such a record may be read later, whole or as one bad record (RN05).
+
+RR08 Cursors. Service appends a service record: the client and the new cursor. At Mount a client's
+     cursor is the highest of the newest header's copy and the whole service records of the newest
+     sector. A stored cursor above the place that holds it is not used. A cursor never moves back
+     within a mount, and Service of an offset at or below the cursor writes nothing (UNCHANGED).
+
+RR09 Reads. Each read is made once; the port retries as its bus needs (RP02). A read that the port
+     reports as failed counts as damage:
+       Mount, a sector header       the sector is not in the log
+       Mount, the walk              a bad record header: the newest sector is closed
+       ReadRecord, a sector header  a bad header: LOST
+       ReadRecord, a record header  a bad record header: CORRUPT, the rest of the sector passed
+       ReadRecord, the rest         a bad record: CORRUPT, the record passed
+     Append, Service and Format read nothing.
+
+RR10 Readers. A reader is the volume and an offset, with no mount number (AM5); it is not
+     registered. ReadRecord
+     walks from it (RR04):
+       below the oldest sector      LOST; the reader moves to the oldest sector's first record
+       a sector with a bad header   LOST; the reader moves to the next sector
+       a bad record                 CORRUPT, or AUTH_FAIL if its CRC is good and its tag is not;
+                                    the reader moves past it, or past the sector (RR04, RR09)
+       a service record             passed without a word
+       the end of the log           END
+     A reader started at a cursor first walks that cursor's sector from its start and begins at the
+     first record at or above the cursor, so a cursor that is not at a record start harms nothing.
+
+RR11 Sequence. Stored in 64 bits, valid up to 2^40 - 2, so that every offset, the end of a closed
+     newest sector included, fits 64 bits at the largest sector size (2^24) (AM2). It never wraps.
+     At 2^40 - 2 the next open returns DEVICE until Format (RN09).
+
+RR12 Left out on purpose: passing over bad sectors, a spare sector kept erased, background erase,
+     writing a failed record elsewhere, search for weak bits, going on in a sector after damage,
+     Reset, FROM_LAST, random numbers, offsets that survive Format, state for each sector in RAM,
+     reading back what was written, a second try of a failed read.
+
+-----------------------------------------------------------------------------------------------------
+Sector header (little endian; format version 1, new magic)
+-----------------------------------------------------------------------------------------------------
+  At   Size  Field
+  0    4     Magic "SFR2"
+  4    1     Format version, 1
+  5    1     Flags: bit 0 encrypted; others 0
+  6    1     Program unit
+  7    1     Client slots, 4
+  8    4     Sector size
+  12   2     Sectors in the region
+  14   2     0
+  16   8     Sequence, 0 to 2^40 - 2
+  24   32    Cursors of clients 0 to 3, 8 bytes each
+  56   8     Key check value; 0 without a key
+  64   16    Salt; 0 without a key
+  80   12    0
+  92   16    AES-256-CMAC of bytes 0 to 91; 0 without a key
+  108  4     CRC-32 of bytes 0 to 107
+  Size: 112 bytes, a multiple of every program unit allowed.
+
+-----------------------------------------------------------------------------------------------------
+Record (little endian)
+-----------------------------------------------------------------------------------------------------
+  At      Size  Field
+  0       2     Payload length n: 1 to SSF_FSR_MAX_RECORD for data, 8 for service
+  2       1     Type: 0xa5 data, 0x5c service
+  3       1     Client: 0 to 3 for service, 0 for data
+  4       4     CRC-32 of bytes 0 to 3
+  8       n     Payload; a service record's is the cursor. With a key: AES-256-SIV ciphertext
+  8 + n   16    With a key only: the AES-256-SIV tag
+  ..      4     CRC-32 of bytes 0 to 3, the payload as stored and the tag (AM1)
+  ..            Zeros to the program unit
+  Overhead: 12 bytes, 28 with a key (before: 12 and 32).
+  With a key the associated data is 12 bytes: the record's offset (8) and bytes 0 to 3 of its header.
+  So a record counts only at its own place in its own sector open.
+  Keys: HKDF-SHA256 from the volume key and the salt, with the info strings "ssffsr v2 siv" (64
+  bytes), "ssffsr v2 hdr" (32) and "ssffsr v2 kcv" (8).
+
+-----------------------------------------------------------------------------------------------------
+Functions
+-----------------------------------------------------------------------------------------------------
+  Call                true              false
+  SSFFSRFormat        OK                DEVICE
+  SSFFSRMount         OK                NOT_FORMATTED MISMATCH KEY DEVICE
+  SSFFSRUnmount       (no outcome)
+  SSFFSRAppend        OK                DEVICE
+  SSFFSRService       OK UNCHANGED      DEVICE
+  SSFFSRServiceTell   (the cursor)
+  SSFFSRStat          (no outcome)
+  SSFFSRReaderInit    (no outcome)
+  SSFFSRReadRecord    OK                END BUF_TOO_SMALL LOST CORRUPT AUTH_FAIL
+  SSFFSRTell          (the offset)
+
+  SSFFSRMount(vol, ctxOpt, sectorCount, keyOpt, keyLen, outcomeOutOpt)    the seed argument is gone.
+  SSFFSRFormat        erases sectors 0 to sectorCount - 1 in that order, then programs the header of
+                      sequence 0 in sector 0 (RQ8).
+  SSFFSRReaderInit    FROM_OLDEST, FROM_END, FROM_SERVICE. It reads no flash.
+  SSFFSRStat          startOffset, endOffset, sectorCount, encrypted. freeLen is gone (RQ4).
+  SSFFSRService       an offset above the end of the log traps (RP09, AM6).
+  Gone                SSFFSRReset, SSFFSRTask, SSF_FSR_FROM_LAST, SSF_FSR_SEED_SIZE.
+  Signatures of the other calls stay.
+
+-----------------------------------------------------------------------------------------------------
+Port and options
+-----------------------------------------------------------------------------------------------------
+  bool SSF_FSR_PORT_READ(ctx, offset, buf, len)
+  bool SSF_FSR_PORT_PROGRAM(ctx, offset, data, len)
+  bool SSF_FSR_PORT_ERASE(ctx, offset)     returns when the erase is done; false if it failed
+  SSF_FSR_PORT_ERASE replaces ERASE_START and IS_BUSY, as in ssffs (RQ5).
+
+  SSF_FSR_SECTOR_SIZE 65536, SSF_FSR_PROGRAM_UNIT 1, SSF_FSR_MAX_RECORD 4096, SSF_FSR_WORK_BUF_SIZE
+  64, SSF_FSR_MAX_CONSUMERS 1 (1 to 4), SSF_FSR_ENABLE_ENCRYPTION, SSF_FSR_STACK_WIPE_SIZE,
+  SSF_FSR_ENABLE_STORAGE_SIM, the test options. SSF_FSR_MIN_SECTORS becomes 2.
+
+=====================================================================================================
+RP  PRECONDITIONS
+=====================================================================================================
+RP01 Geometry. Sector size and program unit are the device's, or a whole multiple (program unit up to
+     16). The same sectorCount at Format and Mount, 2 to 65,535, the region under 4 GB.
+RP02 READ returns false for any read that did not deliver the stored data, never stale or partial
+     data as success. Uncorrectable ECC returns false; it does not trap or reset. The port
+     tries a read again itself if its bus can fail for a moment: ssffsr reads once (RQ2).
+RP03 PROGRAM splits at page boundaries. PROGRAM and ERASE return only when done, and false if the
+     device says they failed: ssffsr reads nothing back (RQ1). A program, cut or not, changes no
+     byte outside its range.
+RP04 The port feeds the watchdog while it waits. An Append or Service can wait for one sector erase,
+     Format for sectorCount of them (RN03).
+RP05 Nothing else writes the region, and the port locks the bus if drivers share the device.
+RP06 No call overlaps the same volume's Mount or Unmount, Format never runs on a mounted region, and
+     no call comes from an interrupt handler.
+RP07 The application formats only on NOT_FORMATTED, never on MISMATCH, KEY or DEVICE.
+RP08 Key: 32 secret bytes, one of its own for each volume. Salt: 16 random bytes, fresh at each
+     Format.
+RP09 A reader is used only on the mount that made it, and Service gets only offsets that SSFFSRTell
+     gave on this mount.
+RP10 The application keeps no offset across a Format (RD7), and treats one kept across a Mount as a
+     hint (RN06).
+RP11 A client reads faster than the ring drops, or accepts LOST (RD10).
+
+=====================================================================================================
+RF  FAULT CLASSES
+=====================================================================================================
+RF01 None: any sequence of valid calls.
+RF02 Power cut, at any instant. The operation cut may leave any subset of its bits changed.
+RF03 Weak bits: bits the cut operation touched read either way, and differently at each read, until
+     the sector is erased again.
+RF04 One failed operation: a program or erase that reports failure with no, part or all of its
+     effect, or reports success with no effect.
+RF05 One decay event: one stored bit flipped, or one program unit unreadable, anywhere.
+RF06 One bad read: it fails or returns wrong bits, and is good afterwards. Or an outage: every read
+     fails for a time.
+RF07 Attacker who reads the flash. RF08 Attacker who writes it while the device is off, without the
+     key and without access to RAM.
+RF09 Calls from several threads. RF10 Detectable misuse.
+An assurance holds for each class it lists alone. RF02 here is without RF03: weak bits are RN04.
+
+=====================================================================================================
+RA  ASSURANCES
+=====================================================================================================
+Each entry names its test in RT. "Breaks it" is one observation that disproves the claim.
+
+Reliability
+RA01 Durable. Once Append returns true, the record is read whole by every reader that comes to it,
+     on this mount and later ones, until the ring drops its sector.
+     Under RF01, RF02, and RF04 when the failure is reported. Limits: RN15 (a bad read), RN16 (a
+     failure not reported). Breaks it: an acknowledged record missing or bad while its sector is in
+     the log. Test RT01, RT02.
+RA02 What a cut costs. A cut in Append or Service loses that record only and no record before it.
+     The rest of the newest sector may be given up (RD1), so the next open may drop the oldest
+     sector early. A cut in an open loses only the sector that open drops.
+     Under RF02. Breaks it: any other record lost. Test RT01.
+RA03 What decay costs. One decay event costs at most the records of the sector it is in: one record
+     if it is in a record, the rest of the sector if in a record header, the sector if in the sector
+     header. Records in every other sector read as before.
+     Under RF05. Limit: RN06, the newest sector's header. Breaks it: a record of another sector lost.
+     Test RT03.
+RA04 Mount is reliable. If any sector is in the log (RR03.3), Mount returns true with the right key
+     and geometry, whatever the other sectors and the records hold. Mount writes nothing, and a
+     failed Mount leaves the volume object all zero.
+     Under RF01 to RF06, RF08. Breaks it: a failed Mount with a good header on flash; one program or
+     erase. Test RT01, RT03, RT06.
+RA05 Order. Records are read in the order appended, each as appended, none twice by one reader.
+     Under RF01 to RF06. Breaks it: a record out of order, repeated or changed. Test RT10.
+RA06 Damaged content is never returned as good. CRC-32 on every record; with a key its tag as well.
+     Under RF02 to RF06. Limit: without a key, heavy damage passes a CRC-32 about once in 2^32; one
+     flipped bit is always found. Breaks it: true with bytes never appended. Test RT03, RT06.
+RA07 Cursors never skip. A client's cursor after a Mount is one that Service returned true for, or
+     an older value of the same client: never above the last acknowledged one. Once Service returns
+     true, later Mounts give that cursor or a higher one.
+     Under RF01, RF02, RF04 reported; and "never above" also under RF05, RF06. Limits: RN06, decay
+     can move a cursor back; RN10, what a client releases after a bad read is its own act.
+     Breaks it: a cursor above the last acknowledged; an acknowledged cursor gone without decay.
+     Test RT01 to RT04.
+RA08 Flash that does not answer is not blank. If no header could be read at all, Mount returns
+     DEVICE, not NOT_FORMATTED. If some were read and none is good it is NOT_FORMATTED, so that
+     what a cut Format leaves can be formatted (AM4).
+     Under RF06. Breaks it: NOT_FORMATTED with every read failing. Test RT04.
+RA09 Format leaves nothing behind. Once Format returns true, no record, cursor or header of the old
+     volume is ever found again.
+     Under RF01, RF04. A cut Format: RN07. Breaks it: an old record after a Format. Test RT05.
+RA10 Unchanged costs nothing. A Service that does not raise the cursor makes no program and no
+     erase. Breaks it: flash activity with UNCHANGED. Test RT05.
+RA11 Space. A volume holds at least sectorCount - 1 sectors of records, each with 112 bytes less than
+     the sector size. A record of SSF_FSR_MAX_RECORD always fits an empty sector.
+     Breaks it: a record dropped while fewer sectors than that are newer. Test RT05.
+RA12 Flash rules. Each program unit is programmed once between erases, aligned, inside the region;
+     a sector is erased only by Format or by the open that writes its header.
+     Under RF01 to RF06. Breaks it: a second program of a unit. Test RT01.
+RA13 WITHDRAWN (RQ1: nothing is read back). See RN16.
+RA14 Wear is even. Every sector is erased once for each turn of the ring, and only then.
+     Under RF01. Breaks it: erase counts that differ by more than 1. Test RT09.
+RA15 No trap, hang or reset from RF02 to RF06. No flash contents, crafted ones included, cause access
+     outside the volume object, reader, stack, caller's buffers or region. Test RT06.
+RA16 Compatibility. Another sector size, program unit, sector count or format version gives MISMATCH
+     and writes nothing. Test RT05.
+RA17 Misuse traps through SSF_REQUIRE before any output or flash change (RF10). Every outcome is one
+     the call's row lists. Test RT05.
+RA18 Threads. Each call on a mounted volume holds that volume's lock throughout. Volumes are
+     independent. Test RT08.
+RA19 No heap, no static RAM, bounded stack. Mount reads one header for each sector and the newest
+     sector once; its time does not depend on the number of records elsewhere. Test RT09.
+
+Security (encrypted volumes)
+RA20 Payloads, cursors included, reach flash only as AES-256-SIV ciphertext. No key reaches flash.
+     Test RT07.
+RA21 A record counts only with a good tag over its content, length, type, client and offset; a
+     sector only with a good tag over its header. Changed, moved or foreign bytes read AUTH_FAIL,
+     CORRUPT or LOST. Under RF08. Test RT06.
+RA22 On AUTH_FAIL no unauthenticated plaintext is left in the caller's buffer. Test RT06.
+RA23 A missing or wrong key, or a key for an unencrypted volume, gives KEY and writes nothing.
+     Test RT05, RT06.
+RA24 No key, derived key or decrypted data is left on the stack after any call, nor the tag that
+     Mount works out for a header; derived keys are wiped by Unmount and a failed Mount. The key
+     check value is public and not wiped (AM11). Test RT07.
+RA25 No branch or early exit depends on key or content, and writing needs no random numbers. What
+     is on flash, or will be, is public: ciphertext, tags, lengths, and the key check value, whose
+     compare is outside this entry (AM11). Test RT07.
+
+=====================================================================================================
+RN  DECLARED LIMITS
+=====================================================================================================
+RN01 Cuts use up the ring. Each cut in an Append or Service can give up the rest of one sector.
+     About sectorCount such cuts in a row, with little logged between, empty the log. Log less at
+     boot, or wait until the supply is stable.
+RN02 One CORRUPT after a cut or a failed Append is expected, with or without a key: the record that
+     was being written. It is no sign of tampering. AUTH_FAIL is a record whose CRC is good and whose
+     tag is not: changed or moved by someone, or a torn one about once in 2^32 (AM1).
+RN03 Time. An application that cannot wait queues its records and appends them from a task.
+     Estimates for SPI NOR, 64 KB erase 0.15 s typical and 2 s worst: an Append or Service
+     that opens a sector waits for one erase, about once in 64 KB of records; the others only
+     program. Format waits for sectorCount erases: 16 sectors, 2.4 s typical, 32 s worst. Mount reads
+     112 bytes for each sector and one sector whole.
+RN04 Weak bits. A cut can leave a bit that reads good at one Mount and bad later, or erased now and
+     programmed later. Records appended after it with true can then be lost: the rest of the sector
+     for a bit in a record header or in free space, the sector for a bit in its header. Nothing
+     looks for such bits (RD4).
+RN05 A failed call may show. A record whose Append returned DEVICE, or was cut, may be read whole
+     later; so an application that appends it again can have it twice. The same for Service: its
+     cursor may count after the next Mount. After an open that failed at its erase, readers of this
+     mount no longer get the records of the sector it was to drop; if the erase did nothing the
+     next Mount finds them again (AM7).
+RN06 The newest header. If the header of the newest sector decays, that sector's records are lost,
+     the cursors go back to the sector before (records are delivered again, never skipped), and the
+     next open uses the same sequence again: offsets of the lost sector are given to new records. An
+     offset kept outside the log can then name another record (RP10). With a key, two equal records
+     at such an offset have equal ciphertext; nothing else shows.
+RN07 A cut Format. It can leave a part of the old log, which mounts with the old key, or no
+     header at all (NOT_FORMATTED). Format again. With a new key the old part gives KEY, which
+     RP07 says not to format on: an application that changes keys remembers that a Format was
+     begun.
+RN08 A sector that is bad for good. When the ring comes to a sector that no longer erases or
+     programs, every Append and Service returns DEVICE from then on. The records stay readable.
+     Nothing passes over it (RD4).
+RN09 Sequence. 2^40 - 2 opens, then DEVICE until Format: 16 million erases for each sector at 65,535
+     sectors, more on smaller volumes. No flash lasts that long. On a volume without a key, crafted
+     flash can bring it about at once.
+RN10 Failed reads pass records (RQ3). A read that the port reports as failed counts as damage, so
+     during an outage each ReadRecord passes a record, or a sector, that is whole on flash. A client
+     that then calls Service has released records it never got; a new reader from an older place
+     still gets them. A unit that never reads again (flash with ECC) costs its record the same way.
+RN11 One bad read at Mount (RQ2). If the newest header fails to read, or reads wrong, in the round
+     that finds the newest (RR03.3), an older sector counts as the newest and the next open erases
+     the real one: up to a sector of acknowledged records lost, and the cursors go back. A bad read
+     in the walk gives up the rest of the newest sector and the cursors after that place. The port's
+     retries are the guard (RP02).
+RN12 Attacker. Lengths, types, clients, the order in time and the cursors in sector headers are
+     visible; payloads are not. A whole older image is genuine, and so is an older
+     state of one sector with fewer records. Records can always be destroyed, and cursors moved back
+     by it. A keyless Mount cannot tell a forged unencrypted volume. AES uses lookup tables.
+RN13 The ring drops records that no client has released (RD10).
+RN14 A build of other geometry formats over the old volume without RA09's promise for what lies
+     past its own sectors.
+RN15 One bad read in ReadRecord. A read that fails, or returns wrong bits as good, makes a good
+     record read CORRUPT once for that reader, which then passes it, or the rest of its
+     sector if it was the record header; a new reader gets the records.
+RN16 A program that fails without a word (RQ1). Nothing is read back, so Append returns true. In a
+     payload that record reads CORRUPT; in a record header the rest of the sector is lost, with the
+     records appended there later; in a sector header all records written to that sector. The same
+     for an erase that left bits programmed.
+
+=====================================================================================================
+RT  TEST EVIDENCE
+=====================================================================================================
+RT01 Cuts. Every operation of Format, Append (with and without an open) and Service is cut, in every
+     shape the simulator has without weak bits, at program units 1, 2, 4, 8 and 16; then Mount, full
+     check against the model, a further Append and Service, full check. Long histories of cuts.
+RT02 Failures. The same with each operation failing in each way of RF04. The ways that are not
+     reported show RN16 and no more. An erase that reports success and does nothing is run only
+     where the sector was still blank: the simulator traps a program onto other bytes (AM9).
+RT03 Decay. Every bit of a small volume flipped, and every unit unreadable; then Mount and a full
+     read: what is lost is what RA03 allows, no more.
+RT04 Reads. Each read of each call fails or is wrong once; outages over a whole call.
+RT05 Functions. Every row of the outcome table, sizes at the limits, misuse, mismatch, keys, Format
+     over an old volume. The cases with a model run where SSF_FSR_MAX_RECORD is 24 or more; below
+     that, a turn of the ring with the shortest records, a Mount, the cursor and a full read (AM12).
+RT06 Crafted images, CRCs made valid, under address and undefined-behaviour sanitizers.
+RT07 Crypto. Flash image and dead stack scanned for keys and plaintext; compiled code checked for
+     branches on secrets (tools/ctcheck); the format checked against an independent implementation.
+RT08 Threads under a race detector.
+RT09 Resources: stack, RAM, operation counts, erase counts of each sector, compared with the doc.
+RT10 Random histories against an independent model under sanitizers (tools/fsfuzz/fsrfuzz.c,
+     rewritten for the rules above): appends, services, readers of every kind, cuts, failures,
+     mounts.
+RT11 Negative controls. For each RA entry a mutant that breaks it is caught, or an argument says why
+     it cannot be tested.
+RT12 Weak bits (RN04) are run too, to show what RA04, RA06, RA07 ("never above") and RA15 still
+     hold with them: Mount succeeds, nothing bad is returned as good, no cursor skips.
+
+=====================================================================================================
+RQ  CHOICES (each DECIDED by the owner 2027-01-01)
+=====================================================================================================
+RQ1  No read back. What was programmed is not read again; the port's answer is trusted (RR06, RR07,
+     RP03, RN16). Not chosen: reading back all of it; reading back the headers only.
+RQ2  No second try. ssffsr makes each read once; the port retries (RR09, RP02, RN11). Not chosen: a
+     second try everywhere; a second try of sector headers at Mount.
+RQ3  A read that fails in ReadRecord counts as damage: CORRUPT, and the reader goes on (RR09, RN10).
+     ReadRecord never returns DEVICE. Not chosen: DEVICE with the reader left in place; DEVICE once
+     and passing the second time.
+RQ4  freeLen leaves SSFFSRStat. An application compares startOffset with its cursor instead.
+RQ5  The erase macro blocks (SSF_FSR_PORT_ERASE), and SSF_FSR_PORT_IS_BUSY goes away, as in ssffs.
+     A port that queues its work and answers early is not allowed (RP03): an application that cannot
+     wait queues records above ssffsr and appends from a task.
+RQ6  Service records are encrypted and authenticated like data records: one way to write and check
+     a record.
+RQ7  A 64-bit sequence, valid up to 2^40 - 2 (RR11, RN09). Not chosen: 32 bits that end; 32 bits that
+     wrap. The header is 112 bytes for it.
+RQ8  Format erases in rising order and writes the header last (RN07). A cut then leaves a part of
+     the old log or nothing, never a new header next to old sectors.
+
+=====================================================================================================
+RELEASE RULE
+=====================================================================================================
+After one cut without weak bits, or one fault in ordinary use, any of these blocks a release: Mount
+failing for good; a record lost outside the sector hit; an acknowledged record lost by a cut; a cursor
+stored above the last acknowledged one; damaged data returned as good. Not blocking, by the owner's
+decisions: what one bad read costs (RN10, RN11, RN15) and what an unreported failure costs (RN16).
+Anything that needs two faults, or weak bits, is an RN entry.
+
+=====================================================================================================
+AMENDMENTS FOUND WHILE CODING (each decided by the owner 2027-01-01, and coded that way)
+=====================================================================================================
+The text above is changed for them. Each names the entries it changes.
+
+AM1  APPROVED 2027-01-01. Record check: with a key a record carries its tag and a CRC-32 after it,
+     not the tag alone. Overhead 12 bytes without a key, 28 with (was 24). Changes: the record table,
+     RA06, RN02, RN15. Why: Mount then walks the newest sector by CRC alone, with no key work and no
+     buffer of MAX_RECORD; and a torn record reads CORRUPT with or without a key, so AUTH_FAIL means
+     a record changed or moved by someone, but for a torn one that passes its CRC, about once in
+     2^32. Not chosen: the tag alone, which needs AES-SIV over every record of the newest sector at
+     Mount, and a MAX_RECORD buffer for it.
+AM2  APPROVED 2027-01-01. Sequence valid up to 2^40 - 2, not 2^40 - 1: the end offset of a closed
+     newest sector is the start of the next one, and must fit. Changes: RR11, RN09, the header table.
+AM3  APPROVED 2027-01-01. A failed open closes the newest sector: the next Append or Service opens
+     again, and writes nothing more into the old one. Changes: RR06. Why: the new header may have
+     landed although the program reported a failure; a service record then written to the old sector
+     would not be found at Mount, and a cursor that Service returned true for would go back (RA07).
+AM4  APPROVED 2027-01-01. Mount returns DEVICE only when no header could be read at all. If some were
+     read and none is good it returns NOT_FORMATTED. Changes: RA08, RR03. Why: a cut Format can leave
+     one header that never reads again (flash with ECC); with RA08 as written such flash could never
+     be formatted by an application that formats on NOT_FORMATTED only. The same reason as AM3 of
+     ssffs.
+AM5  APPROVED 2027-01-01. A reader holds no mount number: it is the volume pointer and an offset. A
+     reader used after another Mount of the same object is RP09's, and is not detected. Changes:
+     RR10. Why: RA04 wants a failed Mount to leave the volume object all zero, and a counter in it
+     would not be.
+AM6  APPROVED 2027-01-01. Service with an offset above the end of the log traps (RP09). Changes: the
+     function table.
+AM7  APPROVED 2027-01-01. A failed open gives up the oldest sector in RAM before its erase. If the
+     erase then fails without effect, readers of this mount no longer get that sector's records, and
+     the next Mount finds them again. Changes: RN05, one sentence. Nothing is lost by it.
+AM8  APPROVED 2027-01-01. Mount's second round takes the highest sequence among the sectors of the
+     volume, also one above the header that decided in the first round (a header that failed to read
+     the first time). Sectors a ring or more below it are not of the log. Changes: RR03.2.
+AM9  APPROVED 2027-01-01. Test limit. The simulator traps a program onto bytes that are not erased,
+     so an erase that reports success and does nothing is run only where the sector was still blank.
+     RN16 declares that case; no test shows what it costs. Changes: RT02.
+AM10 NO RULE CHANGE 2027-01-01 (as ND6 and NA14 of wip/ssfnand_standard.txt; to be rechecked by NT07
+     of the ssfnand rewrite). Over ssfnand a read outage at Mount is RN11 too: Mount may return true
+     with an older end, or NOT_FORMATTED. ssfnand_upper_main.c mounts again before it goes on.
+     Changes: none; a test that expected true or DEVICE (the old module's rule) was changed.
+AM11 APPROVED 2027-01-01. The key check value is no secret. It is stored in the clear in every
+     header, so its compare and its copy on the stack are outside RA24 and RA25 (tools/ctcheck
+     already says so). The tag that Mount works out for a header is inside RA24: for a header changed
+     without the key it is the tag that would make it count, and Mount wipes it. Changes: RA24, RA25
+     (one clause each).
+AM12 APPROVED 2027-01-01. Test limit. The unit test tells its records apart by 4 bytes in each, so
+     its model cases run only where SSF_FSR_MAX_RECORD is 24 or more; below that it runs the case of
+     the shortest records (a turn of the ring, a Mount, the cursor, every record read back). Changes:
+     RT05.

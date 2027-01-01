@@ -1,15 +1,16 @@
-Control: The service record length and consumer check removed (audit mutant C04_svc): spec C04.
+Control: The length and client checks of a service record removed: a forged one overruns.
 Harness: ssffsr
 Expect: AddressSanitizer|runtime error
 
 --- a/_storage/ssffsr.c
 +++ b/_storage/ssffsr.c
-@@ -217,7 +217,7 @@
-     if (rec->type == SSF_FSR_REC_TYPE_SERVICE)
-     {
-         /* Yes, a fixed length and a consumer with a cursor slot */
--        return (rec->length == SSF_FSR_SERVICE_LEN) && (rec->consumer < SSF_FSR_CURSOR_SLOTS);
-+        return true;
+@@ -428,8 +428,7 @@
+         if ((recOut->length < 1u) || (recOut->length > SSF_FSR_MAX_RECORD) ||
+             (recOut->client != 0)) return SSF_FSR_STEP_REST;
      }
-     return false;
- }
+-    else if ((recOut->type != SSF_FSR_REC_TYPE_SERVICE) ||
+-             (recOut->length != SSF_FSR_SERVICE_LEN) || (recOut->client >= SSF_FSR_CURSOR_SLOTS))
++    else if (recOut->type != SSF_FSR_REC_TYPE_SERVICE)
+     { return SSF_FSR_STEP_REST; }
+     tailSize = vol->encrypted ? SSF_FSR_ENC_TAIL_SIZE : SSF_FSR_PLAIN_TAIL_SIZE;
+     recOut->size = SSF_FSR_RECORD_SIZE((uint32_t)recOut->length, tailSize);

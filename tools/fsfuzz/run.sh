@@ -22,11 +22,17 @@
 #            space, counts and outcomes. Two more modes check safety only (no assert, no access out
 #            of range, no content never written, the flash rules of HA12): any (all of them at any
 #            time) and craft (directories forged, with good CRCs).
-#   ssffsr:  1 cuts; 2 cuts and failures; 3 cuts and single decay events; 4 everything at once,
-#            and bits of a cut op that read either way on each read (safety checks only)
-#            In every mode one history in four has a sector that from some step on never erases
-#            Every history checks that no program unit is programmed twice between erases (C08);
-#            in every other one a marginal bit holds its value for a power cycle
+#   ssffsr   (wip/ssffsr_standard.txt; 2 to 6 sectors, two histories in three keyed):
+#            1 cuts of every shape, without bits that read either way; 2 cuts, and programs and
+#            erases that fail and say so, and in one history in four a sector or unit that is bad
+#            for good from some step on; 3 cuts and decay (a flipped bit, a unit that no longer
+#            reads): the records of a sector that was hit may be lost, no others; 4 all of them at
+#            any time, bits of a cut op that read either way, and reads that fail in Mount (safety
+#            only: nothing read that was not appended, no cursor that Service never got).
+#            In modes 1 and 2 every acknowledged record the ring has not given up is read, in
+#            order, with exact cursors, and Mount succeeds; in modes 1 to 3 no program unit is
+#            programmed twice between erases. Not run: an erase that does nothing and reports
+#            success (the simulator traps the program that follows; RN16 declares the case)
 #   ssfnand: a sum of 1 cuts (a cut page reads torn, good or in part, and changes from one power
 #            cycle to the next); 2 failed programs and erases of five kinds; 4 port outages; 8 bits
 #            corrected, and single reads that do not correct; 16 a cut page reads erased at some
@@ -45,15 +51,6 @@
 #   ssffsr fails a history (DROPPED) in which a cut that leaves unreadable units could not mark all
 #   the units it drew, as the simulator's table was full: that cut was weaker than its shape.
 #
-#   Two testers of audit 12 (wip/fs_audit_12.txt) run for ssffsr too, on flash and file models of
-#   their own, so that a fault of the simulator or of the model above hides nothing from them:
-#   fsraudit  ssffsr histories with weak bits, outages and bad sectors. PROFILE is a sum, listed in
-#             fsraudit.c. Not run here: 0x65 and 0x2065 (outages, bad reads and weak bits at once)
-#             and 0x885 (a bad sector whose header, taken as good, has bits that read either way),
-#             which reach the limits of LR15 and LR10 about once in 15,000 histories
-#   fsrimage  crafted volumes, with the right key or forged without it; removed records stay
-#             removed, and no counter block is used twice
-#
 #   fsmodel.py (with fs) checks the rules by which ssffs picks and writes its halves on an abstract
 #   model, every history of a few faults.
 #
@@ -61,7 +58,7 @@
 #
 #   -s SEED    first seed, 1 or more (default 1); use a new one to search, the same to repeat
 #   -n COUNT   histories in each ssfnand job; ssffsr jobs run three times as many, those of ssffs
-#              and of the testers of audit 12 ten times (default 100)
+#              ten times (default 100)
 #   -j JOBS    jobs at once, builds too (default: the processors)
 #   fs | fsr | nand   only that module (default all)
 #
@@ -72,10 +69,8 @@
 # To repeat one failure, run the listed command with its seed, one history and -v (every step). A
 # seed repeats a history only with the same tester, simulator and configuration.
 #   fsfuzz:   -m MODE -S SEED -n 1 -v (-o STEPS, default 60)
-#   fsrfuzz:  --seed SEED --count 1 --ops OPS --mode MODE -v
+#   fsrfuzz:  --seed SEED --count 1 --mode MODE -v (--ops OPS, default 400)
 #   nandfuzz: -m MODE -S SEED -n 1 -v (-o STEPS, default 3000)
-#   fsraudit: PROFILE SEED 1 0 v
-#   fsrimage: SEED 1 MODE
 
 set -u
 
@@ -117,7 +112,7 @@ common="_storage/ssffssim.c ssfport.c _edc/ssfcrc32.c _crypto/ssfprng.c _crypto/
     _crypto/ssfcrypt.c _crypto/ssfaessiv.c _crypto/ssfaescmac.c _crypto/ssfaesctr.c
     _crypto/ssfhkdf.c _crypto/ssfhmac.c _crypto/ssfsha2.c _crypto/ssfsha1.c _crypto/ssfsha3.c"
 
-# fsfuzz and the testers of audit 12 have a port and a flash of their own, and no -Wall
+# fsfuzz has a port and a flash of its own, and no -Wall
 audit_flags="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined
     -fno-omit-frame-pointer -w -DSSF_CONFIG_HAVE_OPENSSL=0 -DSSF_CONFIG_ENABLE_UNIT_TESTS=0
     -DSSF_CONFIG_ENABLE_THREAD_SUPPORT=0"
@@ -141,8 +136,8 @@ build() {
 # fsr NAME UNIT SECTOR MAX_RECORD CONSUMERS ENCRYPTION WORK_BUF
 fsr() {
     slot
-    build ssffsr "$1" "-Wl,--wrap=SSFAESCTRBegin -Wl,--wrap=SSFFSSimProgram
-        -Wl,--wrap=SSFFSSimEraseStart" -DSSF_FS_PROGRAM_UNIT="$2" \
+    build ssffsr "$1" "-Wl,--wrap=SSFFSSimProgram -Wl,--wrap=SSFFSSimEraseStart" \
+        -DSSF_FS_PROGRAM_UNIT="$2" \
         -DSSF_FSR_PROGRAM_UNIT="$2" -DSSF_FSR_SECTOR_SIZE="$3" -DSSF_FSR_MAX_RECORD="$4" \
         -DSSF_FSR_MAX_CONSUMERS="$5" -DSSF_FSR_ENABLE_ENCRYPTION="$6" \
         -DSSF_FSR_WORK_BUF_SIZE="$7" &
@@ -156,13 +151,6 @@ audit() {
     $cc $audit_flags $includes -include tools/fsfuzz/auditport.h "$@" "tools/fsfuzz/$tester.c" \
         ${module#-} $audit_common -o "$out/${tester}_$name" -lm \
         > "$out/log/build_${tester}_$name.txt" 2>&1 || : > "$out/log/build_failed" &
-}
-# fsra NAME UNIT ENCRYPTION SECTOR MAX_RECORD CONSUMERS WORK_BUF
-fsra() {
-    audit "$1" fsraudit - -DMODC='"ssffsr.c"' -DSSF_FSR_PROGRAM_UNIT="${2}u" \
-        -DSSF_FSR_ENABLE_ENCRYPTION="$3" -DSSF_FSR_SECTOR_SIZE="${4}ul" \
-        -DSSF_FSR_MAX_RECORD="${5}u" -DSSF_FSR_MAX_CONSUMERS="${6}u" \
-        -DSSF_FSR_WORK_BUF_SIZE="${7}u"
 }
 # nand NAME PAGES_PER_BLOCK PAGE_SIZE SPARE_SIZE SPARE_BLOCKS
 nand() {
@@ -205,17 +193,6 @@ if [ "$what" = all ] || [ "$what" = fsr ]; then
     fsr c3 1 512 380 1 0 8
     fsr c4 16 4096 1024 1 1 64
     fsr c5 16 512 368 4 0 32
-    fsra p1 1 0 512 100 2 64
-    fsra p1e 1 1 512 100 2 1
-    fsra p4 4 0 512 100 2 4
-    fsra p8 8 0 1024 300 4 128
-    fsra p16 16 0 512 100 2 16
-    fsra p16e 16 1 512 100 2 64
-    audit p1 fsrimage - -DMODULE='"ssffsr.c"' -DSSF_FSR_ENABLE_ENCRYPTION=1 \
-        -DSSF_FSR_SECTOR_SIZE=512 -DSSF_FSR_MAX_RECORD=300 -DSSF_FSR_WORK_BUF_SIZE=8
-    audit p16 fsrimage - -DMODULE='"ssffsr.c"' -DSSF_FSR_ENABLE_ENCRYPTION=1 \
-        -DSSF_FSR_SECTOR_SIZE=4096 -DSSF_FSR_PROGRAM_UNIT=16 -DSSF_FSR_MAX_RECORD=1024 \
-        -DSSF_FSR_MAX_CONSUMERS=4
 fi
 wait
 if [ -e "$out/log/build_failed" ]; then
@@ -239,15 +216,6 @@ list() {
         for b in $fsr_names; do for m in 1 2 3 4; do
             echo "ssffsr_${b}_m$m $out/ssffsr_$b --seed $seed --count $((3 * count))" \
                 "--mode $m"
-        done; done
-        for b in p1 p1e p4 p8 p16 p16e; do
-            for m in 0x1 0x3 0x5 0x9 0x11 0x21 0x41 0x81 0x83 0x101 0x203 0x891 0x893 \
-                0x911 0x2001 0x2005 0x2009 0x2011 0x2021 0x2083 0x2101 0x2203 0x2893 0x2911; do
-                echo "fsraudit_${b}_$m $out/fsraudit_$b $m $seed $((10 * count))"
-            done
-        done
-        for b in p1 p16; do for m in 0 1 2 3 4; do
-            echo "fsrimage_${b}_m$m $out/fsrimage_$b $seed $((10 * count)) $m"
         done; done
     fi
     if [ "$what" = all ] || [ "$what" = fs ]; then

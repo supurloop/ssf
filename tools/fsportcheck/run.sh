@@ -5,7 +5,7 @@
 # wait for an erase, or only for one sector's; a program that wraps at a page boundary, splits at
 # the first only, writes past its range or aborts an erase; a read that rounds its offset, is cut
 # short or writes past its buffer; a device unit larger than the program unit; an erase that also
-# erases the next sector, a busy flag that stays set, a byte read back blank).
+# erases the next sector, a byte read back blank).
 #
 # Configurations: the SSF_FS_PORT_ macros at program unit 1 and 16; the SSF_FSR_PORT_ macros at
 # ssffsr's defaults and at program unit 16 with 4 KB sectors; ssfnand at program unit 1 and 16.

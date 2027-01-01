@@ -1,0 +1,16 @@
+Control: A payload that did not read is returned as good.
+Entry: RA06, RR09
+Caught-by: argued
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -464,8 +464,7 @@ static SSFFSRStep_t _SSFFSRRecBody(const
+     /* Is the payload wanted? Then it is read in one piece, else through the work buffer */
+     if (bufOpt != NULL)
+     {
+-        if (SSF_FSR_PORT_READ(vol->ctx, at, bufOpt, rec->length) == false)
+-        { step = SSF_FSR_STEP_BAD; }
++        (void)SSF_FSR_PORT_READ(vol->ctx, at, bufOpt, rec->length);
+         crc = SSFCRC32(bufOpt, rec->length, crc);
+     }
+     else

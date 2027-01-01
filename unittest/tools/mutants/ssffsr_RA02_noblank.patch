@@ -1,0 +1,15 @@
+Control: Mount does not check that the rest of the newest sector is blank.
+Entry: RA02, RR05
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -565,7 +565,7 @@ static void _SSFFSRWalkNewest(SSFFSRVol_
+         pos += rec.size;
+     }
+     vol->pos = pos;
+-    vol->isClosed = isClosed || (_SSFFSRIsBlank(vol, vol->newest, pos) == false);
++    vol->isClosed = isClosed;
+ }
+ 
+ /* --------------------------------------------------------------------------------------------- */

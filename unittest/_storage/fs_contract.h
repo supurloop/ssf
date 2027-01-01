@@ -215,25 +215,21 @@ static bool FSCRepair(SSFFSVol_t *vol, SSFFSOutcome_t *outcomeOutOpt)
 
 #ifdef FSC_WRAP_FSR
 /* --------------------------------------------------------------------------------------------- */
-/* ssffsr rows, as docs/_storage/ssffsr.md Returns lines                                         */
+/* ssffsr rows, as the table of wip/ssffsr_standard.txt and docs/_storage/ssffsr.md              */
 /* --------------------------------------------------------------------------------------------- */
 #define FSC_FSR(o) (1ul << SSF_FSR_OUTCOME_##o)
 #define FSC_FSR_FORMAT_TRUE (FSC_FSR(OK))
-#define FSC_FSR_FORMAT_FALSE (FSC_FSR(DEVICE) | FSC_FSR(MISMATCH))
+#define FSC_FSR_FORMAT_FALSE (FSC_FSR(DEVICE))
 #define FSC_FSR_MOUNT_TRUE (FSC_FSR(OK))
 #define FSC_FSR_MOUNT_FALSE (FSC_FSR(NOT_FORMATTED) | FSC_FSR(MISMATCH) | FSC_FSR(KEY) | \
                              FSC_FSR(DEVICE))
 #define FSC_FSR_APPEND_TRUE (FSC_FSR(OK))
-#define FSC_FSR_APPEND_FALSE (FSC_FSR(DEVICE) | FSC_FSR(MISMATCH))
-#define FSC_FSR_RESET_TRUE (FSC_FSR(OK) | FSC_FSR(UNCHANGED))
-#define FSC_FSR_RESET_FALSE (FSC_FSR(DEVICE) | FSC_FSR(MISMATCH))
-#define FSC_FSR_TASK_TRUE (FSC_FSR(OK) | FSC_FSR(UNCHANGED))
-#define FSC_FSR_TASK_FALSE (FSC_FSR(DEVICE))
+#define FSC_FSR_APPEND_FALSE (FSC_FSR(DEVICE))
 #define FSC_FSR_READRECORD_TRUE (FSC_FSR(OK))
-#define FSC_FSR_READRECORD_FALSE (FSC_FSR(END) | FSC_FSR(BUF_TOO_SMALL) | FSC_FSR(DEVICE) | \
-                                  FSC_FSR(LOST) | FSC_FSR(CORRUPT) | FSC_FSR(AUTH_FAIL))
+#define FSC_FSR_READRECORD_FALSE (FSC_FSR(END) | FSC_FSR(BUF_TOO_SMALL) | FSC_FSR(LOST) | \
+                                  FSC_FSR(CORRUPT) | FSC_FSR(AUTH_FAIL))
 #define FSC_FSR_SERVICE_TRUE (FSC_FSR(OK) | FSC_FSR(UNCHANGED))
-#define FSC_FSR_SERVICE_FALSE (FSC_FSR(DEVICE) | FSC_FSR(MISMATCH))
+#define FSC_FSR_SERVICE_FALSE (FSC_FSR(DEVICE))
 
 #define FSC_FSR_CHECK(call, row, r, o) \
     (void)FSContractCheck(call, r, (int)(o), (int)SSF_FSR_OUTCOME_MAX, FSC_FSR_##row##_TRUE, \
@@ -255,12 +251,12 @@ static bool FSCRFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt
 }
 
 static bool FSCRMount(SSFFSRVol_t *vol, void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt,
-                      size_t keyLen, const uint8_t *seedOpt, SSFFSROutcome_t *outcomeOutOpt)
+                      size_t keyLen, SSFFSROutcome_t *outcomeOutOpt)
 {
     bool r;
 
     if (outcomeOutOpt != NULL) *outcomeOutOpt = SSF_FSR_OUTCOME_MAX;
-    r = SSFFSRMount(vol, ctxOpt, sectorCount, keyOpt, keyLen, seedOpt, outcomeOutOpt);
+    r = SSFFSRMount(vol, ctxOpt, sectorCount, keyOpt, keyLen, outcomeOutOpt);
 
     if (outcomeOutOpt != NULL)
     {
@@ -280,34 +276,6 @@ static bool FSCRAppend(SSFFSRVol_t *vol, const uint8_t *data, size_t dataLen,
     if (outcomeOutOpt != NULL)
     {
         FSC_FSR_CHECK("SSFFSRAppend", APPEND, r, *outcomeOutOpt);
-    }
-    return r;
-}
-
-static bool FSCRReset(SSFFSRVol_t *vol, SSFFSROutcome_t *outcomeOutOpt)
-{
-    bool r;
-
-    if (outcomeOutOpt != NULL) *outcomeOutOpt = SSF_FSR_OUTCOME_MAX;
-    r = SSFFSRReset(vol, outcomeOutOpt);
-
-    if (outcomeOutOpt != NULL)
-    {
-        FSC_FSR_CHECK("SSFFSRReset", RESET, r, *outcomeOutOpt);
-    }
-    return r;
-}
-
-static bool FSCRTask(SSFFSRVol_t *vol, bool *moreWorkOutOpt, SSFFSROutcome_t *outcomeOutOpt)
-{
-    bool r;
-
-    if (outcomeOutOpt != NULL) *outcomeOutOpt = SSF_FSR_OUTCOME_MAX;
-    r = SSFFSRTask(vol, moreWorkOutOpt, outcomeOutOpt);
-
-    if (outcomeOutOpt != NULL)
-    {
-        FSC_FSR_CHECK("SSFFSRTask", TASK, r, *outcomeOutOpt);
     }
     return r;
 }
@@ -345,8 +313,6 @@ static bool FSCRService(SSFFSRVol_t *vol, uint8_t consumer, uint64_t throughOffs
 #define SSFFSRFormat FSCRFormat
 #define SSFFSRMount FSCRMount
 #define SSFFSRAppend FSCRAppend
-#define SSFFSRReset FSCRReset
-#define SSFFSRTask FSCRTask
 #define SSFFSRReadRecord FSCRReadRecord
 #define SSFFSRService FSCRService
 #endif /* FSC_WRAP_FSR */

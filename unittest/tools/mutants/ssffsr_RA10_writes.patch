@@ -1,0 +1,15 @@
+Control: A Service to the cursor's own value writes a record.
+Entry: RA10
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1123,7 +1123,7 @@ bool SSFFSRService(SSFFSRVol_t *vol, uin
+ 
+     SSF_FSR_THREAD_SYNC_ACQUIRE(vol);
+     /* Does it raise the cursor? A cursor never moves back (RR08) */
+-    if (throughOffset > vol->cursor[consumer])
++    if (throughOffset >= vol->cursor[consumer])
+     {
+         _SSFFSRPut(svc, throughOffset, sizeof(svc));
+         outcome = _SSFFSRAdd(vol, SSF_FSR_REC_TYPE_SERVICE, consumer, svc, sizeof(svc));

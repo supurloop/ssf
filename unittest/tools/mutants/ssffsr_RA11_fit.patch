@@ -1,0 +1,15 @@
+Control: A record that fills its sector exactly goes to the next one.
+Entry: RA11
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -813,7 +813,7 @@ static SSFFSROutcome_t _SSFFSRAdd(SSFFSR
+     size = SSF_FSR_RECORD_SIZE((uint32_t)len,
+                                vol->encrypted ? SSF_FSR_ENC_TAIL_SIZE : SSF_FSR_PLAIN_TAIL_SIZE);
+     /* Does the record not go into the newest sector? */
+-    if ((vol->isClosed || (size > (SSF_FSR_SECTOR_SIZE - vol->pos))) &&
++    if ((vol->isClosed || (size >= (SSF_FSR_SECTOR_SIZE - vol->pos))) &&
+         (_SSFFSROpen(vol) == false)) return SSF_FSR_OUTCOME_DEVICE;
+     /* Did a program fail? Then the sector takes no more: what is there now is not known */
+     if (_SSFFSRWriteRecord(vol, type, client, data, len) == false)

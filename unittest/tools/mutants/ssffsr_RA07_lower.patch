@@ -1,0 +1,15 @@
+Control: A service record lowers a cursor at Mount.
+Entry: RA07, RR08
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -560,7 +560,7 @@ static void _SSFFSRWalkNewest(SSFFSRVol_
+             value = _SSFFSRGet(svc, sizeof(svc));
+             /* Is the cursor not above its own record, and above the one known (RR08)? */
+             if ((value <= ((vol->newest * SSF_FSR_SECTOR_SIZE) + pos)) &&
+-                (value > vol->cursor[rec.client])) vol->cursor[rec.client] = value;
++                true) vol->cursor[rec.client] = value;
+         }
+         pos += rec.size;
+     }

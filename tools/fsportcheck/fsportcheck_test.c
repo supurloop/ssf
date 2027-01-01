@@ -55,16 +55,12 @@
 static bool _FSPCTRead(void *ctx, uint32_t offset, uint8_t *buf, size_t len);
 static bool _FSPCTProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len);
 static bool _FSPCTEraseStart(void *ctx, uint32_t offset);
-#if defined(SSF_FSPC_FOR_FSR) && (SSF_FSPC_FOR_FSR == 1)
-static bool _FSPCTIsBusy(void *ctx);
-#endif
 #define SSF_FS_PORT_READ(ctx, offset, buf, len) _FSPCTRead(ctx, offset, buf, len)
 #define SSF_FS_PORT_PROGRAM(ctx, offset, data, len) _FSPCTProgram(ctx, offset, data, len)
 #define SSF_FS_PORT_ERASE(ctx, offset) _FSPCTEraseStart(ctx, offset)
 #define SSF_FSR_PORT_READ(ctx, offset, buf, len) _FSPCTRead(ctx, offset, buf, len)
 #define SSF_FSR_PORT_PROGRAM(ctx, offset, data, len) _FSPCTProgram(ctx, offset, data, len)
-#define SSF_FSR_PORT_ERASE_START(ctx, offset) _FSPCTEraseStart(ctx, offset)
-#define SSF_FSR_PORT_IS_BUSY(ctx) _FSPCTIsBusy(ctx)
+#define SSF_FSR_PORT_ERASE(ctx, offset) _FSPCTEraseStart(ctx, offset)
 #endif
 
 #include "fsportcheck.c"
@@ -72,15 +68,10 @@ static bool _FSPCTIsBusy(void *ctx);
 #define FSPC_TEST_POLLS (100u)
 #define FSPC_TEST_PAGE (256u)
 
-/* What two faulty reads fail. The check polls an ssffsr erase; an ssffs one must be done when it */
-/* returns, so the check's first reads after one already meet the fault                          */
-#if SSF_FSPC_FOR_FSR == 1
-#define FSPC_TEST_EARLY_READ SSF_FSPC_READ_NO_WAIT
-#define FSPC_TEST_IDLE_BUS SSF_FSPC_READ_NO_WAIT
-#else
+/* What two faulty reads fail. An erase must be done when it returns, so the check's first reads */
+/* after one already meet the fault                                                              */
 #define FSPC_TEST_EARLY_READ SSF_FSPC_NOT_BLANK
 #define FSPC_TEST_IDLE_BUS SSF_FSPC_DISTURBED
-#endif
 
 static uint32_t _fspctFailures;
 
@@ -161,7 +152,6 @@ typedef enum
     FSPCT_PAGE_WRAP,                   /* PROGRAM wraps to the page start at a boundary */
     FSPCT_PROGRAM_EXTRA,               /* PROGRAM also clears a bit of the byte after the range */
     FSPCT_ERASE_NEXT,                  /* ERASE_START also erases the next sector */
-    FSPCT_BUSY_STUCK,                  /* IS_BUSY always true */
     FSPCT_READ_BLANK,                  /* READ returns 0xFF for one programmed byte */
     FSPCT_READ_IDLE_BUS,               /* READ during an erase returns 0xFF */
     FSPCT_READ_WAIT_SAME,              /* So does one of any sector but the one being erased */
@@ -267,14 +257,6 @@ static bool _FSPCTEraseStart(void *ctx, uint32_t offset)
     return true;
 }
 
-#if SSF_FSPC_FOR_FSR == 1
-static bool _FSPCTIsBusy(void *ctx)
-{
-    if (_fspctMode == FSPCT_BUSY_STUCK) return true;
-    return SSFFSSimIsBusy(ctx);
-}
-#endif
-
 /* --------------------------------------------------------------------------------------------- */
 /* Runs the check once on a fresh simulator: mode, busy polls per erase, page size.              */
 /* --------------------------------------------------------------------------------------------- */
@@ -314,9 +296,6 @@ static void _FSPCTRunAll(void)
               SSF_FSPC_MISMATCH);
     _FSPCTRun("control: erase of the next sector", FSPCT_ERASE_NEXT, 5u, FSPC_TEST_PAGE,
               SSF_FSPC_DISTURBED);
-#if SSF_FSPC_FOR_FSR == 1
-    _FSPCTRun("control: busy stuck", FSPCT_BUSY_STUCK, 5u, FSPC_TEST_PAGE, SSF_FSPC_IDLE_BUSY);
-#endif
     _FSPCTRun("control: one byte read blank", FSPCT_READ_BLANK, 5u, FSPC_TEST_PAGE,
               SSF_FSPC_MISMATCH);
     _FSPCTRun("control: read of an idle bus", FSPCT_READ_IDLE_BUS, 5u, FSPC_TEST_PAGE,

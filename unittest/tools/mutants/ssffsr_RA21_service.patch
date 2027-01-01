@@ -1,0 +1,21 @@
+Control: Mount takes the cursor of a service record without opening it.
+Entry: RA21, RR08
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -552,8 +552,12 @@ static void _SSFFSRWalkNewest(SSFFSRVol_
+             break;
+         }
+         /* A service record is opened as well: its cursor counts only if it is genuine */
+-        step = _SSFFSRRecBody(vol, vol->newest, pos, &rec,
+-                              (rec.type == SSF_FSR_REC_TYPE_SERVICE) ? svc : NULL);
++        step = _SSFFSRRecBody(vol, vol->newest, pos, &rec, NULL);
++        if (rec.type == SSF_FSR_REC_TYPE_SERVICE)
++        {
++            (void)SSF_FSR_PORT_READ(vol->ctx, _SSFFSRSectorAt(vol, vol->newest) + pos +
++                                    SSF_FSR_REC_HDR_SIZE, svc, sizeof(svc));
++        }
+         if (step != SSF_FSR_STEP_WHOLE) isClosed = true;
+         else if (rec.type == SSF_FSR_REC_TYPE_SERVICE)
+         {

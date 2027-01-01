@@ -1,0 +1,15 @@
+Control: Flash of which no header reads is NOT_FORMATTED.
+Entry: RA08
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -608,7 +608,7 @@ static SSFFSROutcome_t _SSFFSRFind(SSFFS
+     /* Flash that does not answer at all is not blank. One header that does not read is what a */
+     /* cut Format can leave, and that must stay formattable                                     */
+     if (isBest == false)
+-    { return isRead ? SSF_FSR_OUTCOME_NOT_FORMATTED : SSF_FSR_OUTCOME_DEVICE; }
++    { return SSF_FSR_OUTCOME_NOT_FORMATTED; }
+ 
+     /* 2: is it of this build and this key? */
+     vol->encrypted = ((best[5] & SSF_FSR_FLAG_ENCRYPTED) != 0);

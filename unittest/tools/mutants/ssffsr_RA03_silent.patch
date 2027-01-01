@@ -1,0 +1,14 @@
+Control: A reader passes the rest of a sector after a bad record header without CORRUPT.
+Entry: RA03, RR10
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1042,7 +1042,6 @@ static SSFFSROutcome_t _SSFFSRRead(const
+         if (step != SSF_FSR_STEP_WHOLE)
+         {
+             reader->offset = _SSFFSRAfter(vol, seq);
+-            if (step == SSF_FSR_STEP_REST) return SSF_FSR_OUTCOME_CORRUPT;
+             continue;
+         }
+         /* Is it a data record too long for the caller? The reader stays */

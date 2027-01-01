@@ -1,5 +1,5 @@
 #!/bin/sh
-# Mutants of ssffs, ssffsr (spec T05) and ssfnand: each patch here breaks one promise in a copy of
+# Mutants of ssffs, ssffsr and ssfnand: each patch here breaks one promise in a copy of
 # _storage/ssffs.c, ssffsr.c or ssfnand.c. The module's unit test runs against it in three builds
 # (ssffsr in four); the mutant is caught if any run fails or runs past the limit. A patch's
 # Caught-by line says what should happen: "unit" must be caught; "argued", "deadstack", "ctcheck",
@@ -14,9 +14,9 @@
 #         TRACE  file to append "<mutant> <build> <test>" to for each caught run: the case that
 #                SSFFSUnitTest(), SSFFSRUnitTest() or SSFNANDUnitTest() was in when the run failed,
 #                in any thread ("?" if none). Builds with -g and runs each caught mutant again
-#                under gdb (spec T01)
+#                under gdb
 # Exit:   0 if every result is as its Caught-by line says, else 1; 2 if no mutant matches. Needs gcc
-#         and git (git apply applies the patches; no repository is needed for that). About 10
+#         and git (git apply applies the patches; no repository is needed for that). About 8
 #         minutes on 24 CPUs.
 set -eu
 
@@ -31,7 +31,7 @@ cc="gcc -O2 -w $inc -DSSF_CONFIG_HAVE_OPENSSL=0"
 if [ -n "${TRACE:-}" ]; then cc="$cc -g"; fi
 
 # The ten builds: the default and PU 16 ones of ssffs and ssffsr, the 512-byte-sector ones,
-# ssffsr's shortest record maximum, shorter than its own Service records (FS-40), and ssfnand at
+# ssffsr's shortest record maximum, shorter than its own service records, and ssfnand at
 # its defaults, with no spare and no pre-erased block, and with the largest blocks and pages.
 # fs1 and fs16 have 4 KB sectors, as ssffs-p1 has: with the default 64 KB ones a run takes longer
 flags() {

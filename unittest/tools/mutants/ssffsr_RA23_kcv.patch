@@ -1,0 +1,14 @@
+Control: The key check value is not compared.
+Entry: RA23
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -622,7 +622,6 @@ static SSFFSROutcome_t _SSFFSRFind(SSFFS
+     {
+         _SSFFSRDeriveKeys(vol, keyOpt, kcv);
+         /* The check value is no secret: it is what a header holds in the clear */
+-        if (SSFCryptCTMemEq(kcv, vol->kcv, sizeof(kcv)) == false) return SSF_FSR_OUTCOME_KEY;
+     }
+ #endif
+ 

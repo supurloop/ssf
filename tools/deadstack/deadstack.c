@@ -50,6 +50,8 @@
 #include "ssffsr.h"
 #include "ssffssim.h"
 #include "ssfhmac.h"
+#include "ssfaescmac.h"
+#include "ssfcrc32.h"
 #include "ssfaes.h"
 
 /* --------------------------------------------------------------------------------------------- */
@@ -70,7 +72,7 @@
 /* A record longer than the work buffer takes two programs, if the options allow one */
 #define DS_LONG ((SSF_FSR_WORK_BUF_SIZE > 236u) ? (SSF_FSR_WORK_BUF_SIZE + 64u) : 300u)
 #define DS_RECORD ((SSF_FSR_MAX_RECORD < DS_LONG) ? SSF_FSR_MAX_RECORD : DS_LONG)
-#define DS_IS_SPLIT (SSF_FSR_RECORD_SIZE(DS_RECORD, SSF_FSR_ENC_CHECK_SIZE) > \
+#define DS_IS_SPLIT (SSF_FSR_RECORD_SIZE(DS_RECORD, SSF_FSR_ENC_TAIL_SIZE) > \
                      SSF_FSR_WORK_BUF_SIZE)
 
 /* What a needle is a window of */
@@ -155,14 +157,12 @@ static SSFFSRReader_t _dsReader;
 static uint8_t _dsKey[32];
 static uint8_t _dsBadKey[32];
 static uint8_t _dsSalt[16];
-static uint8_t _dsSeed[SSF_FSR_SEED_SIZE];
 static uint8_t _dsData[DS_DATA];
 static uint8_t _dsRead[DS_DATA];
 static SSFFSOutcome_t _dsFsOut;
 static SSFFSROutcome_t _dsFsrOut;
 static SSFFSStat_t _dsStat;
 static size_t _dsLen;
-static bool _dsMore;
 static char _dsName[SSF_FS_NAME_MAX_LEN + 1u];
 
 /* --------------------------------------------------------------------------------------------- */
@@ -606,9 +606,9 @@ static void _DSFsUnmount(void) { SSFFSUnmount(&_dsFs); }
 static void _DSFsrFormat(void)
 { (void)SSFFSRFormat(&_dsFsrSim, DS_SECTORS, _dsKey, 32, _dsSalt, &_dsFsrOut); }
 static void _DSFsrMount(void)
-{ (void)SSFFSRMount(&_dsFsr, &_dsFsrSim, DS_SECTORS, _dsKey, 32, _dsSeed, &_dsFsrOut); }
+{ (void)SSFFSRMount(&_dsFsr, &_dsFsrSim, DS_SECTORS, _dsKey, 32, &_dsFsrOut); }
 static void _DSFsrMountBadKey(void)
-{ (void)SSFFSRMount(&_dsFsr, &_dsFsrSim, DS_SECTORS, _dsBadKey, 32, _dsSeed, &_dsFsrOut); }
+{ (void)SSFFSRMount(&_dsFsr, &_dsFsrSim, DS_SECTORS, _dsBadKey, 32, &_dsFsrOut); }
 static void _DSFsrAppend(void) { (void)SSFFSRAppend(&_dsFsr, _dsData, DS_RECORD, &_dsFsrOut); }
 static void _DSFsrReaderInit(void)
 { SSFFSRReaderInit(&_dsFsr, &_dsReader, SSF_FSR_FROM_OLDEST, 0); }
@@ -616,16 +616,21 @@ static void _DSFsrRead(void)
 {
     (void)SSFFSRReadRecord(&_dsFsr, &_dsReader, _dsRead, sizeof(_dsRead), &_dsLen, &_dsFsrOut);
 }
-static void _DSFsrFill(void)
+/* Appends until the next record opens a sector; returns the records appended */
+static uint32_t _DSFsrFill(void)
 {
-    while (SSF_FSR_RECORD_SIZE(DS_RECORD, SSF_FSR_ENC_CHECK_SIZE) <=
-           (SSF_FSR_SECTOR_SIZE - _dsFsr.headPos))
-    { _DSFsrAppend(); }
+    uint32_t n = 0;
+
+    while (SSF_FSR_RECORD_SIZE(DS_RECORD, SSF_FSR_ENC_TAIL_SIZE) <=
+           (SSF_FSR_SECTOR_SIZE - _dsFsr.pos))
+    {
+        _DSFsrAppend();
+        n++;
+    }
+    return n;
 }
 static void _DSFsrService(void)
 { (void)SSFFSRService(&_dsFsr, 0, SSFFSRTell(&_dsReader), &_dsFsrOut); }
-static void _DSFsrReset(void) { (void)SSFFSRReset(&_dsFsr, &_dsFsrOut); }
-static void _DSFsrTask(void) { (void)SSFFSRTask(&_dsFsr, &_dsMore, &_dsFsrOut); }
 static void _DSFsrUnmount(void) { SSFFSRUnmount(&_dsFsr); }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -647,7 +652,11 @@ static void _DSFill(uint8_t *buf, size_t n, uint32_t *x)
 /* --------------------------------------------------------------------------------------------- */
 static void _DSPass(uint32_t x)
 {
-    uint16_t head;
+    uint8_t tag[SSF_FSR_TAG_SIZE];
+    uint8_t *hdr;
+    uint32_t crc;
+    uint32_t i;
+    uint32_t n;
 
     memset(_dsTable, 0, sizeof(_dsTable));
     memset(_dsKeyWord, 0, sizeof(_dsKeyWord));
@@ -658,28 +667,24 @@ static void _DSPass(uint32_t x)
     _DSFill(_dsKey, sizeof(_dsKey), &x);
     _DSFill(_dsBadKey, sizeof(_dsBadKey), &x);
     _DSFill(_dsSalt, sizeof(_dsSalt), &x);
-    _DSFill(_dsSeed, sizeof(_dsSeed), &x);
     _DSFill(_dsData, sizeof(_dsData), &x);
     SSFFSSimInit(&_dsFsSim, _dsFsMem, sizeof(_dsFsMem), DS_SECTORS, SSF_FS_SECTOR_SIZE,
                  SSF_FS_PROGRAM_UNIT, NULL);
     SSFFSSimInit(&_dsFsrSim, _dsFsrMem, sizeof(_dsFsrMem), DS_SECTORS, SSF_FSR_SECTOR_SIZE,
                  SSF_FSR_PROGRAM_UNIT, NULL);
 
-    /* Needles, from volumes made outside the scan: derived keys and nonce state from RAM */
+    /* Needles, from volumes made outside the scan: derived keys from RAM */
     _DSFsFormat();
     _DSFsMount();
     _DSFsrFormat();
     _DSFsrMount();
     _DSAdd(_dsKey, sizeof(_dsKey), DS_KEY);
     _DSAdd(_dsBadKey, sizeof(_dsBadKey), DS_KEY);
-    _DSAdd(_dsSeed, sizeof(_dsSeed), DS_SEED);
-    _DSAdd(_dsFsr.prng.entropy, sizeof(_dsFsr.prng.entropy), DS_SEED);
     _DSAddPRK(_dsKey);
     _DSAddPRK(_dsBadKey);
     _DSAddDerived(_dsFs.sivKey, sizeof(_dsFs.sivKey));
     _DSAddDerived(_dsFs.dirKey, sizeof(_dsFs.dirKey));
-    _DSAddDerived(_dsFsr.encKey, sizeof(_dsFsr.encKey));
-    _DSAddDerived(_dsFsr.macKey, sizeof(_dsFsr.macKey));
+    _DSAddDerived(_dsFsr.sivKey, sizeof(_dsFsr.sivKey));
     _DSAddDerived(_dsFsr.hdrKey, sizeof(_dsFsr.hdrKey));
     _DSAdd(_dsData, sizeof(_dsData), DS_PLAIN);
     SSFFSUnmount(&_dsFs);
@@ -735,49 +740,57 @@ static void _DSPass(uint32_t x)
     _DSRun("ssffsr Format", _DSFsrFormat);
     _DSRun("ssffsr Mount", _DSFsrMount);
     _DSRun("ssffsr Append", _DSFsrAppend);
-    /* An Append whose second program fails: the record is then checked against its tag below */
-    /* the writer's frames, and the head goes on after it (C6-01)                             */
+    /* An Append whose second program fails: the sector is closed, and the next one opens */
     if (DS_IS_SPLIT)
     {
         SSFFSSimFailKindAt(&_dsFsrSim, 1, SSF_FS_SIM_FAIL_TORN);
         _DSRun("ssffsr Append failed", _DSFsrAppend);
-        if ((_dsFsrOut != SSF_FSR_OUTCOME_DEVICE) || _dsFsr.isHeadClosed ||
-            (_dsFsr.isLastTorn == false))
-        { printf("FAIL\tssffsr Append failed: the head did not go on\n"); }
+        if ((_dsFsrOut != SSF_FSR_OUTCOME_DEVICE) || (_dsFsr.isClosed == false))
+        { printf("FAIL\tssffsr Append failed: the sector is not closed\n"); }
+        _DSRun("ssffsr Append opens after a failure", _DSFsrAppend);
+        if ((_dsFsrOut != SSF_FSR_OUTCOME_OK) || (_dsFsr.newest != 1u))
+        { printf("FAIL\tssffsr Append opens after a failure: not so\n"); }
     }
     else printf("NOTE\tssffsr Append failed: not run, the work buffer holds a whole record\n");
     _DSRun("ssffsr ReaderInit", _DSFsrReaderInit);
     _DSRun("ssffsr ReadRecord", _DSFsrRead);
     _DSFsrReaderInit();
-    _dsFsr.macKey[0] ^= 1u;
+    _dsFsr.sivKey[0] ^= 1u;
     _DSRun("ssffsr ReadRecord AUTH_FAIL", _DSFsrRead);
     if (_dsFsrOut != SSF_FSR_OUTCOME_AUTH_FAIL) printf("FAIL\tssffsr ReadRecord not AUTH_FAIL\n");
-    _dsFsr.macKey[0] ^= 1u;
+    _dsFsr.sivKey[0] ^= 1u;
     _DSRun("ssffsr Service", _DSFsrService);
-    _DSRun("ssffsr Reset", _DSFsrReset);
-    _DSRun("ssffsr Task", _DSFsrTask);
-    /* A reader goes on to the next sector where the headers of two sectors follow its own:  */
-    /* the sector after it never erases, the header of the next one lands though reported    */
-    /* failed and the open goes on. The window sector is found from the head back, with the  */
-    /* header key used more frames down (C6-13)                                              */
-    head = _dsFsr.head;
-    (void)SSFFSSimSetBadErase(&_dsFsrSim, ((head + 2u) % DS_SECTORS) * SSF_FSR_SECTOR_SIZE);
-    while (_dsFsr.head == head) _DSFsrAppend();
-    _DSFsrFill();
-    SSFFSSimFailKindAt(&_dsFsrSim, 2, SSF_FS_SIM_FAIL_CLEAN);
-    _DSFsrAppend();
-    SSFFSSimFailKindAt(&_dsFsrSim, 2, SSF_FS_SIM_FAIL_LATE);
-    _DSFsrAppend();
-    if (_dsFsr.headPassed != 2u)
-    { printf("FAIL\tssffsr ReadRecord two headers: not set up\n"); }
-    _DSFsrFill();
-    _DSFsrAppend();
-    _DSFsrReaderInit();
-    do { _DSFsrRead(); } while (SSFFSRTell(&_dsReader) != _dsReader.sectorEnd);
-    _DSRun("ssffsr ReadRecord two headers", _DSFsrRead);
+    _DSRun("ssffsr Service unchanged", _DSFsrService);
+    if (_dsFsrOut != SSF_FSR_OUTCOME_UNCHANGED) printf("FAIL\tssffsr Service not UNCHANGED\n");
+    /* An Append that opens a sector, with its erase and header; then a reader that comes to  */
+    /* that sector and checks its header with the header key                                  */
+    SSFFSRReaderInit(&_dsFsr, &_dsReader, SSF_FSR_FROM_END, 0);
+    n = _DSFsrFill();
+    _DSRun("ssffsr Append opens", _DSFsrAppend);
+    for (; n > 0; n--) _DSFsrRead();
+    _DSRun("ssffsr ReadRecord next sector", _DSFsrRead);
     if (_dsFsrOut != SSF_FSR_OUTCOME_OK)
-    { printf("FAIL\tssffsr ReadRecord two headers: not OK\n"); }
+    { printf("FAIL\tssffsr ReadRecord next sector: not OK\n"); }
+    /* A Mount that opens the cursor record with the key */
+    _DSFsrService();
+    SSFFSRUnmount(&_dsFsr);
+    _DSRun("ssffsr Mount with a cursor", _DSFsrMount);
+    if (SSFFSRServiceTell(&_dsFsr, 0) != SSFFSRTell(&_dsReader))
+    { printf("FAIL\tssffsr Mount with a cursor: not found\n"); }
+    /* A Mount over a header changed without the key: the tag that would make it genuine is a */
+    /* secret, and Mount works it out to compare                                              */
+    hdr = &_dsFsrMem[(size_t)(_dsFsr.newest % DS_SECTORS) * SSF_FSR_SECTOR_SIZE];
+    n = (uint32_t)_dsFsr.newest;
+    hdr[24] ^= 1u;
+    SSFAESCMAC(_dsFsr.hdrKey, sizeof(_dsFsr.hdrKey), hdr, SSF_FSR_HEADER_TAG_AT, tag, sizeof(tag));
+    crc = SSFCRC32(hdr, SSF_FSR_HEADER_CRC_AT, SSF_CRC32_INITIAL);
+    for (i = 0; i < 4u; i++) hdr[SSF_FSR_HEADER_CRC_AT + i] = (uint8_t)(crc >> (8u * i));
+    _DSAdd(tag, sizeof(tag), DS_DERIVED);
     _DSRun("ssffsr Unmount", _DSFsrUnmount);
+    _DSRun("ssffsr Mount forged header", _DSFsrMount);
+    if ((_dsFsrOut != SSF_FSR_OUTCOME_OK) || (_dsFsr.newest != (n - 1u)))
+    { printf("FAIL\tssffsr Mount forged header: taken, or no volume\n"); }
+    SSFFSRUnmount(&_dsFsr);
     _DSRun("ssffsr Mount wrong key", _DSFsrMountBadKey);
 }
 

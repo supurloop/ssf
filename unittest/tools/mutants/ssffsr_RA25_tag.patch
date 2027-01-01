@@ -1,0 +1,17 @@
+Control: The tag of a sector header is compared with memcmp.
+Entry: RA25
+Caught-by: ctcheck
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -377,8 +377,8 @@ static bool _SSFFSRIsOfVolume(const SSFF
+     }
+     /* The tag, in constant time: how far a forged one is right must not show. The right tag */
+     /* of a forged header is not left on the stack                                           */
+-    isMine = SSFCryptCTMemEq(&mine[SSF_FSR_HEADER_TAG_AT], &hdr[SSF_FSR_HEADER_TAG_AT],
+-                             SSF_FSR_TAG_SIZE) && isMine;
++    isMine = (memcmp(&mine[SSF_FSR_HEADER_TAG_AT], &hdr[SSF_FSR_HEADER_TAG_AT],
++                     SSF_FSR_TAG_SIZE) == 0) && isMine;
+     _SSFFSRWipe(mine, sizeof(mine));
+ #endif
+     return isMine;

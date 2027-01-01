@@ -1,0 +1,14 @@
+Control: A reader below the start of the log gets no LOST.
+Entry: RR10
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1014,7 +1014,6 @@ static SSFFSROutcome_t _SSFFSRRead(const
+         {
+             reader->offset = SSF_FSR_FIRST(vol->oldest);
+             reader->isPlaced = true;
+-            if (vol->oldest > 0) return SSF_FSR_OUTCOME_LOST;
+         }
+         if (reader->offset >= _SSFFSREnd(vol)) return SSF_FSR_OUTCOME_END;
+         seq = reader->offset / SSF_FSR_SECTOR_SIZE;

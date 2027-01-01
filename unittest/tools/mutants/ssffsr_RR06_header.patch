@@ -1,0 +1,14 @@
+Control: An open whose header program failed is taken as done.
+Entry: RR06
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -736,7 +736,6 @@ static SSF_NOINLINE bool _SSFFSROpen(SSF
+     w.isGood = true;
+     _SSFFSRWriterPut(&w, hdr, sizeof(hdr), NULL, false);
+     _SSFFSRWriterFlush(&w);
+-    if (w.isGood == false) return false;
+     vol->newest = seq;
+     vol->pos = SSF_FSR_HEADER_SIZE;
+     vol->isClosed = false;

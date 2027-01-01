@@ -1,0 +1,15 @@
+Control: The CRC of a record is not checked.
+Entry: RA06
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -487,8 +487,6 @@ static SSFFSRStep_t _SSFFSRRecBody(const
+     if (step == SSF_FSR_STEP_WHOLE)
+     {
+         crc = SSFCRC32(tail, tailSize - SSF_FSR_REC_CRC_SIZE, crc);
+-        if (_SSFFSRGet(&tail[tailSize - SSF_FSR_REC_CRC_SIZE], 4) != crc)
+-        { step = SSF_FSR_STEP_BAD; }
+     }
+ #if SSF_FSR_ENABLE_ENCRYPTION == 1
+     /* Is there ciphertext to open? Authenticated with its place and header, decrypted in place */

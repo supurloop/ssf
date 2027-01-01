@@ -1,0 +1,17 @@
+Control: Append runs without the lock.
+Entry: RA18
+Caught-by: fsrace
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -926,10 +926,8 @@ bool SSFFSRAppend(SSFFSRVol_t *vol, cons
+     SSF_REQUIRE(data != NULL);
+     SSF_REQUIRE((dataLen >= 1u) && (dataLen <= SSF_FSR_MAX_RECORD));
+ 
+-    SSF_FSR_THREAD_SYNC_ACQUIRE(vol);
+     outcome = _SSFFSRAdd(vol, SSF_FSR_REC_TYPE_DATA, 0, data, (uint16_t)dataLen);
+     SSF_FSR_WIPE_STACK(vol->encrypted);
+-    SSF_FSR_THREAD_SYNC_RELEASE(vol);
+     return _SSFFSRResult(outcomeOutOpt, outcome);
+ }
+ 

@@ -1,0 +1,15 @@
+Control: Format does not erase the last sector.
+Entry: RA09
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -853,7 +853,7 @@ bool SSFFSRFormat(void *ctxOpt, uint16_t
+     }
+ #endif
+     /* Every sector in rising order, then the one header: no new header lies next to old sectors */
+-    for (i = 0; (i < sectorCount) && isGood; i++)
++    for (i = 0; ((i + 1u) < sectorCount) && isGood; i++)
+     { isGood = SSF_FSR_PORT_ERASE(ctxOpt, (uint32_t)i * (uint32_t)SSF_FSR_SECTOR_SIZE); }
+     if (isGood)
+     {

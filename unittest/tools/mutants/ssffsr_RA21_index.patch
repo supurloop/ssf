@@ -1,0 +1,15 @@
+Control: A header in another sector's place is taken.
+Entry: RA21, RR01
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -364,7 +364,7 @@ static bool _SSFFSRIsOfVolume(const SSFF
+     SSF_REQUIRE((vol != NULL) && (hdr != NULL));
+ 
+     if (_SSFFSRIsCandidate(hdr) == false) return false;
+-    if ((_SSFFSRGet(&hdr[16], 8) % vol->sectorCount) != index) return false;
++    (void)index;
+     /* The header this volume would write for that sequence and those cursors: all else is fixed */
+     _SSFFSRHeaderEncode(vol, _SSFFSRGet(&hdr[16], 8), mine);
+     memcpy(&mine[24], &hdr[24], 8u * SSF_FSR_CURSOR_SLOTS);

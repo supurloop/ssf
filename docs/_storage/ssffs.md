@@ -290,9 +290,9 @@ example in `_opt/ssffs_opt.h`):
   wait for an erase of its own or another sector, a program that wraps at a page boundary, changes
   bytes outside its range or aborts an erase, a read that rounds its offset, is cut short or writes
   past its buffer, a device program unit larger than the option, an erase that reaches another
-  sector, and an `IS_BUSY` that stays set (for [`ssffsr`](ssffsr.md#porting)'s port). `SSF_FSPC_BUF_SIZE`
+  sector. With `SSF_FSPC_FOR_FSR` `1` it checks [`ssffsr`](ssffsr.md#porting)'s port. `SSF_FSPC_BUF_SIZE`
   (1,024) must be over two device pages to see a program split wrongly at the second page. It cannot
-  see an `IS_BUSY` that is always `false`, offsets that wrap outside its sectors (check the volume's
+  see offsets that wrap outside its sectors (check the volume's
   last three too), stale data returned as success, a read answered `true` without the device (a cache,
   or a layer that knows the sector is erased), transient errors the port does not retry, or ECC
   handling: those need fault injection on the part. A pass covers the paths it ran, not the port.

@@ -1,0 +1,15 @@
+Control: A cursor in a header above the sector that holds it is used.
+Entry: RA07, RR08
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -653,7 +653,7 @@ static SSFFSROutcome_t _SSFFSRFind(SSFFS
+     {
+         value = _SSFFSRGet(&best[24u + (8u * c)], 8);
+         /* A cursor above the place that holds it is not used (RR08) */
+-        vol->cursor[c] = (value <= SSF_FSR_FIRST(vol->newest)) ? value : 0;
++        vol->cursor[c] = value;
+     }
+ 
+     /* 4: where the newest sector's records end */

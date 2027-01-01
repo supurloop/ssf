@@ -1,0 +1,16 @@
+Control: A header with a sequence out of range is a candidate.
+Entry: RR11, RR03
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -349,8 +349,7 @@ static bool _SSFFSRIsCandidate(const uin
+ 
+     return (_SSFFSRGet(&hdr[SSF_FSR_HEADER_CRC_AT], 4) ==
+             SSFCRC32(hdr, SSF_FSR_HEADER_CRC_AT, SSF_CRC32_INITIAL)) &&
+-           (_SSFFSRGet(&hdr[0], 4) == SSF_FSR_HEADER_MAGIC) &&
+-           (_SSFFSRGet(&hdr[16], 8) <= SSF_FSR_MAX_SEQUENCE);
++           (_SSFFSRGet(&hdr[0], 4) == SSF_FSR_HEADER_MAGIC);
+ }
+ 
+ /* --------------------------------------------------------------------------------------------- */

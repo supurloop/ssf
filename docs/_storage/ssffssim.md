@@ -328,7 +328,7 @@ Port program (`SSF_FS_PORT_PROGRAM`, `SSF_FSR_PORT_PROGRAM`), under the
 bool SSFFSSimEraseStart(void *ctx, uint32_t offset);
 ```
 
-Port erase start (`SSF_FSR_PORT_ERASE_START`; `SSF_FS_PORT_ERASE`, with busy polls 0): completes an erase in
+Port erase (`SSF_FS_PORT_ERASE` and `SSF_FSR_PORT_ERASE`, with busy polls 0): completes an erase in
 flight first, then sets the sector to `0xFF` and clears its unreadable marks, at once or, with
 busy polls set, when the erase completes.
 
@@ -348,8 +348,8 @@ busy polls set, when the erase completes.
 bool SSFFSSimIsBusy(void *ctx);
 ```
 
-Port busy query (`SSF_FSR_PORT_IS_BUSY`); not an op. The call after the
-last busy answer completes the erase.
+Busy query, for a port that starts an erase and polls; neither `ssffs` nor `ssffsr` uses it. Not
+an op. The call after the last busy answer completes the erase.
 
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|

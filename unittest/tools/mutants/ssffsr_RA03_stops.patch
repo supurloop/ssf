@@ -1,0 +1,14 @@
+Control: A reader that meets a sector with a bad header stays before it.
+Entry: RA03, RR10
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1025,7 +1025,6 @@ static SSFFSROutcome_t _SSFFSRRead(const
+             /* Is the sector not in the log? */
+             if (_SSFFSRIsSectorGood(vol, seq) == false)
+             {
+-                reader->offset = _SSFFSRAfter(vol, seq);
+                 reader->isPlaced = true;
+                 return SSF_FSR_OUTCOME_LOST;
+             }

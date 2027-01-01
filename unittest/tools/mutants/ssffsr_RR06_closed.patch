@@ -1,0 +1,14 @@
+Control: A failed open leaves the sector before it open.
+Entry: RR06
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -724,7 +724,6 @@ static SSF_NOINLINE bool _SSFFSROpen(SSF
+     seq = vol->newest + 1u;
+     /* The sector before takes no more records: a header for this one may be on flash even if */
+     /* the open fails, and Mount would then not look for cursors behind it                    */
+-    vol->isClosed = true;
+     /* The sector to erase held the sequence one ring below: the log starts after it from now */
+     if ((seq >= vol->sectorCount) && (vol->oldest < ((seq - vol->sectorCount) + 1u)))
+     { vol->oldest = (seq - vol->sectorCount) + 1u; }

@@ -1,0 +1,15 @@
+Control: Service raises the cursor in RAM only.
+Entry: RA07, RR08
+Caught-by: unit
+
+--- a/_storage/ssffsr.c
++++ b/_storage/ssffsr.c
+@@ -1126,7 +1126,7 @@ bool SSFFSRService(SSFFSRVol_t *vol, uin
+     if (throughOffset > vol->cursor[consumer])
+     {
+         _SSFFSRPut(svc, throughOffset, sizeof(svc));
+-        outcome = _SSFFSRAdd(vol, SSF_FSR_REC_TYPE_SERVICE, consumer, svc, sizeof(svc));
++        outcome = SSF_FSR_OUTCOME_OK;
+         if (outcome == SSF_FSR_OUTCOME_OK) vol->cursor[consumer] = throughOffset;
+         SSF_FSR_WIPE_STACK(vol->encrypted);
+     }

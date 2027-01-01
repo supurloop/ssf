@@ -1,34 +1,36 @@
 /* --------------------------------------------------------------------------------------------- */
 /* fuzz_ssffsr.c                                                                                 */
-/* libFuzzer harness: the ssffsr record log on hostile and damaged flash images (spec C03, C04,  */
-/* T08; plan wip/fs_fuzz_plan.txt).                                                              */
+/* libFuzzer harness: the ssffsr record log on hostile and damaged flash images                  */
+/* (wip/ssffsr_standard.txt).                                                                    */
 /*                                                                                               */
 /* Byte 0 modulo 3 picks the mode; byte 1 picks one of four genuine images, built at start-up    */
 /* (encrypted or not, a few records or wrapped many times with service records):                 */
-/*   0  Raw (crafted): bytes 1.. repeated over the whole volume.                                  */
-/*   1  Patched (crafted): the genuine image, then records of 3 bytes (offset low, offset high,   */
+/*   0  Raw (crafted): bytes 1.. repeated over the whole volume.                                 */
+/*   1  Patched (crafted): the genuine image, then records of 3 bytes (offset low, offset high,  */
 /*      xor) from byte 3 on. If byte 2 bit 0 is set, every sector header with its magic, and     */
-/*      every record header on the chain from the first record, then gets its CRC recomputed,   */
-/*      and on an unencrypted volume each record's CRC too, so forged fields get past the CRCs.   */
-/*   2  Accidental: the genuine image, mounted; up to 8 appends, services, resets and task steps */
-/*      from the input, with one power cut or one device failure armed; then, as the input says, */
-/*      one kind of damage of spec F03 to F06: one or more decay events (bit flips, unreadable   */
-/*      units), or one bad read, or a read outage.                                               */
-/* Then every public call runs on the image, with the key and seed and without: Mount, readers   */
-/* from oldest, last and each consumer's service cursor, each read to the end or 256 records,    */
-/* Service to where a reader got, Append, Task to done or 64 steps, Stat, Reset, Unmount, Mount  */
-/* again.                                                                                        */
+/*      every record on the chain from the first record, then gets its CRCs recomputed, so       */
+/*      forged fields get past the CRCs (on an encrypted volume, as far as the tags).            */
+/*   2  Accidental: the genuine image, mounted; up to 8 appends and services from the input,     */
+/*      with one power cut or one reported device failure armed; then, as the input says, one    */
+/*      kind of damage: one or more decay events (bit flips, unreadable units), or one bad read, */
+/*      or a read outage.                                                                        */
+/* Then every public call runs on the image, with the key and without: Mount, readers from the   */
+/* oldest record, the end and each client's service cursor, each read to the end or 256 records, */
+/* Service to where a reader got, Append, Stat, Unmount, Mount again.                            */
 /*                                                                                               */
 /* Findings (abort):                                                                             */
-/*   - any ASan or UBSan report (C04);                                                           */
-/*   - a read, program or erase that ssffsr asks for outside the volume (C04), checked by        */
-/*     wrapping the simulator's port calls;                                                      */
+/*   - any ASan or UBSan report;                                                                 */
+/*   - a read, program or erase that ssffsr asks for outside the volume, checked by wrapping     */
+/*     the simulator's port calls;                                                               */
+/*   - a call whose result and outcome are not a row of its doc table (fs_contract.h);           */
 /*   - an SSF assertion outside the checked calls: a harness error;                              */
-/*   - in mode 2, any SSF assertion, or a call that runs out the time limit (C03).               */
+/*   - in mode 2, any SSF assertion, or a call that runs out the time limit.                     */
 /* In mode 2, after a cut, a nonzero byte 17 also makes 1 to 8 bits of the cut op marginal: each */
-/* read returns them either way at random until rewritten (F07, SSFFSSimSetMarginal()).          */
-/* Allowed (decisions D1, D2 of the plan): in modes 0 and 1 an SSF assertion or a time-out ends  */
-/* the input; each is counted by place and the counts are printed at exit.                       */
+/* read returns them either way at random until rewritten (SSFFSSimSetMarginal()).               */
+/* Not in mode 2: an erase or program that fails without saying so. The module does not read     */
+/* back (wip/ssffsr_standard.txt), and the simulator traps a program onto what did not erase.    */
+/* Allowed: in modes 0 and 1 an SSF assertion or a time-out ends the input; each is counted by   */
+/* place and the counts are printed at exit.                                                     */
 /*                                                                                               */
 /* Link with -Wl,--wrap= SSFPortAssert, SSFFSSimRead, SSFFSSimProgram and SSFFSSimEraseStart    */
 /* (run.sh does). The program unit, sector size and largest record are the build's              */
@@ -51,9 +53,9 @@
 #include "ssffsr.h"
 #include "ssffssim.h"
 #define FSC_WRAP_FSR
-#include "../../_storage/fs_contract.h"   /* Every call checked against its doc row (C01) */
+#include "../../_storage/fs_contract.h"   /* Every call checked against its doc row */
 
-/* An outcome outside the call's doc row, or one that disagrees with the result (C01) */
+/* An outcome outside the call's doc row, or one that disagrees with the result */
 static void FSContractFail(const char *call, bool result, int outcome)
 {
     fprintf(stderr, "fuzz_ssffsr: %s returned %s with outcome %d, not in its doc row\n", call,
@@ -76,7 +78,6 @@ static uint8_t _buf[SSF_FSR_MAX_RECORD];
 static uint8_t _data[SSF_FSR_MAX_RECORD];
 static const uint8_t _key[SSF_FSR_KEY_SIZE] = { 0x4b, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 };
 static const uint8_t _salt[SSF_FSR_SALT_SIZE] = { 0x53, 0xa1, 7 };
-static uint8_t _seed[SSF_FSR_SEED_SIZE] = { 0x5e, 0xed };
 
 static sigjmp_buf _jmp;
 static volatile sig_atomic_t _inCall;
@@ -115,7 +116,7 @@ static void _FZReport(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Every SSF assertion comes here (-Wl,--wrap=SSFPortAssert).                                     */
+/* Every SSF assertion comes here (-Wl,--wrap=SSFPortAssert).                                    */
 /* --------------------------------------------------------------------------------------------- */
 void __wrap_SSFPortAssert(const char *file, unsigned int line)
 {
@@ -130,7 +131,7 @@ void __wrap_SSFPortAssert(const char *file, unsigned int line)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* The port calls ssffsr makes: each must stay inside the volume (C04).                          */
+/* The port calls ssffsr makes: each must stay inside the volume.                                */
 /* --------------------------------------------------------------------------------------------- */
 bool __real_SSFFSSimRead(void *ctx, uint32_t offset, uint8_t *dataOut, size_t len);
 bool __real_SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len);
@@ -219,14 +220,13 @@ static void _FZFill(size_t len, uint8_t seed)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Mounts with the key and a fresh seed if enc, else without.                                    */
+/* Mounts with the key if enc, else without.                                                     */
 /* --------------------------------------------------------------------------------------------- */
 static bool _FZMount(bool enc, SSFFSROutcome_t *o)
 {
-    _seed[2]++;
     memset(&_vol, 0, sizeof(_vol));
     return SSFFSRMount(&_vol, &_sim, FZ_SECTORS, enc ? _key : NULL, enc ? SSF_FSR_KEY_SIZE : 0,
-                       enc ? _seed : NULL, o);
+                       o);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -240,7 +240,6 @@ static void _FZBuild(unsigned b)
     unsigned i;
     unsigned n;
     size_t len;
-    bool more;
 
     _FZSim();
     if ((SSFFSRFormat(&_sim, FZ_SECTORS, enc ? _key : NULL, enc ? SSF_FSR_KEY_SIZE : 0,
@@ -257,9 +256,9 @@ static void _FZBuild(unsigned b)
         if ((i % 9u) == 8u)
         {
             (void)SSFFSRReadRecord(&_vol, &r, _buf, sizeof(_buf), &len, &o);
-            (void)SSFFSRService(&_vol, 0, SSFFSRTell(&r), &o);
+            (void)SSFFSRService(&_vol, (uint8_t)((i / 9u) % SSF_FSR_MAX_CONSUMERS),
+                                SSFFSRTell(&r), &o);
         }
-        while (SSFFSRTask(&_vol, &more, &o) && more) { }
     }
     SSFFSRUnmount(&_vol);
     SSFFSSimDeInit(&_sim);
@@ -277,31 +276,29 @@ static void _FZFixCRCs(void)
     for (s = 0; s < FZ_SECTORS; s++)
     {
         uint8_t *sec = &_mem[(size_t)s * SSF_FSR_SECTOR_SIZE];
-        uint32_t at = SSF_FSR_RECORD_AREA;
-        uint32_t crc;
-        size_t check;
+        uint32_t at = SSF_FSR_HEADER_SIZE;
+        size_t tail;
 
-        if ((sec[0] != 0x53u) || (sec[1] != 0x46u) || (sec[2] != 0x53u) || (sec[3] != 0x52u))
+        /* "SFR2" */
+        if ((sec[0] != 0x53u) || (sec[1] != 0x46u) || (sec[2] != 0x52u) || (sec[3] != 0x32u))
         { continue; }
-        crc = SSFCRC32(sec, SSF_FSR_HEADER_CRC_AT, SSF_CRC32_INITIAL);
-        crc = SSFCRC32(&sec[SSF_FSR_HEADER_TAG_AT], SSF_FSR_TAG_SIZE, crc);
-        SSF_PUTU32LE(&sec[SSF_FSR_HEADER_CRC_AT], crc);
-        check = (sec[5] & SSF_FSR_HEADER_FLAG_ENCRYPTED) ? SSF_FSR_ENC_CHECK_SIZE :
-                                                           SSF_FSR_REC_CRC_SIZE;
+        SSF_PUTU32LE(&sec[SSF_FSR_HEADER_CRC_AT],
+                     SSFCRC32(sec, SSF_FSR_HEADER_CRC_AT, SSF_CRC32_INITIAL));
+        tail = (sec[5] & 1u) ? SSF_FSR_ENC_TAIL_SIZE : SSF_FSR_PLAIN_TAIL_SIZE;
         while ((at + SSF_FSR_REC_HDR_SIZE) <= SSF_FSR_SECTOR_SIZE)
         {
             uint8_t *rec = &sec[at];
             uint32_t len = (uint32_t)rec[0] | ((uint32_t)rec[1] << 8);
-            uint32_t size = SSF_FSR_RECORD_SIZE(len, check);
+            uint32_t size = SSF_FSR_RECORD_SIZE(len, tail);
+            uint32_t crc;
 
             if ((rec[0] == 0xffu) && (rec[1] == 0xffu) && (rec[2] == 0xffu)) break;
             SSF_PUTU32LE(&rec[4], SSFCRC32(rec, 4u, SSF_CRC32_INITIAL));
             if ((len == 0u) || (size > (SSF_FSR_SECTOR_SIZE - at))) break;
-            if (check == SSF_FSR_REC_CRC_SIZE)
-            {
-                SSF_PUTU32LE(&rec[SSF_FSR_REC_HDR_SIZE + len],
-                             SSFCRC32(rec, SSF_FSR_REC_HDR_SIZE + len, SSF_CRC32_INITIAL));
-            }
+            /* The record's CRC: the header's first 4 bytes, then the payload and the tag */
+            crc = SSFCRC32(rec, 4u, SSF_CRC32_INITIAL);
+            crc = SSFCRC32(&rec[SSF_FSR_REC_HDR_SIZE], len + tail - SSF_FSR_REC_CRC_SIZE, crc);
+            SSF_PUTU32LE(&rec[SSF_FSR_REC_HDR_SIZE + len + tail - SSF_FSR_REC_CRC_SIZE], crc);
             at += size;
         }
     }
@@ -318,8 +315,8 @@ static void _FZRead(SSFFSRReader_t *r)
 
     for (i = 0; i < 256u; i++)
     {
-        if (SSFFSRReadRecord(&_vol, r, _buf, sizeof(_buf), &len, &o) == false)
-        { if ((o == SSF_FSR_OUTCOME_END) || (o == SSF_FSR_OUTCOME_DEVICE)) break; }
+        if ((SSFFSRReadRecord(&_vol, r, _buf, sizeof(_buf), &len, &o) == false) &&
+            (o == SSF_FSR_OUTCOME_END)) break;
     }
 }
 
@@ -334,9 +331,8 @@ static void _FZUse(void)
     size_t len;
     unsigned c;
     unsigned i;
-    bool more = true;
 
-    SSFFSRReaderInit(&_vol, &r, SSF_FSR_FROM_LAST, 0);
+    SSFFSRReaderInit(&_vol, &r, SSF_FSR_FROM_END, 0);
     _FZRead(&r);
     for (c = 0; c < SSF_FSR_MAX_CONSUMERS; c++)
     {
@@ -354,13 +350,12 @@ static void _FZUse(void)
         _FZFill(SSF_FSR_MAX_RECORD - i, (uint8_t)i);
         (void)SSFFSRAppend(&_vol, _data, SSF_FSR_MAX_RECORD - i, &o);
     }
-    for (i = 0; (i < 64u) && more; i++)
-    { if (SSFFSRTask(&_vol, &more, &o) == false) break; }
+    _FZRead(&r);
     SSFFSRStat(&_vol, &st);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Mounts, uses, unmounts and mounts again, with the key and without; then Reset once.           */
+/* Mounts, uses, unmounts and mounts again, with the key and without.                            */
 /* --------------------------------------------------------------------------------------------- */
 static void _FZExercise(void)
 {
@@ -373,11 +368,7 @@ static void _FZExercise(void)
         if (_FZMount(k == 0, &o) == false) continue;
         _FZUse();
         SSFFSRUnmount(&_vol);
-        if (_FZMount(k == 0, &o))
-        {
-            if (k == 0) (void)SSFFSRReset(&_vol, &o);
-            SSFFSRUnmount(&_vol);
-        }
+        if (_FZMount(k == 0, &o)) SSFFSRUnmount(&_vol);
     }
 }
 
@@ -393,7 +384,6 @@ static void _FZAccidental(const uint8_t *in, size_t n, unsigned b)
     unsigned i;
     unsigned damage;
     size_t len;
-    bool more;
 
     memcpy(g, in, (n < sizeof(g)) ? n : sizeof(g));
     _inCall = 0;
@@ -401,10 +391,13 @@ static void _FZAccidental(const uint8_t *in, size_t n, unsigned b)
     /* g[0]: ops count, g[1..8]: ops, g[9]: cut or failure, g[10]: its index, g[11]: damage kind */
     if ((g[9] & 0x0fu) < (uint8_t)SSF_FS_SIM_CUT_MAX)
     { SSFFSSimCutAt(&_sim, g[10], (SSFFSSimCut_t)(g[9] & 0x0fu)); }
-    else if ((g[9] & 0x0fu) < (uint8_t)(SSF_FS_SIM_CUT_MAX + SSF_FS_SIM_FAIL_MAX))
+    else if ((g[9] & 0x0fu) < (uint8_t)(SSF_FS_SIM_CUT_MAX + 3))
     {
-        SSFFSSimFailKindAt(&_sim, g[10],
-                           (SSFFSSimFail_t)((g[9] & 0x0fu) - (uint8_t)SSF_FS_SIM_CUT_MAX));
+        /* A failure that is reported: the module does not read back to find another */
+        static const SSFFSSimFail_t kind[3] =
+        { SSF_FS_SIM_FAIL_CLEAN, SSF_FS_SIM_FAIL_LATE, SSF_FS_SIM_FAIL_TORN };
+
+        SSFFSSimFailKindAt(&_sim, g[10], kind[(g[9] & 0x0fu) - (uint8_t)SSF_FS_SIM_CUT_MAX]);
     }
     _inCall = 1;
     if (_FZMount(_baseEnc[b], &o))
@@ -417,19 +410,17 @@ static void _FZAccidental(const uint8_t *in, size_t n, unsigned b)
 
             len = 1u + (((size_t)(op >> 2) * 67u) % SSF_FSR_MAX_RECORD);
             _FZFill(len, op);
-            if ((op & 3u) <= 1u) (void)SSFFSRAppend(&_vol, _data, len, &o);
-            else if ((op & 3u) == 2u)
+            if ((op & 3u) != 2u) (void)SSFFSRAppend(&_vol, _data, len, &o);
+            else
             {
                 (void)SSFFSRReadRecord(&_vol, &r, _buf, sizeof(_buf), &len, &o);
                 (void)SSFFSRService(&_vol, 0, SSFFSRTell(&r), &o);
             }
-            else if (op == 0xffu) (void)SSFFSRReset(&_vol, &o);
-            else (void)SSFFSRTask(&_vol, &more, &o);
         }
         SSFFSRUnmount(&_vol);
     }
     _inCall = 0;
-    /* F07: after a cut, if g[17] is not 0, 1 to 8 bits of the cut op read either way at random */
+    /* After a cut, if g[17] is not 0, 1 to 8 bits of the cut op read either way at random */
     if (_sim.isPoweredOff && (g[17] != 0) && (_lastLen > 0u))
     {
         for (i = 0; i < (1u + (g[17] % 8u)); i++)
@@ -441,11 +432,11 @@ static void _FZAccidental(const uint8_t *in, size_t n, unsigned b)
         }
     }
     SSFFSSimPowerOn(&_sim);
-    /* One kind of damage, F03 is the failure above */
+    /* One kind of damage */
     damage = g[11] % 5u;
     if (damage == 1u)
     {
-        /* F04: one decay event */
+        /* One decay event */
         uint32_t off = ((uint32_t)g[12] | ((uint32_t)g[13] << 8) | ((uint32_t)g[14] << 16)) %
                        FZ_MEM;
 
@@ -454,7 +445,7 @@ static void _FZAccidental(const uint8_t *in, size_t n, unsigned b)
     }
     else if (damage == 2u)
     {
-        /* F05: several decay events */
+        /* Several decay events */
         for (i = 0; i < (2u + (g[15] % 5u)); i++)
         {
             uint32_t off = (((uint32_t)g[12 + (i % 4u)] << 8) ^ ((uint32_t)i * 7919u) ^ g[16]) %
@@ -465,7 +456,7 @@ static void _FZAccidental(const uint8_t *in, size_t n, unsigned b)
     }
     else if (damage == 3u)
     {
-        /* F06: one bad read */
+        /* One bad read */
         uint32_t off = ((uint32_t)g[12] | ((uint32_t)g[13] << 8) | ((uint32_t)g[14] << 16)) %
                        FZ_MEM;
 
@@ -475,7 +466,7 @@ static void _FZAccidental(const uint8_t *in, size_t n, unsigned b)
     }
     else if (damage == 4u)
     {
-        /* F06: the flash stops answering for a while */
+        /* The flash stops answering for a while */
         SSFFSSimReadOutageAt(&_sim, (uint32_t)g[12] * 4u, 1u + (g[13] % 64u));
     }
     _inCall = 1;

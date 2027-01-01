@@ -2,9 +2,8 @@
 /* Small System Framework                                                                        */
 /*                                                                                               */
 /* fsportcheck.h                                                                                 */
-/* Checks an ssffs or ssffsr port on real flash (spec T14): erase, program, read and busy        */
-/* behaviour of the port macros (ssffsr's four, ssffs's three) on a scratch range of three       */
-/* sectors. Destructive.                                                                         */
+/* Checks an ssffs or ssffsr port on real flash (spec T14): erase, program and read behaviour of */
+/* the three port macros on a scratch range of three sectors. Destructive.                       */
 /*                                                                                               */
 /* Use: compile fsportcheck.c into the target build where the port macros and options are seen,  */
 /* as ssffs.c (or, with SSF_FSPC_FOR_FSR 1, ssffsr.c) sees them, and call SSFFSPortCheck() with  */
@@ -13,9 +12,8 @@
 /*                                                                                               */
 /* Checks: erases read blank, whole and in odd pieces; programs of one unit at each sector edge  */
 /* and runs across each page boundary read back; bytes outside a program or erase, and the       */
-/* neighbour sectors, stay as they were; a READ and a PROGRAM at once after a non-blocking       */
-/* ERASE_START wait for the erase; IS_BUSY is false with no erase and clears within pollMax. An  */
-/* ssffs ERASE returns when done; one that returns before fails the same read and program.       */
+/* neighbour sectors, stay as they were. An ERASE returns when done; one that returns before     */
+/* fails the read or the program that follows it, unless those wait for the erase themselves.    */
 /* Cannot check: stale or partial data returned as success, retries of transient errors, ECC     */
 /* errors returning false, or bus locking; these need fault injection on the part or review.     */
 /*                                                                                               */

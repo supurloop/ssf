@@ -364,3 +364,14 @@ after a change to one of the modules or to a simulator, and replace the entry be
       operation, read outages at every 7th read): program units 16 and 1, 80 s with the build.
   Cross targets, in the image localhost/ssf-cross, --nand all and --tests "SSFNANDSimUnitTest
       SSFNANDUnitTest" all: all 12 pass both.
+
+2027-01-01  After ssffs took SSFStrLen and the read buffer's size (8135b30e). On the host, all pass:
+  build-linux.ninja and build-asan.ninja, all five programs of each (ssf 42 s, ssf-asan 137 s).
+  unittest/tools/mutants/run.sh: 147 mutants, 0 not as expected (JOBS=10, 11 min).
+  tools/fsfuzz/run.sh -n 40: 129 jobs, 0 failed. tools/fsnandcheck/run.sh all and faults: PASS.
+  tools/fsrace, fsresources, fsportcheck, fsbuildcheck, deadstack: pass.
+  Cross targets, in the image localhost/ssf-cross: --ssffs, --ssffsr and --nand, all 12 pass each.
+  The whole suite on the 12 targets at once, run alone (23 min): every storage test and ssfstr
+      pass on all 12; each target fails some of ssfsm, ssfhttpd, ssfawsprov, ssfsntpc, ssftlsc,
+      ssfhttpc, ssfmqttc, ssfnetsock and ssftlsd, the tests that depend on time or the network.
+      No file of those modules differs from a96974eb.

@@ -1,0 +1,15 @@
+Control: A program whose page failed returns true.
+Entry: NA03
+Check: std -d 3 -m 4
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -753,7 +753,6 @@
+     {
+         /* Yes, it may hold anything: no more programs until the sector is erased */
+         nand->next[sector] = nand->geo.pagesPerBlock;
+-        return false;
+     }
+     slot->offset[p] = pos;
+     slot->len[p] = n;

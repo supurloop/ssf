@@ -1,0 +1,16 @@
+Control: A take starts at block 0 each time and not after the last one taken.
+Entry: NA11
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -503,8 +503,7 @@
+ 
+     for (tries = 0; tries < nand->geo.blockCount; tries++)
+     {
+-        b = (uint16_t)((nand->lastBlock + 1u) % nand->geo.blockCount);
+-        nand->lastBlock = b;
++        b = tries;
+         if (nand->blockState[b] != SSF_NAND_BLOCK_FREE) continue;
+         if (SSF_NAND_PORT_ERASE(nand->portCtx, b) == false) continue;
+         nand->sequence++;

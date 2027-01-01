@@ -1,0 +1,16 @@
+Control: Of two blocks of one sector the lower sequence wins at Mount.
+Entry: NA01
+Check: std -d 3 -m 1
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -415,7 +415,7 @@
+         /* Was the second start page never programmed? Then the take did not end: free */
+         if (kind1 == SSF_NAND_PAGE_BLANK) continue;
+         /* Has the sector a block of a later take, or of the same one? Then that one stays */
+-        if ((nand->block[hdr.sector] != SSF_NAND_NONE) && (hdr.sequence <= best[hdr.sector]))
++        if ((nand->block[hdr.sector] != SSF_NAND_NONE) && (hdr.sequence >= best[hdr.sector]))
+         { continue; }
+         if (nand->block[hdr.sector] != SSF_NAND_NONE)
+         { nand->blockState[nand->block[hdr.sector]] = SSF_NAND_BLOCK_FREE; }

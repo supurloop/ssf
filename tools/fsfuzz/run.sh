@@ -7,7 +7,8 @@
 # AddressSanitizer and UBSan) no bad access. Every call's result and outcome must also be in its
 # doc Returns row (unittest/_storage/fs_contract.h; fails as CONTRACT; ssffs and ssffsr). The
 # modules are compiled unmodified, ssffs and ssffsr in several configurations (program unit 1 to
-# 16; sectors of 512 to 4096 bytes; encryption on and off), ssfnand for pages of 512 and 2048 bytes.
+# 16; sectors of 512 to 4096 bytes; encryption on and off), ssfnand for 32 pages of 512 bytes and
+# 64 of 2048.
 #
 # Fault modes:
 #   ssffs    (wip/ssffs_standard.txt; 2 to 8 sectors, one history in three keyed). Each mode brings
@@ -33,21 +34,18 @@
 #            order, with exact cursors, and Mount succeeds; in modes 1 to 3 no program unit is
 #            programmed twice between erases. Not run: an erase that does nothing and reports
 #            success (the simulator traps the program that follows; RN16 declares the case)
-#   ssfnand: a sum of 1 cuts (a cut page reads torn, good or in part, and changes from one power
-#            cycle to the next); 2 failed programs and erases of five kinds; 4 port outages; 8 bits
-#            corrected, and single reads that do not correct; 16 a cut page reads erased at some
-#            power cycles; 32 it stops reading within a mount; 64 pages decay; 128 the page
-#            sequence near its end; 256 the map's epoch near its end; 512 a cut page may
-#            change at any read; 1024 a factory bad and a worn block; 2048 as few blocks as Format
-#            takes. Run here: 7 17 31 33 79 129 257 545 1055 2063.
-#            Each device geometry is drawn: 4 to 64 pages a block, 1 to 16 codewords, 1 or 2
-#            partitions. In an outage reads, programs and erases all fail. The model also traps a
-#            page programmed twice or out of order, a program in a block whose erase was cut, any
-#            use of a factory bad block, a Mount that writes, and writes refused with blocks enough
-#            left: 4 good ones beyond the sectors, and 2 more for each outage since the last
-#            acknowledged write, each block a cut left unsure and each with a decayed page. After a
-#            decay only the bytes it may hide may read false (NA11), and a write after a request
-#            for a new mount must fail (NA08)
+#   ssfnand: (wip/ssfnand_standard.txt; 48 blocks, two of them with a factory mark, and in half of
+#            the histories one that stops working; two partitions of 6 and 5 sectors; programs of
+#            any length, across sectors too, and bursts that use a sector's pages up) 0 no fault; 1
+#            power cuts (the cut page reads good, blank or bad, or differently at each read, or
+#            passes the ECC with a wrong bit); 2 a program or erase that reports failure; 4 port
+#            outages; 8 a read that does not correct, once; 16 a page that decays. One class in a
+#            history. As an upper volume does, the history erases a sector that a fault touched
+#            before it programs it again. The model also traps a page programmed twice or out of
+#            order, a program in a block whose erase was cut or failed, any use of a marked block,
+#            a Mount or a read that writes, an erase that returns false with a good free block, and
+#            a program refused with pages left or taken with none. Smaller devices with every
+#            order of calls and faults: tools/fsnandcheck
 #   ssffsr fails a history (DROPPED) in which a cut that leaves unreadable units could not mark all
 #   the units it drew, as the simulator's table was full: that cut was weaker than its shape.
 #
@@ -152,21 +150,21 @@ audit() {
         ${module#-} $audit_common -o "$out/${tester}_$name" -lm \
         > "$out/log/build_${tester}_$name.txt" 2>&1 || : > "$out/log/build_failed" &
 }
-# nand NAME PAGES_PER_BLOCK PAGE_SIZE SPARE_SIZE SPARE_BLOCKS
+# nand NAME PAGES_PER_BLOCK PAGE_SIZE
 nand() {
     slot
     # shellcheck disable=SC2086
     $cc $cflags $includes -include tools/fsfuzz/nandport.h -DSSF_NAND_ENABLE_STORAGE_SIM=0 \
-        -DSSF_NAND_MAX_BLOCKS=48 -DSSF_NAND_MAX_SECTORS=6 -DSSF_NAND_MAX_PAGES_PER_BLOCK="$2" \
-        -DSSF_NAND_SPARE_BLOCKS="$5" \
-        -DSSF_NAND_MAX_PAGE_SIZE="$3" -DSSF_NAND_MAX_SPARE_SIZE="$4" tools/fsfuzz/nandfuzz.c \
-        _storage/ssfnand.c ssfport.c _edc/ssfcrc16.c _edc/ssfcrc32.c -o "$out/ssfnand_$1" \
+        -DSSF_CONFIG_ENABLE_THREAD_SUPPORT=0 -DPAGES="$2" -DPAGE="$3" \
+        -DSSF_NAND_MAX_BLOCKS=48 -DSSF_NAND_MAX_SECTORS=11 -DSSF_NAND_MAX_PAGES_PER_BLOCK="$2" \
+        -DSSF_NAND_MAX_PAGE_SIZE="$3" -DSSF_NAND_MAX_SPARE_SIZE=64 tools/fsfuzz/nandfuzz.c \
+        _storage/ssfnand.c _edc/ssfcrc32.c -o "$out/ssfnand_$1" \
         -lm -lpthread > "$out/log/build_ssfnand_$1.txt" 2>&1 || : > "$out/log/build_failed" &
 }
 
 fs_names="p1s512 p16s512 p1s4k p16s4k p4s1k p8s1536 p1s512ne p2f1"
 fsr_names="c1 c2 c3 c4 c5"
-nand_names="p512s4 p512s24 p2ks4"
+nand_names="p512 p2k"
 # fs NAME UNIT SECTOR MAX_FILES WORK_BUF ENCRYPTION
 fs() {
     audit "$1" fsfuzz _storage/ssffs.c -DSSF_FS_PROGRAM_UNIT="${2}u" -DSSF_FS_SECTOR_SIZE="${3}u" \
@@ -183,9 +181,8 @@ if [ "$what" = all ] || [ "$what" = fs ]; then
     fs p2f1 2 1024 1 128 1
 fi
 if [ "$what" = all ] || [ "$what" = nand ]; then
-    nand p512s4 16 512 16 4
-    nand p512s24 16 512 16 24
-    nand p2ks4 64 2048 64 4
+    nand p512 32 512
+    nand p2k 64 2048
 fi
 if [ "$what" = all ] || [ "$what" = fsr ]; then
     fsr c1 1 512 360 4 1 64
@@ -204,7 +201,7 @@ fi
 # One line per job: a log name, then the command
 list() {
     if [ "$what" = all ] || [ "$what" = nand ]; then
-        for b in $nand_names; do for m in 7 17 31 33 79 129 257 545 1055 2063; do
+        for b in $nand_names; do for m in 0 1 2 4 8 16; do
             # In parts, as one is long
             for i in 0 1 2; do
                 echo "ssfnand_${b}_m${m}_$i $out/ssfnand_$b -m $m -S $((seed + (i * count)))" \

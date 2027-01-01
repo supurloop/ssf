@@ -1,0 +1,16 @@
+Control: A page counts without its CRC.
+Entry: NA04
+Check: std -d 3 -m 3
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -191,7 +191,7 @@
+         return SSF_NAND_PAGE_BAD;
+     }
+     crc = _SSFNANDPageCRC(buf, hdrOut->len);
+-    if (crc != stored) return SSF_NAND_PAGE_BAD;
++    (void)crc;
+     /* Is it a start page? */
+     if (buf[SSF_NAND_AT_KIND] == SSF_NAND_KIND_START)
+     {

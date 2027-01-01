@@ -1,1949 +1,1000 @@
-/* nandcheck: runs every history of an unmodified ssfnand.c on a tiny device, up to a number of   */
-/* upper writes, and checks each against the assurance standard (wip/fs_nand_assurance_spec.txt,  */
-/* NT01); or random histories of any length. run.sh says how it is used and what it found.        */
+/* nandcheck: runs every history of an unmodified ssfnand.c on a tiny device, up to a number of    */
+/* upper writes, and checks each against wip/ssfnand_standard.txt (NT01). run.sh builds it.       */
 /*                                                                                                */
-/* A history is a list of actions: mount, read every byte, program one slot or erase a sector,    */
-/* reboot, and faults of the device inside them. Where the device may do more than one thing (a   */
-/* cut at this operation or not, a doubtful page that reads one way or another) it asks Choose(). */
-/* A step runs an action once for every answer to every question, so no case is left out. States  */
-/* are stored whole and compared by a hash of what can matter from then on: Hash() says what is   */
-/* left out. A state found twice is run once.                                                     */
+/* A history is a list of actions: mount, read every slot, program a slot, erase a sector, reboot */
+/* and decay, with the faults of the device inside them. Where the device may do more than one    */
+/* thing it asks Choose(); an action runs once for every answer to every question. A state that   */
+/* was reached before with as many writes left is not run again.                                  */
 /*                                                                                                */
-/* The rules come from the standard, not from the layer: the device (states of a page, what a cut */
-/* leaves) and what each sector may hold. Of ssfnand.c it knows the fields of SSFNAND_t, to save  */
-/* them, and the places in a page header of what Hash() ranks.                                    */
-/*                                                                                                */
-/* Only the two checksums of ssfnand.c are replaced, by faster ones of the same width.            */
+/* The device and what each byte may read come from the standard, not from the layer. Of the      */
+/* layer this file knows the fields of SSFNAND_t, to hash them, and the header of a page.         */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <stddef.h>
 #include <setjmp.h>
+#include <stdint.h>
+#include <stdbool.h>
 #include <unistd.h>
-#include <signal.h>
-#include <time.h>
-#include <pthread.h>
 #include <sys/mman.h>
 #include <sys/wait.h>
-#include "ssfport.h"
-#include "ssfnand.h"
 
-#define PAGES     SSF_NAND_MAX_PAGES_PER_BLOCK
-#define BLOCKS    SSF_NAND_MAX_BLOCKS  /* At most; -b sets how many the device has */
-#define PAGE_SIZE SSF_NAND_MAX_PAGE_SIZE
-#define SECTORS   2
-#ifndef BYTES
-#define BYTES     3                    /* Slots of a sector: each is programmed alone */
+#ifndef PAGES
+#define PAGES 6
+#endif
+#ifndef BLOCKS
+#define BLOCKS 5
+#endif
+#ifndef PAYLOAD
+#define PAYLOAD 2
+#endif
+#ifndef SLOTS
+#define SLOTS 3
 #endif
 #ifndef RUN
-#define RUN       1                    /* Bytes of a slot, all with one value. More than a page */
-#endif                                 /* holds, and a log record and an image have several     */
-#define SECTOR_SIZE (BYTES * RUN)
-#define MAX_SETS  24                   /* Contents a sector may have at once */
-#define MAX_FAILS 12                   /* Of those, by failed calls of one session */
-#ifndef TRAIL
-#define TRAIL     6000                 /* Bytes of a history kept, to repeat it */
+#define RUN 1
 #endif
-#define MAX_OPS   100000               /* Of the device in one step: more, and a call never ends */
-#define UNKNOWN   0xEEu                /* A byte not read yet at this mount */
+#define SECTORS 2
+#define PAGE_SIZE (32 + PAYLOAD)
+#define SECTOR_SIZE (SLOTS * RUN)
+#define SPARE 4
 
-/* Of a page as ssfnand.c lays it out: its header, and what Hash() must rank in it */
-#define HDR        30                  /* Bytes of one header copy, at both ends of the page here */
-#define KEPT       60                  /* Bytes of a page that hold anything, but for the copy */
-#define AT_SECTOR  2
-#define AT_EPOCH   4
-#define AT_LEN     10
-#define AT_FLOOR   12                  /* Of a map page: an epoch; of a data page: an offset */
-#define AT_SEQ     16
-#define AT_WEAR    20
-#define AT_DATA    34                  /* A sector's bytes, after each sector's page count */
-#define PAYLOAD    (PAGE_SIZE - (2 * HDR) - (2 * SECTORS)) /* Most of them in a page */
+#if (SSF_NAND_MAX_BLOCKS != BLOCKS) || (SSF_NAND_MAX_PAGES_PER_BLOCK != PAGES) || \
+    (SSF_NAND_MAX_SECTORS != SECTORS) || (SSF_NAND_MAX_SPARE_SIZE != SPARE) || \
+    (SSF_NAND_MAX_PAGE_SIZE < PAGE_SIZE) || (SSF_NAND_MAX_PARTS != 1)
+#error Build with the limits of the layer at the sizes of this device: see run.sh.
+#endif
+#ifndef LOADED
+#define LOADED SSF_NAND_LOADED_SECTORS
+#endif
+#define SSF_NAND_NONE (0xffffu)        /* As in ssfnand.c */
 
-/* What a page is */
-enum
+static jmp_buf jb;
+enum { HOW_DONE, HOW_CUT, HOW_TRAP, HOW_VIO };
+static int trapLine;
+
+/* A trap of the layer ends the action */
+void SSFPortAssert(const char *fileStr, unsigned int line)
 {
-    PG_ERASED, PG_FIRM,
-    PG_DOUBT,                          /* A cut hit its program: any reading, at any read (NF03) */
-    PG_DOUBT_BLANK,                    /* As that, of an erase, on a page with nothing in it */
-    PG_BAD, PG_BAD_HDR,                /* Does not correct; with the first header copy that reads */
-    PG_TRIED,                          /* A program failed with no effect: reads erased */
-    PG_BAD_HDR2                        /* As that, with the second copy that reads */
-};
-/* What one read of it gives */
-enum { RD_GOOD, RD_ERASED, RD_BAD_HDR, RD_BAD, RD_ERASED_BITS, RD_BAD_HDR2 };
+    (void)fileStr;
+    trapLine = (int)line;
+    longjmp(jb, HOW_TRAP);
+}
 
-/* The power is off; or mounted and the sectors not read yet; or all read */
-enum { OFF, UNREAD, READY };
-
-enum { ACT_MOUNT, ACT_PROBE, ACT_READ, ACT_P0, ACT_P1, ACT_E0, ACT_E1, ACT_BOOT, ACT_DECAY };
-static const char *actName[] = { "mount", "probe", "readall", "program s0", "program s1",
-                                 "erase s0", "erase s1", "reboot", "decay" };
-
-/* Fault classes of -m */
-#define F_FAIL   1                     /* A program or an erase fails, in every way of NF04 */
-#define F_READ   2                     /* The port fails one read */
-#define F_DECAY  4                     /* A firm page decays, at a reboot (NF07) */
-#define F_OUTAGE 8                     /* From a program or an erase on nothing answers, till the */
-                                       /* call returns (NF06)                                    */
-#define F_SILENT 16                    /* An erase says it worked, and erased part or nothing    */
-#define F_ONCE   32                    /* A firm page does not correct at one read (NF05)        */
-
-enum { V_WRONG, V_FLIP, V_FALSE, V_TWICE, V_ORDER, V_CUTBLOCK, V_WROTE, V_MOUNT, V_TRAP, V_STUCK,
-       V_RETIRED, V_ENDLESS, V_ASKED, V_GIVEN, V_BLANK, V_COUNT };
-static const char *vioName[] =
-{
-    "WRONG (NA01 NA02 NA03 NA05: bytes that no history allows)",
-    "FLIP (NA03 NA04: bytes changed within a session)",
-    "FALSE (NA01: acknowledged bytes do not read)",
-    "TWICE (NA12: a page programmed twice)",
-    "ORDER (NA12: a page programmed after a later one)",
-    "CUTBLOCK (NA12: a program in a block whose erase was cut or failed)",
-    "WROTE (NA13: a read or a mount wrote)",
-    "MOUNT (NA09: Mount returned false)",
-    "TRAP (NA16)",
-    "STUCK (NA07: no write works over two mounts, though pages read steadily)",
-    "RETIRED (NA14: a block that failed was used again)",
-    "ENDLESS (NA15: a call that does not end)",
-    "ASKED (NA08: a new mount asked for that is not needed, or does not help)",
-    "GIVEN (NA11: a decay made bytes read false that it did not hit)",
-    "blank (not a fault: erased bytes read false until the next write)"
-};
-
+/* ---------------------------------------------------------------------------------------------- */
+/* State                                                                                          */
+/* ---------------------------------------------------------------------------------------------- */
+enum { PG_ERASED, PG_FIRM, PG_WEAK, PG_BAD, PG_TRIED,
+       PG_TRIED_NOW,                   /* As PG_TRIED, in this session: the layer knows of it */
+       PG_OVER };                      /* Programmed over a weak page: reads good or bad */
 typedef struct
 {
-    uint8_t d[KEPT];                   /* Of a data page from AT_DATA on: a byte for a piece */
-    uint8_t state;
-    uint8_t reading;                   /* Of a doubtful page: what the first of two tries gave */
-    uint8_t spare[2];
-} Page_t;
-
-/* SSFNAND_t without its two page buffers: writeBuf holds nothing between calls, and readBuf the */
-/* page readBlock and readPage name                                                              */
-#define RAM_1 offsetof(SSFNAND_t, writeBuf)
-#define RAM_2 offsetof(SSFNAND_t, readBlock)
-#define RAM   (RAM_1 + sizeof(SSFNAND_t) - RAM_2)
-
+    uint8_t st;
+    uint8_t data[PAGE_SIZE];
+} Page;
 typedef struct
 {
-    uint8_t phase, events;             /* Events: faults so far, but for cuts */
-    uint8_t isAcked;                   /* A write was acknowledged at this mount */
-    uint8_t isDecayed;                 /* A page decayed */
-    uint16_t lost[SECTORS];            /* Bit per piece: a decay may make it read false */
-    uint16_t lostMoved[SECTORS];       /* And once the sector has moved to a new block */
-    uint8_t setCount[SECTORS], failCount[SECTORS];
-    uint8_t isBlankOpen[SECTORS];      /* An erase of it was cut or failed, and is not settled */
-    uint16_t depth, cuts;
-    uint16_t row, maxRow;              /* Cuts and outages since a write was acknowledged */
-    uint16_t sessions;
-    uint8_t set[SECTORS][MAX_SETS][BYTES];     /* What the sector may hold */
-    uint8_t failed[SECTORS][MAX_FAILS][BYTES]; /* And may from the next mount on */
-    uint8_t shown[SECTORS][BYTES];     /* What it read at this mount */
-    uint8_t isCutErase[BLOCKS];
-    uint8_t isOutHit[BLOCKS];          /* An outage left doubtful pages in it */
-    uint8_t isSilent[BLOCKS];          /* Its erase said it worked, and did not in full */
-    uint8_t isDecayHit[BLOCKS];        /* A page of it decayed */
-    uint8_t openSectors, isAgain;      /* Not erased since the last event; events started again */
-    uint8_t bad[BLOCKS];               /* 1 failed; 2 and a map on NAND may say so */
-    uint32_t ackSeq;                   /* The newest page when a write was last acknowledged */
-    uint32_t firmEpoch;                /* Of the newest map whose first four copies were firm */
-    Page_t pg[BLOCKS][PAGES];
-    uint8_t ram[RAM];
-    uint16_t trailLen;
-    uint8_t trail[TRAIL];
-} State_t;
+    Page pg[BLOCKS][PAGES];
+    uint8_t dirty[BLOCKS];             /* Its last erase was cut or failed */
+    int8_t hi[BLOCKS];                 /* Highest page programmed since its erase */
+} Dev;
+typedef struct
+{
+    uint8_t allow[SECTORS][SECTOR_SIZE];    /* Values a byte may read: bit 0 is 0xFF, bit v is v */
+    uint8_t mayFalse[SECTORS][SECTOR_SIZE]; /* A read of it may return false */
+    uint8_t prog[SECTORS][SLOTS];           /* Acknowledged since the last erase */
+    uint8_t used[SECTORS];                  /* Pages of the budget used, at most */
+    uint8_t sess[SECTORS];                  /* Programmed or erased in this session */
+    uint8_t stuck[SECTORS];                 /* A program returned false in this session */
+    uint8_t loose[SECTORS];                 /* Budget not claimed until the next erase */
+    uint8_t weakErase[SECTORS];        /* Its last erase was cut in the first start page, weak */
+    uint8_t sessFalse;                      /* A bad read: reads may return false this session */
+} Orc;
+typedef struct
+{
+    Dev dev;
+    Orc orc;
+    SSFNAND_t nand;
+    uint8_t mounted;
+    uint8_t usedFail, usedRead, usedOutage, usedDecay, usedOnce;
+} State;
+static State G;
 
 /* Options */
-static int blocks = 8, maxEvents, faults, workers = 8, maxDepth = 2, isProbe = 1, isOneReading;
-static int isAgainOn;                  /* -a */
-static int isBitsRead, maxCuts = 999, opMask = 15, isWalk, burst, isLeft;
-static int maxTasks;                   /* -T */
-static uint64_t taskCalls, taskWork;   /* SSFNANDTask() calls not added up yet; that did work */
-static double maxTime = 60;
-static const char *dir = ".";
-static uint64_t seed = 1;
+#define F_CUT 1
+#define F_WEAK 2
+#define F_FAIL 4
+#define F_READ 8
+#define F_OUTAGE 16
+#define F_DECAY 32
+#define F_ONCE 64
+static int optFaults = F_CUT;
+static int optDepth = 3;
+static int optMarked = -1;             /* Block with a factory mark */
+static int optDead = -1;               /* Block that stops working */
+static int optDeadKind = 1;            /* 1: erases fail; 2: erases work, programs fail */
+static int optTrace = 0;
+static int optTableBits = 24;
+static int optParts = 1, optSplit = 3; /* Processes; the level below which they share the work */
+static unsigned long subtrees;
+#define MAX_SUBTREES (1u << 22)
+static uint8_t *taken;                 /* Shared: the subtrees some process has begun */
+static uint64_t *totals;               /* Shared: states and actions of all processes */
 
-static SSFNAND_t nand;
-static State_t g;                      /* The state being run */
-static SSFNANDGeometry_t geo;
-static const SSFNANDPartConfig_t part = { SECTORS, SECTOR_SIZE };
-static int isVerbose;
+enum { V_NONE, V_WRONG, V_FALSE, V_REFUSED, V_TWICE, V_ORDER, V_DIRTY, V_MARKED, V_WROTE, V_MOUNT,
+       V_TRAP, V_ENDLESS, V_ERASE };
+static const char *vioName[] = { "", "WRONG (NA01 NA02 NA04: bytes that no history allows)",
+    "FALSE (NA01: a read returned false with no reason)",
+    "REFUSED (NA06 NL02: a program returned false within the budget)",
+    "TWICE (NA09: a page programmed twice)", "ORDER (NA09: a page programmed below a later one)",
+    "DIRTY (NA09: a program in a block whose erase was cut or failed)",
+    "MARKED (NA09: a block with a factory mark programmed or erased)",
+    "WROTE (NA07: a mount or a read wrote)",
+    "MOUNT (NA07: Mount returned false with reads answered)",
+    "TRAP (NA13)", "ENDLESS (NA12: a call that does not end)",
+    "ERASE (NA06 NA10: an erase returned false with a good free block)" };
+static int vio;
+static char vioText[200];
 
-/* The pieces of a sector: each is inside one slot, one image page and one page of a log record,  */
-/* and read alone (NA11). With slots of one byte each is a slot                                   */
-#define MAX_PIECES 16
-static int pieceCount, pieceAt[MAX_PIECES + 1];
+/* Within one call */
+static int ops, writes, faultInCall, outageNow, outageFails, weakStartCut, overWeak;
+#define MAX_OPS 2000
 
-/* --------------------------------------------------------------------------------------------- */
-/* Choices                                                                                       */
-/* --------------------------------------------------------------------------------------------- */
-/* In a search script[] holds the answers of this run of the step; NextScript() makes the next.   */
-/* In a walk each answer is drawn, with these leanings                                            */
-static uint8_t script[256], ways[256];
-static int scriptLen, scriptPos;
-static uint64_t rndState;
-static int cutPct;                     /* Of the operations that are cut */
-static int hidePctNow;                 /* Of the doubtful pages that read erased at this mount */
-static int isShowing;                  /* At this mount they read good */
-static int isCutNow;                   /* The next operation is cut */
-static int cutMapAt = -1;              /* The next program of this page of a map is cut */
-static int isCutMaps;                  /* So is that of nearly every map's first page */
-static int aimAt;                      /* A page to decay: the newest map's first that is sound */
-static int isBareOnly;                 /* No header copy of a decayed page reads in this walk */
+/* ---------------------------------------------------------------------------------------------- */
+/* Choices                                                                                        */
+/* ---------------------------------------------------------------------------------------------- */
+#define MAX_CHOICES 256
+#define MAX_LEVELS 400
+static uint8_t choice[MAX_LEVELS][MAX_CHOICES], limitOf[MAX_LEVELS][MAX_CHOICES];
+static int nChoice[MAX_LEVELS], posChoice, level;
 
-static uint32_t Rnd(void)
+/* A walk: a fixed row of numbers for each history */
+static int optWalk = -1, optHistories = 100, optSteps = 300;
+static unsigned walkRng;
+static unsigned WalkRand(void)
 {
-    rndState ^= rndState << 13;
-    rndState ^= rndState >> 7;
-    rndState ^= rndState << 17;
-    return (uint32_t)(rndState >> 16);
+    walkRng = (walkRng * 1103515245u) + 12345u;
+    return walkRng >> 8;
 }
 
-enum { ASK_ANY, ASK_FAULT, ASK_READING, ASK_READING_BLANK, ASK_DECAY,
-       ASK_PAGE };
-
-static int Draw(int n, int what)
+static int Choose(int n)
 {
-    if (isCutNow) { isCutNow = 0; return 1; }
-    if ((what == ASK_READING) || (what == ASK_READING_BLANK))
-    {
-        if (isShowing) return 0;
-        if ((int)(Rnd() % 100u) < hidePctNow) return (what == ASK_READING) ? 1 : 0;
-    }
-    if ((what == ASK_DECAY) && isBareOnly) return 0;
-    if ((what == ASK_PAGE) && (aimAt < n) && (Rnd() % 2u)) return aimAt;
-    if ((what == ASK_FAULT) && ((int)(Rnd() % 100u) >= cutPct)) return 0;
-    return (int)(Rnd() % (uint32_t)n);
-}
-
-/* Returns 0 to n - 1 */
-static int Choose(int n, int what)
-{
-    int k;
-
     if (n <= 1) return 0;
-    if ((isWalk || isVerbose) && (scriptPos >= 250)) return 0;
-    if (scriptPos >= 256) { fprintf(stderr, "too many choices in a step\n"); abort(); }
-    if (isWalk)
-    {
-        k = Draw(n, what);
-        script[scriptPos] = (uint8_t)k;
-        scriptLen = scriptPos + 1;
-    }
-    else if (scriptPos >= scriptLen) { script[scriptPos] = 0; scriptLen = scriptPos + 1; }
-    ways[scriptPos] = (uint8_t)n;
-    return script[scriptPos++];
-}
-
-/* Returns 0 if every script has run */
-static int NextScript(void)
-{
-    scriptLen = scriptPos;
-    for (; scriptLen > 0; scriptLen--)
-    { if (++script[scriptLen - 1] < ways[scriptLen - 1]) return 1; }
+    /* In a walk most questions get the first answer, which is the plain one */
+    if (optWalk >= 0) return ((WalkRand() % 8u) != 0) ? 0 : (int)(WalkRand() % (unsigned)n);
+    if (posChoice < nChoice[level]) return choice[level][posChoice++];
+    if (posChoice >= MAX_CHOICES) { fprintf(stderr, "too many choices\n"); exit(3); }
+    choice[level][posChoice] = 0;
+    limitOf[level][posChoice] = (uint8_t)n;
+    nChoice[level] = ++posChoice;
     return 0;
 }
-
-/* --------------------------------------------------------------------------------------------- */
-/* The device                                                                                    */
-/* --------------------------------------------------------------------------------------------- */
-static jmp_buf stepJmp;
-enum { JMP_CUT = 1, JMP_VIOLATION, JMP_TRAP };
-static int violation, trapLine;
-static int isWriteCall;                /* Inside a program or an erase of an upper volume */
-static int isSteady;                   /* No fault, and each doubtful page reads one way */
-static int isOut;                      /* An outage, till the call returns */
-static int isEventSeen;                /* This step had a fault that excuses a false */
-static int isMapDone;                  /* It put a map page on NAND */
-static int wrote;                      /* Its device writes */
-static int devOps;                     /* And all its device operations */
-static int firstReading[BLOCKS][PAGES];
-static int againBlock = -1, againPage;
-
-static void Violate(int v) { violation = v; longjmp(stepJmp, JMP_VIOLATION); }
-static void CountOp(void) { if (++devOps > MAX_OPS) Violate(V_ENDLESS); }
-void SSFPortAssert(const char *file, unsigned int line)
-{ (void)file; trapLine = (int)line; longjmp(stepJmp, JMP_TRAP); }
-
-uint32_t SSFCRC32(const uint8_t *in, uint32_t len, uint32_t crc)
+static bool NextChoice(void)
 {
-    uint64_t h = (crc * 0x9E3779B97F4A7C15ull) + len, w;
-    uint32_t i = 0;
-
-    for (; (i + 8u) <= len; i += 8u)
+    while (nChoice[level] > 0)
     {
-        memcpy(&w, in + i, 8);
-        w = ~w;
-        if (w != 0) { h ^= w + i; h *= 0xff51afd7ed558ccdull; h ^= h >> 32; }
+        int i = nChoice[level] - 1;
+        if (choice[level][i] + 1 < limitOf[level][i]) { choice[level][i]++; return true; }
+        nChoice[level]--;
     }
-    for (; i < len; i++) h = (h ^ in[i]) * 0x100000001b3ull;
-    h ^= h >> 29;
-    h *= 0xbf58476d1ce4e5b9ull;
-    return (uint32_t)(h >> 32);
-}
-uint16_t SSFCRC16(const uint8_t *in, uint16_t len, uint16_t crc)
-{
-    uint32_t c = SSFCRC32(in, len, crc + 77u);
-
-    return (uint16_t)(c ^ (c >> 16));
+    return false;
 }
 
-static uint32_t Get32(const uint8_t *in) { uint32_t v; memcpy(&v, in, 4); return v; }
-
-static uint32_t Get16(const uint8_t *in) { return in[0] | ((uint32_t)in[1] << 8); }
-
-/* The first piece a data page holds; *countOut: how many. None ends inside a page */
-static int PagePieces(const Page_t *p, int *countOut)
+static void Violate(int v, const char *text)
 {
-    uint32_t at = Get32(p->d + AT_FLOOR), end = at + Get16(p->d + AT_LEN);
-    int k, n;
-
-    for (k = 0; (k < pieceCount) && ((uint32_t)pieceAt[k] < at); k++) { }
-    for (n = 0; ((k + n) < pieceCount) && ((uint32_t)pieceAt[k + n + 1] <= end); n++) { }
-    *countOut = n;
-    return k;
-}
-static void PageBuild(const Page_t *p, uint8_t *out)
-{
-    int i, k, n, at = AT_DATA;
-
-    memset(out, 0xff, PAGE_SIZE);
-    memcpy(out, p->d, (p->d[0] == 'M') ? KEPT : AT_DATA);
-    if (p->d[0] != 'M')
-    {
-        k = PagePieces(p, &n);
-        for (i = 0; i < n; i++, k++)
-        {
-            memset(out + at, p->d[AT_DATA + i], (size_t)(pieceAt[k + 1] - pieceAt[k]));
-            at += pieceAt[k + 1] - pieceAt[k];
-        }
-    }
-    memcpy(out + PAGE_SIZE - HDR, p->d, HDR);
-}
-static void PageSet(Page_t *p, const uint8_t *data, int state)
-{
-    static uint8_t built[PAGE_SIZE];
-    int i, k, n;
-
-    memset(p, 0, sizeof(*p));
-    memcpy(p->d, data, KEPT);
-    p->state = (uint8_t)state;
-    if (data[0] != 'M')
-    {
-        memset(p->d + AT_DATA, 0xff, KEPT - AT_DATA);
-        k = PagePieces(p, &n);
-        for (i = 0; i < n; i++)
-        { p->d[AT_DATA + i] = data[AT_DATA + pieceAt[k + i] - pieceAt[k]]; }
-    }
-    PageBuild(p, built);
-    if (memcmp(built, data, PAGE_SIZE) != 0)
-    { fprintf(stderr, "a page is not laid out as nandcheck.c has it\n"); abort(); }
+    vio = v;
+    snprintf(vioText, sizeof(vioText), "%s", text);
+    longjmp(jb, HOW_VIO);
 }
 
-/* An outage in a write leaves blocks unsettled as a cut does (NP13) */
-static void RowAdd(void) { g.row++; if (g.row > g.maxRow) g.maxRow = g.row; }
-
-/* A fault other than a cut. It is over once every sector was erased since (D4, -a) */
-static void EventAdd(void)
+/* ---------------------------------------------------------------------------------------------- */
+/* Device                                                                                         */
+/* ---------------------------------------------------------------------------------------------- */
+static void Trace(const char *what, int block, int page, const char *result)
 {
-    g.events++;
-    g.openSectors = (1u << SECTORS) - 1u;
+    if (optTrace) printf("        %s b%d p%d: %s\n", what, block, page, result);
 }
 
-/* What a doubtful page gives at this read */
-static int Reading(uint16_t b, uint16_t p, Page_t *pg)
+static void CountOp(void)
 {
-    static const int blank[3] = { RD_ERASED, RD_BAD, RD_ERASED_BITS };
-    int k;
-
-    if ((isSteady || isOneReading) && (firstReading[b][p] >= 0)) return firstReading[b][p];
-
-    /* A page that does not correct is read twice in a row. The last try counts, and it could    */
-    /* have been anything: so the second is as the first, which leaves out no result             */
-    if ((againBlock == b) && (againPage == p)) { againBlock = -1; return pg->reading; }
-    if (pg->state == PG_DOUBT) k = Choose(4 + isBitsRead, ASK_READING);
-    else k = blank[Choose(2 + isBitsRead, ASK_READING_BLANK)];
-    if (isSteady || isOneReading) firstReading[b][p] = k;
-    else if ((k == RD_BAD_HDR) || (k == RD_BAD))
-    { againBlock = b; againPage = p; pg->reading = (uint8_t)k; }
-    return k;
+    char text[40] = "";
+    if (++ops > MAX_OPS) Violate(V_ENDLESS, text);
 }
 
-bool DevRead(uint16_t b, uint16_t p, uint8_t *dataOut, uint8_t *spareOut, SSFNANDEcc_t *eccOut,
-             uint8_t *bitsOut)
+/* Starts an outage here, or not */
+static void MayStartOutage(void)
 {
-    static const char *name[] = { "good", "erased", "uncorrectable, header reads",
-                                  "uncorrectable", "erased, bits corrected",
-                                  "uncorrectable, second header reads" };
-    bool isNow = false;
-    Page_t *pg;
-    int k;
+    int c;
+    if (((optFaults & F_OUTAGE) == 0) || G.usedOutage || outageNow) return;
+    c = Choose(4);
+    if (c == 0) return;
+    G.usedOutage = 1;
+    outageNow = 1;
+    outageFails = c;                   /* 1: writes do nothing; 2: work; 3: work, report failure */
+    faultInCall = 1;
+    if (optTrace) printf("        outage begins, writes %s\n", (c == 1) ? "do nothing" : (c == 2) ?
+                         "work" : "work and report failure");
+}
 
-    if ((b >= blocks) || (p >= PAGES)) abort();
+bool DevRead(uint16_t block, uint16_t page, uint8_t *dataOut, uint8_t *spareOut,
+                    SSFNANDEcc_t *eccOut)
+{
+    Page *pg = &G.dev.pg[block][page];
+    int c;
+
     CountOp();
-    pg = &g.pg[b][p];
-    memset(spareOut, 0xff, SSF_NAND_MAX_SPARE_SIZE);
-    memset(dataOut, 0xff, PAGE_SIZE);
-    *eccOut = SSF_NAND_ECC_OK;
-    if (bitsOut != NULL) *bitsOut = 0;
-    if ((isOut == 0) && (isSteady == 0) && ((faults & F_READ) != 0) && (g.events < maxEvents))
-    { isNow = (Choose(2, ASK_FAULT) != 0); }
-    if (isOut || isNow)
+    if ((block >= BLOCKS) || (page >= PAGES)) Violate(V_TRAP, "read outside the device");
+    MayStartOutage();
+    if (outageNow) { Trace("read", block, page, "no answer"); return false; }
+    if ((optFaults & F_READ) && (G.usedRead == 0) && Choose(2))
     {
-        if (isNow) EventAdd();
-        isEventSeen = 1;
-        if (isVerbose && isNow) printf("      read  %u/%u OUTAGE\n", b, p);
+        G.usedRead = 1;
+        faultInCall = 1;
+        Trace("read", block, page, "no answer, once");
         return false;
     }
-    switch (pg->state)
+    memset(spareOut, 0xff, SPARE);
+    if (block == optMarked)
     {
-    case PG_ERASED: case PG_TRIED: k = RD_ERASED; break;
-    case PG_FIRM:
-        k = RD_GOOD;
-        if (((faults & F_ONCE) == 0) || isSteady || (g.events >= maxEvents)) break;
-
-        /* The next read is good, so this excuses nothing: isEventSeen is not set */
-        if (Choose(2, ASK_FAULT) != 0) { k = RD_BAD; EventAdd(); }
+        memset(dataOut, 0xff, PAGE_SIZE);
+        spareOut[0] = 0;
+        *eccOut = SSF_NAND_ECC_OK;
+        Trace("read", block, page, "marked");
+        return true;
+    }
+    *eccOut = ((block + page) & 1) ? SSF_NAND_ECC_CORRECTED : SSF_NAND_ECC_OK;
+    switch (pg->st)
+    {
+    case PG_ERASED: case PG_TRIED: case PG_TRIED_NOW: case PG_FIRM:
+        if (pg->st == PG_FIRM) memcpy(dataOut, pg->data, PAGE_SIZE);
+        else memset(dataOut, 0xff, PAGE_SIZE);
+        if ((optFaults & F_ONCE) && (G.usedOnce == 0) && Choose(2))
+        {
+            G.usedOnce = 1;
+            faultInCall = 1;
+            G.orc.sessFalse = 1;
+            memset(G.orc.loose, 1, sizeof(G.orc.loose));
+            *eccOut = SSF_NAND_ECC_UNCORRECTABLE;
+            Trace("read", block, page, "does not correct, once");
+            return true;
+        }
+        Trace("read", block, page, (pg->st == PG_FIRM) ? "good" : "blank");
         break;
-    case PG_BAD: k = RD_BAD; break;
-    case PG_BAD_HDR: k = RD_BAD_HDR; break;
-    case PG_BAD_HDR2: k = RD_BAD_HDR2; break;
-    default: k = Reading(b, p, pg); break;
-    }
-    if (isVerbose)
-    {
-        printf("      read  %u/%u %s%s\n", b, p, ((pg->state == PG_DOUBT) ||
-               (pg->state == PG_DOUBT_BLANK)) ? "(doubtful) " : "", name[k]);
-    }
-    if (k == RD_GOOD) PageBuild(pg, dataOut);
-    if (k == RD_ERASED_BITS) { *eccOut = SSF_NAND_ECC_CORRECTED; if (bitsOut) *bitsOut = 1; }
-    if ((k == RD_BAD) || (k == RD_BAD_HDR) || (k == RD_BAD_HDR2))
-    {
-        /* D12: the spare of such a page may show up to 3 clear bits; the worst is taken */
+    case PG_BAD:
+        for (c = 0; c < PAGE_SIZE; c++) dataOut[c] = (uint8_t)(pg->data[c] ^ 0x5au);
         *eccOut = SSF_NAND_ECC_UNCORRECTABLE;
-        memset(dataOut, 0x5a, PAGE_SIZE);
-        memset(spareOut, 0xf8, SSF_NAND_MAX_SPARE_SIZE);
-        if (k == RD_BAD_HDR) memcpy(dataOut, pg->d, HDR);
-        if (k == RD_BAD_HDR2) memcpy(dataOut + PAGE_SIZE - HDR, pg->d, HDR);
+        Trace("read", block, page, "bad");
+        break;
+    case PG_OVER:
+        c = Choose(2);
+        memcpy(dataOut, pg->data, PAGE_SIZE);
+        if (c == 1) *eccOut = SSF_NAND_ECC_UNCORRECTABLE;
+        Trace("read", block, page, (c == 0) ? "over: good" : "over: bad");
+        break;
+    default: /* PG_WEAK: any reading, at each read */
+        c = Choose(4);
+        memcpy(dataOut, pg->data, PAGE_SIZE);
+        if ((c == 1) || (c == 2)) memset(dataOut, 0xff, PAGE_SIZE);
+        if (c == 2) *eccOut = SSF_NAND_ECC_UNCORRECTABLE;
+        /* Part of it programmed, and no ECC error: a run of other bytes, or another sector */
+        if ((c == 3) && (pg->data[5] == 0xa5u)) memset(&dataOut[32], 0xee, PAYLOAD);
+        if ((c == 3) && (pg->data[5] != 0xa5u)) dataOut[6] |= 1u;
+        Trace("read", block, page, (c == 0) ? "weak: good" : (c == 1) ? "weak: blank" :
+                                   (c == 2) ? "weak: bad" : "weak: part");
+        break;
     }
     return true;
 }
 
-/* What a program or an erase does: 0 it works, 1 a power cut, 2 and up one of fails failures or */
-/* 2 + fails and up one of outs outages                                                          */
-static int Fate(int fails, int outs)
+static void Cut(void)
 {
-    int isCut = (g.cuts < maxCuts);
-    int k;
-
-    if (isSteady) return 0;
-    if (((faults & F_FAIL) == 0) || (g.events >= maxEvents)) fails = 0;
-    if (((faults & F_OUTAGE) == 0) || (g.events >= maxEvents)) outs = 0;
-    if (isCut == 0) isCutNow = 0;
-    k = Choose(1 + isCut + fails + outs, ASK_FAULT);
-    if ((k != 0) && (isCut == 0)) k++;
-    return k;
+    if (optTrace) printf("        power cut\n");
+    longjmp(jb, HOW_CUT);
 }
 
-/* Ways a program ends: done, cut, five failures (NF04) and five outages. An erase: done, cut,    */
-/* three failures and three outages: nothing, all, or part erased, that as a cut leaves it (NF06) */
-#define PROGRAM_FAILS 5
-#define PROGRAM_OUTS  5
-#define ERASE_FAILS   3
-#define ERASE_OUTS    3
-
-static int MayReadErased(const Page_t *p)
-{ return (p->state == PG_DOUBT) || (p->state == PG_DOUBT_BLANK) || (p->state == PG_TRIED); }
-
-bool DevProgram(uint16_t b, uint16_t p, const uint8_t *data)
+bool DevProgram(uint16_t block, uint16_t page, const uint8_t *data)
 {
-    static const int outState[PROGRAM_OUTS] = { PG_TRIED, PG_FIRM, PG_BAD, PG_BAD_HDR, PG_DOUBT };
-    static const int failState[4] = { PG_TRIED, PG_FIRM, PG_BAD, PG_BAD_HDR };
-    int isMap = (data[0] == 'M');
-    Page_t *pg;
-    int k, i;
+    Page *pg = &G.dev.pg[block][page];
+    bool isOver;
+    int c;
 
-    if ((b >= blocks) || (p >= PAGES)) abort();
     CountOp();
-    pg = &g.pg[b][p];
-    againBlock = -1;
-    if (isWriteCall == 0) Violate(V_WROTE);
-    if (g.isCutErase[b]) Violate(V_CUTBLOCK);
-    if (g.bad[b]) Violate(V_RETIRED);
-    /* What a silent erase left is programmed if it read erased, as a doubtful page can (NA12) */
-    if ((pg->state != PG_ERASED) && ((g.isSilent[b] == 0) || (MayReadErased(pg) == 0)))
-    { Violate(V_TWICE); }
-    for (i = p + 1; i < PAGES; i++)
+    writes++;
+    if ((block >= BLOCKS) || (page >= PAGES)) Violate(V_TRAP, "program outside the device");
+    if (block == optMarked) Violate(V_MARKED, "");
+    MayStartOutage();
+    if (outageNow && (outageFails == 1))
     {
-        if ((g.pg[b][i].state != PG_ERASED) &&
-            ((g.isSilent[b] == 0) || (MayReadErased(&g.pg[b][i]) == 0))) Violate(V_ORDER);
-    }
-    if (isOut)
-    {
-        pg->state = PG_TRIED;
-        if (isVerbose) printf("      PROGRAM %u/%u fails in the outage\n", b, p);
+        Trace("program", block, page, "no answer");
         return false;
     }
-    wrote++;
-    firstReading[b][p] = -1;
-    if (data[0] == 'I') g.lost[data[AT_SECTOR]] |= g.lostMoved[data[AT_SECTOR]];
-    if (isWalk && isMap && ((p == cutMapAt) || (isCutMaps && (p == 0) && ((Rnd() % 8u) != 0))))
-    { isCutNow = 1; }
-    k = Fate(PROGRAM_FAILS, PROGRAM_OUTS);
-    if ((k > 1) && ((faults & F_FAIL) == 0)) k += PROGRAM_FAILS;
-    if (isVerbose)
+    /* A sector programmed after an erase of it was cut in a weak start page: the limit */
+    if (G.dev.dirty[block] && ((data[6] >= SECTORS) || (G.orc.weakErase[data[6]] == 0)))
     {
-        printf("      PROGRAM %u/%u %c s%u epoch %u offset %u seq %u%s\n", b, p, data[0],
-               data[AT_SECTOR], Get32(data + AT_EPOCH), Get32(data + AT_FLOOR),
-               Get32(data + AT_SEQ), (k == 0) ? "" : (k == 1) ? "   <== POWER CUT" :
-               (k < 7) ? "   <== FAILS" : "   <== OUTAGE");
+        Violate(V_DIRTY, "");
     }
-    if (k == 0)
+    /* Over a page that a cut or a failed program left, and that can read blank: the limit */
+    isOver = (pg->st == PG_WEAK) || (pg->st == PG_TRIED);
+    if ((pg->st != PG_ERASED) && (isOver == false)) Violate(V_TWICE, "");
+    if ((isOver == false) && (page <= G.dev.hi[block])) Violate(V_ORDER, "");
+    for (c = page + 1; isOver && (c < PAGES); c++)
     {
-        PageSet(pg, data, PG_FIRM);
-        if (isMap) isMapDone = 1;
-        for (i = 0; (i < 4) && (g.pg[b][i].state == PG_FIRM) && (g.pg[b][i].d[0] == 'M'); i++) { }
-        if (i == 4) g.firmEpoch = SSF_MAX(g.firmEpoch, Get32(data + AT_EPOCH));
-        return true;
+        if ((G.dev.pg[block][c].st != PG_ERASED) && (G.dev.pg[block][c].st != PG_WEAK) &&
+            (G.dev.pg[block][c].st != PG_TRIED)) Violate(V_ORDER, "");
     }
-    if (k == 1) { PageSet(pg, data, PG_DOUBT); longjmp(stepJmp, JMP_CUT); }
-    EventAdd();
-    isEventSeen = 1;
-    if (k < 7)
+    if (isOver) overWeak = 1;
+    if ((block == optDead) && (optDeadKind == 2))
     {
-        /* The last way: the device says it worked, and nothing was programmed */
-        g.bad[b] = 1;
-        if ((k == 6) || (failState[k - 2] == PG_TRIED)) pg->state = PG_TRIED;
-        else PageSet(pg, data, failState[k - 2]);
-        return k == 6;
+        pg->st = PG_TRIED_NOW;
+        G.dev.hi[block] = (int8_t)page;
+        Trace("program", block, page, "fails, dead block");
+        return false;
     }
-    isOut = 1;
-    RowAdd();
-    if (outState[k - 7] == PG_DOUBT) g.isOutHit[b] = 1;
-    if (outState[k - 7] == PG_TRIED) pg->state = PG_TRIED;
-    else PageSet(pg, data, outState[k - 7]);
-    return false;
-}
-
-/* An erase that says it worked: pages below or from page n on are erased, the others as before */
-static int IsSilentErase(uint16_t b)
-{
-    int n, p, isBelow;
-
-    if (((faults & F_SILENT) == 0) || isSteady || (g.events >= maxEvents) ||
-        (Choose(2, ASK_FAULT) == 0)) return 0;
-    n = Choose(PAGES, ASK_ANY);
-    isBelow = Choose(2, ASK_ANY);
-    for (p = 0; p < PAGES; p++)
+    if ((optFaults & F_CUT) && Choose(2))
     {
-        if ((p < n) != isBelow) continue;
-        memset(&g.pg[b][p], 0, sizeof(Page_t));
-        firstReading[b][p] = -1;
-    }
-    if (isVerbose)
-    { printf("      ERASE %u says done: pages %s %d are\n", b, isBelow ? "below" : "from", n); }
-    g.isSilent[b] = 1;
-    g.isCutErase[b] = 0;
-    EventAdd();
-    isEventSeen = 1;
-    return 1;
-}
-
-bool DevErase(uint16_t b)
-{
-    enum { DONE, CUT, FAIL_NONE, FAIL_ALL, FAIL_PART, OUT_NONE, OUT_ALL, OUT_PART };
-    int k, p;
-
-    if (b >= blocks) abort();
-    CountOp();
-    againBlock = -1;
-    if (isWriteCall == 0) Violate(V_WROTE);
-    if (g.bad[b]) Violate(V_RETIRED);
-    if (isOut) { if (isVerbose) printf("      ERASE %u fails in the outage\n", b); return false; }
-    wrote++;
-    k = Fate(ERASE_FAILS, ERASE_OUTS);
-    if ((k > CUT) && ((faults & F_FAIL) == 0)) k += ERASE_FAILS;
-    if ((k == DONE) && IsSilentErase(b)) return true;
-    if (isVerbose)
-    {
-        printf("      ERASE %u%s\n", b, (k == DONE) ? "" : (k == CUT) ? "   <== POWER CUT" :
-               (k < OUT_NONE) ? "   <== FAILS" : "   <== OUTAGE");
-    }
-    if ((k == CUT) || (k == FAIL_PART) || (k == OUT_PART))
-    {
-        for (p = 0; p < PAGES; p++)
+        /* Nothing; or a page that reads any way at each read; or, without those, one way */
+        if (isOver) c = PG_WEAK;
+        else if (optFaults & F_WEAK) c = Choose(2) ? PG_WEAK : PG_ERASED;
+        else { c = Choose(3); c = (c == 0) ? PG_ERASED : (c == 1) ? PG_FIRM : PG_BAD; }
+        if (c != PG_ERASED)
         {
-            Page_t *pg = &g.pg[b][p];
-            if (pg->state == PG_FIRM) pg->state = PG_DOUBT;
-            else if ((pg->state == PG_ERASED) || (pg->state == PG_TRIED))
-            { pg->state = PG_DOUBT_BLANK; }
-            firstReading[b][p] = -1;
+            pg->st = (uint8_t)c;
+            memcpy(pg->data, data, PAGE_SIZE);
+            if (page > G.dev.hi[block]) G.dev.hi[block] = (int8_t)page;
+            if ((c == PG_WEAK) && (page == 1)) weakStartCut = 1;
         }
-        g.isCutErase[b] = 1;
-        if (k == CUT) longjmp(stepJmp, JMP_CUT);
+        Trace("program", block, page, (c == PG_ERASED) ? "cut: nothing" : (c == PG_FIRM) ?
+              "cut: good" : (c == PG_BAD) ? "cut: bad" : "cut: weak");
+        Cut();
     }
-    if ((k == DONE) || (k == FAIL_ALL) || (k == OUT_ALL))
+    if (page > G.dev.hi[block]) G.dev.hi[block] = (int8_t)page;
+    memcpy(pg->data, data, PAGE_SIZE);
+    if ((optFaults & F_FAIL) && (G.usedFail == 0) && ((c = Choose(4)) != 0))
     {
-        for (p = 0; p < PAGES; p++)
-        { memset(&g.pg[b][p], 0, sizeof(Page_t)); firstReading[b][p] = -1; }
-        g.isOutHit[b] = g.isSilent[b] = g.isDecayHit[b] = 0;
+        G.usedFail = 1;
+        faultInCall = 1;
+        pg->st = (c == 1) ? PG_TRIED_NOW : (c == 2) ? PG_BAD : isOver ? PG_OVER : PG_FIRM;
+        Trace("program", block, page, (c == 1) ? "fails: nothing" : (c == 2) ? "fails: bad" :
+                                      "fails: good");
+        return false;
     }
-    if (k == OUT_PART) g.isOutHit[b] = 1;
-    if (k >= OUT_NONE) { isOut = 1; RowAdd(); } /* An outage says nothing of the block (NA07) */
-    else if (k > CUT) g.bad[b] = 1;
-    g.isCutErase[b] = (k != DONE);
-    if (k != DONE) { EventAdd(); isEventSeen = 1; }
-    return k == DONE;
+    pg->st = isOver ? PG_OVER : PG_FIRM;
+    Trace("program", block, page, "done");
+    return (outageNow == 0) || (outageFails != 3);
 }
 
-/* --------------------------------------------------------------------------------------------- */
-/* The layer's RAM                                                                               */
-/* --------------------------------------------------------------------------------------------- */
-#define KIND_GOOD 3                    /* ssfnand.c's SSF_NAND_PAGE_GOOD */
-
-static void RamSave(void)
+static void EraseAll(int block)
 {
-    static uint8_t buf[PAGE_SIZE];
-
-    memcpy(g.ram, &nand, RAM_1);
-    memcpy(g.ram + RAM_1, (uint8_t *)&nand + RAM_2, sizeof(nand) - RAM_2);
-    if (nand.isReadValid == false) return;
-    memset(buf, 0xff, PAGE_SIZE);
-    if (nand.readKind == KIND_GOOD) PageBuild(&g.pg[nand.readBlock][nand.readPage], buf);
-    if (memcmp(buf, nand.readBuf, PAGE_SIZE) != 0)
-    { fprintf(stderr, "the read cache is not the page it names\n"); abort(); }
-}
-static void RamLoad(void)
-{
-    memcpy(&nand, g.ram, RAM_1);
-    memcpy((uint8_t *)&nand + RAM_2, g.ram + RAM_1, sizeof(nand) - RAM_2);
-    memset(nand.writeBuf, 0, sizeof(nand.writeBuf));
-    memset(nand.readBuf, 0xff, sizeof(nand.readBuf));
-    if (nand.isReadValid && (nand.readKind == KIND_GOOD))
-    { PageBuild(&g.pg[nand.readBlock][nand.readPage], nand.readBuf); }
+    int p;
+    for (p = 0; p < PAGES; p++) G.dev.pg[block][p].st = PG_ERASED;
 }
 
-/* --------------------------------------------------------------------------------------------- */
-/* What the sectors may hold                                                                     */
-/* --------------------------------------------------------------------------------------------- */
-/* set[s] has every content s may show. A write that was cut adds to it at once, one that failed  */
-/* at the next mount. Bytes shown at a mount stand for its session, and from the first            */
-/* acknowledged write on for good: then the contents they rule out go (NA03)                      */
-
-static int IsShown(int s, const uint8_t *image)
+bool DevErase(uint16_t block)
 {
-    int i;
+    int c, k, p;
 
-    for (i = 0; i < BYTES; i++)
-    { if ((g.shown[s][i] != UNKNOWN) && (g.shown[s][i] != image[i])) return 0; }
-    return 1;
-}
-static int SetAdd(int s, const uint8_t *image)
-{
-    int i;
-
-    for (i = 0; i < g.setCount[s]; i++) { if (memcmp(g.set[s][i], image, BYTES) == 0) return 1; }
-    if (g.setCount[s] >= MAX_SETS) return 0;
-    memcpy(g.set[s][g.setCount[s]++], image, BYTES);
-    return 1;
-}
-static void SetSettle(int s)
-{
-    int i, n = 0;
-
-    for (i = 0; i < g.setCount[s]; i++)
-    { if (IsShown(s, g.set[s][i])) memmove(g.set[s][n++], g.set[s][i], BYTES); }
-    memset(g.set[s][n], 0, (size_t)(MAX_SETS - n) * BYTES);
-    g.setCount[s] = (uint8_t)n;
-}
-/* image as a write of s makes it: value at byte slot, or erased if slot is -1 */
-static void Written(uint8_t *image, int slot, uint8_t value)
-{
-    if (slot >= 0) image[slot] = value;
-    else memset(image, 0xff, BYTES);
-}
-
-/* Reads every byte and checks it */
-static int isBlankFalse;
-
-/* A doubtful page may still read another way: until a write is acknowledged that can hide bytes  */
-static int IsDoubt(void)
-{
-    int i;
-
-    for (i = 0; i < (blocks * PAGES); i++)
+    CountOp();
+    writes++;
+    if (block >= BLOCKS) Violate(V_TRAP, "erase outside the device");
+    if (block == optMarked) Violate(V_MARKED, "");
+    MayStartOutage();
+    if (outageNow && (outageFails == 1)) { Trace("erase", block, 0, "no answer"); return false; }
+    if ((block == optDead) && (optDeadKind == 1))
     {
-        const Page_t *pg = &g.pg[i / PAGES][i % PAGES];
-        if ((pg->state == PG_DOUBT) || (pg->state == PG_DOUBT_BLANK)) return 1;
+        G.dev.dirty[block] = 1;
+        Trace("erase", block, 0, "fails, dead block");
+        return false;
     }
+    if ((optFaults & F_CUT) && Choose(2))
+    {
+        /* Pages below k are erased; page k is as before, bad or weak; the rest is as before */
+        k = Choose(PAGES + 1);
+        for (p = 0; p < k; p++) G.dev.pg[block][p].st = PG_ERASED;
+        if ((k < PAGES) && ((G.dev.pg[block][k].st == PG_FIRM) ||
+                            (G.dev.pg[block][k].st == PG_WEAK) ||
+                            (G.dev.pg[block][k].st == PG_OVER)))
+        {
+            c = Choose((optFaults & F_WEAK) ? 3 : 2);
+            if (c == 1) G.dev.pg[block][k].st = PG_BAD;
+            if (c == 2) G.dev.pg[block][k].st = PG_WEAK;
+        }
+        G.dev.dirty[block] = 1;
+        if (optTrace) printf("        erase b%d: cut, %d pages erased\n", block, k);
+        Cut();
+    }
+    if ((optFaults & F_FAIL) && (G.usedFail == 0) && ((c = Choose(4)) != 0))
+    {
+        G.usedFail = 1;
+        faultInCall = 1;
+        if (c == 2) G.dev.pg[block][0].st = PG_ERASED;
+        if (c == 3) EraseAll(block);
+        G.dev.dirty[block] = 1;
+        Trace("erase", block, 0, (c == 1) ? "fails: nothing" : (c == 2) ? "fails: part" :
+                                 "fails: all");
+        return false;
+    }
+    EraseAll(block);
+    G.dev.dirty[block] = (outageNow && (outageFails == 3));
+    G.dev.hi[block] = -1;
+    Trace("erase", block, 0, "done");
+    return (outageNow == 0) || (outageFails != 3);
+}
+
+/* ---------------------------------------------------------------------------------------------- */
+/* Actions                                                                                        */
+/* ---------------------------------------------------------------------------------------------- */
+enum { ACT_MOUNT, ACT_READ, ACT_REBOOT, ACT_DECAY, ACT_ERASE0, ACT_ERASE1, ACT_PROGRAM };
+#define ACT_COUNT (ACT_PROGRAM + (SECTORS * SLOTS))
+
+static const char *ActName(int a)
+{
+    static char text[40];
+    static const char *names[] = { "mount", "read all", "reboot", "decay", "erase s0", "erase s1" };
+    if (a < ACT_PROGRAM) return names[a];
+    snprintf(text, sizeof(text), "program s%d slot %d", (a - ACT_PROGRAM) / SLOTS,
+             (a - ACT_PROGRAM) % SLOTS);
+    return text;
+}
+
+static int ActCost(int a) { return (a >= ACT_ERASE0) ? 1 : 0; }
+
+/* The value a program of the slot writes: the lowest that none of its bytes may read now */
+static int NewValue(int s, int k)
+{
+    uint8_t all = 0;
+    int i, v;
+    for (i = 0; i < RUN; i++) all |= G.orc.allow[s][(k * RUN) + i];
+    for (v = 1; v < 8; v++) if ((all & (1u << v)) == 0) return v;
     return 0;
 }
 
-static void ReadAll(void)
+static bool Applicable(int a)
 {
-    static uint8_t buf[RUN];
-    void *ctx = SSFNANDGetPart(&nand, 0);
-    int s, i, j, k, len, isOK, isOpen;
-    uint8_t v;
-
-    for (s = 0; s < SECTORS; s++) for (k = 0; k < pieceCount; k++)
+    if (a == ACT_MOUNT) return G.mounted == 0;
+    if (G.mounted == 0) return false;
+    if (a == ACT_DECAY) return (optFaults & F_DECAY) && (G.usedDecay == 0);
+    if (a >= ACT_PROGRAM)
     {
-        isEventSeen = 0;
-        i = pieceAt[k] / RUN;
-        len = pieceAt[k + 1] - pieceAt[k];
-        buf[0] = 0;
-        isOK = SSFNANDRead(ctx, (uint32_t)((s * SECTOR_SIZE) + pieceAt[k]), buf, (size_t)len);
-        v = buf[0];
-        if (isVerbose)
-        {
-            printf("    read s%d[%d] +%d = %s %02x\n", s, i, pieceAt[k] % RUN,
-                   isOK ? "true" : "FALSE", v);
-        }
-        if (isOK && (memcmp(buf, buf + (len > 1), (size_t)(len - 1)) != 0)) Violate(V_WRONG);
-        if (isOK)
-        {
-            if ((g.shown[s][i] != UNKNOWN) && (g.shown[s][i] != v)) Violate(V_FLIP);
-            g.shown[s][i] = v;
-            for (j = 0; j < g.setCount[s]; j++) { if (IsShown(s, g.set[s][j])) break; }
-            if (j == g.setCount[s]) Violate(V_WRONG);
-        }
-        else if ((isEventSeen == 0) && ((g.lost[s] & (1u << k)) == 0))
-        {
-            /* Before the first write of a session a byte that a cut write may have changed can  */
-            /* read false; any other is counted, as V_BLANK, if a doubtful page may hide it      */
-            isOpen = g.isBlankOpen[s];
-            for (j = 1; j < g.setCount[s]; j++)
-            { if (g.set[s][j][i] != g.set[s][0][i]) isOpen = 1; }
-            if (g.isAcked || ((isOpen == 0) && (IsDoubt() == 0)))
-            { Violate(g.isDecayed ? V_GIVEN : V_FALSE); }
-            if (isOpen == 0) isBlankFalse = 1;
-        }
+        int s = (a - ACT_PROGRAM) / SLOTS, k = (a - ACT_PROGRAM) % SLOTS;
+        return (G.orc.prog[s][k] == 0) && (NewValue(s, k) != 0);
     }
-    for (s = 0; g.isAcked && (s < SECTORS); s++) { SetSettle(s); g.isBlankOpen[s] = 0; }
+    return true;
 }
 
-/* A value that no page and no content has: so older data shows as WRONG */
-static uint8_t NewValue(void)
+static void Reboot(void)
 {
-    uint8_t isUsed[256] = { 0 };
-    int s, i, j, b, p, v;
-
-    for (s = 0; s < SECTORS; s++) for (i = 0; i < BYTES; i++)
+    int b, p;
+    for (b = 0; b < BLOCKS; b++) for (p = 0; p < PAGES; p++)
     {
-        for (j = 0; j < g.setCount[s]; j++) isUsed[g.set[s][j][i]] = 1;
-        for (j = 0; j < g.failCount[s]; j++) isUsed[g.failed[s][j][i]] = 1;
+        if (G.dev.pg[b][p].st == PG_TRIED_NOW) G.dev.pg[b][p].st = PG_TRIED;
     }
-    for (b = 0; b < blocks; b++) for (p = 0; p < PAGES; p++)
-    {
-        if ((g.pg[b][p].state == PG_ERASED) || (g.pg[b][p].d[0] == 'M')) continue;
-        for (i = 0; i < MAX_PIECES; i++) isUsed[g.pg[b][p].d[AT_DATA + i]] = 1;
-    }
-    for (v = 1; isUsed[v] || (v == UNKNOWN); v++) { }
-    return (uint8_t)v;
+    G.mounted = 0;
+    memset(&G.nand, 0, sizeof(G.nand));
+    memset(G.orc.sess, 0, sizeof(G.orc.sess));
+    memset(G.orc.stuck, 0, sizeof(G.orc.stuck));
+    G.orc.sessFalse = 0;
 }
 
-/* --------------------------------------------------------------------------------------------- */
-/* One step                                                                                      */
-/* --------------------------------------------------------------------------------------------- */
-enum { STEP_NONE, STEP_NEXT, STEP_VIOLATION };
-static int isCapped;                   /* A table was full: the search leaves this history */
-
-static void TrailAdd(int act)
+/* A program of the slot that was cut or returned false: its bytes, and the blank ones */
+static void ProgramFailed(int s, int k, int v)
 {
-    if ((g.trailLen + 2 + scriptPos) > TRAIL) { isCapped = 1; return; }
-    g.trail[g.trailLen++] = (uint8_t)act;
-    g.trail[g.trailLen++] = (uint8_t)scriptPos;
-    memcpy(g.trail + g.trailLen, script, (size_t)scriptPos);
-    g.trailLen = (uint16_t)(g.trailLen + scriptPos);
-}
-
-/* The power goes. A failed block no map on NAND has is found again */
-static void PowerOff(void)
-{
-    int b;
-
-    for (b = 0; b < BLOCKS; b++) { if (g.bad[b] == 1) g.bad[b] = 0; }
-    memset(g.ram, 0, sizeof(g.ram));
-    memset(g.shown, UNKNOWN, sizeof(g.shown));
-    g.phase = OFF;
-}
-
-/* The write in s was cut: s may show what the call would have made, or anything it might before */
-static int AfterCut(int s, int slot, uint8_t value)
-{
-    uint8_t image[BYTES];
-    int i, n = g.setCount[s];
-
-    for (i = 0; i < n; i++)
-    {
-        if (IsShown(s, g.set[s][i]) == 0) continue;
-        memcpy(image, g.set[s][i], BYTES);
-        Written(image, slot, value);
-        if (SetAdd(s, image) == 0) { isCapped = 1; return STEP_NONE; }
-    }
-    if (slot < 0) g.isBlankOpen[s] = 1;
-    PowerOff();
-    g.cuts++;
-    RowAdd();
-    g.isAcked = 0;
-    return STEP_NEXT;
-}
-
-/* The write in s was acknowledged: s holds that, and the others what they showed */
-static void AfterAck(int s, int slot, uint8_t value)
-{
-    uint32_t seq;
-    int i, n, b, p;
-
-    /* Also by an erase that wrote nothing: an earlier write of the session settled all (NA03) */
-    for (i = 0; i < SECTORS; i++) SetSettle(i);
-    for (i = 0, n = 0; i < g.setCount[s]; i++)
-    {
-        Written(g.set[s][i], slot, value);
-        if ((n == 0) || (memcmp(g.set[s][i], g.set[s][0], BYTES) != 0))
-        { memmove(g.set[s][n++], g.set[s][i], BYTES); }
-    }
-    if (n > 0) memset(g.set[s][n], 0, (size_t)(MAX_SETS - n) * BYTES);
-    g.setCount[s] = (uint8_t)n;
-    if (slot >= 0) g.shown[s][slot] = value;
-    else memset(g.shown[s], 0xff, BYTES);
-    for (i = 0; i < pieceCount; i++)
-    {
-        if ((slot >= 0) && ((pieceAt[i] / RUN) != slot)) continue;
-        g.lost[s] &= (uint16_t)~(1u << i);
-        g.lostMoved[s] &= (uint16_t)~(1u << i);
-    }
-    g.isBlankOpen[s] = 0;
-    g.failCount[s] = 0;
-    memset(g.failed[s], 0, sizeof(g.failed[s]));
-    if (wrote == 0) return;
-    if (slot < 0) g.openSectors &= (uint8_t)~(1u << s);
-    if (isAgainOn && (g.openSectors == 0) && (g.events != 0)) { g.events = 0; g.isAgain = 1; }
-    g.isAcked = 1;
-    g.row = 0;
-    for (b = 0; b < blocks; b++)
-    {
-        if (isMapDone && g.bad[b]) g.bad[b] = 2;
-        for (p = 0; p < PAGES; p++)
-        {
-            if (g.pg[b][p].state != PG_FIRM) continue;
-            seq = Get32(g.pg[b][p].d + AT_SEQ);
-            if (seq > g.ackSeq) g.ackSeq = seq;
-        }
-    }
-}
-
-/* The write in s returned false: it may show, whole, from the next mount on (NA04) */
-static int AfterFalse(int s, int slot, uint8_t value)
-{
-    uint8_t image[BYTES];
     int i, j;
-
-    if (slot < 0) g.isBlankOpen[s] = 1;
-    for (i = 0; i < g.setCount[s]; i++)
+    for (i = 0; i < RUN; i++)
     {
-        if (IsShown(s, g.set[s][i]) == 0) continue;
-        memcpy(image, g.set[s][i], BYTES);
-        Written(image, slot, value);
-        for (j = 0; j < g.failCount[s]; j++) { if (!memcmp(g.failed[s][j], image, BYTES)) break; }
-        if (j < g.failCount[s]) continue;
-        if (j == MAX_FAILS) { isCapped = 1; return STEP_NONE; }
-        memcpy(g.failed[s][g.failCount[s]++], image, BYTES);
+        G.orc.allow[s][(k * RUN) + i] |= (uint8_t)(1u << v);
+        G.orc.mayFalse[s][(k * RUN) + i] = 1;
     }
-    return STEP_NEXT;
+    for (j = 0; j < SLOTS; j++)
+    {
+        if (G.orc.prog[s][j]) continue;
+        for (i = 0; i < RUN; i++) G.orc.mayFalse[s][(j * RUN) + i] = 1;
+    }
+    if (weakStartCut) G.orc.weakErase[s] = 1;
 }
 
-static int StepMount(void)
-{
-    int s, i;
-
-    for (s = 0; s < SECTORS; s++)
-    {
-        for (i = 0; i < g.failCount[s]; i++)
-        { if (SetAdd(s, g.failed[s][i]) == 0) { isCapped = 1; return STEP_NONE; } }
-        g.failCount[s] = 0;
-    }
-    memset(g.failed, 0, sizeof(g.failed));
-    memset(&nand, 0, sizeof(nand));
-    if (SSFNANDMount(&nand, NULL, &geo, &part, 1) == false)
-    {
-        if (isEventSeen == 0) Violate(V_MOUNT);
-        return STEP_NEXT;
-    }
-    if (SSFNANDIsRemountNeeded(&nand)) Violate(V_ASKED);
-    g.phase = UNREAD;
-    g.isAcked = 0;
-    memset(g.shown, UNKNOWN, sizeof(g.shown));
-    RamSave();
-    return STEP_NEXT;
-}
-
-/* NA07: with no more faults, and each doubtful page read one way throughout, an erase and a     */
-/* program work by the second mount. NA08: none of them asks for a new mount, as no page reads    */
-/* two ways. Leads to no new state                                                                */
-static void StepProbe(void)
-{
-    static uint8_t buf[RUN];
-    bool isOK = false;
-    int i, s;
-
-    memset(buf, 1, sizeof(buf));
-    memset(firstReading, 0xff, sizeof(firstReading));
-    isSteady = 1;
-    s = Choose(SECTORS, ASK_ANY);
-    for (i = 0; (i < 2) && (isOK == false); i++)
-    {
-        memset(&nand, 0, sizeof(nand));
-        isWriteCall = 0;
-        if (SSFNANDMount(&nand, NULL, &geo, &part, 1) == false) Violate(V_MOUNT);
-        isWriteCall = 1;
-        isOK = SSFNANDEraseStart(SSFNANDGetPart(&nand, 0), (uint32_t)(s * SECTOR_SIZE)) &&
-               SSFNANDProgram(SSFNANDGetPart(&nand, 0), (uint32_t)(s * SECTOR_SIZE), buf, RUN);
-        if (SSFNANDIsRemountNeeded(&nand)) Violate(V_ASKED);
-        if (isVerbose) printf("    probe, mount %d, s%d: %s\n", i + 1, s, isOK ? "true" : "FALSE");
-    }
-    if (isOK == false) Violate(V_STUCK);
-}
-
-/* What the decay of data page p of block b may hide (NA11): the bytes it holds, but those that a */
-/* later log page of the block has too. Of the bytes beside them that read erased: those of an    */
-/* image page it hits, once the sector has moved, as a hole; and all of the sector, if the page   */
-/* is a log page that shows no header, as nothing then tells what it held. All, while the sector  */
-/* may hold more than one content                                                                 */
-static void LostAdd(int b, int p)
-{
-    const Page_t *pg = &g.pg[b][p];
-    uint32_t at = Get32(pg->d + AT_FLOOR), end = at + Get16(pg->d + AT_LEN);
-    int s = pg->d[AT_SECTOR], isAll = (g.setCount[s] != 1u) || (g.failCount[s] != 0);
-    int k, q, isHit;
-    uint16_t hit = 0, blank = 0, beside = 0;
-    uint8_t v;
-
-    for (k = 0; k < pieceCount; k++)
-    {
-        v = g.set[s][0][pieceAt[k] / RUN];
-        if ((g.phase != OFF) && (g.shown[s][pieceAt[k] / RUN] != UNKNOWN))
-        { v = g.shown[s][pieceAt[k] / RUN]; }
-        if (v == 0xffu) blank |= (uint16_t)(1u << k);
-        isHit = ((uint32_t)pieceAt[k] < end) && ((uint32_t)pieceAt[k + 1] > at);
-        for (q = p + 1; isHit && (q < PAGES); q++)
-        {
-            const Page_t *l = &g.pg[b][q];
-            if ((l->state != PG_FIRM) || (l->d[0] != 'L') || (l->d[AT_SECTOR] != s)) continue;
-            if ((Get32(l->d + AT_FLOOR) <= (uint32_t)pieceAt[k]) &&
-                ((Get32(l->d + AT_FLOOR) + Get16(l->d + AT_LEN)) >= (uint32_t)pieceAt[k + 1]))
-            { isHit = 0; }
-        }
-        if (isHit) hit |= (uint16_t)(1u << k);
-        if (((uint32_t)(pieceAt[k] / PAYLOAD) >= (at / PAYLOAD)) &&
-            ((uint32_t)(pieceAt[k] / PAYLOAD) <= ((end - 1u) / PAYLOAD)))
-        { beside |= (uint16_t)(1u << k); }
-    }
-    if (isAll) hit = (uint16_t)((1u << pieceCount) - 1u);
-    if ((pg->d[0] == 'L') && (pg->state == PG_BAD)) hit |= blank;
-    g.lost[s] |= hit;
-    g.lostMoved[s] |= (uint16_t)(hit | (beside & blank));
-}
-
-/* One firm page decays, any but the newest when a write was last acknowledged (D5) */
-static int StepDecay(void)
-{
-    uint32_t newest = 0, epoch = 0;
-    int b, p, i, k, kind, isMapOnly, n = 0, keep = -1;
-
-    /* Several in one map take aim: a random page is seldom one of its few */
-    isMapOnly = isAgainOn ? Choose(2, ASK_ANY) : 0;
-    for (i = 0; i < (blocks * PAGES); i++)
-    {
-        Page_t *pg = &g.pg[i / PAGES][i % PAGES];
-        if (pg->state != PG_FIRM) continue;
-        n += ((isMapOnly == 0) || (pg->d[0] == 'M'));
-        if ((Get32(pg->d + AT_SEQ) <= newest) || (Get32(pg->d + AT_SEQ) > g.ackSeq)) continue;
-        newest = Get32(pg->d + AT_SEQ);
-        keep = i;
-    }
-    if (keep < 0) return STEP_NONE;
-    n -= ((isMapOnly == 0) || (g.pg[keep / PAGES][keep % PAGES].d[0] == 'M'));
-    if (n < 1) return STEP_NONE;
-    for (i = 0, k = 0, aimAt = n; isMapOnly && (i < (blocks * PAGES)); i++)
-    {
-        const Page_t *pg = &g.pg[i / PAGES][i % PAGES];
-        if ((pg->state != PG_FIRM) || (pg->d[0] != 'M') || (i == keep)) continue;
-        if (Get32(pg->d + AT_EPOCH) > epoch) { epoch = Get32(pg->d + AT_EPOCH); aimAt = k; }
-        k++;
-    }
-    n = Choose(n, ASK_PAGE);
-    kind = Choose(3, ASK_DECAY);
-    for (b = 0; b < blocks; b++) for (p = 0; p < PAGES; p++)
-    {
-        Page_t *pg = &g.pg[b][p];
-        if ((pg->state != PG_FIRM) || (((b * PAGES) + p) == keep) ||
-            (isMapOnly && (pg->d[0] != 'M')) || (n-- != 0)) continue;
-        pg->state = (kind == 0) ? PG_BAD : (kind == 1) ? PG_BAD_HDR : PG_BAD_HDR2;
-        g.isDecayed = 1;
-        if (pg->d[0] != 'M') LostAdd(b, p);
-        g.isDecayHit[b] = 1;
-        EventAdd();
-        if (isVerbose)
-        { printf("    page %d/%d decays%s\n", b, p, kind ? ", a header copy reads" : ""); }
-    }
-    return STEP_NEXT;
-}
-
-/* Runs act on g by the script. The state after it is in g */
-static int Step(int act)
-{
-    volatile int s = 0, slot = -1;
-    volatile uint8_t value = 0xff;
-    static uint8_t buf[RUN];
-    int i, jump, isOK, wasAsked, r = STEP_NEXT;
-
-    if (isOneReading) memset(firstReading, 0xff, sizeof(firstReading));
-    scriptPos = 0;
-    violation = againBlock = -1;
-    isOut = isMapDone = isEventSeen = isSteady = isWriteCall = isCapped = 0;
-    isBlankFalse = wrote = devOps = 0;
-
-    jump = setjmp(stepJmp);
-    if (jump == JMP_TRAP) violation = V_TRAP;
-    if ((jump == JMP_TRAP) || (jump == JMP_VIOLATION)) { TrailAdd(act); return STEP_VIOLATION; }
-    if (jump == JMP_CUT)
-    {
-        r = AfterCut(s, slot, value);
-        TrailAdd(act);
-        return isCapped ? STEP_NONE : r;
-    }
-    switch (act)
-    {
-    case ACT_MOUNT: r = StepMount(); break;
-    case ACT_PROBE: StepProbe(); return STEP_NONE;
-    case ACT_DECAY: r = StepDecay(); break;
-    case ACT_READ:
-        RamLoad();
-        ReadAll();
-        g.phase = READY;
-        RamSave();
-        break;
-    case ACT_BOOT:
-        PowerOff();
-        if (g.isAcked) g.sessions++;
-        g.isAcked = 0;
-        break;
-    default:
-        RamLoad();
-        s = ((act == ACT_P1) || (act == ACT_E1));
-        if (act <= ACT_P1)
-        {
-            for (i = 0; (i < BYTES) && (g.shown[s][i] != 0xffu); i++) { }
-            if (i == BYTES) return STEP_NONE;
-            slot = i;
-            value = NewValue();
-        }
-        g.depth++;
-        isWriteCall = 1;
-        memset(buf, value, sizeof(buf));
-        wasAsked = SSFNANDIsRemountNeeded(&nand);
-        /* Before the write, the task: not at all, or 3, 6, ... calls of it. It may write too */
-        for (i = Choose(maxTasks + 1, ASK_ANY) * 3; i > 0; i--)
-        {
-            taskCalls++;
-            if (SSFNANDTask(&nand)) taskWork++;
-        }
-        if (isVerbose && (slot >= 0)) printf("    s%d[%d] := %02x\n", s, slot, value);
-        if (slot >= 0)
-        {
-            isOK = SSFNANDProgram(SSFNANDGetPart(&nand, 0),
-                                  (uint32_t)((s * SECTOR_SIZE) + (slot * RUN)), buf, RUN);
-        }
-        else isOK = SSFNANDEraseStart(SSFNANDGetPart(&nand, 0), (uint32_t)(s * SECTOR_SIZE));
-        isWriteCall = 0;
-
-        /* A request stands till a new mount, and no write works before it (NA08) */
-        if (wasAsked && (isOK || (SSFNANDIsRemountNeeded(&nand) == false))) Violate(V_ASKED);
-        if (isVerbose)
-        {
-            printf("    -> %s%s\n", isOK ? "true" : "FALSE",
-                   nand.isRemountNeeded ? " (a new mount is needed)" : "");
-        }
-        if (isOK) AfterAck(s, slot, value);
-        else r = AfterFalse(s, slot, value);
-        g.phase = UNREAD;
-        RamSave();
-        break;
-    }
-    if (r == STEP_NEXT) TrailAdd(act);
-    return isCapped ? STEP_NONE : r;
-}
-
-/* Has the device blocks enough for writes to come back (NP13)? 4 good ones beyond the sectors,   */
-/* and 2 more for another fault and for each block a cut left unsure: not one whose doubtful      */
-/* pages are all older than the newest firm map, which must do no harm. Cuts from before the last */
-/* acknowledged write count too: their pages may have read erased during it, and be newer         */
-static int IsRoom(void)
-{
-    const Page_t *pg;
-    int b, p, isUnsure, good = 0, left = g.events;
-
-    for (b = 0; b < blocks; b++)
-    {
-        good += (g.bad[b] == 0);
-        for (p = isUnsure = 0; p < PAGES; p++)
-        {
-            pg = &g.pg[b][p];
-            if ((pg->state == PG_DOUBT_BLANK) ||
-                ((pg->state == PG_DOUBT) && (Get32(pg->d + AT_EPOCH) >= g.firmEpoch))) isUnsure = 1;
-        }
-        /* An outage is one of the events. So is a decay, till events start again */
-        left += (isUnsure && (g.isAgain || (g.isOutHit[b] == 0)));
-        left += (g.isAgain && g.isDecayHit[b]);
-    }
-    return good >= (SECTORS + 4 + (2 * left));
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Hash of a state                                                                               */
-/* --------------------------------------------------------------------------------------------- */
-/* Two states with one hash are taken for one. Left out, as nothing can tell from it later:      */
-/*   - which values the bytes have: only which are equal (Value())                               */
-/*   - sequences, epochs and erase counts themselves. The layer only compares them, and goes on  */
-/*     from the highest. So one is hashed as its rank, or as its distance past the highest that  */
-/*     every mount reads, a firm page 0's: those above it may or may not be seen                 */
-/*   - pages of which nothing can be read, and the history                                       */
-static uint64_t hash;
-static uint8_t valueName[256];
-static int valueCount;
-
-static inline void HashAdd(uint64_t v)
-{
-    hash ^= v + 0x9e3779b97f4a7c15ull + (hash << 6) + (hash >> 2);
-    hash *= 0xff51afd7ed558ccdull;
-    hash ^= hash >> 33;
-}
-static uint8_t Value(uint8_t v)
-{
-    if ((v == 0xffu) || (v == UNKNOWN)) return v;
-    if (valueName[v] == 0) valueName[v] = (uint8_t)++valueCount;
-    return valueName[v];
-}
-
-typedef struct { uint32_t v[2048]; int n; uint32_t sure; } Ranks_t;
-static Ranks_t seqs, epochs, wears;
-
-static void RankAdd(Ranks_t *r, uint32_t v)
+static void EraseFailed(int s)
 {
     int i;
-
-    if ((v == 0) || (v == UINT32_MAX)) return;
-    for (i = 0; i < r->n; i++) { if (r->v[i] == v) return; }
-    if (r->n >= 2048) { fprintf(stderr, "too many ranks\n"); abort(); }
-    r->v[r->n++] = v;
-}
-static int RankOrder(const void *a, const void *b)
-{
-    uint32_t x = *(const uint32_t *)a, y = *(const uint32_t *)b;
-
-    return (x > y) - (x < y);
-}
-static uint32_t Rank(const Ranks_t *r, uint32_t v)
-{
-    uint32_t i;
-
-    if ((v == 0) || (v == UINT32_MAX)) return v;
-    for (i = 0; ((int)i < r->n) && (r->v[i] <= r->sure) && (r->v[i] < v); i++) { }
-    return i + 1u + ((v > r->sure) ? (v - r->sure) : 0);
-}
-static int IsUnread(const Page_t *p)
-{
-    return (p->state == PG_ERASED) || (p->state == PG_DOUBT_BLANK) || (p->state == PG_TRIED) ||
-           (p->state == PG_BAD);
-}
-
-static void HashPages(void)
-{
-    const Page_t *p;
-    int b, i, j, n;
-
-    for (b = 0; b < blocks; b++)
+    for (i = 0; i < SECTOR_SIZE; i++)
     {
-        HashAdd((uint64_t)g.isCutErase[b] | ((uint64_t)g.bad[b] << 1) |
-                ((uint64_t)g.isOutHit[b] << 3) | ((uint64_t)g.isSilent[b] << 4) |
-                ((uint64_t)g.isDecayHit[b] << 5));
-        for (i = 0; i < PAGES; i++)
+        G.orc.allow[s][i] |= 1u;
+        G.orc.mayFalse[s][i] = 1;
+    }
+    memset(G.orc.prog[s], 0, SLOTS);
+    if (G.orc.used[s] < 2) G.orc.used[s] = 2;
+    if (weakStartCut) G.orc.weakErase[s] = 1;
+}
+
+static void Decay(void)
+{
+    int b, p, n = 0, c, i, s;
+    uint32_t off;
+    uint16_t len;
+    Page *pg = NULL;
+
+    for (b = 0; b < BLOCKS; b++) for (p = 0; p < PAGES; p++) n += (G.dev.pg[b][p].st == PG_FIRM);
+    G.usedDecay = 1;
+    if (n == 0) return;
+    c = Choose(n);
+    for (b = 0; (b < BLOCKS) && (pg == NULL); b++) for (p = 0; p < PAGES; p++)
+    {
+        if ((G.dev.pg[b][p].st == PG_FIRM) && (c-- == 0)) { pg = &G.dev.pg[b][p]; break; }
+    }
+    pg->st = PG_BAD;
+    if (optTrace) printf("        decay of b%d p%d\n", b - 1, p);
+    /* A data page: its bytes and the blank bytes of its sector may read false (NA05) */
+    if (pg->data[5] != 0xa5u) return;
+    s = pg->data[6];
+    off = pg->data[16];
+    len = pg->data[20];
+    for (i = 0; i < SECTOR_SIZE; i++)
+    {
+        if (((i >= (int)off) && (i < (int)(off + len))) || (G.orc.prog[s][i / RUN] == 0))
         {
-            p = &g.pg[b][i];
-            HashAdd(p->state);
-            if (IsUnread(p)) continue;
-            HashAdd(((uint64_t)Rank(&epochs, Get32(p->d + AT_EPOCH)) << 32) | Get32(p->d));
-            HashAdd(((uint64_t)Rank(&seqs, Get32(p->d + AT_SEQ)) << 32) | Get32(p->d + 8));
-            HashAdd(((uint64_t)Rank(&wears, Get32(p->d + AT_WEAR)) << 32) |
-                    ((p->d[0] == 'M') ? Rank(&epochs, Get32(p->d + AT_FLOOR)) :
-                     Get32(p->d + AT_FLOOR)));
-            HashAdd(Get32(p->d + HDR));
-            if (p->d[0] == 'M') { for (j = AT_DATA; j < KEPT; j++) HashAdd(p->d[j]); }
+            G.orc.mayFalse[s][i] = 1;
+        }
+    }
+}
+
+static void Run(int a)
+{
+    static const SSFNANDGeometry_t geo = { BLOCKS, PAGES, PAGE_SIZE, SPARE, 0 };
+    static const SSFNANDPartConfig_t parts[1] = { { SECTORS, SECTOR_SIZE } };
+    volatile int s = 0, k = 0, v = 0, need = 0, mustOK = 0;
+    volatile bool isOK = false;
+    uint8_t buf[RUN];
+    int how, i;
+    char text[80];
+
+    ops = 0; writes = 0; faultInCall = 0; outageNow = 0; weakStartCut = 0; overWeak = 0;
+    vio = V_NONE;
+    posChoice = 0;
+    if (optTrace) printf("    %s\n", ActName(a));
+    if (a == ACT_REBOOT) { Reboot(); return; }
+    if (a >= ACT_PROGRAM)
+    {
+        s = (a - ACT_PROGRAM) / SLOTS;
+        k = (a - ACT_PROGRAM) % SLOTS;
+        v = NewValue(s, k);
+        need = (RUN + PAYLOAD - 1) / PAYLOAD;
+        mustOK = (G.orc.stuck[s] == 0) && (G.orc.loose[s] == 0) && ((G.orc.used[s] + need) <= PAGES);
+    }
+    if ((a == ACT_ERASE0) || (a == ACT_ERASE1)) s = a - ACT_ERASE0;
+    how = setjmp(jb);
+    if (how == HOW_DONE)
+    {
+        if (a == ACT_DECAY) Decay();
+        else if (a == ACT_MOUNT)
+        {
+            isOK = SSFNANDMount(&G.nand, NULL, &geo, parts, 1);
+            if (writes) Violate(V_WROTE, "mount");
+            if ((isOK == false) && (faultInCall == 0)) Violate(V_MOUNT, "");
+            if (isOK) G.mounted = 1;
+            else memset(&G.nand, 0, sizeof(G.nand));
+            if (optTrace) printf("        mount: %s\n", isOK ? "true" : "false");
+        }
+        else if (a == ACT_READ)
+        {
+            for (s = 0; s < SECTORS; s++) for (k = 0; k < SLOTS; k++)
+            {
+                faultInCall = 0;
+                outageNow = 0;
+                isOK = SSFNANDRead(SSFNANDGetPart(&G.nand, 0), (uint32_t)((s * SECTOR_SIZE) +
+                                   (k * RUN)), buf, RUN);
+                if (optTrace) printf("        read s%d slot %d: %s %02x\n", s, k,
+                                     isOK ? "true" : "false", isOK ? buf[0] : 0);
+                if (writes) Violate(V_WROTE, "read");
+                snprintf(text, sizeof(text), "s%d slot %d", s, k);
+                for (i = 0; i < RUN; i++)
+                {
+                    int at = (k * RUN) + i;
+                    if (isOK)
+                    {
+                        int bit = (buf[i] == 0xffu) ? 0 :
+                                  ((buf[i] >= 1) && (buf[i] < 8)) ? buf[i] : 8;
+                        if ((bit == 8) || ((G.orc.allow[s][at] & (1u << bit)) == 0))
+                        {
+                            snprintf(text, sizeof(text),
+                                     "s%d slot %d byte %d reads %02x, allowed %02x", s, k, i,
+                                     buf[i], G.orc.allow[s][at]);
+                            Violate(V_WRONG, text);
+                        }
+                    }
+                    else if (G.orc.mayFalse[s][at] || G.orc.sessFalse || faultInCall) break;
+                }
+                if ((isOK == false) && (i == RUN)) Violate(V_FALSE, text);
+            }
+        }
+        else if (a >= ACT_PROGRAM)
+        {
+            memset(buf, v, RUN);
+            isOK = SSFNANDProgram(SSFNANDGetPart(&G.nand, 0), (uint32_t)((s * SECTOR_SIZE) +
+                                  (k * RUN)), buf, RUN);
+            if (optTrace) printf("        program: %s\n", isOK ? "true" : "false");
+            if (isOK)
+            {
+                for (i = 0; i < RUN; i++)
+                {
+                    /* After an erase cut in its start page, weak, a program is not durable */
+                    if (G.orc.weakErase[s] || overWeak)
+                    { G.orc.allow[s][(k * RUN) + i] |= (uint8_t)(1u << v); }
+                    else
+                    {
+                        G.orc.allow[s][(k * RUN) + i] = (uint8_t)(1u << v);
+                        G.orc.mayFalse[s][(k * RUN) + i] = 0;
+                    }
+                }
+                G.orc.prog[s][k] = 1;
+                /* Over a weak page: its bytes are the new ones or do not read, as the blank ones */
+                if (overWeak) ProgramFailed(s, k, v);
+            }
             else
             {
-                (void)PagePieces(p, &n);
-                for (j = 0; j < n; j++) HashAdd(Value(p->d[AT_DATA + j]));
+                snprintf(text, sizeof(text), "s%d slot %d, %d pages used at most", s, k,
+                         G.orc.used[s]);
+                if (mustOK && (faultInCall == 0)) Violate(V_REFUSED, text);
+                ProgramFailed(s, k, v);
+                G.orc.stuck[s] = 1;
+            }
+            G.orc.used[s] = (uint8_t)(((G.orc.used[s] + need) > PAGES) ? PAGES :
+                                      (G.orc.used[s] + need));
+            G.orc.sess[s] = 1;
+        }
+        else
+        {
+            isOK = SSFNANDErase(SSFNANDGetPart(&G.nand, 0), (uint32_t)(s * SECTOR_SIZE));
+            if (optTrace) printf("        erase: %s\n", isOK ? "true" : "false");
+            if (isOK)
+            {
+                memset(G.orc.allow[s], 1, SECTOR_SIZE);
+                memset(G.orc.mayFalse[s], 0, SECTOR_SIZE);
+                memset(G.orc.prog[s], 0, SLOTS);
+                G.orc.used[s] = 2;
+                G.orc.sess[s] = 1;
+                G.orc.stuck[s] = 0;
+                G.orc.loose[s] = 0;
+                G.orc.weakErase[s] = 0;
+            }
+            else
+            {
+                if (outageNow == 0) Violate(V_ERASE, "");
+                EraseFailed(s);
+                G.orc.stuck[s] = 1;
             }
         }
     }
-}
-
-/* A set in any order: the sum of its contents' hashes, their values named before in one order */
-static uint64_t HashSets(const uint8_t sets[][BYTES], int n, uint64_t start)
-{
-    uint64_t saved = hash, sum = 0;
-    int i, j;
-
-    for (i = 0; i < n; i++)
+    else if (how == HOW_CUT)
     {
-        hash = start;
-        for (j = 0; j < BYTES; j++) HashAdd(Value(sets[i][j]));
-        sum += hash;
-    }
-    hash = saved;
-    return sum;
-}
-
-static void HashRam(void)
-{
-    const SSFNAND_t *n = &nand;
-    int b, s, p;
-
-    HashAdd(Rank(&seqs, n->sequence));
-    HashAdd(Rank(&epochs, n->floor));
-    HashAdd(((uint64_t)Rank(&epochs, n->maxEpoch) << 32) | Rank(&epochs, n->epoch));
-    for (b = 0; b < blocks; b++)
-    { HashAdd(((uint64_t)Rank(&wears, n->eraseCount[b]) << 32) | n->blockState[b]); }
-    for (s = 0; s < SECTORS; s++)
-    {
-        const SSFNANDSector_t *c = &n->sector[s];
-        HashAdd((uint64_t)c->block | ((uint64_t)c->ext << 16) | ((uint64_t)c->flags << 32));
-        for (p = 0; p < c->ext; p++)
-        { HashAdd(((uint64_t)n->logOffset[s][p] << 16) | n->logLen[s][p]); }
-    }
-    HashAdd((uint64_t)n->mapBlock | ((uint64_t)n->mapCommit << 16) |
-            ((uint64_t)n->weakSector << 32) | ((uint64_t)n->isSettled << 48) |
-            ((uint64_t)n->isMapScrub << 49));
-    /* Where the task goes on */
-    if (maxTasks > 0)
-    {
-        HashAdd((uint64_t)n->patrolSector | ((uint64_t)n->patrolPage << 16) |
-                ((uint64_t)n->isMapScrubbed << 32) |
-                ((uint64_t)(n->isReadValid ? n->readEcc : 0) << 40));
-    }
-    HashAdd((uint64_t)n->isReadValid | ((uint64_t)n->isPortFailed << 1) |
-            ((uint64_t)n->isRemountNeeded << 2) | ((uint64_t)n->isPortDown << 3));
-    if (n->isReadValid || n->isPortDown)
-    { HashAdd(((uint64_t)n->readBlock << 16) | ((uint64_t)n->readPage << 8) | n->readKind); }
-}
-
-static uint64_t Hash(void)
-{
-    const Page_t *p;
-    int b, i, j, s;
-
-    seqs.n = epochs.n = wears.n = 0;
-    seqs.sure = epochs.sure = 0;
-    wears.sure = UINT32_MAX - 1u;      /* Erase counts: always ranked */
-    if (g.phase != OFF) RamLoad();
-    for (b = 0; b < blocks; b++) for (i = 0; i < PAGES; i++)
-    {
-        p = &g.pg[b][i];
-        if (IsUnread(p)) continue;
-        RankAdd(&seqs, Get32(p->d + AT_SEQ));
-        RankAdd(&epochs, Get32(p->d + AT_EPOCH));
-        if (p->d[0] == 'M') RankAdd(&epochs, Get32(p->d + AT_FLOOR));
-        RankAdd(&wears, Get32(p->d + AT_WEAR));
-        if ((p->state != PG_FIRM) || (i != 0)) continue;
-        seqs.sure = SSF_MAX(seqs.sure, Get32(p->d + AT_SEQ));
-        epochs.sure = SSF_MAX(epochs.sure, Get32(p->d + AT_EPOCH));
-    }
-    if ((faults & F_DECAY) != 0) RankAdd(&seqs, g.ackSeq);
-    RankAdd(&epochs, g.firmEpoch);
-    if (g.phase != OFF)
-    {
-        RankAdd(&seqs, nand.sequence);
-        RankAdd(&epochs, nand.epoch);
-        RankAdd(&epochs, nand.maxEpoch);
-        RankAdd(&epochs, nand.floor);
-        for (b = 0; b < blocks; b++) RankAdd(&wears, nand.eraseCount[b]);
-    }
-    qsort(seqs.v, (size_t)seqs.n, 4, RankOrder);
-    qsort(epochs.v, (size_t)epochs.n, 4, RankOrder);
-    qsort(wears.v, (size_t)wears.n, 4, RankOrder);
-
-    hash = 1469598103934665603ull;
-    memset(valueName, 0, sizeof(valueName));
-    valueCount = 0;
-    if ((faults & F_DECAY) != 0) HashAdd(Rank(&seqs, g.ackSeq));
-    HashAdd(isAgainOn ? ((uint64_t)g.openSectors | ((uint64_t)g.isAgain << 8)) : 0);
-    HashAdd(Rank(&epochs, g.firmEpoch));
-    HashAdd((uint64_t)g.phase | ((uint64_t)g.events << 8) | ((uint64_t)g.isAcked << 16) |
-            ((uint64_t)g.isDecayed << 24) | ((uint64_t)g.isBlankOpen[0] << 32) |
-            ((uint64_t)g.isBlankOpen[1] << 40) | ((uint64_t)((maxCuts < 999) ? g.cuts : 0) << 48));
-    HashPages();
-    for (s = 0; s < SECTORS; s++)
-    {
-        for (i = 0; i < g.setCount[s]; i++)
-        { for (j = 0; j < BYTES; j++) (void)Value(g.set[s][i][j]); }
-        HashAdd(HashSets(g.set[s], g.setCount[s], 77) + HashSets(g.failed[s], g.failCount[s], 99));
-        for (j = 0; j < BYTES; j++) HashAdd(Value(g.shown[s][j]));
-        HashAdd(((uint64_t)g.lostMoved[s] << 16) | g.lost[s]);
-    }
-    if (g.phase != OFF) HashRam();
-    return (hash != 0) ? hash : 1u;
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* The search: breadth first by upper writes, in processes that each own the states whose hash    */
-/* falls to them. A new state is written to a file for its owner, which drops those it has seen   */
-/* --------------------------------------------------------------------------------------------- */
-#define MAX_WORKERS 60
-
-typedef struct
-{
-    pthread_barrier_t bar;
-    volatile int isStop;
-    volatile uint64_t part[MAX_WORKERS];
-    volatile uint64_t states, runs, capped, steps, cuts, acked, refused, probes, tasks, taskWork;
-    volatile uint64_t found[V_COUNT];
-    volatile int minDepth[V_COUNT], minRow[V_COUNT];
-} Shared_t;
-static Shared_t *sh;
-static int me;
-static double startTime;
-static FILE *out[2][MAX_WORKERS];      /* States of this depth and of the next, by owner */
-static FILE *vioFile;
-static uint64_t *seen, seenCap, seenCount;
-static uint8_t *record;
-
-#define ADD(x, n) ((void)__sync_fetch_and_add(&(x), (uint64_t)(n)))
-
-static double Now(void)
-{
-    struct timespec t;
-
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (double)t.tv_sec + (1e-9 * (double)t.tv_nsec);
-}
-
-/* A state in a file: its length, its hash, the state up to its pages, which pages are not        */
-/* erased, those, the layer's RAM if it is mounted, and the history                               */
-#define HEAD       offsetof(State_t, pg)
-#define USED_BYTES (((BLOCKS * PAGES) + 7) / 8)
-#define RECORD_MAX (12 + HEAD + USED_BYTES + (BLOCKS * PAGES * sizeof(Page_t)) + RAM + 2 + TRAIL)
-
-static size_t Pack(uint8_t *o, uint64_t h)
-{
-    size_t n = 12, usedAt;
-    uint32_t len;
-    int i;
-
-    memcpy(o + 4, &h, 8);
-    memcpy(o + n, &g, HEAD);
-    n += HEAD;
-    usedAt = n;
-    memset(o + n, 0, USED_BYTES);
-    n += USED_BYTES;
-    for (i = 0; i < (blocks * PAGES); i++)
-    {
-        const Page_t *p = &g.pg[i / PAGES][i % PAGES];
-        if (p->state == PG_ERASED) continue;
-        o[usedAt + ((size_t)i / 8u)] |= (uint8_t)(1u << (i % 8));
-        memcpy(o + n, p, sizeof(*p));
-        n += sizeof(*p);
-    }
-    if (g.phase != OFF) { memcpy(o + n, g.ram, RAM); n += RAM; }
-    memcpy(o + n, &g.trailLen, 2);
-    n += 2;
-    memcpy(o + n, g.trail, g.trailLen);
-    n += g.trailLen;
-    len = (uint32_t)n;
-    memcpy(o, &len, 4);
-    return n;
-}
-static void Unpack(const uint8_t *o)
-{
-    size_t n = 12, usedAt;
-    int i;
-
-    memset(&g, 0, offsetof(State_t, trail));
-    memcpy(&g, o + n, HEAD);
-    n += HEAD;
-    usedAt = n;
-    n += USED_BYTES;
-    for (i = 0; i < (blocks * PAGES); i++)
-    {
-        if ((o[usedAt + ((size_t)i / 8u)] & (1u << (i % 8))) == 0) continue;
-        memcpy(&g.pg[i / PAGES][i % PAGES], o + n, sizeof(Page_t));
-        n += sizeof(Page_t);
-    }
-    if (g.phase != OFF) { memcpy(g.ram, o + n, RAM); n += RAM; }
-    memcpy(&g.trailLen, o + n, 2);
-    n += 2;
-    memcpy(g.trail, o + n, g.trailLen);
-}
-
-static void *Alloc(size_t count, size_t size)
-{
-    void *p = calloc(count, size);
-
-    if (p == NULL) { fprintf(stderr, "out of memory\n"); abort(); }
-    return p;
-}
-static uint64_t SeenAt(const uint64_t *table, uint64_t cap, uint64_t h)
-{
-    uint64_t i = (h >> 6) & (cap - 1u);
-
-    while ((table[i] != 0) && (table[i] != h)) i = (i + 1u) & (cap - 1u);
-    return i;
-}
-static int IsNew(uint64_t h)
-{
-    uint64_t *old = seen, oldCap = seenCap, i;
-
-    if ((seenCount * 10u) > (seenCap * 7u))
-    {
-        seenCap *= 2u;
-        seen = Alloc(seenCap, 8);
-        for (i = 0; i < oldCap; i++) { if (old[i]) seen[SeenAt(seen, seenCap, old[i])] = old[i]; }
-        free(old);
-    }
-    i = SeenAt(seen, seenCap, h);
-    if (seen[i] == h) return 0;
-    seen[i] = h;
-    seenCount++;
-    return 1;
-}
-
-static FILE *Open(const char *kind, int a, int b, const char *how)
-{
-    char name[512];
-    FILE *f;
-
-    snprintf(name, sizeof(name), "%s/%s_%d_%d", dir, kind, a, b);
-    f = fopen(name, how);
-    if (f == NULL) { perror(name); abort(); }
-    return f;
-}
-static void OutOpen(int q)
-{
-    int i;
-
-    for (i = 0; i < workers; i++)
-    {
-        out[q][i] = Open(q ? "next" : "same", me, i, "w");
-        setvbuf(out[q][i], NULL, _IOFBF, 1 << 15);
-    }
-}
-static void OutClose(int q)
-{
-    int i;
-
-    for (i = 0; i < workers; i++) { if (fclose(out[q][i]) != 0) { perror("write"); abort(); } }
-}
-static void Emit(int isNext)
-{
-    static uint64_t last[1 << 16];     /* Most states found twice are found twice in a row */
-    uint64_t h = Hash();
-    size_t n;
-
-    if (last[(h >> 20) & 0xffffu] == h) return;
-    last[(h >> 20) & 0xffffu] = h;
-    n = Pack(record, h);
-    if (fwrite(record, 1, n, out[isNext][h % (uint64_t)workers]) != n) { perror("write"); abort(); }
-}
-static int RecordRead(FILE *f)
-{
-    uint32_t n;
-
-    if (fread(record, 1, 4, f) != 4u) return 0;
-    memcpy(&n, record, 4);
-    if (fread(record + 4, 1, n - 4u, f) != (n - 4u)) { fprintf(stderr, "short file\n"); abort(); }
-    return 1;
-}
-/* Puts my new states of queue q in my file "in"; returns how many every worker has */
-static uint64_t Gather(int q)
-{
-    uint64_t h, n = 0, total = 0;
-    FILE *in = Open("in", me, 0, "w");
-    char name[512];
-    uint32_t len;
-    FILE *f;
-    int i;
-
-    for (i = 0; i < workers; i++)
-    {
-        f = Open(q ? "next" : "same", i, me, "r");
-        while (RecordRead(f))
+        if (a >= ACT_PROGRAM)
         {
-            memcpy(&len, record, 4);
-            memcpy(&h, record + 4, 8);
-            if (IsNew(h) == 0) continue;
-            n++;
-            if (fwrite(record, 1, len, in) != len) { perror("write"); abort(); }
+            ProgramFailed(s, k, v);
+            G.orc.used[s] = (uint8_t)(((G.orc.used[s] + need) > PAGES) ? PAGES :
+                                      (G.orc.used[s] + need));
         }
-        fclose(f);
-        snprintf(name, sizeof(name), "%s/%s_%d_%d", dir, q ? "next" : "same", i, me);
-        unlink(name);
+        else if ((a == ACT_ERASE0) || (a == ACT_ERASE1)) EraseFailed(s);
+        else { vio = V_WROTE; snprintf(vioText, sizeof(vioText), "a cut outside a write"); }
+        Reboot();
     }
-    if (fclose(in) != 0) { perror("write"); abort(); }
-    sh->part[me] = n;
-    pthread_barrier_wait(&sh->bar);
-    for (i = 0; i < workers; i++) total += sh->part[i];
-    pthread_barrier_wait(&sh->bar);
-    return total;
+    else if (how == HOW_TRAP)
+    {
+        vio = V_TRAP;
+        snprintf(vioText, sizeof(vioText), "SSF_REQUIRE at line %d of the layer", trapLine);
+    }
 }
 
-/* Counts what Step() found and writes its history to a file, the first of each kind */
+/* ---------------------------------------------------------------------------------------------- */
+/* Seen states                                                                                    */
+/* ---------------------------------------------------------------------------------------------- */
+/* Two tables: one of this process alone for the levels above the split, so that every process   */
+/* counts the same subtrees there; one shared by all for the levels below. An entry of the shared */
+/* one is claimed by its first word; a reader that meets it half written takes it for another     */
+/* state and may run a state twice, never too few.                                                */
+typedef struct { uint64_t a; uint32_t b; int8_t depth; } Seen_t;
+static Seen_t *table, *own;
+static uint64_t tableSize, ownSize = 1u << 20, statesRun, actionsRun;
+
+static uint64_t Mix(uint64_t h, const void *data, size_t len, uint64_t mul)
+{
+    const uint8_t *p = (const uint8_t *)data;
+    while (len--) { h = (h ^ *p++) * mul; h ^= h >> 29; }
+    return h;
+}
+
+static uint8_t canon[8192];
+static size_t canonLen;
+static void Put(const void *data, size_t len)
+{
+    if ((canonLen + len) > sizeof(canon)) { fprintf(stderr, "canon too small\n"); exit(3); }
+    memcpy(&canon[canonLen], data, len);
+    canonLen += len;
+}
+
+static uint64_t PageSeq(const Page *pg)
+{
+    uint64_t q = 0;
+    int i;
+    for (i = 0; i < 8; i++) q |= ((uint64_t)pg->data[8 + i]) << (8 * i);
+    return q;
+}
+
+/* What can matter from here on: sequences count from the lowest one there is */
+static void Canon(void)
+{
+    uint64_t low = UINT64_MAX, q;
+    uint8_t page[PAGE_SIZE], ageRank;
+    int b, p, i, j;
+
+    canonLen = 0;
+    for (b = 0; b < BLOCKS; b++) for (p = 0; p < PAGES; p++)
+    {
+        const Page *pg = &G.dev.pg[b][p];
+        if (((pg->st == PG_FIRM) || (pg->st == PG_WEAK) || (pg->st == PG_OVER)) &&
+            (pg->data[5] == 0x5au) &&
+            (PageSeq(pg) < low)) low = PageSeq(pg);
+    }
+    if (G.mounted && (G.nand.sequence < low)) low = G.nand.sequence;
+    if (low == UINT64_MAX) low = 0;
+    for (b = 0; b < BLOCKS; b++) for (p = 0; p < PAGES; p++)
+    {
+        const Page *pg = &G.dev.pg[b][p];
+        Put(&pg->st, 1);
+        if ((pg->st != PG_FIRM) && (pg->st != PG_WEAK) && (pg->st != PG_OVER)) continue;
+        memcpy(page, pg->data, PAGE_SIZE);
+        if (page[5] == 0x5au)
+        {
+            q = PageSeq(pg) - low;
+            for (i = 0; i < 8; i++) page[8 + i] = (uint8_t)(q >> (8 * i));
+        }
+        memset(&page[28], 0, 4);
+        Put(page, PAGE_SIZE);
+    }
+    Put(G.dev.dirty, sizeof(G.dev.dirty));
+    Put(G.dev.hi, sizeof(G.dev.hi));
+    Put(&G.orc, sizeof(G.orc));
+    Put(&G.mounted, 1);
+    Put(&G.usedFail, 1); Put(&G.usedRead, 1); Put(&G.usedOutage, 1); Put(&G.usedDecay, 1);
+    Put(&G.usedOnce, 1);
+    if (G.mounted == 0) return;
+    Put(G.nand.block, sizeof(G.nand.block));
+    Put(G.nand.next, sizeof(G.nand.next));
+    Put(G.nand.blockState, sizeof(G.nand.blockState));
+    Put(&G.nand.lastBlock, sizeof(G.nand.lastBlock));
+    q = G.nand.sequence - low;
+    Put(&q, sizeof(q));
+    for (i = 0; i < LOADED; i++)
+    {
+        const SSFNANDLoaded_t *slot = &G.nand.loaded[i];
+        Put(&slot->sector, sizeof(slot->sector));
+        if (slot->sector == SSF_NAND_NONE) continue;
+        ageRank = 0;
+        for (j = 0; j < LOADED; j++)
+        {
+            if ((G.nand.loaded[j].sector != SSF_NAND_NONE) &&
+                (G.nand.loaded[j].age < slot->age)) ageRank++;
+        }
+        Put(&ageRank, 1);
+        Put(&slot->hasBad, 1);
+        for (p = 0; p < PAGES; p++)
+        {
+            Put(&slot->len[p], sizeof(slot->len[p]));
+            if (slot->len[p] != 0) Put(&slot->offset[p], sizeof(slot->offset[p]));
+        }
+    }
+}
+
+/* Has this state been run with at least depth writes left? If not, it is noted as run now. */
+static bool Seen(int depth, bool isShared)
+{
+    Seen_t *t = isShared ? table : own;
+    uint64_t size = isShared ? tableSize : ownSize;
+    uint64_t a, at, was, probes = 0;
+    uint32_t b;
+
+    Canon();
+    a = Mix(0x9e3779b97f4a7c15ull, canon, canonLen, 0x100000001b3ull) | 1u;
+    b = (uint32_t)(Mix(0xc2b2ae3d27d4eb4full, canon, canonLen, 0x9e3779b97f4a7c15ull | 1u) >> 17);
+    b |= 1u;
+    for (at = (a >> 1) & (size - 1); ; at = (at + 1) & (size - 1))
+    {
+        was = __atomic_load_n(&t[at].a, __ATOMIC_ACQUIRE);
+        if (was == 0)
+        {
+            if (__atomic_compare_exchange_n(&t[at].a, &was, a, false, __ATOMIC_ACQ_REL,
+                                            __ATOMIC_ACQUIRE))
+            {
+                t[at].depth = (int8_t)depth;
+                __atomic_store_n(&t[at].b, b, __ATOMIC_RELEASE);
+                return false;
+            }
+        }
+        if ((was == a) && (__atomic_load_n(&t[at].b, __ATOMIC_ACQUIRE) == b))
+        {
+            if (t[at].depth >= depth) return true;
+            t[at].depth = (int8_t)depth;
+            return false;
+        }
+        if (++probes > (size / 2))
+        {
+            printf("NOT COMPLETE: the table of states is full (-t %d)\n", optTableBits);
+            exit(1);
+        }
+    }
+}
+
+/* ---------------------------------------------------------------------------------------------- */
+/* Search                                                                                         */
+/* ---------------------------------------------------------------------------------------------- */
+static int pathAct[MAX_LEVELS];
+static State root;
+
 static void Report(void)
 {
-    static int count[V_COUNT];
-    int i, v = violation;
+    int l, i, saved = level;
 
-    ADD(sh->found[v], 1);
-    if (g.depth < sh->minDepth[v]) { sh->minDepth[v] = g.depth; sh->minRow[v] = g.maxRow; }
-    if ((v == V_BLANK) || (count[v]++ > 20)) return;
-    fprintf(vioFile, "%s | cuts %d, in a row %d, sessions %d, trap line %d | ", vioName[v], g.cuts,
-            g.maxRow, g.sessions, trapLine);
-    for (i = 0; i < g.trailLen; i++) fprintf(vioFile, "%02x", g.trail[i]);
-    fprintf(vioFile, "\n");
-    fflush(vioFile);
-}
-
-/* Runs act from state from for every script */
-static void ExpandAct(const State_t *from, int act)
-{
-    static uint64_t runs;
-    int r;
-
-    scriptLen = 0;
-    do
+    printf("FOUND: %s %s\n", vioName[vio], vioText);
+    printf("history:");
+    for (l = 0; l <= saved; l++)
     {
-        memcpy(&g, from, offsetof(State_t, trail) + from->trailLen);
-        r = Step(act);
-        ADD(sh->runs, 1);
-        ADD(sh->tasks, taskCalls);
-        ADD(sh->taskWork, taskWork);
-        taskCalls = taskWork = 0;
-        if (isCapped) ADD(sh->capped, 1);
-        if (((++runs & 1023u) == 0) && ((Now() - startTime) > maxTime)) sh->isStop = 1;
-        if (sh->isStop) return;
-        if (r == STEP_VIOLATION) Report();
-        if (r != STEP_NEXT) continue;
-        if (isBlankFalse) { violation = V_BLANK; Report(); }
-        Emit(g.depth > from->depth);
-    } while (NextScript());
-}
-static void Expand(void)
-{
-    static State_t from;
-    int act;
-
-    memcpy(&from, &g, offsetof(State_t, trail) + g.trailLen);
-    if (from.phase == OFF)
-    {
-        ExpandAct(&from, ACT_MOUNT);
-        if (isProbe && IsRoom()) ExpandAct(&from, ACT_PROBE);
-        if (((faults & F_DECAY) != 0) && (from.events < maxEvents)) ExpandAct(&from, ACT_DECAY);
-        return;
+        printf(" %d", pathAct[l]);
+        for (i = 0; i < nChoice[l]; i++) printf("%c%d", (i == 0) ? ':' : ',', choice[l][i]);
     }
-    if (from.phase == UNREAD) { ExpandAct(&from, ACT_READ); return; }
-    for (act = ACT_P0; act <= ACT_BOOT; act++)
-    {
-        if ((act != ACT_BOOT) && (from.depth >= maxDepth)) continue;
-
-        /* -o: after the first cut only these writes */
-        if ((act != ACT_BOOT) && from.cuts && ((opMask & (1 << (act - ACT_P0))) == 0)) continue;
-        ExpandAct(&from, act);
-        if (sh->isStop) return;
-    }
+    printf("\n");
+    /* Once more, and step by step */
+    optTrace = 1;
+    G = root;
+    for (l = 0; l <= saved; l++) { level = l; Run(pathAct[l]); }
+    printf("FOUND: %s %s\n", vioName[vio], vioText);
+    exit(1);
 }
 
-static void Search(void)
+static void Search(int depth)
 {
-    uint64_t h = Hash(), todo;
-    size_t n;
-    FILE *in;
-    int d;
+    State *saved = (State *)malloc(sizeof(State));
+    int a, left;
 
-    seenCap = 1u << 16;
-    seen = Alloc(seenCap, 8);
-    OutOpen(1);
-    if ((int)(h % (uint64_t)workers) == me)
-    { n = Pack(record, h); if (fwrite(record, 1, n, out[1][me]) != n) abort(); }
-    OutClose(1);
-    pthread_barrier_wait(&sh->bar);
-    todo = Gather(1);
-    for (d = 0; todo > 0; d++)
+    if (saved == NULL) exit(3);
+    *saved = G;
+    statesRun++;
+    for (a = 0; a < ACT_COUNT; a++)
     {
-        OutOpen(1);
-        while (todo > 0)
+        G = *saved;
+        if (Applicable(a) == false) continue;
+        left = depth - ActCost(a);
+        if (left < 0) continue;
+        nChoice[level] = 0;
+        pathAct[level] = a;
+        do
         {
-            OutOpen(0);
-            in = Open("in", me, 0, "r");
-            while ((sh->isStop == 0) && RecordRead(in)) { Unpack(record); Expand(); }
-            fclose(in);
-            OutClose(0);
-            pthread_barrier_wait(&sh->bar);
-            todo = Gather(0);
-            if (sh->isStop) todo = 0;
-        }
-        OutClose(1);
-        pthread_barrier_wait(&sh->bar);
-        if (sh->isStop || (d >= maxDepth)) break;
-        todo = Gather(1);
+            G = *saved;
+            Run(a);
+            actionsRun++;
+            if (vio != V_NONE) Report();
+            if (Seen(left, level > optSplit) == false)
+            {
+                /* At the level of the split: has another process begun this subtree? */
+                if (level == optSplit)
+                {
+                    if (subtrees >= MAX_SUBTREES)
+                    {
+                        fprintf(stderr, "too many subtrees\n");
+                        exit(3);
+                    }
+                    if (__atomic_exchange_n(&taken[subtrees++], 1, __ATOMIC_ACQ_REL)) continue;
+                }
+                if (level + 1 >= MAX_LEVELS) { fprintf(stderr, "too deep\n"); exit(3); }
+                level++;
+                Search(left);
+                level--;
+            }
+        } while (NextChoice());
     }
-    ADD(sh->states, seenCount);
+    G = *saved;
+    free(saved);
 }
 
-/* --------------------------------------------------------------------------------------------- */
-/* Random histories, of any length                                                               */
-/* --------------------------------------------------------------------------------------------- */
-/* Runs one step; returns 0 if the history is at its end */
-static int WalkStep(int act)
+/* Random histories, each from a blank device: longer than a search reaches, on a larger device */
+static int Walk(void)
 {
-    uint16_t cuts = g.cuts;
-    int isWrite = (act >= ACT_P0) && (act <= ACT_E1);
-    int r;
+    int h, i, a, r;
 
-    scriptLen = 0;
-    r = Step(act);
-    ADD(sh->steps, 1);
-    ADD(sh->tasks, taskCalls);
-    ADD(sh->taskWork, taskWork);
-    taskCalls = taskWork = 0;
-    ADD(sh->cuts, g.cuts - cuts);
-    if (isWrite && (r == STEP_NEXT) && (g.cuts == cuts))
-    { if (g.isAcked) ADD(sh->acked, 1); else ADD(sh->refused, 1); }
-    if (r == STEP_VIOLATION) Report();
-    return (r != STEP_VIOLATION) && (isCapped == 0);
-}
-
-/* NA07 from here, on a copy. Returns 0 if it fails */
-static int WalkProbe(void)
-{
-    static State_t saved;
-
-    if ((isProbe == 0) || (IsRoom() == 0)) return 1;
-    memcpy(&saved, &g, sizeof(g));
-    scriptLen = 0;
-    ADD(sh->probes, 1);
-    if (Step(ACT_PROBE) == STEP_VIOLATION) { Report(); return 0; }
-    memcpy(&g, &saved, sizeof(g));
-    return 1;
-}
-
-/* A mount and a read of all for each way the doubtful pages may read, each one way throughout,   */
-/* up to limit ways, on a copy. Returns 0 if one fails                                            */
-static int WalkMounts(int limit)
-{
-    static State_t saved;
-    uint8_t mountScript[256];
-    int wasOneReading = isOneReading, isMore, len, r;
-
-    memcpy(&saved, &g, sizeof(g));
-    isWalk = 0;
-    isOneReading = 1;
-    scriptLen = 0;
-    do
+    for (h = 0; h < optHistories; h++)
     {
-        memcpy(&g, &saved, sizeof(g));
-        r = Step(ACT_MOUNT);
-        isMore = NextScript();
-        memcpy(mountScript, script, sizeof(script));
-        len = scriptLen;
-        if ((r == STEP_NEXT) && (g.phase == UNREAD) && (isCapped == 0))
-        { scriptLen = 0; r = Step(ACT_READ); }
-        memcpy(script, mountScript, sizeof(script));
-        scriptLen = len;
-    } while ((r != STEP_VIOLATION) && isMore && (--limit > 0));
-    isWalk = 1;
-    isOneReading = wasOneReading;
-    if (r == STEP_VIOLATION) { Report(); return 0; }
-    memcpy(&g, &saved, sizeof(g));
-    return 1;
-}
-
-static int WalkWrite(void) { return ACT_P0 + (int)(Rnd() % 4u); }
-
-/* Any action, with as many cuts as this walk was given. With burst sessions come in three        */
-/* stretches now and then: each new map cut at its first page, some sessions long; then writes    */
-/* with no cut, the pages the cuts left hidden; then every way they may read                      */
-static void WalkAny(int cutPctOfWalk, int hidePct)
-{
-    enum { ANY, BURST, QUIET };
-    int stretch = ANY, left = 0, k, act;
-
-    for (k = 0; k < maxDepth; k++)
-    {
-        if (g.phase == OFF)
+        walkRng = ((unsigned)(optWalk + h) * 2654435761u) + 1u;
+        G = root;
+        for (i = 0; i < optSteps; i++)
         {
-            if (burst && (stretch == ANY) && ((Rnd() % 6u) == 0))
-            { stretch = BURST; left = 2 + (int)(Rnd() % 4u); }
-            else if ((stretch == BURST) && (--left <= 0))
-            { stretch = QUIET; left = 3 + (int)(Rnd() % 14u); }
-            else if (stretch == QUIET)
-            { stretch = ANY; if (WalkMounts(burst) == 0) return; }
-            if (((Rnd() % 4u) == 0) && (WalkProbe() == 0)) return;
-            isCutMaps = (stretch == BURST);
-            hidePctNow = (stretch == QUIET) ? 100 :
-                         ((int)(Rnd() % 100u) < ((stretch == BURST) ? 50 : hidePct)) ? 95 : 0;
-            cutPct = (stretch != ANY) ? 0 : (hidePct && (Rnd() % 3u)) ? 60 : cutPctOfWalk;
-            act = ACT_MOUNT;
-            if (((faults & F_DECAY) != 0) && (g.events < maxEvents) && (g.sessions > 1u) &&
-                ((Rnd() % (isAgainOn ? 12u : 40u)) == 0)) act = ACT_DECAY;
+            r = (int)(WalkRand() % 100u);
+            if (G.mounted == 0) a = ACT_MOUNT;
+            else if (r < 25) a = ACT_READ;
+            else if (r < 33) a = ACT_REBOOT;
+            else if (r < 36) a = ACT_DECAY;
+            else if (r < 46) a = ACT_ERASE0 + (int)(WalkRand() % SECTORS);
+            else a = ACT_PROGRAM + (int)(WalkRand() % (SECTORS * SLOTS));
+            if (Applicable(a) == false) continue;
+            level = 0;
+            nChoice[0] = 0;
+            Run(a);
+            actionsRun++;
+            if (vio != V_NONE)
+            {
+                printf("FOUND: %s %s\n", vioName[vio], vioText);
+                printf("walk %d, step %d; step by step: -w %d -n 1 -o %d -v, with the other "
+                       "options as they were\n", optWalk + h, i, optWalk + h, i + 1);
+                return 1;
+            }
         }
-        else if (g.phase == UNREAD) act = ACT_READ;
-        /* Within a session too: a map takes many decays only if the session is long */
-        else if (isAgainOn && ((faults & F_DECAY) != 0) && (g.events < maxEvents) && g.isAcked &&
-                 ((Rnd() % 2u) == 0)) act = ACT_DECAY;
-        else if (stretch == QUIET) act = (left-- <= 0) ? ACT_BOOT : WalkWrite();
-        else if ((stretch == ANY) && ((Rnd() % (isAgainOn ? 40u : 8u)) == 0)) act = ACT_BOOT;
-        else act = WalkWrite();
-        if (WalkStep(act) == 0) return;
     }
-}
-
-/* What cuts leave over many sessions, in rounds of: some sessions cut in a later copy of their   */
-/* new map; one not cut; one cut at the last copy; one in which that reads good, cut too; and one */
-/* where no doubtful page reads. Do writes come back there?                                       */
-static void WalkLeft(void)
-{
-    enum { CUT_LATER, WHOLE, CUT_LAST, SHOWS, HIDDEN };
-    int stage = CUT_LATER, left = 4 + (int)(Rnd() % 6u), k, act;
-    int isFirst = 1;
-
-    cutPct = 0;
-    for (k = 0; k < maxDepth; k++)
-    {
-        if (g.phase == UNREAD) act = ACT_READ;
-        else if (g.phase == READY) act = g.isAcked ? ACT_BOOT : WalkWrite();
-        else
-        {
-            if (isFirst) isFirst = 0;
-            else if (stage == CUT_LATER) stage = (--left <= 0) ? WHOLE : CUT_LATER;
-            else if (stage == HIDDEN) { stage = CUT_LATER; left = 4 + (int)(Rnd() % 6u); }
-            else stage++;
-            isShowing = (stage == SHOWS);
-            hidePctNow = ((stage == HIDDEN) || ((stage == CUT_LATER) && (Rnd() % 2u))) ? 100 : 0;
-            cutMapAt = (stage == CUT_LATER) ? (1 + (int)(Rnd() % 3u)) : (stage == CUT_LAST) ? 3 :
-                       (stage == SHOWS) ? (int)(Rnd() % 3u) : -1;
-            if ((stage == HIDDEN) && (WalkProbe() == 0)) return;
-            act = ACT_MOUNT;
-        }
-        if (WalkStep(act) == 0) return;
-    }
-}
-
-static void Walk(void)
-{
-    static State_t start;
-
-    memcpy(&start, &g, sizeof(g));
-    rndState = 0x9E3779B97F4A7C15ull * ((seed * 1000u) + (uint64_t)me + 1u);
-    while ((Now() - startTime) < maxTime)
-    {
-        memcpy(&g, &start, sizeof(g));
-        isCutNow = hidePctNow = isShowing = isCutMaps = 0;
-        cutMapAt = -1;
-        isBareOnly = (int)(Rnd() % 2u);
-        ADD(sh->states, 1);
-        if (isLeft) WalkLeft();
-        else WalkAny(2 + (int)(Rnd() % 40u), (Rnd() % 2u) ? (30 + (int)(Rnd() % 65u)) : 0);
-    }
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* The command line                                                                              */
-/* --------------------------------------------------------------------------------------------- */
-static const char usage[] =
-"usage: nandcheck [options]\n"
-"  -b N     blocks of the device (8)\n"
-"  -i ACTS  writes before the search, with no fault: p P program sector 0, 1; e E erase it;\n"
-"           b reboot\n"
-"  -d N     search: upper writes after those (2); with -R: steps of a history\n"
-"  -c N     at most N power cuts (default any number)\n"
-"  -o MASK  after the first cut only these writes: 1 2 program sector 0, 1; 4 8 erase it (15)\n"
-"  -e N     at most N other faults (0), of the classes -m MASK: 1 a program or an erase fails,\n"
-"           2 the port fails a read, 4 a page decays, 8 the port stops answering for a\n"
-"           call, 16 an erase says it worked, and erased part or nothing, 32 a page does\n"
-"           not correct at one read\n"
-"  -a       -e counts again from 0 once every sector was erased since the last fault (D4)\n"
-"  -k       a doubtful page may also read erased with bits corrected\n"
-"  -T N     before each write up to N times 3 calls of SSFNANDTask(); a page with a corrected\n"
-"           bit is then due for scrubbing (0: the task never runs)\n"
-"  -S       a doubtful page reads one way within a call (far fewer states)\n"
-"  -P       do not check that writes come back (NA07)\n"
-"  -R       random histories, -d steps each, until the time is up\n"
-"  -X N     with -R: bursts of cut maps, then up to N ways the doubtful pages may read\n"
-"  -Y       with -R: rounds of what cuts leave behind\n"
-"  -z SEED  of the random histories (1)\n"
-"  -w N     processes (8)   -t SECS  time limit (60)   -q DIR  for its files (.)\n"
-"  -r HEX   repeat a history, as DIR/found_* has it, with the same -b -e -m -c -k -S -T,\n"
-"           and print it\n";
-
-static int Repeat(const char *hex)
-{
-    static uint8_t trail[TRAIL];
-    size_t n, k;
-    unsigned int v;
-    int r = STEP_NEXT;
-
-    for (n = 0; (n < TRAIL) && (sscanf(hex + (2u * n), "%2x", &v) == 1); n++) trail[n] = (uint8_t)v;
-    isVerbose = 1;
-    for (k = 0; (k < n) && (r == STEP_NEXT); k += 2u + trail[k + 1u])
-    {
-        printf("%s\n", actName[trail[k]]);
-        scriptLen = trail[k + 1u];
-        memcpy(script, trail + k + 2u, (size_t)scriptLen);
-        r = Step(trail[k]);
-    }
-    if (r == STEP_VIOLATION) printf("FOUND: %s\n", vioName[violation]);
-    return (r == STEP_VIOLATION) ? 1 : 0;
-}
-
-static void Start(int act)
-{
-    scriptLen = 0;
-    if (Step(act) == STEP_NEXT) return;
-    fprintf(stderr, "the writes of -i do not work: %s\n", actName[act]);
-    exit(2);
-}
-static void Init(const char *acts)
-{
-    for (; *acts != 0; acts++)
-    {
-        if (g.phase == OFF) { Start(ACT_MOUNT); Start(ACT_READ); }
-        if (*acts == 'b') { Start(ACT_BOOT); continue; }
-        Start((*acts == 'p') ? ACT_P0 : (*acts == 'P') ? ACT_P1 : (*acts == 'e') ? ACT_E0 : ACT_E1);
-        Start(ACT_READ);
-    }
-    g.depth = 0;
-    g.sessions = 0;
-}
-
-static int Run(void)
-{
-    pthread_barrierattr_t attr;
-    int isRandom = isWalk, i, status, isDead = 0, isFound = 0;
-
-    sh = mmap(NULL, sizeof(*sh), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
-    if (sh == MAP_FAILED) { perror("mmap"); return 3; }
-    pthread_barrierattr_init(&attr);
-    pthread_barrierattr_setpshared(&attr, PTHREAD_PROCESS_SHARED);
-    pthread_barrier_init(&sh->bar, &attr, (unsigned)workers);
-    for (i = 0; i < V_COUNT; i++) sh->minDepth[i] = 9999;
-    fflush(stdout);
-    setpgid(0, 0);
-    for (i = 0; i < workers; i++)
-    {
-        if (fork() != 0) continue;
-        me = i;
-        vioFile = Open("found", me, 0, "w");
-        if (isRandom) Walk(); else Search();
-        exit(0);
-    }
-    while (wait(&status) > 0)
-    {
-        if ((status == 0) || isDead) continue;
-        fprintf(stderr, "a process died: status %x\n", status);
-        isDead = 1;
-        signal(SIGTERM, SIG_IGN);
-        kill(0, SIGTERM);
-    }
-    if (isDead) return 3;
-    if (maxTasks > 0)
-    {
-        printf("%llu calls of the task, %llu did something\n", (unsigned long long)sh->tasks,
-               (unsigned long long)sh->taskWork);
-    }
-    if (isRandom)
-    {
-        printf("WALKED %llu histories, %llu steps, %llu cuts, %llu writes acknowledged and %llu "
-               "refused, %llu probes, %.0f s\n", (unsigned long long)sh->states,
-               (unsigned long long)sh->steps, (unsigned long long)sh->cuts,
-               (unsigned long long)sh->acked, (unsigned long long)sh->refused,
-               (unsigned long long)sh->probes, Now() - startTime);
-    }
-    else
-    {
-        printf("%s %d writes deep: %llu states, %llu runs, %llu left out as a table was full, "
-               "%.0f s\n", (sh->isStop || (sh->capped != 0)) ? "NOT COMPLETE" : "COMPLETE",
-               maxDepth,
-               (unsigned long long)sh->states, (unsigned long long)sh->runs,
-               (unsigned long long)sh->capped, Now() - startTime);
-    }
-    for (i = 0; i < V_COUNT; i++)
-    {
-        if (sh->found[i] == 0) continue;
-        if (i != V_BLANK) isFound = 1;
-        printf("  %llu x %s, first %d writes deep with %d cuts in a row\n",
-               (unsigned long long)sh->found[i], vioName[i], sh->minDepth[i], sh->minRow[i]);
-    }
-    /* A history left out was not checked: the search is not complete */
-    return isFound ? 1 : ((isRandom == 0) && (sh->isStop || (sh->capped != 0))) ? 2 : 0;
+    printf("WALKED: %d histories of %d steps from %d, faults %d, %d blocks of %d pages, payload "
+           "%d, %d slots of %d, marked %d, dead %d/%d; %llu actions\n", optHistories, optSteps,
+           optWalk, optFaults, BLOCKS, PAGES, PAYLOAD, SLOTS, RUN, optMarked, optDead, optDeadKind,
+           (unsigned long long)actionsRun);
+    return 0;
 }
 
 int main(int argc, char **argv)
 {
-    const char *init = "", *repeat = NULL;
-    int i, o;
+    int i, b;
 
-    while ((o = getopt(argc, argv, "ab:i:d:c:o:e:m:kSPRT:X:Yz:w:t:q:r:")) != -1)
+    for (i = 1; i < argc; i++)
     {
-        switch (o)
+        if ((strcmp(argv[i], "-d") == 0) && (i + 1 < argc)) optDepth = atoi(argv[++i]);
+        else if ((strcmp(argv[i], "-m") == 0) && (i + 1 < argc)) optFaults = atoi(argv[++i]);
+        else if ((strcmp(argv[i], "-f") == 0) && (i + 1 < argc)) optMarked = atoi(argv[++i]);
+        else if ((strcmp(argv[i], "-x") == 0) && (i + 1 < argc)) optDead = atoi(argv[++i]);
+        else if ((strcmp(argv[i], "-k") == 0) && (i + 1 < argc)) optDeadKind = atoi(argv[++i]);
+        else if ((strcmp(argv[i], "-t") == 0) && (i + 1 < argc)) optTableBits = atoi(argv[++i]);
+        else if ((strcmp(argv[i], "-j") == 0) && (i + 1 < argc)) optParts = atoi(argv[++i]);
+        else if ((strcmp(argv[i], "-s") == 0) && (i + 1 < argc)) optSplit = atoi(argv[++i]);
+        else if ((strcmp(argv[i], "-w") == 0) && (i + 1 < argc)) optWalk = atoi(argv[++i]);
+        else if ((strcmp(argv[i], "-n") == 0) && (i + 1 < argc)) optHistories = atoi(argv[++i]);
+        else if ((strcmp(argv[i], "-o") == 0) && (i + 1 < argc)) optSteps = atoi(argv[++i]);
+        else if (strcmp(argv[i], "-v") == 0) optTrace = 1;
+        else { fprintf(stderr, "usage: %s [-d writes] [-m faults] [-f marked] [-x dead] [-k 1|2] "
+                       "[-t bits] [-j processes] [-w seed [-n histories] [-o steps]] [-v]\n",
+                       argv[0]); return 2; }
+    }
+    tableSize = 1ull << optTableBits;
+    table = (Seen_t *)mmap(NULL, tableSize * sizeof(Seen_t), PROT_READ | PROT_WRITE,
+                           MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    taken = (uint8_t *)mmap(NULL, MAX_SUBTREES, PROT_READ | PROT_WRITE,
+                            MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    totals = (uint64_t *)mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    own = (Seen_t *)calloc(ownSize, sizeof(Seen_t));
+    if ((table == MAP_FAILED) || (taken == MAP_FAILED) || (totals == MAP_FAILED) || (own == NULL))
+    {
+        fprintf(stderr, "no memory\n");
+        return 3;
+    }
+    memset(&G, 0, sizeof(G));
+    for (b = 0; b < BLOCKS; b++) G.dev.hi[b] = -1;
+    memset(G.orc.allow, 1, sizeof(G.orc.allow));
+    memset(G.orc.used, 2, sizeof(G.orc.used));
+    root = G;
+    if (optWalk >= 0) return Walk();
+    fflush(stdout);
+    for (i = 0; i < optParts; i++)
+    {
+        pid_t pid = fork();
+        if (pid < 0) { fprintf(stderr, "no fork\n"); return 3; }
+        if (pid == 0)
         {
-        case 'a': isAgainOn = 1; break;
-        case 'b': blocks = atoi(optarg); break;
-        case 'i': init = optarg; break;
-        case 'd': maxDepth = atoi(optarg); break;
-        case 'c': maxCuts = atoi(optarg); break;
-        case 'o': opMask = atoi(optarg); break;
-        case 'e': maxEvents = atoi(optarg); break;
-        case 'm': faults = atoi(optarg); break;
-        case 'k': isBitsRead = 1; break;
-        case 'S': isOneReading = 1; break;
-        case 'P': isProbe = 0; break;
-        case 'R': isWalk = 1; break;
-        case 'T': maxTasks = atoi(optarg); break;
-        case 'X': burst = atoi(optarg); break;
-        case 'Y': isLeft = 1; break;
-        case 'z': seed = strtoull(optarg, NULL, 0); break;
-        case 'w': workers = atoi(optarg); break;
-        case 't': maxTime = atof(optarg); break;
-        case 'q': dir = optarg; break;
-        case 'r': repeat = optarg; break;
-        default: fputs(usage, stderr); return 2;
+            Seen(optDepth, false);
+            Search(optDepth);
+            __atomic_add_fetch(&totals[0], statesRun, __ATOMIC_ACQ_REL);
+            __atomic_add_fetch(&totals[1], actionsRun, __ATOMIC_ACQ_REL);
+            fflush(stdout);
+            _exit(0);
         }
     }
-    if ((optind < argc) || (blocks < 2) || (blocks > BLOCKS) || (workers < 1) ||
-        (maxTasks < 0) || (maxTasks > 200) ||
-        (workers > MAX_WORKERS)) { fputs(usage, stderr); return 2; }
-    startTime = Now();
-    geo.blockCount = (uint16_t)blocks;
-    geo.pagesPerBlock = PAGES;
-    geo.pageSize = PAGE_SIZE;
-    geo.spareSize = SSF_NAND_MAX_SPARE_SIZE;
-    geo.codewords = 1;
-    geo.scrubBits = (maxTasks > 0) ? 1u : 0;
-    for (i = 1, pieceCount = 1; i < SECTOR_SIZE; i++)
+    b = 0;
+    for (i = 0; i < optParts; i++)
     {
-        if (((i % RUN) % PAYLOAD) && (i % PAYLOAD)) continue;
-        if (pieceCount >= MAX_PIECES) { fprintf(stderr, "too many pieces\n"); return 2; }
-        pieceAt[pieceCount++] = i;
+        int status = 0;
+        if ((wait(&status) < 0) || (WIFEXITED(status) == 0) || (WEXITSTATUS(status) != 0)) b = 1;
     }
-    pieceAt[pieceCount] = SECTOR_SIZE;
-    g.phase = OFF;
-    memset(g.shown, UNKNOWN, sizeof(g.shown));
-    for (i = 0; i < SECTORS; i++) { g.setCount[i] = 1; memset(g.set[i][0], 0xff, BYTES); }
-    record = Alloc(RECORD_MAX, 1);
-    if (repeat != NULL) return Repeat(repeat);
-
-    /* The writes of -i run with no choice made: a walk draws from here on */
-    o = isWalk;
-    isWalk = 0;
-    Init(init);
-    isWalk = o;
-    return Run();
+    if (b) { printf("NOT CLEAN: a process found something or stopped\n"); return 1; }
+    printf("COMPLETE: %d writes, faults %d, %d blocks of %d pages, payload %d, %d slots of %d, "
+           "marked %d, dead %d/%d; %llu states, %llu actions\n", optDepth, optFaults, BLOCKS, PAGES,
+           PAYLOAD, SLOTS, RUN, optMarked, optDead, optDeadKind, (unsigned long long)totals[0],
+           (unsigned long long)totals[1]);
+    return 0;
 }

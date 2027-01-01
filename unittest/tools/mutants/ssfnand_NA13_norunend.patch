@@ -1,0 +1,15 @@
+Control: A run that ends past its sector counts.
+Entry: NA13
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -202,7 +202,7 @@
+     if ((buf[SSF_NAND_AT_KIND] != SSF_NAND_KIND_DATA) || (hdrOut->len == 0))
+     { return SSF_NAND_PAGE_BAD; }
+     /* Does the run lie in its sector? */
+-    if (((uint64_t)hdrOut->offset + hdrOut->len) > _SSFNANDSectorSize(nand, hdrOut->sector))
++    if (false)
+     {
+         /* No, a data page never holds such a run */
+         return SSF_NAND_PAGE_BAD;

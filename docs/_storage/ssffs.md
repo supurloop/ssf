@@ -297,16 +297,15 @@ example in `_opt/ssffs_opt.h`):
   or a layer that knows the sector is erased), transient errors the port does not retry, or ECC
   handling: those need fault injection on the part. A pass covers the paths it ran, not the port.
 - **On SLC NAND:** use [`ssfnand`](ssfnand.md) as the port, with `SSF_FS_PORT_ERASE` as
-  `SSFNANDEraseStart`. Each sector is a virtual sector of the layer, so `SSF_FS_SECTOR_SIZE` need not
+  `SSFNANDErase`. Each sector is a virtual sector of the layer, so `SSF_FS_SECTOR_SIZE` need not
   match the NAND block; options for NAND are in its [NAND profile](ssfnand.md#ex-profile).
-  - *A lost page loses no file*, nor does a lost block that holds data: each sector has a NAND block
-    of its own, so either is in one half only. The block with the layer's map is the exception: if
-    both copies of its last change are lost, files can read older or be gone
-    ([The map and decay](ssfnand.md#notes)). Pump [`SSFNANDTask()`](ssfnand.md#ssfnandtask), which
-    scrubs weak pages.
-  - *`DEVICE` on every change* after a power cut can mean the layer asks for a remount: check
-    [`SSFNANDIsRemountNeeded()`](ssfnand.md#ssfnandisremountneeded) and mount the layer and its
-    volumes again, as in its [Usage](ssfnand.md#usage). No data is lost.
+  - *Set `SSF_FS_WORK_BUF_SIZE` to a page's payload:* each program of a sector costs a NAND page,
+    and a block has only so many ([the page budget](ssfnand.md#sizing)). With the default of 256
+    bytes a change returns `DEVICE`.
+  - *A lost page loses no file*, nor does a lost block: each sector has a NAND block of its own,
+    so either is in one half only.
+  - *The port check on NAND:* pass a page size of 0 and build it with `SSF_FSPC_BUF_SIZE` 4096, so
+    that its programs fit the pages of a block.
 
 <!-- doccheck: include ssffs.h -->
 ```c

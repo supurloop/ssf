@@ -1,0 +1,16 @@
+Control: A page that does not read counts as blank when the next page to program is found.
+Entry: NA09
+Check: std -d 3 -m 1
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -590,7 +590,7 @@
+             slot->sector = SSF_NAND_NONE;
+             return NULL;
+         }
+-        if (kind == SSF_NAND_PAGE_BLANK) continue;
++        if ((kind == SSF_NAND_PAGE_BLANK) || (kind == SSF_NAND_PAGE_BAD)) continue;
+         last = p;
+         /* Is it a run of this sector? */
+         if ((kind == SSF_NAND_PAGE_DATA) && (hdr.sector == sector))

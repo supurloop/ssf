@@ -1,0 +1,15 @@
+Control: A sector whose erase returned false still takes programs.
+Entry: NA03
+Check: std -d 3 -m 16
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -831,7 +831,6 @@
+     else
+     {
+         /* No, a block passed over may name the sector: no programs until it is erased */
+-        nand->next[sector] = nand->geo.pagesPerBlock;
+     }
+     SSF_NAND_THREAD_SYNC_RELEASE(nand);
+     return isOK;

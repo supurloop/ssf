@@ -1,0 +1,15 @@
+Control: A page header with a sector past the last one counts.
+Entry: NA13
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -185,7 +185,7 @@
+         stored |= ((uint32_t)buf[SSF_NAND_AT_CRC + i]) << (8u * i);
+     }
+     /* Does the header name a sector and a run that a page can hold? */
+-    if ((hdrOut->sector >= nand->sectorCount) || (hdrOut->len > nand->payloadSize))
++    if (hdrOut->len > nand->payloadSize)
+     {
+         /* No, it is not a page of this layout */
+         return SSF_NAND_PAGE_BAD;

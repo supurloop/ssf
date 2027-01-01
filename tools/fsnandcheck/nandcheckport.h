@@ -4,17 +4,17 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include "ssfport.h"
 #include "ssfnand.h"
 
 bool DevRead(uint16_t block, uint16_t page, uint8_t *dataOut, uint8_t *spareOut,
-             SSFNANDEcc_t *eccOut, uint8_t *bitsOut);
+             SSFNANDEcc_t *eccOut);
 bool DevProgram(uint16_t block, uint16_t page, const uint8_t *data);
 bool DevErase(uint16_t block);
 
-#define SSF_NAND_PORT_READ(ctx, block, page, data, spare, ecc, bits) \
-    ((void)(ctx), DevRead(block, page, data, spare, ecc, bits))
-#define SSF_NAND_PORT_PROGRAM(ctx, block, page, data, spare) \
-    ((void)(ctx), (void)(spare), DevProgram(block, page, data))
+#define SSF_NAND_PORT_READ(ctx, block, page, dataOut, spareOut, eccOut) \
+    ((void)(ctx), DevRead(block, page, dataOut, spareOut, eccOut))
+#define SSF_NAND_PORT_PROGRAM(ctx, block, page, data) ((void)(ctx), DevProgram(block, page, data))
 #define SSF_NAND_PORT_ERASE(ctx, block) ((void)(ctx), DevErase(block))
 
 #endif

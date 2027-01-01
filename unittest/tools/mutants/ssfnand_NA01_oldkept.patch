@@ -1,0 +1,14 @@
+Control: An erase leaves the old block as it was: its start pages stay.
+Entry: NA01
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -824,7 +824,6 @@
+         memset(slot->len, 0, sizeof(slot->len));
+         if (old != SSF_NAND_NONE)
+         {
+-            (void)SSF_NAND_PORT_ERASE(nand->portCtx, old);
+             nand->blockState[old] = SSF_NAND_BLOCK_FREE;
+         }
+     }

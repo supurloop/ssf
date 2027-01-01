@@ -1,0 +1,15 @@
+Control: The old block of an erased sector is never free again.
+Entry: NA06
+Check: std -d 6 -m 0
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -825,7 +825,6 @@
+         if (old != SSF_NAND_NONE)
+         {
+             (void)SSF_NAND_PORT_ERASE(nand->portCtx, old);
+-            nand->blockState[old] = SSF_NAND_BLOCK_FREE;
+         }
+     }
+     else

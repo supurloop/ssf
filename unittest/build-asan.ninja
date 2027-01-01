@@ -371,7 +371,7 @@ build ssffsr-p1-asan: link $builddir/p1/ssffsr_p1_main.o $builddir/p1/ssffsr.o $
     $builddir/_crypto/ssfaesctr.o $builddir/_crypto/ssfhkdf.o $builddir/_crypto/ssfhmac.o $
     $builddir/_crypto/ssfsha2.o $builddir/_crypto/ssfsha1.o $builddir/_crypto/ssfsha3.o
 
-# ssffs and ssffsr over the NAND layer (wip/nand_layer_plan.txt N06): each compiled again with
+# ssffs and ssffsr over the NAND layer (wip/ssfnand_standard.txt NT07): each compiled again with
 # ssfnand as its port, at the main binary's program units and at the p1 defaults
 build $builddir/nand/16/ssfnand_ssffs.o: cc_obj _storage/ssfnand_ssffs.c
 build $builddir/nand/16/ssfnand_ssffsr.o: cc_obj _storage/ssfnand_ssffsr.c

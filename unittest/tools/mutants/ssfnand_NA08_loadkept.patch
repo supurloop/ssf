@@ -1,0 +1,15 @@
+Control: A sector whose pages the port did not read is kept as looked at.
+Entry: NA08
+Check: std -d 3 -m 8
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -587,7 +587,6 @@
+         if (_SSFNANDReadPage(nand, nand->block[sector], p, &kind, &hdr, NULL) == false)
+         {
+             /* Yes, nothing is known of the sector */
+-            slot->sector = SSF_NAND_NONE;
+             return NULL;
+         }
+         if (kind == SSF_NAND_PAGE_BLANK) continue;

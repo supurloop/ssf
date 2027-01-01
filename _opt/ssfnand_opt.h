@@ -16,23 +16,23 @@ extern "C" {
 #endif
 #if SSF_NAND_ENABLE_STORAGE_SIM == 0
 /* bool SSF_NAND_PORT_READ(void *ctx, uint16_t block, uint16_t page, uint8_t *dataOut,      */
-/*                         uint8_t *spareOut, SSFNANDEcc_t *eccOut, uint8_t *bitsOut)       */
-/* bool SSF_NAND_PORT_PROGRAM(void *ctx, uint16_t block, uint16_t page, const uint8_t *data, */
-/*                            const uint8_t *spare): spare NULL programs all 0xFF           */
+/*                         uint8_t *spareOut, SSFNANDEcc_t *eccOut)                         */
+/* bool SSF_NAND_PORT_PROGRAM(void *ctx, uint16_t block, uint16_t page, const uint8_t *data): */
+/*                            the whole page; the spare stays 0xFF                          */
 /* bool SSF_NAND_PORT_ERASE(void *ctx, uint16_t block): blocks until done                   */
 #endif
 
-/* Most NAND blocks one instance manages (RAM: 7 bytes each) */
+/* Most NAND blocks one instance manages (RAM: 1 byte each) */
 #ifndef SSF_NAND_MAX_BLOCKS
 #define SSF_NAND_MAX_BLOCKS         (1024u)
 #endif
 
-/* Most pages per block (RAM: 6 bytes per page per virtual sector, the log index) */
+/* Most pages per block (RAM: 6 bytes per page of each sector of SSF_NAND_LOADED_SECTORS) */
 #ifndef SSF_NAND_MAX_PAGES_PER_BLOCK
 #define SSF_NAND_MAX_PAGES_PER_BLOCK (64u)
 #endif
 
-/* Largest page data and spare sizes (RAM: two page buffers) */
+/* Largest page data and spare sizes (RAM: one page buffer) */
 #ifndef SSF_NAND_MAX_PAGE_SIZE
 #define SSF_NAND_MAX_PAGE_SIZE      (2048u)
 #endif
@@ -40,7 +40,7 @@ extern "C" {
 #define SSF_NAND_MAX_SPARE_SIZE     (64u)
 #endif
 
-/* Most virtual sectors over all partitions, and most partitions */
+/* Most virtual sectors over all partitions (RAM: 4 bytes each), and most partitions */
 #ifndef SSF_NAND_MAX_SECTORS
 #define SSF_NAND_MAX_SECTORS        (32u)
 #endif
@@ -48,14 +48,9 @@ extern "C" {
 #define SSF_NAND_MAX_PARTS          (2u)
 #endif
 
-/* Blocks SSFNANDTask keeps erased ahead of allocation */
-#ifndef SSF_NAND_PRE_ERASED
-#define SSF_NAND_PRE_ERASED         (2u)
-#endif
-
-/* Good blocks Format requires beyond one per virtual sector */
-#ifndef SSF_NAND_SPARE_BLOCKS
-#define SSF_NAND_SPARE_BLOCKS       (24u)
+/* Sectors whose page places are kept in RAM; another sector's block is read when it is used */
+#ifndef SSF_NAND_LOADED_SECTORS
+#define SSF_NAND_LOADED_SECTORS     (2u)
 #endif
 
 /* Most injected bit errors one ssfnandsim instance tracks at once */
@@ -71,14 +66,14 @@ extern "C" {
 #if (SSF_NAND_ENABLE_STORAGE_SIM != 0u) && (SSF_NAND_ENABLE_STORAGE_SIM != 1u)
 #error SSF_NAND_ENABLE_STORAGE_SIM must be 0 or 1.
 #endif
-#if (SSF_NAND_MAX_BLOCKS < 2u) || (SSF_NAND_MAX_BLOCKS > 65534u)
-#error SSF_NAND_MAX_BLOCKS must be 2..65534.
+#if (SSF_NAND_MAX_BLOCKS < 3u) || (SSF_NAND_MAX_BLOCKS > 65534u)
+#error SSF_NAND_MAX_BLOCKS must be 3..65534.
 #endif
-#if (SSF_NAND_MAX_PAGES_PER_BLOCK < 4u) || (SSF_NAND_MAX_PAGES_PER_BLOCK > 65535u)
-#error SSF_NAND_MAX_PAGES_PER_BLOCK must be 4..65535.
+#if (SSF_NAND_MAX_PAGES_PER_BLOCK < 3u) || (SSF_NAND_MAX_PAGES_PER_BLOCK > 65535u)
+#error SSF_NAND_MAX_PAGES_PER_BLOCK must be 3..65535.
 #endif
-#if (SSF_NAND_MAX_PAGE_SIZE < 512u) || (SSF_NAND_MAX_PAGE_SIZE > 16384u)
-#error SSF_NAND_MAX_PAGE_SIZE must be 512..16384.
+#if (SSF_NAND_MAX_PAGE_SIZE < 64u) || (SSF_NAND_MAX_PAGE_SIZE > 16384u)
+#error SSF_NAND_MAX_PAGE_SIZE must be 64..16384.
 #endif
 #if (SSF_NAND_MAX_SPARE_SIZE < 1u) || (SSF_NAND_MAX_SPARE_SIZE > 2048u)
 #error SSF_NAND_MAX_SPARE_SIZE must be 1..2048.
@@ -89,11 +84,8 @@ extern "C" {
 #if (SSF_NAND_MAX_PARTS < 1u) || (SSF_NAND_MAX_PARTS > 255u)
 #error SSF_NAND_MAX_PARTS must be 1..255.
 #endif
-#if SSF_NAND_PRE_ERASED > 65534u
-#error SSF_NAND_PRE_ERASED must be 0..65534.
-#endif
-#if SSF_NAND_SPARE_BLOCKS > 65533u
-#error SSF_NAND_SPARE_BLOCKS must be 0..65533.
+#if (SSF_NAND_LOADED_SECTORS < 1u) || (SSF_NAND_LOADED_SECTORS > 255u)
+#error SSF_NAND_LOADED_SECTORS must be 1..255.
 #endif
 #if (SSF_NAND_SIM_MAX_ERRORS < 1u) || (SSF_NAND_SIM_MAX_ERRORS > 65535u)
 #error SSF_NAND_SIM_MAX_ERRORS must be 1..65535.

@@ -1,0 +1,15 @@
+Control: A byte in no run reads 0xFF though a page of the block does not read.
+Entry: NA04
+Check: std -d 3 -m 32
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -664,7 +664,6 @@
+         if (hit == SSF_NAND_NONE)
+         {
+             /* Yes, it is erased, unless a page that does not read may have held it */
+-            if (slot->hasBad) return false;
+             memset(dataOut, 0xff, lim - pos);
+         }
+         else

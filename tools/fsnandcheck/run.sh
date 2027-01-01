@@ -1,237 +1,175 @@
 #!/bin/sh
-# Checks an unmodified ssfnand.c against wip/fs_nand_assurance_spec.txt on tiny devices (NT01,
-# NT02): nandcheck.c runs every history of up to a few upper writes, with a cut or another fault at
-# every flash operation and every reading of the pages a cut leaves; then random long histories.
+# Checks an unmodified ssfnand.c against wip/ssfnand_standard.txt on tiny devices (NT01, NT02):
+# nandcheck.c runs every history of up to a few upper writes, with every fault of one class at
+# every flash operation and every reading of the pages a cut leaves.
 #
-#   all     every history: ends by itself, COMPLETE; NOT COMPLETE if the time limit came first
-#           or a history was left out as a table was full
-#           The jobs named m*: slots of 500 bytes, so a write is a log record of 2 pages and a
-#           sector's image has 3
-#   walks   random histories, at 4, 6, 12 and 24 pages per block: WALKED. Six kinds: plain, -X
-#           (burst: runs of cut maps), -Y (left: what cuts leave over many sessions), -a
-#           (again: one fault after another in long sessions, at 48 pages too) and -T (task:
-#           SSFNANDTask() runs before some writes, with SSF_NAND_PRE_ERASED 2); and m* as above
-#   faults  that the checker finds what it is for: each mutant below, a patch of
-#           unittest/tools/mutants, must be found
+#   all     every search below: each ends by itself, COMPLETE
+#   walks   random histories of 300 steps, each from a blank device, with one fault class, on
+#           larger devices (8 blocks of 16 pages and 10 slots; 12 blocks of 64 pages and 40 slots
+#           of 2 pages each), some with a marked block and one that stops working: WALKED
+#   faults  that the checker finds what it is for: each patch of unittest/tools/mutants that has
+#           a Check line is applied to the layer and run with that line's options; it must be found
 #
 # Usage:  tools/fsnandcheck/run.sh [all|walks|faults] [<patch>]   default: all three
-#         with a patch the layer is patched first
-# Env:    JOBS    processes at once (default: the number of CPUs)
-#         SECS    seconds for each walk and fault (default 30; more seconds, more histories)
-#         LIMIT   seconds for each complete search (default 600)
-#         TMPDIR  where the builds and the searches' files go, up to 2 GB: a disk, not RAM
+#         with a patch the layer is patched first (all and walks)
+# Env:    JOBS    processes of a search (default: the number of CPUs); searches run one by one,
+#                 walks JOBS at once
+#         LIMIT   seconds for each search (default 900)
+#         COUNT   histories of each walk (default 40000); SEED the first one (default 1)
+#         TMPDIR  where the builds go
 # Exit:   0 if nothing was found, every search was complete and every fault was found; 1 otherwise;
-#         2 on a usage error. Memory: about 100 MB a process.
+#         2 on a usage error. Memory: up to 7 GB, shared by the processes of a search. About 8
+#         minutes on 24 CPUs.
 #
-# A history that breaks a rule is kept as found_* in its job's directory, which is printed. To
-# see it step by step, with the job's own options and the history in hex:
-#         <directory>/../<program> <options> -r "$(cat <directory>/found_<name>)"
+# A history that breaks a rule is printed by the process that found it, step by step. Options of
+# the program: -w seed -n histories -o steps for a walk; -d writes, -m faults (a sum of 1 cut, 2 weak pages after a cut, 4 one failed
+# program or erase, 8 one read the port fails, 16 an outage, 32 one decayed page, 64 one read that
+# does not correct), -f a block with a factory mark, -x a block that stops working and -k how
+# (1 reports it, 2 takes its erase and fails its programs), -t table bits, -j processes, -v trace.
 #
 # What a clean run does not show: more writes than the depth, other sizes than these (2 sectors of
-# 3 bytes, or of 2 slots of 500), and histories the hash of two states confuses (64 bits). Nor
-# what no history here does: a program below bytes the sector already holds (each goes to the
-# first blank slot, so offsets only rise), Format, Unmount, a second partition, a factory bad
-# block, a programmed page that reads CORRECTED, and a program without a read of both sectors
-# before it. The unit tests and nandfuzz make those calls. A search
-# finds only what its options let it, and some mutants only by luck: in minutes of CPU time a burst
-# walk found NA01_commitheld and a bdecay walk NA01_lonecopy (a cut and a decay together) once each,
-# and no complete search here is deep enough for them. NA07_eraseout shows only until the next
-# mount: none finds it. The unit tests catch all three.
+# 3 bytes, or of 2 slots of 3 bytes on 2-byte payloads), two fault classes together, and histories
+# the hash of two states confuses (96 bits). Nor what no history here does: Format, Unmount, a
+# second partition, a programmed page that reads CORRECTED. The unit test and nandfuzz make those.
+# The limits NL03 and NL12 of the standard are left out of what a read may return: see Oracle in
+# nandcheck.c.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 JOBS=${JOBS:-$(getconf _NPROCESSORS_ONLN 2> /dev/null || echo 4)}
-SECS=${SECS:-30}
-LIMIT=${LIMIT:-600}
+LIMIT=${LIMIT:-900}
 what=${1:-every}
-case $what in all | walks | faults | every) ;; *) sed -n '2,20p' "$0" >&2; exit 2 ;; esac
-[ $# -le 2 ] || { sed -n '2,20p' "$0" >&2; exit 2; }
-work=$(mktemp -d)
+case $what in all | walks | faults | every) ;; *) sed -n '2,23p' "$0" >&2; exit 2 ;; esac
+[ $# -le 2 ] || { sed -n '2,23p' "$0" >&2; exit 2; }
+COUNT=${COUNT:-40000}
+SEED=${SEED:-1}
+work=$(mktemp -d "${TMPDIR:-/tmp}/fsnandcheck.XXXXXX")
+trap 'rm -r "$work"' EXIT
 bad=0
 
-# build <program> <source> <pages> [<flag> ...]: a walk's history needs the room. PRE: blocks the
-# task keeps erased ahead (default 0)
+# build <program> <layer source> <variant>: std 5 blocks of 6 pages; b6, b4 blocks; p4 pages;
+# run3 programs of 2 pages; l1 one sector's pages kept in RAM
 build() {
-    prog=$1 from=$2 perBlock=$3
-    shift 3
+    blocks=5 pages=6 loaded=2 more=""
+    case $3 in
+    b6) blocks=6 ;; b4) blocks=4 ;; p4) pages=4 ;; l1) loaded=1 ;;
+    run3) more="-DSLOTS=2 -DRUN=3" ;;
+    w16) blocks=8 pages=16 more="-DSLOTS=10" ;;
+    w64) blocks=12 pages=64 more="-DSLOTS=40 -DRUN=3" ;;
+    esac
+    # shellcheck disable=SC2086
     gcc -std=gnu99 -O2 -Wall -Wextra -Wno-clobbered \
-        -I"$root/_storage" -I"$root" -I"$root/_opt" -I"$root/_edc" \
+        -I"$root/_storage" -I"$root" -I"$root/_opt" -I"$root/_edc" -I"$root/_debug" \
         -include "$here/nandcheckport.h" -DSSF_NAND_ENABLE_STORAGE_SIM=0 \
-        -DSSF_CONFIG_ENABLE_THREAD_SUPPORT=0 -DSSF_NAND_MAX_BLOCKS=24 \
-        -DSSF_NAND_MAX_PAGES_PER_BLOCK="$perBlock" -DSSF_NAND_MAX_PAGE_SIZE=512 \
-        -DSSF_NAND_MAX_SPARE_SIZE=1 -DSSF_NAND_MAX_SECTORS=2 -DSSF_NAND_MAX_PARTS=1 \
-        -DSSF_NAND_SPARE_BLOCKS=0 -DSSF_NAND_PRE_ERASED="${PRE:-0}" "$@" \
-        "$here/nandcheck.c" "$from" -o "$work/$prog" -lpthread
-}
-MULTI="-DBYTES=2 -DRUN=500"            # Of the m* jobs
-
-# The jobs on stdin, a line each: <name> <program> <processes> <seconds> <options>; as many at once
-# as JOBS holds. Each leaves its last lines in <name>.txt and its exit code in <name>.rc
-jobs_run() {
-    run=0
-    while read -r name prog procs secs opts; do
-        if [ "$run" -gt 0 ] && [ $((run + procs)) -gt "$JOBS" ]; then wait; run=0; fi
-        run=$((run + procs))
-        mkdir "$work/$name.d"
-        # shellcheck disable=SC2086
-        (rc=0
-         "$work/$prog" -w "$procs" -t "$secs" -q "$work/$name.d" $opts > "$work/$name.txt" 2>&1 ||
-             rc=$?
-         echo $rc > "$work/$name.rc") &
-    done
-    wait
+        -DSSF_CONFIG_ENABLE_THREAD_SUPPORT=0 -DBLOCKS=$blocks -DPAGES=$pages \
+        -DSSF_NAND_MAX_BLOCKS=$blocks -DSSF_NAND_MAX_PAGES_PER_BLOCK=$pages \
+        -DSSF_NAND_MAX_PAGE_SIZE=64 -DSSF_NAND_MAX_SPARE_SIZE=4 -DSSF_NAND_MAX_SECTORS=2 \
+        -DSSF_NAND_MAX_PARTS=1 -DSSF_NAND_LOADED_SECTORS=$loaded $more \
+        "$here/nandcheck.c" "$2" "$root/_edc/ssfcrc32.c" -o "$work/$1" -lpthread
 }
 
-# report <names>: a line for each job; those not clean count as bad
-report() {
-    for name in "$@"; do
-        rc=$(cat "$work/$name.rc")
-        printf '%-10s %s\n' "$name" "$(tail -1 "$work/$name.txt")"
-        [ "$rc" = 0 ] && continue
-        bad=1
-        echo "           exit $rc: $work/$name.d"
-    done
-}
-
-src=$root/_storage/ssfnand.c
-patched() {                            # <patch> <copy>
-    mkdir -p "$work/$2/_storage"
-    cp "$root/_storage/ssfnand.c" "$work/$2/_storage/"
-    p=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
-    (cd "$work/$2" && git apply "$p")
-}
-if [ $# -eq 2 ]; then patched "$2" given; src=$work/given/_storage/ssfnand.c; fi
+layer=$root/_storage/ssfnand.c
+if [ $# -eq 2 ]; then
+    mkdir -p "$work/src/_storage"
+    cp "$layer" "$work/src/_storage/"
+    (cd "$work/src" && git apply "$2")
+    layer=$work/src/_storage/ssfnand.c
+fi
 
 if [ "$what" = all ] || [ "$what" = every ]; then
-    build p4 "$src" 4
-    build p6 "$src" 6
-    # shellcheck disable=SC2086
-    build m6 "$src" 6 $MULTI
-    PRE=2
-    build t6 "$src" 6
-    PRE=0
-    # cuts: any number of cuts. hidden: one cut, then writes elsewhere (D3). decay, fail, out, outp,
-    # outfail, silent: one other fault too (D4, D5). any: a page may change within a call (D2).
-    # task*: the task runs too, so scrubs, the patrol and blocks erased ahead, with cuts in them.
-    # once: a page does not correct at one read (NF05).
-    # few4: no block to spare (D6). sp*: writes come back with the blocks of NP13 (NA07)
-    cat > "$work/all.jobs" << END
-cuts p6 8 $LIMIT -b 10 -S -P -d 3 -i pP
-outp3 p6 8 $LIMIT -b 9 -S -P -d 3 -i pP -e 1 -m 8 -c 1
-hidden p6 8 $LIMIT -b 8 -S -P -d 6 -i pP -c 1 -o 10
-fail p6 6 $LIMIT -b 8 -S -P -d 2 -i pP -e 1 -m 1
-fail3 p6 6 $LIMIT -b 9 -S -d 3 -i pP -e 1 -m 1 -c 1
-outfail p6 6 $LIMIT -b 8 -S -P -d 2 -i pP -e 1 -m 3
-decay p6 4 $LIMIT -b 8 -S -P -d 2 -i pP -e 1 -m 4
-outp p6 4 $LIMIT -b 8 -S -P -d 2 -i pP -e 1 -m 8
-out p6 4 $LIMIT -b 8 -S -P -d 2 -i pP -e 1 -m 2
-any p6 4 $LIMIT -b 8 -d 2
-few4 p4 4 $LIMIT -b 4 -S -P -d 3 -i pPp
-sp1 p6 4 $LIMIT -b 8 -S -d 4 -i pP -c 1
-sp2 p6 4 $LIMIT -b 10 -S -d 3 -i pP -c 2
-sp1out p6 4 $LIMIT -b 9 -S -d 2 -i pP -e 1 -m 2
-spout p6 4 $LIMIT -b 8 -S -d 3 -i pP -e 1 -m 8 -c 0
-sp1outp p6 4 $LIMIT -b 10 -S -d 2 -i pP -e 1 -m 8 -c 1
-spdecay p6 4 $LIMIT -b 8 -S -d 4 -i pP -e 1 -m 4 -c 0
-silent p6 4 $LIMIT -b 8 -S -P -d 3 -i pP -e 1 -m 16 -c 1
-spsilent p6 4 $LIMIT -b 8 -S -d 3 -i pppe -e 1 -m 16 -c 0
-task t6 8 $LIMIT -b 8 -k -S -P -d 2 -i pP -T 2 -e 1 -m 4
-task3 t6 4 $LIMIT -b 8 -k -S -P -d 3 -i pP -T 1 -c 1
-tasksp t6 4 $LIMIT -b 10 -k -S -d 2 -i pP -T 2 -c 1
-once p6 4 $LIMIT -b 8 -S -P -d 2 -i pP -e 1 -m 32
-sponce p6 4 $LIMIT -b 8 -S -d 3 -i pP -e 1 -m 32 -c 1
-mcuts m6 8 $LIMIT -b 10 -S -P -d 3 -i pP
-mfail m6 8 $LIMIT -b 8 -S -P -d 2 -i pP -e 1 -m 1
-mdecay m6 4 $LIMIT -b 8 -S -P -d 2 -i pP -e 1 -m 4
-moutp m6 4 $LIMIT -b 8 -S -P -d 2 -i pP -e 1 -m 8
-msp1 m6 4 $LIMIT -b 8 -S -d 3 -i pP -c 1
-END
-    jobs_run < "$work/all.jobs"
-    # shellcheck disable=SC2046
-    report $(cut -d' ' -f1 "$work/all.jobs")
+    for v in std b6 b4 p4 run3 l1; do build "c_$v" "$layer" $v & done
+    wait
+    while read -r name v opts; do
+        start=$(date +%s)
+        # shellcheck disable=SC2086
+        out=$(timeout "$LIMIT" "$work/c_$v" $opts -j "$JOBS" 2>&1 | tail -40) || true
+        last=$(echo "$out" | grep -E '^(COMPLETE|NOT CLEAN)' | tail -1)
+        case $last in
+        COMPLETE*) echo "$name [$(($(date +%s) - start)) s]: $last" ;;
+        *) echo "$name: NOT COMPLETE"; echo "$out"; bad=1 ;;
+        esac
+    done << EOF
+cut5 std -d 5 -m 1 -t 29
+weak4 std -d 4 -m 3 -t 27
+fail7 std -d 7 -m 4 -t 29
+read8 std -d 8 -m 8 -t 28
+outage7 std -d 7 -m 16 -t 29
+decay8 std -d 8 -m 32 -t 28
+once8 std -d 8 -m 64 -t 28
+plain10 std -d 10 -m 0 -t 28
+b6_marked_dead_cut5 b6 -d 5 -m 1 -f 1 -x 3 -t 29
+b6_dead2_cut5 b6 -d 5 -m 1 -x 0 -k 2 -t 29
+b6_marked_dead_fail6 b6 -d 6 -m 4 -f 0 -x 2 -t 28
+b6_dead2_fail6 b6 -d 6 -m 4 -f 5 -x 1 -k 2 -t 28
+b6_marked_dead_weak4 b6 -d 4 -m 3 -f 2 -x 0 -t 28
+b4_cut5 b4 -d 5 -m 1 -t 29
+b4_weak4 b4 -d 4 -m 3 -t 27
+p4_cut5 p4 -d 5 -m 1 -t 28
+p4_weak4 p4 -d 4 -m 3 -t 27
+p4_fail6 p4 -d 6 -m 4 -t 27
+run3_cut5 run3 -d 5 -m 1 -t 29
+run3_weak4 run3 -d 4 -m 3 -t 28
+run3_fail7 run3 -d 7 -m 4 -t 27
+run3_decay7 run3 -d 7 -m 32 -t 27
+run3_outage7 run3 -d 7 -m 16 -t 27
+l1_cut5 l1 -d 5 -m 1 -t 29
+l1_weak4 l1 -d 4 -m 3 -t 28
+l1_decay8 l1 -d 8 -m 32 -t 27
+l1_once8 l1 -d 8 -m 64 -t 27
+l1_read8 l1 -d 8 -m 8 -t 27
+EOF
 fi
 
 if [ "$what" = walks ] || [ "$what" = every ]; then
-    : > "$work/walks.jobs"
-    for pages in 4 6 12 24; do
-        build "w$pages" "$src" $pages -DTRAIL=30000
-        echo "any$pages w$pages 4 $SECS -b 24 -R -d 1000 -i pP -e 1 -m 31"
-        echo "out$pages w$pages 2 $SECS -b 9 -R -d 400 -i pP -e 1 -m 8"
-        echo "decay$pages w$pages 2 $SECS -b 24 -k -R -d 400 -i pP -e 1 -m 4"
-        echo "burst$pages w$pages 4 $SECS -b 7 -R -X 256 -d 400 -i pP"
-        echo "bdecay$pages w$pages 4 $SECS -b 7 -P -R -X 256 -d 400 -i pP -e 1 -m 4"
-        echo "left$pages w$pages 4 $SECS -b 12 -R -Y -d 400 -i pP"
-        echo "silent$pages w$pages 2 $SECS -b 9 -R -d 400 -i pP -e 1 -m 16"
-        PRE=2
-        build "t$pages" "$src" $pages -DTRAIL=30000
-        PRE=0
-        echo "task$pages t$pages 4 $SECS -b 24 -k -R -d 1000 -i pP -T 3 -e 1 -m 31"
-    done >> "$work/walks.jobs"
-    build w48 "$src" 48 -DTRAIL=30000
-    for pages in 12 24 48; do
-        echo "again$pages w$pages 4 $SECS -b 24 -R -a -d 1000 -i pP -e 1 -m 4 -c 0"
-        echo "againany$pages w$pages 4 $SECS -b 24 -R -a -d 1000 -i pP -e 1 -m 63"
-    done >> "$work/walks.jobs"
-    for pages in 6 12; do
-        # shellcheck disable=SC2086
-        build "m$pages" "$src" $pages -DTRAIL=30000 $MULTI
-        echo "many$pages m$pages 4 $SECS -b 24 -R -d 1000 -i pP -e 1 -m 63"
-        echo "magain$pages m$pages 4 $SECS -b 24 -R -a -d 1000 -i pP -e 1 -m 63"
-    done >> "$work/walks.jobs"
-    jobs_run < "$work/walks.jobs"
-    # shellcheck disable=SC2046
-    report $(cut -d' ' -f1 "$work/walks.jobs")
+    build c_w16 "$layer" w16 &
+    build c_w64 "$layer" w64 &
+    wait
+    for v in w16 w64; do for m in 0 1 3 4 8 16 32 64; do for i in 0 1 2; do
+        case $i in
+        0) more="" ;;
+        1) more="-f 2 -x 5" ;;
+        *) more="-x 1 -k 2" ;;
+        esac
+        echo "${v}_m${m}_$i $work/c_$v -m $m $more -w $((SEED + (i * COUNT))) -n $COUNT"
+    done; done; done > "$work/walks"
+    # shellcheck disable=SC2016
+    xargs -P "$JOBS" -L 1 sh -c 'name=$0; out=$(timeout 900 "$@" 2>&1 | tail -3) || true
+        case $out in WALKED*) ;; *) echo "$name: $* FAILED"; echo "$out" ;; esac' \
+        < "$work/walks" > "$work/walks.out"
+    if [ -s "$work/walks.out" ]; then cat "$work/walks.out"; bad=1
+    else echo "walks: $(wc -l < "$work/walks") of $COUNT histories each, WALKED"; fi
 fi
 
 if [ "$what" = faults ] || [ "$what" = every ]; then
-    # <mutant> <pages, m: as the m* jobs> <options>: each is the quickest of the jobs above to find
-    # it. None finds those of NA05: two of the checks they take out cover each other, and here a
-    # page that corrects is never wrong (NP02). tools/fsfuzz does (nand)
-    cat > "$work/list" << END
-NA01_start3 6 -b 8 -S -P -d 2 -i pP -e 1 -m 4
-NA01_nofloor 6 -b 12 -R -Y -d 400 -i pP
-NA01_firstgone 48 -b 24 -R -a -d 1000 -i pP -e 1 -m 4 -c 0
-NA01_midgone 24 -b 24 -R -a -d 1000 -i pP -e 1 -m 4 -c 0
-NA01_prevnamed 6 -b 7 -P -R -X 256 -d 400 -i pP -e 1 -m 4
-NA03_mapunseen 6 -b 8 -S -P -d 2 -i pP
-NA03_nosettle 6 -b 8 -S -P -d 2 -i pP
-NA03_noweak 6 -b 8 -S -P -d 2 -i pP
-NA03_reread 6 -b 8 -P -d 2 -i pP -c 1
-NA03_weakread 6 -b 8 -S -P -d 2 -i pP
-NA04_logopen 6 -b 9 -S -d 2 -i pP -e 1 -m 2 -c 1
-NA06_holes 6 -b 8 -S -P -d 2 -i pP -e 1 -m 4
-NA06_torn 6 -b 8 -S -P -d 2 -i pP
-NA07_markone 6 -b 24 -R -d 1000 -i pP -e 1 -m 31
-NA07_takeout 6 -b 10 -S -d 2 -i pP -e 1 -m 8 -c 1
-NA07_weakhdr 6 -b 8 -S -d 2 -i pP -c 1
-NA12_eraseread 6 -b 8 -S -P -d 3 -i pP -e 1 -m 16 -c 1
-NA14_retire 6 -b 9 -S -d 3 -i pP -e 1 -m 1 -c 1
-NA01_scruberase 6 -b 8 -k -S -P -d 2 -i pP -T 2
-NA12_aheadused 6 -b 8 -k -S -P -d 2 -i pP -T 2
-NA02_last 6m -b 10 -S -P -d 2 -i pP
-NA08_remount 6 -b 8 -S -P -d 3 -i pP -c 1
-NA11_hdrcopy 6 -b 8 -S -P -d 2 -i pP -e 1 -m 4
-NA14_tries 6 -b 8 -S -P -d 2 -i pP -e 1 -m 32
-NA01_begunany 12 -b 9 -R -d 400 -i pP -e 1 -m 16
-END
-    while read -r name pages opts; do
-        patched "$root/unittest/tools/mutants/ssfnand_$name.patch" "$name"
-        case $opts in *-T*) PRE=2 ;; *) PRE=0 ;; esac
-        case $pages in *m) flags=$MULTI ;; *) flags= ;; esac
+    # Each mutant with a Check line, built at once, then searched one by one: found is FOUND, or a
+    # process that a wild access stopped
+    for p in "$root"/unittest/tools/mutants/ssfnand_*.patch; do
+        n=$(basename "$p" .patch)
+        check=$(sed -n 's/^Check: //p' "$p")
+        [ -n "$check" ] || continue
+        mkdir -p "$work/$n/_storage"
+        cp "$root/_storage/ssfnand.c" "$work/$n/_storage/"
+        (cd "$work/$n" && git apply "$p" && build "$n/c" "$work/$n/_storage/ssfnand.c" \
+            "${check%% *}") > "$work/$n/build.txt" 2>&1 &
+    done
+    wait
+    for p in "$root"/unittest/tools/mutants/ssfnand_*.patch; do
+        n=$(basename "$p" .patch)
+        check=$(sed -n 's/^Check: //p' "$p")
+        [ -n "$check" ] || continue
+        want=$(sed -n 's/^Caught-by: //p' "$p")
+        if [ ! -x "$work/$n/c" ]; then echo "$n: DOES NOT BUILD"; bad=1; continue; fi
         # shellcheck disable=SC2086
-        build "f$name" "$work/$name/_storage/ssfnand.c" "${pages%m}" \
-            -DTRAIL=30000 $flags 2> /dev/null
-        echo "$name f$name 2 $((SECS * 2)) $opts"
-    done < "$work/list" > "$work/faults.jobs"
-    jobs_run < "$work/faults.jobs"
-    while read -r name _; do
-        rc=$(cat "$work/$name.rc")
-        if [ "$rc" = 1 ]; then echo "$name: found, as it must be"; continue; fi
-        bad=1
-        echo "$name: NOT FOUND (exit $rc): $(tail -1 "$work/$name.txt")"
-    done < "$work/list"
+        out=$(timeout "$LIMIT" "$work/$n/c" ${check#* } -j "$JOBS" 2>&1 |
+              grep -E '^(FOUND|NOT CLEAN|COMPLETE)' | head -1) || true
+        case "$out" in
+        FOUND* | "NOT CLEAN"*)
+            if [ "$want" = argued ]; then echo "$n: NOW FOUND: $out"; bad=1
+            else echo "$n: found: $(echo "$out" | cut -c1-70)"; fi ;;
+        *)  if [ "$want" = argued ]; then echo "$n: not found, as argued"
+            else echo "$n: NOT FOUND"; bad=1; fi ;;
+        esac
+    done
 fi
-
-if [ $bad = 0 ]; then rm -rf "$work"; echo "fsnandcheck: pass"; else echo "fsnandcheck: FAILED"; fi
-exit $bad
+[ "$bad" -eq 0 ] && echo "fsnandcheck: PASS" || { echo "fsnandcheck: FAIL"; exit 1; }

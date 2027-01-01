@@ -1,0 +1,14 @@
+Control: A sector whose program returned false still takes programs.
+Entry: NA03
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -752,7 +752,6 @@
+                           n) == false)
+     {
+         /* Yes, it may hold anything: no more programs until the sector is erased */
+-        nand->next[sector] = nand->geo.pagesPerBlock;
+         return false;
+     }
+     slot->offset[p] = pos;

@@ -361,14 +361,16 @@ example in `_opt/ssffsr_opt.h`):
 - **Check the port on the part** before first use: [`tools/fsportcheck`](ssffs.md#portcheck), built
   with `SSF_FSPC_FOR_FSR` `1`.
 - **On SLC NAND:** use [`ssfnand`](ssfnand.md) as the port, with `SSF_FSR_PORT_ERASE` as
-  `SSFNANDEraseStart`. Each sector is a virtual sector of the layer, so `SSF_FSR_SECTOR_SIZE` need
+  `SSFNANDErase`. Each sector is a virtual sector of the layer, so `SSF_FSR_SECTOR_SIZE` need
   not match the NAND block; options for NAND are in its [NAND profile](ssfnand.md#ex-profile).
+  - *Each record costs at least one NAND page*, and a block has only so many
+    ([the page budget](ssfnand.md#sizing)). Set `SSF_FSR_WORK_BUF_SIZE` to the longest record with
+    its header and tail, so that a record is one program. If a sector's pages run out before its
+    bytes, that Append returns `DEVICE` and the next one opens the next sector: size the sector
+    for the shortest records to avoid it.
   - *A lost page* costs what decay costs ([Notes](#notes)): its record, the rest of its sector, or the
     sector if it held the header. If it held the only header of a new log, Mount returns
-    `NOT_FORMATTED`. Pump [`SSFNANDTask()`](ssfnand.md#ssfnandtask), which scrubs weak pages.
-  - *`DEVICE` on every Append* after a power cut can mean the layer asks for a remount: check
-    [`SSFNANDIsRemountNeeded()`](ssfnand.md#ssfnandisremountneeded) and mount the layer and its
-    volumes again, as in its [Usage](ssfnand.md#usage).
+    `NOT_FORMATTED`.
 
 <!-- doccheck: include ssffsr.h -->
 ```c

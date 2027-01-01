@@ -244,20 +244,15 @@
 # ssfnand options at the ends of their ranges, or as near as the test's device fits; these rows
 # run only the ssfnand test:
 #
-#   nandpre0, nandpre1       SSF_NAND_PRE_ERASED 0 and 1 (0: the task erases nothing ahead)
-#   nandpre3     SSF_NAND_PRE_ERASED 3 (the most uneven wear)
-#   nandpre65534 SSF_NAND_PRE_ERASED 65534 (the task erases every free block ahead)
-#   nandspare0, nandspare2   SSF_NAND_SPARE_BLOCKS 0 and 2
-#   nandspare32  SSF_NAND_SPARE_BLOCKS 32, the most the test's device holds with two bad blocks
-#   nandspare65533  SSF_NAND_SPARE_BLOCKS 65533 (the test's device is too small: only the refusals
-#                run)
+#   nandloaded1, nandloaded255   SSF_NAND_LOADED_SECTORS 1 and 255 (1: each use of another sector
+#                reads its block again)
 #   nandupper2, nandupper4, nandupper8   ssffs and ssffsr on ssfnand at program units 2, 4 and 8
 #                (the program ssfnand-upper-p16 alone, at that unit; the build runs 1 and 16)
 #   nandparts255 SSF_NAND_MAX_PARTS 255
 #   nandcw1      SSF_NAND_SIM_MAX_CODEWORDS 1 (the test's device then has 1 codeword, not 2)
 #   nanderr1     SSF_NAND_SIM_MAX_ERRORS 1 (the cases that need more bit errors at once are left
 #                out)
-#   nandmin      SSF_NAND_MAX_BLOCKS 40, MAX_PAGES_PER_BLOCK 8, MAX_PAGE_SIZE 512, MAX_SPARE_SIZE
+#   nandmin      SSF_NAND_MAX_BLOCKS 16, MAX_PAGES_PER_BLOCK 8, MAX_PAGE_SIZE 512, MAX_SPARE_SIZE
 #                16, MAX_SECTORS 6: the test's own device exactly
 #   nandmax      SSF_NAND_MAX_BLOCKS 15808, MAX_PAGES_PER_BLOCK 512, MAX_PAGE_SIZE 16384,
 #                MAX_SPARE_SIZE 2048 (the geometry cases then reach the largest device)
@@ -266,7 +261,8 @@
 # run only when named. slow_runs.txt beside this directory has the last results:
 #
 #   fsrexhaust, fsrexhaustp1   the decay test of ssffsr on every bit, in 4 KB sectors (64 KB: over 50 min)
-#   nandupperall  ssffs and ssffsr on ssfnand with a fault at every NAND operation (NUP_STRIDE 1)
+#   nandupperall  ssffs and ssffsr on ssfnand with a fault at every NAND operation (NUP_STRIDE 1,
+#                and the other strides of ssfnand_upper_main.c at 1; read outages at every 7th)
 #
 # The curve / RSA-size combinations and crypto profiles of run.sh (which needs MSBuild on
 # Windows and runs the full suite), here with the targeted tests:
@@ -327,7 +323,7 @@ MLDSA_OFF="SSF_MLDSA_CONFIG_ENABLE_44=0 SSF_MLDSA_CONFIG_ENABLE_65=0 SSF_MLDSA_C
 LMS_SHA256_OFF="SSF_LMS_CONFIG_ENABLE_SHA256_M32=0 SSF_LMS_CONFIG_ENABLE_SHA256_M24=0"
 LMS_SHAKE_OFF="SSF_LMS_CONFIG_ENABLE_SHAKE_M32=0 SSF_LMS_CONFIG_ENABLE_SHAKE_M24=0"
 SLHDSA_SHAKE_OFF="SSF_SLHDSA_CONFIG_ENABLE_SHAKE=0"
-NAND_MIN="SSF_NAND_MAX_BLOCKS=40 SSF_NAND_MAX_PAGES_PER_BLOCK=8 SSF_NAND_MAX_PAGE_SIZE=512"
+NAND_MIN="SSF_NAND_MAX_BLOCKS=16 SSF_NAND_MAX_PAGES_PER_BLOCK=8 SSF_NAND_MAX_PAGE_SIZE=512"
 NAND_MIN="$NAND_MIN SSF_NAND_MAX_SPARE_SIZE=16 SSF_NAND_MAX_SECTORS=6"
 NAND_MAX="SSF_NAND_MAX_BLOCKS=15808 SSF_NAND_MAX_PAGES_PER_BLOCK=512"
 NAND_MAX="$NAND_MAX SSF_NAND_MAX_PAGE_SIZE=16384 SSF_NAND_MAX_SPARE_SIZE=2048"
@@ -443,20 +439,14 @@ nandsimerr1|SSF_NAND_SIM_MAX_ERRORS=1
 nandsimerr257|SSF_NAND_SIM_MAX_ERRORS=257
 nandsimerr65535|SSF_NAND_SIM_MAX_ERRORS=65535
 nandsimcw1|SSF_NAND_SIM_MAX_CODEWORDS=1
-nandpre0|SSF_NAND_PRE_ERASED=0
-nandpre1|SSF_NAND_PRE_ERASED=1
-nandpre3|SSF_NAND_PRE_ERASED=3
-nandpre65534|SSF_NAND_PRE_ERASED=65534
-nandspare0|SSF_NAND_SPARE_BLOCKS=0
-nandspare2|SSF_NAND_SPARE_BLOCKS=2
-nandspare32|SSF_NAND_SPARE_BLOCKS=32
-nandspare65533|SSF_NAND_SPARE_BLOCKS=65533
+nandloaded1|SSF_NAND_LOADED_SECTORS=1
+nandloaded255|SSF_NAND_LOADED_SECTORS=255
 nandupper2|SSF_FS_PROGRAM_UNIT=2 SSF_FSR_PROGRAM_UNIT=2
 nandupper4|SSF_FS_PROGRAM_UNIT=4 SSF_FSR_PROGRAM_UNIT=4
 nandupper8|SSF_FS_PROGRAM_UNIT=8 SSF_FSR_PROGRAM_UNIT=8
 fsrexhaust|SSF_FSR_EXHAUSTIVE_UNIT_TEST=1
 fsrexhaustp1|SSF_FSR_PROGRAM_UNIT=1 SSF_FSR_EXHAUSTIVE_UNIT_TEST=1
-nandupperall|NUP_STRIDE=1
+nandupperall|NUP_STRIDE=1 NUP_FAULT_STRIDE=1 NUP_FAULT_FIRST=0 NUP_PAGE_STRIDE=1 NUP_OUTAGE_STRIDE=7
 nandparts255|SSF_NAND_MAX_PARTS=255
 nandcw1|SSF_NAND_SIM_MAX_CODEWORDS=1
 nanderr1|SSF_NAND_SIM_MAX_ERRORS=1
@@ -593,7 +583,7 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
             continue
         fi
         # A define of the ssfnand-upper test, in no header
-        if [ "$mac" = NUP_STRIDE ]; then
+        if [ "${mac#NUP_}" != "$mac" ]; then
             nf=$d/unittest/$ninja_file
             sed -i.bak "s/^cflags_common = /&-D$mac=$val /" "$nf" && rm -f "$nf.bak"
             grep -q "^cflags_common = -D$mac=$val " "$nf" || bad="$bad $mac"
@@ -658,7 +648,7 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
         fsrenc0)  progs="ssffsr-p1" ;;
         nandupperall) progs="ssfnand-upper-p16 ssfnand-upper-p1" ;;
         fsrcons4) progs="ssffsr-p1 ssfnand-upper-p16" ;;
-        nandpre0|nandupper*) progs="ssfnand-upper-p16" ;;
+        nandloaded1|nandupper*) progs="ssfnand-upper-p16" ;;
     esac
     vt=$TESTS
     case "$name" in

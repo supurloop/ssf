@@ -1,0 +1,16 @@
+Control: Of two runs that hold a byte the earlier one counts.
+Entry: NA01
+Check: std -d 3 -m 1
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -648,7 +648,7 @@
+         {
+             if (slot->len[p] == 0) continue;
+             /* Does this page hold the byte at pos? */
+-            if ((slot->offset[p] <= pos) && ((pos - slot->offset[p]) < slot->len[p]))
++            if ((hit == SSF_NAND_NONE) && (slot->offset[p] <= pos) && ((pos - slot->offset[p]) < slot->len[p]))
+             {
+                 /* Yes, it counts over an earlier one, to the end of its run */
+                 hit = p;

@@ -1,0 +1,16 @@
+Control: An erase keeps the runs of the old block in RAM.
+Entry: NA01
+Check: std -d 3 -m 0
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -820,8 +820,6 @@
+         nand->block[sector] = b;
+         nand->next[sector] = SSF_NAND_START_PAGES;
+         slot = _SSFNANDSlot(nand, sector, &isLoaded);
+-        slot->hasBad = false;
+-        memset(slot->len, 0, sizeof(slot->len));
+         if (old != SSF_NAND_NONE)
+         {
+             (void)SSF_NAND_PORT_ERASE(nand->portCtx, old);

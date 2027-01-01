@@ -1,10 +1,9 @@
 #!/bin/sh
-# Race check of ssffs, ssffsr and ssfnand (spec C12, C15; T10; NAND plan ND13): builds fsrace.c
+# Race check of ssffs, ssffsr and ssfnand (spec C12, C15; T10; ssfnand NA13): builds fsrace.c
 # with ThreadSanitizer at program units 1 and 16 and runs each. Threads share one volume of each
 # module (every public call, Size, Stat and readers included), then each formats, mounts and uses
 # a volume of its own, ssffs and ssffsr, keyed and not, at once. Then builds and runs nandrace.c:
-# two partitions of one ssfnand on two threads, with SSFNANDTask on a third. Any TSan report or
-# assert fails the run.
+# two partitions of one ssfnand on two threads. Any TSan report or assert fails the run.
 #
 # Usage:  tools/fsrace/run.sh [<patch>]   with a patch (as in unittest/tools/mutants), the
 #                                         modules are patched first; the mutant is caught if the

@@ -1,0 +1,15 @@
+Control: A block whose take did not end, with no second start page, is taken as its sector's.
+Entry: NA02
+Check: std -d 4 -m 3 -t 26
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -413,7 +413,6 @@
+             isAny = true;
+         }
+         /* Was the second start page never programmed? Then the take did not end: free */
+-        if (kind1 == SSF_NAND_PAGE_BLANK) continue;
+         /* Has the sector a block of a later take, or of the same one? Then that one stays */
+         if ((nand->block[hdr.sector] != SSF_NAND_NONE) && (hdr.sequence <= best[hdr.sector]))
+         { continue; }

@@ -30,10 +30,11 @@
 /* NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED  */
 /* OF THE POSSIBILITY OF SUCH DAMAGE.                                                            */
 /* --------------------------------------------------------------------------------------------- */
+#include "ssfnand_upper.h"
 #define SSF_FSR_ENABLE_STORAGE_SIM (0u)
 #include "ssfnand.h"
 
 #define SSF_FSR_PORT_READ(ctx, offset, buf, len) SSFNANDRead(ctx, offset, buf, len)
 #define SSF_FSR_PORT_PROGRAM(ctx, offset, data, len) SSFNANDProgram(ctx, offset, data, len)
-#define SSF_FSR_PORT_ERASE(ctx, offset) SSFNANDEraseStart(ctx, offset)
+#define SSF_FSR_PORT_ERASE(ctx, offset) SSFNANDErase(ctx, offset)
 #include "ssffsr.c"

@@ -1,0 +1,15 @@
+Control: A data page carries the sequence, not zeros.
+Entry: NA01
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -259,7 +259,7 @@
+     SSF_REQUIRE((dataOpt != NULL) || (len == 0));
+ 
+     buf = nand->buf;
+-    sequence = (kind == SSF_NAND_KIND_START) ? nand->sequence : 0;
++    sequence = nand->sequence;
+     memset(buf, 0xff, nand->geo.pageSize);
+     memcpy(buf, _SSFNANDPageMagic, sizeof(_SSFNANDPageMagic));
+     buf[SSF_NAND_AT_VERSION] = SSF_NAND_VERSION;

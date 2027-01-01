@@ -838,13 +838,15 @@ static void _SSFNANDSimUTCutProgram(void)
     SSF_ASSERT(_SSFNANDSimUTOutIsFill() == false);
     SSF_ASSERT_TEST(SSFNANDSimPageProgram(&sim, 0, 2, _ssfNANDSimUTData, NULL));
 
-    /* NEARLY_ERASED: reads erased with 1 corrected bit, yet may not be programmed */
+    /* NEARLY_ERASED: reads erased with 1 corrected bit, and takes one more program */
     SSFNANDSimCutAt(&sim, 0, SSF_NAND_SIM_CUT_NEARLY_ERASED);
     SSF_ASSERT(SSFNANDSimPageProgram(&sim, 1, 0, _ssfNANDSimUTData, _ssfNANDSimUTSpare) == false);
     SSFNANDSimPowerOn(&sim);
     SSF_ASSERT(_SSFNANDSimUTRead(&sim, 1, 0, &bits) == SSF_NAND_ECC_CORRECTED);
     SSF_ASSERT(bits == 1);
     SSF_ASSERT(_SSFNANDSimUTOutIsErased());
+    SSF_ASSERT(SSFNANDSimPageProgram(&sim, 1, 0, _ssfNANDSimUTData, NULL));
+    SSF_ASSERT(_SSFNANDSimUTRead(&sim, 1, 0, NULL) == SSF_NAND_ECC_OK);
     SSF_ASSERT_TEST(SSFNANDSimPageProgram(&sim, 1, 0, _ssfNANDSimUTData, NULL));
     SSF_ASSERT(SSFNANDSimPageProgram(&sim, 1, 1, _ssfNANDSimUTData, _ssfNANDSimUTSpare));
 
@@ -872,7 +874,7 @@ static void _SSFNANDSimUTCutProgram(void)
 
     /* Cut ops count as programs only when they take effect */
     SSFNANDSimGetCounters(&sim, &c);
-    SSF_ASSERT((c.programs == 7) && (c.erases == 1));
+    SSF_ASSERT((c.programs == 8) && (c.erases == 1));
     SSFNANDSimDeInit(&sim);
 }
 
@@ -1172,6 +1174,10 @@ static void _SSFNANDSimUTPartEraseReadsErased(void)
     SSFNANDSimPowerOn(&sim);
     SSF_ASSERT(_SSFNANDSimUTRead(&sim, 1, 1, &bits) == SSF_NAND_ECC_CORRECTED);
     SSF_ASSERT((bits == 1) && _SSFNANDSimUTOutIsErased());
+    /* It still reads erased and is the last page used: one more program lands whole */
+    SSF_ASSERT(SSFNANDSimPageProgram(&sim, 1, 1, _ssfNANDSimUTData, _ssfNANDSimUTSpare));
+    SSF_ASSERT(_SSFNANDSimUTRead(&sim, 1, 1, &bits) == SSF_NAND_ECC_OK);
+    SSF_ASSERT((bits == 0) && _SSFNANDSimUTOutIsFill());
     SSF_ASSERT_TEST(SSFNANDSimPageProgram(&sim, 1, 1, _ssfNANDSimUTData, _ssfNANDSimUTSpare));
 
     /* A whole page hidden by an ERASED read fault. A read that shows what it holds: it traps */

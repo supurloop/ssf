@@ -1,0 +1,18 @@
+Control: Mount counts a block with a factory mark as free.
+Entry: NA09
+Check: std -d 3 -m 0 -f 0
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -395,8 +395,8 @@
+     for (b = 0; b < nand->geo.blockCount; b++)
+     {
+         if (_SSFNANDReadPage(nand, b, 0, &kind, &hdr, &isMarked) == false) return false;
+-        nand->blockState[b] = isMarked ? SSF_NAND_BLOCK_MARKED : SSF_NAND_BLOCK_FREE;
+-        if (isMarked || (kind == SSF_NAND_PAGE_BLANK)) continue;
++        nand->blockState[b] = SSF_NAND_BLOCK_FREE;
++        if ( (kind == SSF_NAND_PAGE_BLANK)) continue;
+         if (_SSFNANDReadPage(nand, b, 1, &kind1, &hdr1, NULL) == false) return false;
+         /* Is the first start page lost? */
+         if (kind != SSF_NAND_PAGE_START)

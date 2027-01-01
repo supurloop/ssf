@@ -1,0 +1,24 @@
+Control: A page whose program failed is programmed again by the next program.
+Entry: NA09
+Check: std -d 3 -m 4
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -746,15 +746,12 @@
+     if (slot == NULL) return false;
+     p = nand->next[sector];
+     if (p >= nand->geo.pagesPerBlock) return false;
+-    nand->next[sector]++;
+-    /* Did the page fail? */
+     if (_SSFNANDWritePage(nand, nand->block[sector], p, SSF_NAND_KIND_DATA, sector, pos, data,
+                           n) == false)
+     {
+-        /* Yes, it may hold anything: no more programs until the sector is erased */
+-        nand->next[sector] = nand->geo.pagesPerBlock;
+         return false;
+     }
++    nand->next[sector]++;
+     slot->offset[p] = pos;
+     slot->len[p] = n;
+     return true;

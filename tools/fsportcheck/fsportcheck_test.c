@@ -48,7 +48,7 @@
 #include "ssfnandsim.h"
 #define SSF_FS_PORT_READ(ctx, offset, buf, len) SSFNANDRead(ctx, offset, buf, len)
 #define SSF_FS_PORT_PROGRAM(ctx, offset, data, len) SSFNANDProgram(ctx, offset, data, len)
-#define SSF_FS_PORT_ERASE(ctx, offset) SSFNANDEraseStart(ctx, offset)
+#define SSF_FS_PORT_ERASE(ctx, offset) SSFNANDErase(ctx, offset)
 #else
 /* The port is a wrapper around ssffssim that can add one fault                                  */
 #include "ssffssim.h"
@@ -91,13 +91,15 @@ static void _FSPCTExpect(const char *what, bool isOK, const SSFFSPortCheckResult
 
 #if FSPC_TEST_NAND == 1
 /* --------------------------------------------------------------------------------------------- */
-/* NAND: ssfnand over ssfnandsim, one partition of 5 sectors; the check on sectors 1 to 3.       */
+/* NAND: ssfnand over ssfnandsim, one partition of 5 sectors; the check on sectors 1 to 3. The   */
+/* layer has no page boundaries to wrap at, and a run at each would use up a block's pages: the  */
+/* check runs with a page size of 0, and with programs large enough for the pages of a block.    */
 /* --------------------------------------------------------------------------------------------- */
 #define FSPC_NAND_PAGE (2048u)
 #define FSPC_NAND_SPARE (64u)
 #define FSPC_NAND_PPB (64u)
 #define FSPC_NAND_CODEWORDS (4u)
-#define FSPC_NAND_BLOCKS (5u + SSF_NAND_SPARE_BLOCKS + 3u)
+#define FSPC_NAND_BLOCKS (5u + 4u)
 
 static SSFNANDSim_t _fspctNandSim;
 static SSFNAND_t _fspctNand;
@@ -128,15 +130,10 @@ static void _FSPCTRunAll(void)
     geo.pagesPerBlock = FSPC_NAND_PPB;
     geo.pageSize = FSPC_NAND_PAGE;
     geo.spareSize = FSPC_NAND_SPARE;
-    geo.codewords = FSPC_NAND_CODEWORDS;
-    geo.scrubBits = 2;
     SSF_ASSERT(SSFNANDFormat(&_fspctNand, &_fspctNandSim, &geo, _fspctParts, 1));
     SSF_ASSERT(SSFNANDMount(&_fspctNand, &_fspctNandSim, &geo, _fspctParts, 1));
     isOK = SSFFSPortCheck(SSFNANDGetPart(&_fspctNand, 0), 1u, 0, FSPC_TEST_POLLS, &r);
     _FSPCTExpect("nand, no pages", isOK, &r, SSF_FSPC_OK);
-    isOK = SSFFSPortCheck(SSFNANDGetPart(&_fspctNand, 0), 1u, FSPC_TEST_PAGE, FSPC_TEST_POLLS,
-                          &r);
-    _FSPCTExpect("nand, pages", isOK, &r, SSF_FSPC_OK);
     SSFNANDUnmount(&_fspctNand);
     SSFNANDSimDeInit(&_fspctNandSim);
 }

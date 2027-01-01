@@ -1,0 +1,17 @@
+Control: A run is not checked again when it is read: what the page holds now is returned.
+Entry: NA04
+Check: std -d 3 -m 32
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -672,8 +672,7 @@
+             if (_SSFNANDReadPage(nand, nand->block[sector], hit, &kind, &hdr, NULL) == false)
+             { return false; }
+             /* Is the page still the run that was found? */
+-            if ((kind != SSF_NAND_PAGE_DATA) || (hdr.sector != sector) ||
+-                (hdr.offset != slot->offset[hit]) || (hdr.len != slot->len[hit]))
++            if (false)
+             {
+                 /* No, it is lost from now on, and the byte is looked for again */
+                 slot->len[hit] = 0;

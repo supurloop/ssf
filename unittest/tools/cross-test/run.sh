@@ -9,7 +9,7 @@
 #         --ssffsr (in the same place) does the same for the ssffsr unit test, at program unit
 #         16 with 4 KB sectors and at its defaults (wip/stream_plan.txt 23)
 #         --nand (in the same place) does the same for ssffs and ssffsr over the NAND layer
-#         (wip/nand_layer_plan.txt N06), at the same two pairs of program units
+#         (wip/ssfnand_standard.txt NT07), at the same two pairs of program units
 #         --tests "NAME ..." (in the same place) builds as usual, then links a program that runs
 #         only the named unit test functions, in order (e.g. "SSFHTTPHdrUnitTest
 #         SSFHTTPDUnitTest"; wip/httpd_plan.txt V04)

@@ -10,7 +10,7 @@ never change. A few promises are checked by a tool instead (`tools/deadstack`,
 and are caught by the tool.
 
 The `ssfnand_*` patches do the same for `_storage/ssfnand.c`. Their promises are those of the
-NAND standard (`wip/fs_nand_assurance_spec.txt`); see [ssfnand](#ssfnand) below.
+NAND standard (`wip/ssfnand_standard.txt`); see [ssfnand](#ssfnand) below.
 
 The hostile-image controls in `unittest/tools/fuzz/controls` do the same for the fuzzers.
 
@@ -43,9 +43,8 @@ bytes the ssffs unit test runs only the cases that fit such small halves, and wi
 the ssffsr unit test runs only its case of the shortest records, which catches 10 of the mutants.
 Each of the other three ssffsr builds catches every ssffsr mutant that is caught, but
 `ssffsr_RA12_pad`, which needs a program unit above 1.
-ssfnand is built with its default options, with no spare and no pre-erased block, and with the
-largest blocks and pages; each build catches every ssfnand mutant that is caught, but for
-five in the one with no spare and no pre-erased block ([ssfnand](#ssfnand)).
+ssfnand is built with its default options and with the largest blocks and pages; each build
+catches every ssfnand mutant that is caught ([ssfnand](#ssfnand)).
 
 ## A patch
 
@@ -156,64 +155,34 @@ column names the mutants that survive the unit tests; the sections after the tab
 
 ## ssfnand
 
-89 mutants, each named after the first entry of the NAND standard it breaks. The unit tests catch
-84, each in every build but `ssfnand_NA12_aheadused`, `ssfnand_NA12_aheaddecay`, `ssfnand_NA15_ties`
-and `ssfnand_NA07_aheadoutage`, which need a pre-erased block, and `ssfnand_NA14_erasecache`, which
-the build with no spare block misses, and `tools/fsrace` the 5 without the lock. The table is of first entries.
-Every NA entry has one. For NA17 `unittest/_storage/ssfnand_upper_main.c`, ssffs and ssffsr on the
-layer, fails too with `ssfnand_NA17_append`, and with 26 of the 79 others
-without `lock` in the name that there were on 2026-12-28.
+40 mutants, each named after the first entry of the NAND standard it breaks. The unit test catches
+37, each in both builds, and `tools/fsrace` the 3 without the lock. The table is of first entries.
+`unittest/_storage/ssfnand_upper_main.c`, ssffs and ssffsr on the layer (NA14), fails too with 15
+of the 37.
 
 | Entry | Promise | Mutants | Caught | Survive |
 |---|---|---|---|---|
-| NA01 | Durability | 18 | 18 |  |
-| NA02 | A cut op is done or not done | 1 | 1 |  |
-| NA03 | A cut op is settled before anything is built on it | 7 | 7 |  |
-| NA04 | A failed call changes nothing | 2 | 2 |  |
-| NA05 | No wrong data as success | 3 | 3 |  |
-| NA06 | Programmed data does not turn into erased | 4 | 4 |  |
-| NA07 | Writes come back | 7 | 7 |  |
-| NA08 | A new mount is asked for only when it helps | 1 | 1 |  |
-| NA09 | Mount succeeds | 2 | 2 |  |
-| NA10 | An outage looks like an outage | 3 | 3 |  |
-| NA11 | Damage stays where it is | 1 | 1 |  |
-| NA12 | NAND rules | 5 | 5 |  |
-| NA13 | Reads write nothing | 2 | 2 |  |
-| NA14 | Verify, retire, scrub | 16 | 16 |  |
-| NA15 | Bounded work and even wear | 5 | 5 |  |
-| NA16 | Misuse, crafted flash and threads | 9 | 4 | `ssfnand_NA16_lockerase`, `ssfnand_NA16_lockprogram`, `ssfnand_NA16_lockread`, `ssfnand_NA16_lockremount`, `ssfnand_NA16_locktask` |
-| NA17 | The upper volumes keep their promises | 1 | 1 |  |
-| NP13 | Spare blocks: what Format checks | 2 | 2 |  |
+| NA01 | Durable | 7 | 7 |  |
+| NA02 | What a cut costs | 2 | 2 |  |
+| NA03 | What a failure costs | 3 | 3 |  |
+| NA04 | Never wrong data as good | 6 | 6 |  |
+| NA05 | What decay costs | 2 | 2 |  |
+| NA06 | Writes come back | 2 | 2 |  |
+| NA07 | Mount succeeds, and writes nothing | 1 | 1 |  |
+| NA08 | An outage looks like an outage | 1 | 1 |  |
+| NA09 | NAND rules | 6 | 6 |  |
+| NA10 | Bad blocks are passed over | 2 | 2 |  |
+| NA11 | Wear is spread | 1 | 1 |  |
+| NA12 | Bounded work | 1 | 1 |  |
+| NA13 | Misuse, crafted flash and threads | 6 | 3 | `ssfnand_NA13_lockerase`, `ssfnand_NA13_lockprogram`, `ssfnand_NA13_lockread` |
 
-- `ssfnand_NA16_lock*`: a call without the lock. The unit test has one thread. `tools/fsrace` runs
-  two partitions on two threads with the task on a third, and reports each of the five.
+- `ssfnand_NA13_lock*`: a call without the lock. The unit test has one thread. `tools/fsrace` runs
+  two partitions on two threads, and reports each of the three.
+- NA12's other promises (no heap, no static RAM, stack) are about the build: `tools/fsresources`.
+- NA14 has no mutant of its own: it holds if the entries above do, and its test is the upper
+  modules' own on the layer.
 - `tools/fsnandcheck/run.sh faults` checks that the exhaustive and the random searches of
-  `tools/fsnandcheck` find 25 of the mutants too, among them
-  the faults C3-01 to C3-05, C3-09 and C3-20 of `wip/fs_audit_3.txt` put back.
-
-Changing every comparison, constant, flag and statement of `ssfnand.c`, one at a time, gave 1251
-changes, before the fixes of 2026-12-28. The unit test at its default options catches 1119, 9 do not build and 2 give the same
-code. 121 survive. None is kept here. They fall into these groups:
-
-- Ties, and first or last steps that change nothing: `<` for `<=` between equal counts, epochs or
-  sequences; a loop that also visits one block or sector past the last, whose state is 0; the
-  patrol's count of tries.
-- Values set twice, or that nothing reads: buffers and headers cleared before every field used
-  is written, the unused rest of a page, a change's page count and flags when it has no block.
-- Second guards. A page's kind, epoch and commit are checked where only its place in the block can
-  give another. A block's cached page is forgotten before a program, though the erase before it
-  did so. `SSF_ERROR()` after a search that always finds.
-- `pages < pagesPerBlock` in a program to a sector with no block: a sector's image fits in all but
-  one page, and one program is at most a sector, so it is always true.
-- Port results outside the interface: an ECC result past the enumeration, and a retry that does
-  not set the ECC result. The simulator returns neither.
-- A margin. The rules below have an argument, but no search of `tools/fsnandcheck` found a history
-  that needs them: the epoch and commit stamped on data (one more or less), the floor raised when a
-  session's map is written (the next mount does it too), the block of a map that an outage stopped
-  held, a failed block that a visible map names not marked held in place of failed, and the
-  session no longer settled after a log page failed. All five concern a page that no mount saw; a
-  map of which only one copy is there never counts.
-- Work done twice: a second map or a second move after a first that already did the scrub.
+  `tools/fsnandcheck` find 26 of the mutants too; `tools/fsfuzz` (nandfuzz) finds 20 in a short run.
 
 ## Why the survivors survive
 

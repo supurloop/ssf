@@ -1,974 +1,589 @@
-/* --------------------------------------------------------------------------------------------- */
-/* nandfuzz: random histories of ssfnand calls on a device model of its own, each result checked */
-/* against a model of what each virtual sector may hold. Built and run by tools/fsfuzz/run.sh,   */
-/* which lists the modes and the known limits. ssfnand is unmodified; nandport.h joins it to the */
-/* device below, which is not ssfnandsim: a page that a cut hit is read differently from one     */
-/* power cycle, or one read, to the next, and the device traps every use a NAND part forbids.    */
-/* --------------------------------------------------------------------------------------------- */
+/* nandfuzz: random histories of an unmodified ssfnand.c at full geometry, on a NAND model of its  */
+/* own, against what wip/ssfnand_standard.txt lets each byte read (NT08). run.sh builds it.        */
+/*                                                                                                */
+/* Two partitions; programs of any length, across sectors too; one class of fault in a history    */
+/* (-m): 0 none, 1 power cuts, 2 a program or erase that reports failure, 4 port outages, 8 a     */
+/* read that does not correct, once, 16 a page that decays. Two blocks have a factory mark, and   */
+/* in half of the histories one block stops working at some time. As an upper volume does, the    */
+/* history erases a sector that a fault touched before it programs it again, and a new fault      */
+/* other than a cut waits for that.                                                               */
+/*                                                                                                */
+/* Of the layer this file knows the header of a page and the field SSFNAND_t.block.               */
 #include <stdio.h>
 #include <stdlib.h>
-#include <stdarg.h>
 #include <string.h>
 #include <setjmp.h>
-#include "ssfport.h"
-#include "ssfnand.h"
+#include <stdint.h>
+#include <stdbool.h>
 
-/* Mode bits, added up */
-#define M_CUT      1     /* power cuts */
-#define M_FAIL     2     /* program and erase failures of five kinds */
-#define M_OUTAGE   4     /* reads that return false, 1 to 5 in a row; a program or erase too */
-#define M_ECC      8     /* corrected bits, and single reads that do not correct */
-#define M_HIDE     16    /* a cut page reads erased at some power cycles */
-#define M_FADE     32    /* a cut page that reads good stops reading within a mount */
-#define M_DECAY    64    /* pages that no longer correct */
-#define M_SEQEND   128   /* the page sequence near its end */
-#define M_GENEND   256   /* the map's epoch near its end, as only crafted flash has it */
-#define M_REDRAW   512   /* a cut page may change at any read */
-#define M_BAD      1024  /* a factory bad block and a worn one */
-#define M_TIGHT    2048  /* as few blocks as Format accepts, or a few more */
+#ifndef PAGE
+#define PAGE 2048
+#endif
+#ifndef PAGES
+#define PAGES 64
+#endif
+#define BLOCKS 48
+#define SPARE 64
+#define BBM 5
+#define PAYLOAD (PAGE - 32)
+#define S0 6
+#define S1 5
+#define SECTORS (S0 + S1)
+#if PAGE >= 2048
+#define SIZE0 65536u
+#define SIZE1 4096u
+#else
+#define SIZE0 8192u
+#define SIZE1 1024u
+#endif
+#define BYTES ((S0 * SIZE0) + (S1 * SIZE1))
+#if (SSF_NAND_MAX_BLOCKS != BLOCKS) || (SSF_NAND_MAX_PAGES_PER_BLOCK != PAGES) || \
+    (SSF_NAND_MAX_PAGE_SIZE != PAGE) || (SSF_NAND_MAX_SPARE_SIZE != SPARE) || \
+    (SSF_NAND_MAX_SECTORS < SECTORS) || (SSF_NAND_MAX_PARTS < 2)
+#error Build with the limits of the layer at the sizes of this device: see run.sh.
+#endif
 
-#define PAGE   SSF_NAND_MAX_PAGE_SIZE
-#define SPARE  SSF_NAND_MAX_SPARE_SIZE
-#define MAXB   SSF_NAND_MAX_BLOCKS
-#define MAXP   SSF_NAND_MAX_PAGES_PER_BLOCK
-#define MAXS   SSF_NAND_MAX_SECTORS
-#define HDRS   30u                   /* A page header copy */
-#define PAYL   (PAGE - (2u * HDRS) - (2u * (uint32_t)NS)) /* Sector bytes of a page */
-#define SECMAX ((MAXP - 1u) * PAGE)  /* No sector of a history is larger */
-#define COUNTMAX 0xfff00000ul         /* ssfnand.c's SSF_NAND_COUNT_MAX */
-#define MAXC   32                    /* Images a sector may hold at most */
-#define ECCB   4                     /* Bits a codeword corrects */
+enum { M_CUT = 1, M_FAIL = 2, M_OUTAGE = 4, M_ONCE = 8, M_DECAY = 16 };
+enum { ST_ERASED, ST_GOOD, ST_BAD, ST_WEAK, ST_WEAK_BLANK };
 
-/* What the device holds in a page, and how a page that a cut hit reads for now */
-enum { ST_ERASED, ST_GOOD, ST_CUT };
-enum { LK_CLEAN, LK_BLANKC, LK_UNC, LK_GOOD, LK_GOODC, LK_PART };
+/* The device */
+static uint8_t flash[BLOCKS][PAGES][PAGE];
+static uint8_t state[BLOCKS][PAGES];
+static uint8_t isDirty[BLOCKS];        /* Its last erase was cut or failed */
+static uint8_t isMarked[BLOCKS];
+static int deadBlock, deadKind;        /* -1: none. 1: erases fail; 2: programs fail */
+static unsigned long reads, writes;
 
-typedef struct
-{
-    uint8_t d[PAGE];
-    uint8_t st;
-    uint8_t look;
-    uint8_t nerr;                    /* Corrected bits a read reports */
-    uint8_t unc;                     /* Does not correct */
-    uint32_t seed;                   /* Of the bytes it reads when it does not correct */
-} Pg_t;
-
-/* ------------------------------------------------------------------------------------------ */
-/* Globals                                                                                     */
-static Pg_t pg[MAXB][MAXP];
-static int hi[MAXB];                 /* Highest programmed page, -1 none */
-static uint8_t weak[MAXB];           /* Its erase was cut or failed: no program before another */
-static uint8_t fbad[MAXB], worn[MAXB];
-static uint8_t isHit[MAXB];          /* A cut or an outage hit it */
-static uint32_t hitEpoch[MAXB];      /* Of the page it hit, or of the newest whole map */
-static int B, P, CW, isBits;
-static long opCount, readCount, cutAt, failAt, outAt, eccAt, outOp; /* outOp: starts an outage */
-static int failKind, failBudget, outLen;
-static int lostBlocks;               /* Failed so far */
-static int outsRow;                  /* Outages since an acknowledged write */
-static int unsureMax;                /* Most UnsureBlocks() at a cut since then */
-static int cutsRow;                  /* Cuts since then: two can hit one block (NP13) */
-static uint32_t firmEpoch;           /* Of the newest map whose first four copies are good */
-static unsigned long outHits;
+/* Faults armed for the call that runs now */
+static int cutAt, failAt, onceAt;      /* Port write or read of the call to strike; -1: none */
+static int outageAt;                   /* Port op of the call from which nothing answers; -1: none */
+static int callOps, callWrites, callReads;
+static bool isFaulted;                 /* A write of this call was cut, failed or not answered */
+static bool isLoose;                   /* A read did not correct: reads may fail until a mount */
 static jmp_buf cutJmp;
-static int inCall;
+
+/* What each byte may read */
+static uint8_t now[BYTES], other[BYTES];
+static uint8_t hasOther[BYTES], mayFF[BYTES], mayFail[BYTES], isWritten[BYTES];
+static int used[SECTORS];              /* Pages of the sector's block in use; 0: no block yet */
+static uint8_t isTouched[SECTORS];     /* A fault touched it: erase before a program */
+static uint8_t buf[200000];
+static uint8_t back[200000];
 
 static SSFNAND_t nand;
-static SSFNANDGeometry_t geo;
-static SSFNANDPartConfig_t parts[2];
-static int nparts, NS;
-static uint32_t ssize[MAXS];
-static int spart[MAXS], sidx[MAXS];
-static uint8_t view[MAXS][SECMAX];   /* What the sector read at the mount, with the writes since */
-static uint8_t viewKnown[MAXS];
-static uint8_t cand[MAXS][MAXC][SECMAX]; /* Every image the next mount may show */
-static uint8_t candNew[MAXS][MAXC];  /* Added since the mount: an acknowledged write keeps it */
-static int ncand[MAXS];
-static uint8_t ambOld[MAXS];         /* More than one image at the mount */
-static uint8_t failOK[MAXS];         /* A read may fail until a write is acknowledged */
-/* Bytes a decay may make read false until they are programmed or the sector is erased: LOST; or  */
-/* once the sector has moved to a new block: LOST_MOVED (NA11)                                    */
-#define LOST       1
-#define LOST_MOVED 2
-static uint8_t lost[MAXS][SECMAX];
-static uint32_t ackSeq;              /* Highest sequence on the device at the last good write */
-static int isAcked;                  /* A write of this mount was acknowledged */
+static const SSFNANDGeometry_t geo = { BLOCKS, PAGES, PAGE, SPARE, BBM };
+static const SSFNANDPartConfig_t parts[2] = { { S0, SIZE0 }, { S1, SIZE1 } };
+static int optMode, optTrace;
+static unsigned rng;
+static long history, step;
 
-static uint32_t rs, seed0;
-static int mode, verbose;
-static long step;
-static int isDone, isEnd;
-static uint8_t rbuf[SECMAX * 3u], data[SECMAX], after[SECMAX];
-static unsigned long sOps, sCuts, sMounts, sRemounts, sDecays, sEnded, sPrograms, sErases, sReads;
-
-static uint32_t rnd(void) { rs ^= rs << 13; rs ^= rs >> 17; rs ^= rs << 5; return rs; }
-static uint32_t rn(uint32_t n) { return rnd() % n; }
-
-/* ------------------------------------------------------------------------------------------ */
-/* Trace and failure                                                                           */
-#define TR_N 400
-static char tr[TR_N][200];
-static unsigned long trn;
-static void T(const char *fmt, ...)
+static unsigned Rand(void)
 {
-    va_list ap;
-    va_start(ap, fmt); vsnprintf(tr[trn % TR_N], sizeof(tr[0]), fmt, ap); va_end(ap);
-    if (verbose) printf("%s\n", tr[trn % TR_N]);
-    trn++;
+    rng = (rng * 1103515245u) + 12345u;
+    return rng >> 8;
 }
-static void Die(const char *fmt, ...)
+
+__attribute__((noreturn)) static void Fail(const char *what)
 {
-    va_list ap;
-    unsigned long i;
-    for (i = (trn > TR_N) ? trn - TR_N : 0; !verbose && (i < trn); i++)
-    { printf("  %s\n", tr[i % TR_N]); }
-    printf("FAIL: "); va_start(ap, fmt); vprintf(fmt, ap); va_end(ap);
-    printf("\nconfig: seed=%u mode=%d step=%ld B=%d P=%d CW=%d parts=%d sectors=%d scrub=%u\n",
-           seed0, mode, step, B, P, CW, nparts, NS, geo.scrubBits);
-    isDone = 1;
-    exit(2);
+    printf("FOUND: %s; history %ld, step %ld. Step by step: -m %d -S %ld -n 1 -o %ld -v\n", what,
+           history, step, optMode, history, step + 1);
+    exit(1);
 }
-static void AtExit(void)
-{ if (!isDone) Die("exit without completion (library assert above?)"); }
 
-/* ------------------------------------------------------------------------------------------ */
-/* Device model                                                                                */
-static uint32_t Nx(uint32_t *s) { *s ^= *s << 13; *s ^= *s >> 17; *s ^= *s << 5; return *s; }
-
-/* The bytes of a cut page that does not correct: the program landed in part, in five ways */
-static void TornData(const Pg_t *p, uint8_t *out)
+void SSFPortAssert(const char *fileStr, unsigned int line)
 {
-    uint32_t s = p->seed | 1u, i, n, last = PAGE - (PAGE / (uint32_t)CW);
-    memset(out, 0xff, PAGE);
-    switch (p->seed % 5u)
+    printf("trap at %s:%u\n", fileStr, line);
+    Fail("TRAP (NA13)");
+}
+
+static void Garbage(int b, int p)
+{
+    int i;
+    for (i = 0; i < PAGE; i++) flash[b][p][i] = (uint8_t)Rand();
+    flash[b][p][0] &= 0x7fu;
+}
+
+/* ---------------------------------------------------------------------------------------------- */
+/* The port                                                                                       */
+/* ---------------------------------------------------------------------------------------------- */
+bool DevRead(uint16_t b, uint16_t p, uint8_t *dataOut, uint8_t *spareOut, SSFNANDEcc_t *eccOut)
+{
+    int st = state[b][p];
+    bool isGood;
+
+    if ((b >= BLOCKS) || (p >= PAGES)) Fail("a read outside the device (NA13)");
+    reads++;
+    /* In an outage a call may fail for a read alone */
+    if ((outageAt >= 0) && (callOps++ >= outageAt)) { isFaulted = true; return false; }
+    memset(spareOut, 0xff, SPARE);
+    *eccOut = ((Rand() % 5u) == 0) ? SSF_NAND_ECC_CORRECTED : SSF_NAND_ECC_OK;
+    if (isMarked[b])
     {
-    case 0: n = Nx(&s) % PAGE; memcpy(out, p->d, n); break;
-    case 1: for (i = 0; i < PAGE; i++) out[i] = (uint8_t)(p->d[i] | Nx(&s)); break;
-    case 2:
-        memcpy(out, p->d, PAGE);
-        for (i = 0; i < 6u; i++) { n = Nx(&s) % PAGE; out[n] |= (uint8_t)(1u << (Nx(&s) % 8u)); }
-        break;
-    case 3: n = HDRS + (Nx(&s) % 40u); memcpy(out, p->d, n); break;      /* Header copy A only */
-    default:                                                            /* Header copy B only */
-        n = HDRS + (Nx(&s) % 8u);
-        if (CW == 1) last = PAGE - HDRS;
-        n = SSF_MIN(n, PAGE - last);
-        memcpy(&out[last], &p->d[last], n);
-        break;
+        memset(dataOut, 0xff, PAGE);
+        spareOut[BBM] = 0;
+        return true;
     }
-}
-/* The bytes of a decayed page: some bits wrong, one header copy left, or nothing */
-static void DecayData(const Pg_t *p, uint8_t *out)
-{
-    uint32_t s = (p->seed * 2654435761u) | 1u, i, n;
-    memcpy(out, p->d, PAGE);
-    if ((p->seed & 3u) == 0)
-    { for (i = 0; i < 10u; i++) { n = Nx(&s) % PAGE; out[n] ^= (uint8_t)(1u << (Nx(&s) % 8u)); } }
-    else if ((p->seed & 3u) == 1u)
+    isGood = (st == ST_GOOD) || (((st == ST_WEAK) || (st == ST_WEAK_BLANK)) && (Rand() % 2u));
+    /* Is this the read that does not correct, once? */
+    if ((onceAt >= 0) && (callReads++ == onceAt) && (st == ST_GOOD))
     {
-        for (i = HDRS; i < (PAGE - (PAGE / (uint32_t)CW)); i++) out[i] ^= (uint8_t)Nx(&s);
-        if (CW == 1) { for (i = 0; i < 6u; i++) out[30u + (Nx(&s) % 400u)] ^= 1; }
-        n = (p->seed & 4u) ? 0 : (CW == 1) ? PAGE - HDRS : PAGE - (PAGE / (uint32_t)CW);
-        for (i = 0; i < HDRS; i++) out[n + i] ^= (uint8_t)(1u + (Nx(&s) % 255u));
+        isGood = false;
+        isLoose = true;
+        onceAt = -1;
     }
-    else { for (i = 0; i < PAGE; i++) out[i] ^= (uint8_t)Nx(&s); }
-}
-/* Draws how a cut page reads from now on: any way, at any time (D2, D3)                         */
-static void DrawLook(Pg_t *p)
-{
-    uint32_t r = rn(100);
-    if ((mode & M_HIDE) && (r < 35u)) { p->look = (r < 25u) ? LK_CLEAN : LK_BLANKC; return; }
-    r = rn(100);
-    p->look = (r < 45u) ? LK_UNC : (r < 80u) ? LK_GOOD : (r < 95u) ? LK_GOODC : LK_PART;
-}
-static void CutPage(Pg_t *p, const uint8_t *src)
-{
-    if (src != NULL) memcpy(p->d, src, PAGE);
-    p->st = ST_CUT; p->seed = rnd(); p->nerr = 0; p->unc = 0;
-    DrawLook(p);
-}
-/* An image page of sector s is written: the holes of its old block are holes of the new one */
-static void LostMove(int s)
-{
-    uint32_t i;
-    for (i = 0; i < ssize[s]; i++) { if (lost[s][i] & LOST_MOVED) lost[s][i] |= LOST; }
-}
-/* Is a byte of [off, off + len) of sector s one a decay may hide? */
-static int IsLost(int s, uint32_t off, uint32_t len)
-{
-    for (; len > 0; len--, off++) { if (lost[s][off] & LOST) return 1; }
-    return 0;
-}
-/* In a page's header */
-static uint32_t Epoch(const Pg_t *p)
-{ uint32_t v; memcpy(&v, &p->d[4], sizeof(v)); return v; }
-
-static void Hit(uint16_t b, const uint8_t *src)
-{ isHit[b] = 1; memcpy(&hitEpoch[b], &src[4], sizeof(hitEpoch[b])); }
-
-/* Does the op or the read counted now reach the one armed? */
-static int Fires(long *at, long now)
-{
-    if ((*at < 0) || (now < *at)) return 0;
-    *at = -1;
-    return 1;
-}
-
-/* No read is answered now, so no program or erase is either */
-static int IsOut(void)
-{ return (outAt >= 0) && ((readCount + 1) >= outAt) && ((readCount + 1) < (outAt + outLen)); }
-
-bool DevRead(void *ctx, uint16_t b, uint16_t page, uint8_t *dataOut, uint8_t *spareOut,
-             SSFNANDEcc_t *eccOut, uint8_t *bitsOut)
-{
-    Pg_t *p;
-    uint32_t i;
-    int bits = 0;        /* Corrected; -1: does not correct */
-
-    (void)ctx;
-    if ((b >= B) || (page >= P)) Die("read out of range %u/%u", b, page);
-    readCount++;
-    p = &pg[b][page];
-    if ((outAt >= 0) && (readCount >= outAt))
+    if (st == ST_ERASED) memset(dataOut, 0xff, PAGE);
+    else if (isGood && (st == ST_WEAK_BLANK)) memset(dataOut, 0xff, PAGE);
+    else if (isGood) memcpy(dataOut, flash[b][p], PAGE);
+    else
     {
-        if (readCount < (outAt + outLen))
-        {
-            /* A failed read leaves other bytes in the buffers, and a good result (T03) */
-            if (readCount == outAt) outsRow++;
-            outHits++;
-            memset(dataOut, (outHits & 1u) ? 0xff : 0x00, PAGE);
-            memset(spareOut, 0xff, SPARE);
-            *eccOut = SSF_NAND_ECC_OK;
-            if (bitsOut != NULL) *bitsOut = 0;
-            return false;
-        }
-        outAt = -1;
+        memcpy(dataOut, flash[b][p], PAGE);
+        dataOut[Rand() % PAGE] ^= (uint8_t)(1u << (Rand() % 8u));
+        dataOut[0] &= 0x7fu;
+        *eccOut = SSF_NAND_ECC_UNCORRECTABLE;
     }
-    memset(spareOut, fbad[b] ? 0 : 0xff, SPARE);
-    if (fbad[b]) memset(dataOut, 0, PAGE);
-    else if (Fires(&eccAt, readCount))
-    {
-        for (i = 0; i < PAGE; i++) dataOut[i] = (uint8_t)rnd();
-        if (rn(2)) memcpy(dataOut, p->d, 100);
-        bits = -1;
-    }
-    else if (p->st == ST_CUT)
-    {
-        if ((mode & M_REDRAW) && inCall && (rn(8) == 0)) DrawLook(p);
-        if ((mode & M_FADE) && inCall && ((p->look == LK_GOOD) || (p->look == LK_GOODC)) &&
-            (rn(40) == 0)) p->look = LK_UNC;
-        if (p->look <= LK_BLANKC)
-        { memset(dataOut, 0xff, PAGE); bits = (p->look == LK_BLANKC) ? 1 : 0; }
-        else if ((p->look == LK_UNC) || (p->look == LK_PART))
-        {
-            TornData(p, dataOut);
-            bits = (p->look == LK_UNC) ? -1 : (p->seed & 64u) ? 0 : 2;
-        }
-        else
-        {
-            memcpy(dataOut, p->d, PAGE);
-            bits = (p->look == LK_GOODC) ? (int)(1u + (p->seed % ECCB)) : 0;
-        }
-    }
-    else if (p->st == ST_ERASED) { memset(dataOut, 0xff, PAGE); bits = p->nerr; }
-    else if (p->unc) { DecayData(p, dataOut); bits = -1; }
-    else { memcpy(dataOut, p->d, PAGE); bits = p->nerr; }
-
-    /* D12: the spare of a page that does not correct shows up to 3 clear bits in a byte */
-    if ((bits < 0) && !fbad[b])
-    {
-        for (i = 0; i < SPARE; i++)
-        { spareOut[i] = (uint8_t)~((1u << rn(8)) | (1u << rn(8)) | (1u << rn(8))); }
-    }
-    *eccOut = (bits < 0) ? SSF_NAND_ECC_UNCORRECTABLE :
-              (bits > 0) ? SSF_NAND_ECC_CORRECTED : SSF_NAND_ECC_OK;
-    if (bitsOut != NULL)
-    { *bitsOut = ((bits < 0) || ((bits > 0) && !isBits)) ? 0xff : (uint8_t)bits; }
-    if (verbose > 1) printf("    R %u/%u st%u look%u bits %d\n", b, page, p->st, p->look, bits);
+    if (optTrace > 1) printf("        read b%d p%d: %d\n", b, p, (int)*eccOut);
     return true;
 }
 
-bool DevProgram(void *ctx, uint16_t b, uint16_t page, const uint8_t *src, const uint8_t *spare)
+static void CheckProgram(int b, int p)
 {
-    Pg_t *p;
-    int kind;
+    int q;
 
-    (void)ctx;
-    if ((b >= B) || (page >= P)) Die("program out of range %u/%u", b, page);
-    if (spare != NULL) Die("DR08: spare programmed");
-    if (fbad[b]) Die("DR08: program of factory bad block %u", b);
-    p = &pg[b][page];
-    if (p->st != ST_ERASED) Die("DR01: program of used page %u/%u", b, page);
-    if ((int)page <= hi[b]) Die("DR02: program of %u/%u, highest used is %d", b, page, hi[b]);
-    if (weak[b]) Die("plan 8.4: program into block %u, whose erase was cut", b);
-    opCount++; sPrograms++;
-    hi[b] = page;
-    if (src[0] == 'I') LostMove(src[2]);
-    if (Fires(&cutAt, opCount))
+    if ((b >= BLOCKS) || (p >= PAGES)) Fail("a program outside the device (NA13)");
+    if (isMarked[b]) Fail("MARKED (NA09: a block with a factory mark programmed)");
+    if (state[b][p] != ST_ERASED) Fail("TWICE (NA09: a page programmed twice)");
+    for (q = p + 1; q < PAGES; q++)
+    { if (state[b][q] != ST_ERASED) Fail("ORDER (NA09: a page programmed below a later one)"); }
+    if (isDirty[b]) Fail("DIRTY (NA09: a program in a block whose erase was cut or failed)");
+}
+
+bool DevProgram(uint16_t b, uint16_t p, const uint8_t *data)
+{
+    unsigned r = Rand() % 6u;
+
+    writes++;
+    if ((outageAt >= 0) && (callOps++ >= outageAt)) { isFaulted = true; return false; }
+    CheckProgram(b, p);
+    if (optTrace) printf("        program b%d p%d\n", b, p);
+    memcpy(flash[b][p], data, PAGE);
+    /* A cut or a failure leaves nothing, all of it, or a page that reads bad; a cut also one that */
+    /* reads now this now that, or one with a wrong bit                                            */
+    if ((callWrites == cutAt) || (callWrites == failAt) || ((b == deadBlock) && (deadKind == 2)))
     {
-        if (rn(8) != 0) CutPage(p, src);   /* else no effect at all */
-        Hit(b, src);
-        T("    P %u/%u CUT st%u look%u kind %c sector %u", b, page, p->st, p->look, src[0], src[2]);
-        longjmp(cutJmp, 1);
-    }
-    if (IsOut())
-    {
-        T("    P %u/%u in the outage", b, page);
-        Hit(b, src);
-        CutPage(p, src);
+        isFaulted = true;
+        if ((callWrites != cutAt) && (r > 2u)) r = 2u;
+        if (r == 1u) state[b][p] = ST_GOOD;
+        else if (r == 2u) { state[b][p] = ST_BAD; Garbage(b, p); }
+        else if (r == 3u) state[b][p] = ST_WEAK;
+        else if (r == 4u) state[b][p] = ST_WEAK_BLANK;
+        /* Or one that the ECC passes with a wrong bit: only the CRC tells */
+        else if (r == 5u)
+        {
+            state[b][p] = ST_GOOD;
+            flash[b][p][Rand() % PAGE] ^= (uint8_t)(1u << (Rand() % 8u));
+        }
+        if (optTrace)
+        { printf("        ... %s, left as %u\n", (callWrites == cutAt) ? "cut" : "failed", r); }
+        if (callWrites++ == cutAt) longjmp(cutJmp, 1);
         return false;
     }
-    if (worn[b] || Fires(&failAt, opCount))
-    {
-        if (!worn[b]) lostBlocks++;
-        kind = worn[b] ? 0 : failKind;
-        T("    P %u/%u FAIL kind %d", b, page, kind);
-        /* 0 torn, 1 late, 2 no error but bad, 3 no error and no effect, 4 no effect */
-        if (kind == 0) CutPage(p, src);
-        if (kind > 2) return kind == 3;
-        memcpy(p->d, src, PAGE);
-        p->st = ST_GOOD; p->nerr = 0; p->unc = (kind != 1);
-        if (kind == 2) p->seed = rnd();
-        return kind == 2;
-    }
-    if (Fires(&outOp, opCount))
-    {
-        /* The page as a cut leaves it, whole or untouched; then the reads fail */
-        kind = (int)rn(3);
-        T("    P %u/%u OUTAGE kind %d", b, page, kind);
-        Hit(b, src);
-        if (kind == 0) CutPage(p, src);
-        if (kind == 1)
-        { memcpy(p->d, src, PAGE); p->st = ST_GOOD; p->nerr = 0; p->unc = 0; p->seed = rnd(); }
-        outAt = readCount + 1; outLen = 1 + (int)rn(5); outHits++;
-        return false;
-    }
-    memcpy(p->d, src, PAGE);
-    p->st = ST_GOOD; p->nerr = 0; p->unc = 0; p->seed = rnd();
-    if ((src[0] == 'M') && (page == 3u) && (pg[b][0].st == ST_GOOD) && (pg[b][1].st == ST_GOOD) &&
-        (pg[b][2].st == ST_GOOD) && (Epoch(p) > firmEpoch)) firmEpoch = Epoch(p);
-    if (verbose) printf("    P %u/%u kind %c sector %u\n", b, page, src[0], src[2]);
+    callWrites++;
+    state[b][p] = ST_GOOD;
     return true;
 }
 
-/* An erase that was cut or failed: each page kept, erased or torn */
-static void PartErase(uint16_t b)
+bool DevErase(uint16_t b)
 {
-    uint32_t r;
-    int i;
-    for (i = 0; i < P; i++)
-    {
-        r = rn(3);
-        if (r == 1u) { pg[b][i].st = ST_ERASED; pg[b][i].nerr = 0; pg[b][i].unc = 0; }
-        else if ((r == 2u) && (pg[b][i].st != ST_ERASED)) CutPage(&pg[b][i], NULL);
-    }
-    weak[b] = 1;
-}
-bool DevErase(void *ctx, uint16_t b)
-{
-    int i;
+    unsigned r;
+    int p;
+    bool isCut = callWrites == cutAt;
 
-    (void)ctx;
-    if (b >= B) Die("erase out of range %u", b);
-    if (fbad[b]) Die("DR08: erase of factory bad block %u", b);
-    opCount++; sErases++;
-    if (Fires(&cutAt, opCount))
+    writes++;
+    if ((outageAt >= 0) && (callOps++ >= outageAt)) { isFaulted = true; return false; }
+    if (b >= BLOCKS) Fail("an erase outside the device (NA13)");
+    if (isMarked[b]) Fail("MARKED (NA09: a block with a factory mark erased)");
+    if (optTrace) printf("        erase b%d\n", b);
+    if (isCut || (callWrites == failAt) || ((b == deadBlock) && (deadKind == 1)))
     {
-        if (rn(6) != 0) PartErase(b);
-        isHit[b] = 1; hitEpoch[b] = firmEpoch;
-        T("    E %u CUT", b);
-        longjmp(cutJmp, 1);
-    }
-    if (IsOut() || Fires(&outOp, opCount))
-    {
-        /* Nothing is erased, or part: that says nothing of the block (NA07) */
-        T("    E %u OUTAGE", b);
-        if (outAt < 0) { outAt = readCount + 1; outLen = 1 + (int)rn(5); }
-        outHits++;
-        if (rn(2)) PartErase(b);
-        isHit[b] = 1; hitEpoch[b] = firmEpoch;
-        return false;
-    }
-    if (worn[b] || Fires(&failAt, opCount))
-    {
-        if (!worn[b]) lostBlocks++;
-        if (!worn[b] && (failKind == 3))
+        isFaulted = true;
+        /* Each page as before, erased or bad */
+        for (p = 0; p < PAGES; p++)
         {
-            /* No error, and part or nothing erased: pages that read good are kept, or not */
-            T("    E %u SILENT", b);
-            for (i = 0; i < P; i++)
+            r = Rand() % 3u;
+            if (r == 1u) state[b][p] = ST_ERASED;
+            else if ((r == 2u) && (state[b][p] != ST_ERASED))
             {
-                if ((pg[b][i].st == ST_GOOD) && !pg[b][i].unc && rn(2)) continue;
-                pg[b][i].st = ST_ERASED; pg[b][i].nerr = 0; pg[b][i].unc = 0;
+                state[b][p] = ST_BAD;
+                Garbage(b, p);
             }
-            hi[b] = -1; weak[b] = 0; isHit[b] = 0;
-            return true;
         }
-        T("    E %u FAIL", b);
-        if (rn(2)) PartErase(b);
+        isDirty[b] = 1;
+        if (optTrace) printf("        ... %s\n", isCut ? "cut" : "failed");
+        callWrites++;
+        if (isCut) longjmp(cutJmp, 1);
         return false;
     }
-    for (i = 0; i < P; i++) { pg[b][i].st = ST_ERASED; pg[b][i].nerr = 0; pg[b][i].unc = 0; }
-    hi[b] = -1; weak[b] = 0; isHit[b] = 0;
-    if (verbose) printf("    E %u\n", b);
+    callWrites++;
+    memset(state[b], ST_ERASED, PAGES);
+    isDirty[b] = 0;
     return true;
 }
 
-/* ------------------------------------------------------------------------------------------ */
-/* Model                                                                                       */
-static int FindCand(int s, const uint8_t *img)
+/* ---------------------------------------------------------------------------------------------- */
+/* What the bytes may read                                                                        */
+/* ---------------------------------------------------------------------------------------------- */
+static uint32_t SectorSize(int s) { return (s < S0) ? SIZE0 : SIZE1; }
+static uint32_t SectorAt(int s)
 {
-    int i;
-    for (i = 0; i < ncand[s]; i++) { if (memcmp(cand[s][i], img, ssize[s]) == 0) return i; }
-    return -1;
+    return (s < S0) ? ((uint32_t)s * SIZE0) : ((S0 * SIZE0) + ((uint32_t)(s - S0) * SIZE1));
 }
-static void AddCand(int s, const uint8_t *img)
-{
-    int i = FindCand(s, img);
-    if (i < 0)
-    {
-        if (ncand[s] >= MAXC) Die("MODEL: sector %d may hold more than %d images", s, MAXC);
-        i = ncand[s]++;
-        memcpy(cand[s][i], img, ssize[s]);
-    }
-    candNew[s][i] = 1;
-}
-static void SetCand(int s, const uint8_t *img)
-{ memcpy(cand[s][0], img, ssize[s]); ncand[s] = 1; candNew[s][0] = 0; }
 
-static bool Read(int s, uint32_t off, uint8_t *out, uint32_t len)
+/* A fault touched the sector: what it never programmed may not read, and it is erased next */
+static void Touch(int s)
 {
-    bool r;
-    inCall = 1;
-    r = SSFNANDRead(SSFNANDGetPart(&nand, (uint8_t)spart[s]), ((uint32_t)sidx[s] * ssize[s]) + off,
-                    out, len);
-    inCall = 0;
-    return r;
-}
-/* May a read of len bytes at off of sector s fail, with outHits outages before it? */
-static int MayFail(int s, uint32_t off, uint32_t len, unsigned long before)
-{ return failOK[s] || IsLost(s, off, len) || (outHits != before) || nand.isPortDown; }
+    uint32_t i, at = SectorAt(s);
 
-/* A sector with lost bytes does not read whole: every other byte of it still must (NA11), with   */
-/* the value of img if that is known                                                              */
-static void CheckRest(int s, const uint8_t *img)
+    for (i = 0; i < SectorSize(s); i++) { if (isWritten[at + i] == 0) mayFail[at + i] = 1; }
+    isTouched[s] = 1;
+}
+
+/* A program of len bytes at at, of sector s, that was cut or returned false */
+static void ProgramFailed(int s, uint32_t at, const uint8_t *data, uint32_t len)
 {
-    unsigned long before = outHits;
-    uint32_t off, n;
-    for (off = 0; off < ssize[s]; off += n)
+    memcpy(&other[at], data, len);
+    memset(&hasOther[at], 1, len);
+    memset(&mayFail[at], 1, len);
+    Touch(s);
+}
+
+static void EraseFailed(int s)
+{
+    memset(&mayFF[SectorAt(s)], 1, SectorSize(s));
+    memset(&mayFail[SectorAt(s)], 1, SectorSize(s));
+    isTouched[s] = 1;
+}
+
+static void Erased(int s)
+{
+    uint32_t at = SectorAt(s), size = SectorSize(s);
+
+    memset(&now[at], 0xff, size);
+    memset(&hasOther[at], 0, size);
+    memset(&mayFF[at], 0, size);
+    memset(&mayFail[at], 0, size);
+    memset(&isWritten[at], 0, size);
+    used[s] = 2;
+    isTouched[s] = 0;
+}
+
+static bool IsAnyTouched(void)
+{
+    int s;
+    for (s = 0; s < SECTORS; s++) { if (isTouched[s]) return true; }
+    return false;
+}
+
+/* One good page of a sector's block stops correcting: its bytes may not read */
+static void Decay(void)
+{
+    int s = (int)(Rand() % SECTORS), p, tries;
+    uint32_t off, len;
+    uint16_t b = nand.block[s];
+    const uint8_t *h;
+
+    if (b == 0xffffu) return;
+    for (tries = 0; tries < 8; tries++)
     {
-        n = 1;
-        if (lost[s][off] & LOST) continue;
-        while (((off + n) < ssize[s]) && !(lost[s][off + n] & LOST)) n++;
-        if (Read(s, off, rbuf, n) == false)
+        p = (int)(Rand() % PAGES);
+        if (state[b][p] != ST_GOOD) continue;
+        h = flash[b][p];
+        state[b][p] = ST_BAD;
+        if (optTrace) printf("    decay of b%d p%d, sector %d\n", b, p, s);
+        if (p >= 2)
         {
-            if (MayFail(s, off, n, before)) return;
-            Die("GIVEN: sector %d bytes %u to %u do not read, and no decay hit them", s, off,
-                off + n - 1u);
+            off = h[16] | ((uint32_t)h[17] << 8) | ((uint32_t)h[18] << 16) | ((uint32_t)h[19] << 24);
+            len = h[20] | ((uint32_t)h[21] << 8);
+            memset(&mayFail[SectorAt(s) + off], 1, len);
+            Touch(s);
         }
-        if ((img != NULL) && (memcmp(rbuf, &img[off], n) != 0))
-        { Die("DATA: sector %d bytes %u to %u, beside lost ones, differ", s, off, off + n - 1u); }
+        /* One start page of two: nothing shows; no second fault until the sector is erased */
+        else isTouched[s] = 1;
+        h = NULL;
+        Garbage(b, p);
+        return;
     }
 }
 
-static void CheckSector(int s)
-{
-    unsigned long before = outHits;
-    uint32_t i;
-    if (Read(s, 0, rbuf, ssize[s]) == false)
-    {
-        if (!MayFail(s, 0, ssize[s], before)) Die("READ: sector %d does not read", s);
-        if (IsLost(s, 0, ssize[s])) CheckRest(s, viewKnown[s] ? view[s] : NULL);
-        return;
-    }
-    if (!viewKnown[s])
-    {
-        if (FindCand(s, rbuf) < 0) Die("DATA: sector %d is none of its %d images", s, ncand[s]);
-        return;
-    }
-    for (i = 0; i < ssize[s]; i++)
-    {
-        if (rbuf[i] != view[s][i])
-        { Die("DATA: sector %d byte %u is %02x, not %02x", s, i, rbuf[i], view[s][i]); }
-    }
-}
-
+/* ---------------------------------------------------------------------------------------------- */
+/* The calls                                                                                      */
+/* ---------------------------------------------------------------------------------------------- */
 static void Mount(void)
 {
-    long ops = opCount;
-    unsigned long before;
-    int s, i, tries = 0;
+    unsigned long before = writes;
+    bool isOK = SSFNANDMount(&nand, NULL, &geo, parts, 2);
 
-    for (;;)
+    if (writes != before) Fail("WROTE (NA07: a mount wrote)");
+    if (isOK == false)
     {
-        memset(&nand, 0, sizeof(nand));
-        inCall = 1;
-        i = SSFNANDMount(&nand, NULL, &geo, parts, (uint8_t)nparts);
-        inCall = 0;
-        if (opCount != ops) Die("DR03: Mount wrote");
-        if (i) break;
-        if ((outAt < 0) && (outHits == 0)) Die("MOUNT: false with no read failure");
-        if (++tries > 3) outAt = -1;
-        if (tries > 6) Die("MOUNT: false after the read failures ended");
-        outHits = 0;
-        T("  mount failed (outage)");
+        if (outageAt < 0) Fail("MOUNT (NA07: Mount returned false with reads answered)");
+        outageAt = -1;
+        if (SSFNANDMount(&nand, NULL, &geo, parts, 2) == false) Fail("MOUNT after an outage (NA08)");
     }
-    sMounts++;
-    isAcked = 0;
-    if ((mode & M_SEQEND) && (nand.sequence < (COUNTMAX - 400u)))
-    { nand.sequence = COUNTMAX - 400u + rn(300); }
-    if ((mode & M_GENEND) && (nand.maxEpoch < (COUNTMAX - 60u)))
-    { nand.maxEpoch = COUNTMAX - 60u + rn(50); }
-    for (s = 0; s < NS; s++)
+    isLoose = false;
+}
+
+static void Reboot(void)
+{
+    memset(&nand, 0, sizeof(nand));
+    cutAt = failAt = onceAt = outageAt = -1;
+    Mount();
+}
+
+/* Pages the program takes in each sector; returns false if one has none left */
+static bool Fits(int part, uint32_t off, uint32_t len)
+{
+    uint32_t size = part ? SIZE1 : SIZE0, at, n;
+    int s, have;
+
+    for (at = off; at < (off + len); at += n)
     {
-        before = outHits;
-        ambOld[s] = (ncand[s] > 1);
-        memset(candNew[s], 0, sizeof(candNew[s]));
-        if (Read(s, 0, rbuf, ssize[s]) == false)
+        s = (int)(at / size) + (part ? S0 : 0);
+        n = size - (at % size);
+        if (n > ((off + len) - at)) n = (off + len) - at;
+        have = (used[s] == 0) ? 2 : used[s];
+        if ((have + (int)((n + PAYLOAD - 1) / PAYLOAD)) > PAGES) return false;
+    }
+    return true;
+}
+
+/* Programs up to len bytes at off of a partition: those not programmed since their erase */
+static void ProgramAt(int part, uint32_t off, uint32_t len)
+{
+    int s, first = part ? S0 : 0;
+    uint32_t size = part ? SIZE1 : SIZE0, total = size * (uint32_t)(part ? S1 : S0);
+    uint32_t base = part ? (S0 * SIZE0) : 0, j, at, n, fit;
+    bool isOK, isFit;
+
+    if (len > (total - off)) len = total - off;
+    /* Bytes not programmed since their erase, in sectors no fault touched */
+    for (j = 0; (j < len) && (isWritten[base + off + j] == 0) &&
+         (isTouched[first + ((off + j) / size)] == 0); j++);
+    len = j;
+    if (len == 0) return;
+    for (j = 0; j < len; j++) buf[j] = (uint8_t)Rand();
+    isFit = Fits(part, off, len);
+    if (optTrace)
+    {
+        printf("    program part %d, %u bytes at %u%s\n", part, len, off,
+               isFit ? "" : ", too many");
+    }
+    if (setjmp(cutJmp) != 0) isOK = false;
+    else isOK = SSFNANDProgram(SSFNANDGetPart(&nand, (uint8_t)part), off, buf, len);
+    if (isOK && (isFit == false)) Fail("a program past the budget returned true (NL02)");
+    if ((isOK == false) && isFit && (isFaulted == false))
+    { Fail("REFUSED (NA06 NL02: a program returned false within the budget)"); }
+    for (at = off; at < (off + len); at += n)
+    {
+        s = first + (int)(at / size);
+        n = size - (at % size);
+        if (n > ((off + len) - at)) n = (off + len) - at;
+        if (used[s] == 0) used[s] = 2;
+        /* After a fault any sector of the call may hold its part, or not */
+        if ((isOK == false) && isFaulted)
         {
-            if (!MayFail(s, 0, ssize[s], before))
-            { Die("READ: sector %d does not read after a mount", s); }
-            viewKnown[s] = (ncand[s] == 1);
-            if (viewKnown[s]) memcpy(view[s], cand[s][0], ssize[s]);
-            if (viewKnown[s] && IsLost(s, 0, ssize[s])) CheckRest(s, view[s]);
-            T("  mounted: sector %d does not read", s);
+            ProgramFailed(s, base + at, &buf[at - off], n);
             continue;
         }
-        i = FindCand(s, rbuf);
-        if (i < 0) Die("DATA: sector %d is none of its %d images after a mount", s, ncand[s]);
-        memcpy(view[s], rbuf, ssize[s]);
-        viewKnown[s] = 1;
-        if (ncand[s] > 1) T("  mounted: sector %d is image %d of %d", s, i, ncand[s]);
-    }
-}
-static void Unmount(void) { inCall = 1; SSFNANDUnmount(&nand); inCall = 0; }
-
-static void PowerCycle(void)
-{
-    int b, p;
-    for (b = 0; b < B; b++)
-    { for (p = 0; p < P; p++) { if (pg[b][p].st == ST_CUT) DrawLook(&pg[b][p]); } }
-    cutAt = -1;
-    T(" power cycle");
-    if (!isEnd) Mount();
-}
-/* Blocks a cut or an outage left unsure: its erase was hit, or a program of a page that is not   */
-/* older than the newest whole map. Older ones the layer has to let go (NP13)                   */
-static int UnsureBlocks(void)
-{
-    int b, i, n = 0;
-    for (b = 0; b < B; b++)
-    {
-        for (i = 0; (i < P) && ((pg[b][i].st != ST_CUT) || (Epoch(&pg[b][i]) < firmEpoch)); i++) { }
-        if ((i < P) || weak[b] || (isHit[b] && (hitEpoch[b] >= firmEpoch))) n++;
-    }
-    return n;
-}
-/* A cut hit the call. The next write may erase what it left, and fail for want of another block */
-static void Cut(void)
-{ unsureMax = SSF_MAX(unsureMax, UnsureBlocks()); cutsRow++; inCall = 0; sCuts++; }
-/* What NP13 counts as cuts */
-static int Unsure(void)
-{ int n = SSF_MAX(unsureMax, UnsureBlocks()); return SSF_MAX(n, cutsRow); }
-/* In a page's header */
-static uint32_t SeqOf(const Pg_t *p)
-{
-    return p->d[16] | ((uint32_t)p->d[17] << 8) | ((uint32_t)p->d[18] << 16) |
-           ((uint32_t)p->d[19] << 24);
-}
-/* A write was acknowledged: what the sectors read at this mount stands from now on. A page above */
-/* ackSeq is one of a call that failed: it proves nothing newer than the last good call (NL03)    */
-static void Acked(void)
-{
-    int s, i, n, b;
-    for (b = 0; b < B; b++)
-    {
-        for (i = 0; (i <= hi[b]) && (i < P); i++)
-        { if (pg[b][i].st == ST_GOOD) ackSeq = SSF_MAX(ackSeq, SeqOf(&pg[b][i])); }
-    }
-    outsRow = unsureMax = cutsRow = 0;
-    if (isAcked) return;
-    isAcked = 1;
-    for (s = 0; s < NS; s++)
-    {
-        if (ambOld[s] && viewKnown[s])
+        fit = n;
+        /* Refused for the budget: the sectors before the full one are written, and what fitted */
+        if ((used[s] + (int)((n + PAYLOAD - 1) / PAYLOAD)) > PAGES)
         {
-            for (i = 0, n = 0; i < ncand[s]; i++)
-            {
-                if (!candNew[s][i] && (memcmp(cand[s][i], view[s], ssize[s]) != 0)) continue;
-                if (n != i) memcpy(cand[s][n], cand[s][i], ssize[s]);
-                candNew[s][n] = candNew[s][i];
-                n++;
-            }
-            ncand[s] = n;
+            fit = (uint32_t)(PAGES - used[s]) * PAYLOAD;
+            used[s] = PAGES;
         }
-        ambOld[s] = 0;
-        if (!(mode & M_FADE)) failOK[s] = 0;
+        else used[s] += (int)((n + PAYLOAD - 1) / PAYLOAD);
+        memcpy(&now[base + at], &buf[at - off], fit);
+        memset(&hasOther[base + at], 0, fit);
+        memset(&mayFail[base + at], 0, fit);
+        memset(&isWritten[base + at], 1, fit);
+        if (fit != n) break;
     }
 }
-static int FreeBlocks(void)
+
+static void Program(void)
 {
-    int b, n = 0;
-    uint8_t st;
-    /* 0 is free, 1 erased ahead */
-    for (b = 0; b < B; b++)
-    { st = nand.blockState[b]; if (st < 2u) n++; }
-    return n;
+    int part = (int)(Rand() % 2u);
+    uint32_t total = part ? (S1 * SIZE1) : (S0 * SIZE0);
+    uint32_t len = 1u + (Rand() % ((Rand() % 4u) ? 5000u : 150000u));
+
+    /* One in three is short */
+    if ((Rand() % 3u) == 0) len = 1u + (Rand() % 40u);
+    ProgramAt(part, Rand() % total, len);
 }
 
-/* ------------------------------------------------------------------------------------------ */
-/* Operations                                                                                  */
-/* Blocks with a page that no longer corrects: 2 more spare ones for each (NP13) */
-static int DecayedBlocks(void)
+/* Single bytes into one sector until its pages are used up, and once more */
+static void Burst(void)
 {
-    int b, i, n = 0;
-    for (b = 0; b < B; b++)
+    int s = (int)(Rand() % SECTORS), part = (s < S0) ? 0 : 1, k;
+    uint32_t at = SectorAt(s), j;
+
+    if (optTrace) printf("    burst into sector %d\n", s);
+    for (k = 0; (k < PAGES) && (isTouched[s] == 0); k++)
     {
-        for (i = 0; (i < P) && !((pg[b][i].st == ST_GOOD) && pg[b][i].unc); i++) { }
-        if ((i < P) && !fbad[b]) n++;
+        for (j = 0; (j < SectorSize(s)) && isWritten[at + j]; j++);
+        if ((j >= SectorSize(s)) || ((cutAt >= 0) && (callWrites > cutAt))) return;
+        ProgramAt(part, (at + j) - (part ? (S0 * SIZE0) : 0), 1u);
     }
-    return n;
 }
-/* A new mount is asked for: until then nothing is written (NA08) */
-static void CheckAsked(void)
-{
-    volatile long ops = opCount;
-    int s = (int)rn((uint32_t)NS);
-    bool r;
-    if (setjmp(cutJmp) != 0) Die("REMOUNT: needed, and an erase writes before it");
-    inCall = 1;
-    r = SSFNANDEraseStart(SSFNANDGetPart(&nand, (uint8_t)spart[s]), (uint32_t)sidx[s] * ssize[s]);
-    inCall = 0;
-    if (r || (opCount != ops)) Die("REMOUNT: needed, and an erase works without");
-    if (!SSFNANDIsRemountNeeded(&nand)) Die("REMOUNT: needed, and no more after an erase");
-}
-/* Programs len bytes of data at off of sector s, or erases it if len is 0 */
-static void Write(int s, uint32_t off, uint32_t len)
-{
-    unsigned long before = outHits;
-    volatile long ops = opCount;
-    volatile bool r = false;
-    SSFNANDPart_t *part = SSFNANDGetPart(&nand, (uint8_t)spart[s]);
 
-    memcpy(after, view[s], ssize[s]);
-    if (len > 0) memcpy(&after[off], data, len);
-    else memset(after, 0xff, ssize[s]);
-    T(" %ld: %s s%d off %u len %u", step, (len > 0) ? "PROGRAM" : "ERASE", s, off, len);
-    if (setjmp(cutJmp) != 0)
+static void Erase(void)
+{
+    int s = (int)(Rand() % SECTORS), t;
+    bool isOK;
+
+    /* A sector that a fault touched goes first */
+    for (t = 0; t < SECTORS; t++)
     {
-        Cut();
-        AddCand(s, after);
-        if (mode & (M_FADE | M_REDRAW)) failOK[s] = 1;
-        PowerCycle();
+        if (isTouched[(s + t) % SECTORS] == 0) continue;
+        s = (s + t) % SECTORS;
+        break;
+    }
+    if (optTrace) printf("    erase sector %d\n", s);
+    if (setjmp(cutJmp) == 0)
+    {
+        isOK = SSFNANDErase(SSFNANDGetPart(&nand, (uint8_t)((s < S0) ? 0 : 1)),
+                            (uint32_t)((s < S0) ? s : (s - S0)) * SectorSize(s));
+    }
+    else isOK = false;
+    if (isOK) { Erased(s); return; }
+    /* One block that fails is passed over: only a cut or an outage stops an erase */
+    if ((cutAt < 0) && (outageAt < 0)) Fail("ERASE (NA06 NA10: an erase returned false)");
+    EraseFailed(s);
+}
+
+static void Read(void)
+{
+    int part = (int)(Rand() % 2u);
+    uint32_t size = part ? SIZE1 : SIZE0, total = size * (uint32_t)(part ? S1 : S0);
+    uint32_t base = part ? (S0 * SIZE0) : 0, off, len, j;
+    unsigned long before = writes;
+    bool isOK, mayNot;
+
+    off = Rand() % total;
+    len = 1u + (Rand() % ((Rand() % 4u) ? 3000u : 190000u));
+    if (len > (total - off)) len = total - off;
+    if (optTrace) printf("    read part %d, %u bytes at %u\n", part, len, off);
+    isOK = SSFNANDRead(SSFNANDGetPart(&nand, (uint8_t)part), off, back, len);
+    if (writes != before) Fail("WROTE (NA07: a read wrote)");
+    if (isOK == false)
+    {
+        mayNot = isLoose || (outageAt >= 0);
+        for (j = 0; (j < len) && (mayNot == false); j++) mayNot = mayFail[base + off + j] != 0;
+        if (mayNot == false) Fail("FALSE (NA01: a read returned false with no reason)");
         return;
     }
-    inCall = 1;
-    if (len > 0) r = SSFNANDProgram(part, ((uint32_t)sidx[s] * ssize[s]) + off, data, len);
-    else r = SSFNANDEraseStart(part, (uint32_t)sidx[s] * ssize[s]);
-    inCall = 0;
-    if (r)
+    for (j = 0; j < len; j++)
     {
-        sOps++;
-        if (opCount != ops) Acked();
-        SetCand(s, after);
-        memcpy(view[s], after, ssize[s]);
-        viewKnown[s] = 1;
-        failOK[s] = 0;
-        if (len > 0) memset(&lost[s][off], 0, len);
-        else memset(lost[s], 0, ssize[s]);
-        return;
+        if ((back[j] == now[base + off + j]) ||
+            (hasOther[base + off + j] && (back[j] == other[base + off + j])) ||
+            (mayFF[base + off + j] && (back[j] == 0xffu))) continue;
+        printf("byte %u of part %d reads %02x\n", off + j, part, back[j]);
+        Fail("WRONG (NA01 NA02 NA04: bytes that no history allows)");
     }
-    T("  failed");
-    AddCand(s, after);
-    if ((outHits == before) && !nand.isPortDown && !nand.isRemountNeeded)
-    {
-        /* A sector's image and a map need a block each. Out of them, by failures or by what cuts */
-        /* left, or at the end of a count: refused, and the history ends. Not so with 4 good      */
-        /* blocks beyond the sectors and 2 more for each unsure one, each outage and each decayed */
-        /* page's (NA07, NP13)                                                                    */
-        if ((FreeBlocks() < 2) && ((B - NS - lostBlocks) >=
-            (4 + (2 * (Unsure() + outsRow + DecayedBlocks())))))
-        {
-            Die("WRITE: no block left: %d blocks, %d sectors, %d failed, %d unsure, %d outages, "
-                "%d with a decay", B, NS, lostBlocks, Unsure(), outsRow,
-                DecayedBlocks());
-        }
-        if ((FreeBlocks() < 2) || (nand.sequence >= COUNTMAX) || (nand.maxEpoch >= COUNTMAX))
-        { T("  no block left"); isEnd = 1; sEnded++; return; }
-        if ((len == 0) || !IsLost(s, off, len))
-        { Die("WRITE: fails with %d blocks free and no reason", FreeBlocks()); }
-    }
-    if (nand.isRemountNeeded)
-    {
-        sRemounts++;
-        if (!(mode & (M_FADE | M_REDRAW | M_DECAY | M_ECC)))
-        { Die("REMOUNT: needed, but no page changed since the mount"); }
-        T(" remount (needed)");
-        CheckAsked();
-        Unmount();
-        Mount();
-    }
-}
-static void Task(uint32_t calls)
-{
-    volatile uint32_t n = calls;
-    if (setjmp(cutJmp) != 0) { Cut(); T(" cut in the task"); PowerCycle(); return; }
-    inCall = 1;
-    while (n-- > 0) (void)SSFNANDTask(&nand);
-    inCall = 0;
-}
-/* Programs a place that reads erased, as an upper module does; erases the sector if it finds   */
-/* none                                                                                         */
-static void OpProgram(void)
-{
-    unsigned long before = outHits;
-    uint32_t off = 0, len, tries, i;
-    int s = (int)rn((uint32_t)NS);
-
-    if (!viewKnown[s]) return;
-    len = (rn(3) == 0) ? 1u + rn(2u * PAYL) : 1u + rn(60);
-    if (len > ssize[s]) len = ssize[s];
-    for (tries = 0; tries < 6u; tries++)
-    {
-        off = rn(ssize[s] - len + 1u);
-        for (i = 0; (i < len) && (view[s][off + i] == 0xffu); i++) { }
-        if (i == len) break;
-        if (len > 8u) len /= 2u;
-    }
-    if (tries == 6u) { if (rn(3) == 0) Write(s, 0, 0); return; }
-    if (Read(s, off, rbuf, len) == false)
-    {
-        if (!MayFail(s, off, len, before))
-        { Die("READ: s%d off %u len %u does not read", s, off, len); }
-        return;
-    }
-    for (i = 0; i < len; i++)
-    {
-        if (rbuf[i] != 0xffu) Die("DATA: s%d off %u does not read erased", s, off + i);
-        data[i] = (uint8_t)(rnd() % 255u);
-    }
-    Write(s, off, len);
-}
-/* Reads a range that may span the sectors of a partition */
-static void OpSpan(void)
-{
-    unsigned long before = outHits;
-    uint32_t size, off, len, i;
-    int pi = (int)rn((uint32_t)nparts), first = 0, k, isUnsure = 0;
-    bool r;
-
-    while (spart[first] != pi) first++;
-    size = parts[pi].sectorSize * parts[pi].sectorCount;
-    off = rn(size); len = 1u + rn(size - off);
-    if (len > sizeof(rbuf)) len = sizeof(rbuf);
-    r = Read(first, off, rbuf, len);
-    for (k = first; k < (first + parts[pi].sectorCount); k++)
-    { if (failOK[k] || IsLost(k, 0, ssize[k]) || !viewKnown[k]) isUnsure = 1; }
-    if (isUnsure) return;
-    if (!r)
-    { if ((outHits == before) && !nand.isPortDown) Die("READ: span does not read"); return; }
-    for (i = off; i < (off + len); i++)
-    {
-        k = first + (int)(i / parts[pi].sectorSize);
-        if (rbuf[i - off] != view[k][i % parts[pi].sectorSize])
-        { Die("DATA: span differs at %u", i); }
-    }
-}
-/* Gives a page corrected bits, or arms one read that does not correct */
-static void OpEcc(void)
-{
-    int tries, b, p, st;
-    if (rn(3) == 0) { if (eccAt < 0) eccAt = readCount + 1 + (long)rn(40); return; }
-    st = rn(4) ? ST_GOOD : ST_ERASED;
-    for (tries = 0; tries < 200; tries++)
-    {
-        b = (int)rn((uint32_t)B); p = (int)rn((uint32_t)P);
-        if (fbad[b] || (pg[b][p].st != st)) continue;
-        if (!pg[b][p].unc)
-        { pg[b][p].nerr = (uint8_t)(1u + rn(ECCB)); T(" %u bits at %d/%d", pg[b][p].nerr, b, p); }
-        return;
-    }
-}
-/* A decay hits page p of sector s's block. Lost are the bytes it holds; in an image page it has  */
-/* bytes of, once the sector moves, those that read erased; and if a log page may show no header, */
-/* all of the sector that do, as nothing tells what it held                                       */
-static void LostAdd(int s, const Pg_t *p)
-{
-    uint32_t off, len, i, payl = PAYL;
-    int isBare = (p->d[0] == 'L') && ((p->seed & 3u) != 1u);
-    memcpy(&off, &p->d[12], sizeof(off));
-    len = p->d[10] | ((uint32_t)p->d[11] << 8);
-    for (i = 0; i < ssize[s]; i++)
-    {
-        if ((i >= off) && (i < (off + len))) lost[s][i] |= LOST | LOST_MOVED;
-        if ((viewKnown[s] ? view[s][i] : cand[s][0][i]) != 0xffu) continue;
-        if (((i / payl) >= (off / payl)) && ((i / payl) <= ((off + len - 1u) / payl)))
-        { lost[s][i] |= LOST_MOVED; }
-        if (isBare) lost[s][i] |= LOST | LOST_MOVED;
-    }
-}
-/* Is q good, newer than p, and of a call that was acknowledged or before one? */
-static int IsAckedAfter(const Pg_t *q, const Pg_t *p)
-{ return (q->st == ST_GOOD) && (SeqOf(q) > SeqOf(p)) && (SeqOf(q) <= ackSeq); }
-/* A page stops correcting: one of a sector, not the device's newest log page (D5); or one of the */
-/* map, not while another of its block does not correct, which must cost nothing                 */
-static void OpDecay(void)
-{
-    int s = (int)rn((uint32_t)NS), b = nand.sector[s].block, p, i, k, e;
-    if (rn(3) == 0)
-    {
-        b = nand.mapBlock;
-        if (b == 0xffff) return;
-        for (p = 0; p < P; p++) { if (pg[b][p].unc) return; }
-        p = (int)rn((uint32_t)hi[b] + 1u);
-        if (pg[b][p].st != ST_GOOD) return;
-        pg[b][p].unc = 1; pg[b][p].seed = rnd();
-        T(" decay at %d/%d (map)", b, p);
-        return;
-    }
-    if ((b == 0xffff) || (nand.sector[s].ext == 0)) return;
-    p = (int)rn(nand.sector[s].ext);
-    if ((pg[b][p].st != ST_GOOD) || (ncand[s] != 1)) return;
-    /* Newer and acknowledged, so not one a cut left: a page of a sector, or a commit of the map */
-    for (i = 0, k = 0; i < NS; i++)
-    {
-        int t = nand.sector[i].block;
-        e = nand.sector[i].ext;
-        for (; (t != 0xffff) && (e > 0); e--)
-        { if (IsAckedAfter(&pg[t][e - 1], &pg[b][p])) k = 1; }
-    }
-    i = nand.mapBlock;
-    e = 3 + (2 * nand.mapCommit);
-    if ((i != 0xffff) && IsAckedAfter(&pg[i][e], &pg[b][p])) k = 1;
-    if (!k) return;
-    pg[b][p].unc = 1; pg[b][p].seed = rnd(); LostAdd(s, &pg[b][p]); sDecays++;
-    T(" decay at %d/%d (sector %d)", b, p, s);
-}
-
-/* ------------------------------------------------------------------------------------------ */
-/* One history                                                                                 */
-static void Setup(void)
-{
-    static const int pages[] = { 4, 6, 8, 8, 16, 5, MAXP };
-    uint32_t sizes[10], payl;
-    int i, s, k;
-
-    rs = (seed0 * 2654435761u) + 12345u;
-    if (rs == 0) rs = 1;
-    for (i = 0; i < 10; i++) (void)rnd();
-    memset(pg, 0, sizeof(pg)); memset(weak, 0, sizeof(weak));
-    memset(isHit, 0, sizeof(isHit));
-    memset(fbad, 0, sizeof(fbad)); memset(worn, 0, sizeof(worn));
-    ackSeq = 0;
-    memset(failOK, 0, sizeof(failOK)); memset(lost, 0, sizeof(lost));
-    memset(ambOld, 0, sizeof(ambOld));
-    opCount = readCount = 0; cutAt = failAt = outAt = eccAt = outOp = -1;
-    outHits = 0; isEnd = 0; trn = 0; lostBlocks = 0; outsRow = 0; unsureMax = 0; cutsRow = 0; firmEpoch = 0;
-
-    P = pages[rn(7)];
-    CW = 1 << rn(5);
-    isBits = (int)rn(2);
-    nparts = 1 + (int)rn(2);
-    for (i = 0, NS = 0; i < nparts; i++)
-    { parts[i].sectorCount = (uint16_t)(1u + rn(3)); NS += parts[i].sectorCount; }
-    payl = PAYL;
-    sizes[0] = 1u; sizes[1] = 200u; sizes[2] = PAYL; sizes[3] = PAYL + 1u; sizes[4] = 2u * PAYL;
-    sizes[5] = 1000u; sizes[6] = 3u * PAYL; sizes[7] = 1900u; sizes[8] = (9u * PAYL) + 7u;
-    sizes[9] = ((uint32_t)P - 1u) * PAYL;
-    for (i = 0, NS = 0; i < nparts; i++)
-    {
-        do { parts[i].sectorSize = sizes[rn(10)]; }
-        while ((((parts[i].sectorSize + payl - 1u) / payl) > ((uint32_t)P - 1u)) ||
-               (parts[i].sectorSize > SECMAX));
-        for (k = 0; k < parts[i].sectorCount; k++, NS++)
-        { ssize[NS] = parts[i].sectorSize; spart[NS] = i; sidx[NS] = k; }
-    }
-    /* Most modes need room to keep failing blocks; TIGHT starts from the fewest */
-    B = NS + (int)SSF_NAND_SPARE_BLOCKS + (int)rn(7);
-    if (!(mode & M_TIGHT)) B = (NS * 2) + (int)SSF_NAND_SPARE_BLOCKS + 1 + (int)rn(4);
-    if (B > (int)MAXB) B = MAXB;
-    geo.blockCount = (uint16_t)B; geo.pagesPerBlock = (uint16_t)P; geo.pageSize = PAGE;
-    geo.spareSize = SPARE; geo.codewords = (uint8_t)CW; geo.bbmOffset = (uint8_t)rn(SPARE);
-    geo.scrubBits = (uint8_t)rn(4);
-    for (i = 0; i < B; i++) hi[i] = -1;
-    if (mode & M_BAD)
-    {
-        if (B > (NS + 5)) { fbad[rn((uint32_t)B)] = 1; lostBlocks++; }
-        if (B > (NS + 6)) { i = (int)rn((uint32_t)B); if (!fbad[i]) { worn[i] = 1; lostBlocks++; } }
-    }
-    failBudget = B - NS - 4 - ((mode & M_TIGHT) ? 0 : NS + 1) - ((mode & M_BAD) ? 2 : 0);
-    T("seed %u mode %d: B %d P %d CW %d parts %d sectors %d sizes %u %u scrub %u bits %d", seed0,
-      mode, B, P, CW, nparts, NS, parts[0].sectorSize, (nparts > 1) ? parts[1].sectorSize : 0,
-      geo.scrubBits, isBits);
-
-    memset(&nand, 0, sizeof(nand));
-    if (!SSFNANDFormat(&nand, NULL, &geo, parts, (uint8_t)nparts)) Die("FORMAT: false");
-    for (s = 0; s < NS; s++)
-    { memset(view[s], 0xff, ssize[s]); SetCand(s, view[s]); viewKnown[s] = 1; }
 }
 
 static void History(long steps)
 {
-    uint32_t r;
-    int s;
+    int b;
+    unsigned r;
+    bool isCut;
 
-    Setup();
+    memset(state, ST_ERASED, sizeof(state));
+    memset(isDirty, 0, sizeof(isDirty));
+    memset(isMarked, 0, sizeof(isMarked));
+    isMarked[Rand() % BLOCKS] = 1;
+    isMarked[Rand() % BLOCKS] = 1;
+    deadBlock = -1;
+    memset(now, 0xff, sizeof(now));
+    memset(hasOther, 0, sizeof(hasOther));
+    memset(mayFF, 0, sizeof(mayFF));
+    memset(mayFail, 0, sizeof(mayFail));
+    memset(isWritten, 0, sizeof(isWritten));
+    memset(used, 0, sizeof(used));
+    memset(isTouched, 0, sizeof(isTouched));
+    memset(&nand, 0, sizeof(nand));
+    cutAt = failAt = onceAt = outageAt = -1;
+    if (SSFNANDFormat(&nand, NULL, &geo, parts, 2) == false) Fail("Format returned false");
+    for (b = 0; b < BLOCKS; b++) { if (isMarked[b] && isDirty[b]) Fail("MARKED by Format"); }
     Mount();
     for (step = 0; step < steps; step++)
     {
-        r = rn(1000);
-        if (r < 480u) OpProgram();
-        else if (r < 580u) Write((int)rn((uint32_t)NS), 0, 0);
-        else if (r < 720u) Task(1u + rn(8));
-        else if (r < 750u) { Unmount(); if (r < 735u) PowerCycle(); else Mount(); }
-        else if (r < 800u)
-        { if ((mode & M_CUT) && (cutAt < 0)) cutAt = opCount + 1 + (long)rn(10); }
-        else if (r < 830u)
+        /* A block stops working, in half of the histories */
+        if ((deadBlock < 0) && ((history % 2) == 1) && ((Rand() % 200u) == 0))
         {
-            if ((mode & M_FAIL) && (failAt < 0) && (failBudget > 0) && (rn(4) == 0))
-            { failBudget--; failAt = opCount + 1 + (long)rn(10); failKind = (int)rn(5); }
+            do deadBlock = (int)(Rand() % BLOCKS); while (isMarked[deadBlock]);
+            deadKind = 1 + (int)(Rand() % 2u);
+            if (optTrace) printf("    block %d stops working, kind %d\n", deadBlock, deadKind);
         }
-        else if (r < 850u)
+        cutAt = failAt = onceAt = outageAt = -1;
+        callOps = callWrites = callReads = 0;
+        isFaulted = false;
+        r = Rand() % 40u;
+        if ((optMode & M_CUT) && (r == 0)) cutAt = (int)(Rand() % 6u);
+        else if (IsAnyTouched() == false)
         {
-            if ((mode & M_OUTAGE) && (outAt < 0) && (outOp < 0) && rn(2))
-            { outOp = opCount + 1 + (long)rn(10); }
-            else if ((mode & M_OUTAGE) && (outAt < 0) && (outOp < 0))
-            { outAt = readCount + 1 + (long)rn(60); outLen = 1 + (int)rn(5); }
+            if ((optMode & M_FAIL) && (r == 1u)) failAt = (int)(Rand() % 6u);
+            if ((optMode & M_OUTAGE) && (r == 2u)) outageAt = (int)(Rand() % 12u);
+            if ((optMode & M_ONCE) && (r == 3u)) onceAt = (int)(Rand() % 40u);
+            if ((optMode & M_DECAY) && (r == 4u)) Decay();
         }
-        else if (r < 880u) { if (mode & M_ECC) OpEcc(); }
-        else if (r < 900u) { if (mode & M_DECAY) OpDecay(); }
-        else OpSpan();
-        if (isEnd) return;
-        if (rn(3) == 0) { for (s = 0; s < NS; s++) CheckSector(s); }
-        else CheckSector((int)rn((uint32_t)NS));
+        isCut = false;
+        r = Rand() % 100u;
+        if ((r < 10u) || (IsAnyTouched() && (r < 50u))) Erase();
+        else if (r < 16u)
+        {
+            if (optTrace) printf("    mount\n");
+            SSFNANDUnmount(&nand);
+            Mount();
+        }
+        else if (r < 18u) Burst();
+        else if (r < 60u) Program();
+        else Read();
+        /* Was the call cut? Then the power comes back */
+        isCut = (cutAt >= 0) && (callWrites > cutAt);
+        if (isCut)
+        {
+            if (optTrace) printf("    power cut; mount\n");
+            Reboot();
+        }
     }
-    Unmount();
-    PowerCycle();
 }
 
 int main(int argc, char **argv)
 {
-    long steps = 3000, count = 1, i;
-    int a;
+    long seed = 1, count = 1, steps = 3000, i;
 
-    seed0 = 1;
-    for (a = 1; a < argc; a++)
+    for (i = 1; i < argc; i++)
     {
-        if (!strcmp(argv[a], "-v")) verbose++;
-        else if ((a + 1) == argc) break;
-        else if (!strcmp(argv[a], "-S")) seed0 = (uint32_t)strtoul(argv[++a], NULL, 0);
-        else if (!strcmp(argv[a], "-n")) count = atol(argv[++a]);
-        else if (!strcmp(argv[a], "-o")) steps = atol(argv[++a]);
-        else if (!strcmp(argv[a], "-m")) mode = atoi(argv[++a]);
-        else break;
+        if ((strcmp(argv[i], "-m") == 0) && (i + 1 < argc)) optMode = atoi(argv[++i]);
+        else if ((strcmp(argv[i], "-S") == 0) && (i + 1 < argc)) seed = atol(argv[++i]);
+        else if ((strcmp(argv[i], "-n") == 0) && (i + 1 < argc)) count = atol(argv[++i]);
+        else if ((strcmp(argv[i], "-o") == 0) && (i + 1 < argc)) steps = atol(argv[++i]);
+        else if (strcmp(argv[i], "-v") == 0) optTrace++;
+        else
+        {
+            fprintf(stderr, "usage: %s [-m mode] [-S seed] [-n histories] [-o steps] [-v [-v]]\n",
+                    argv[0]);
+            return 2;
+        }
     }
-    if (a < argc) { printf("usage: -S SEED -n COUNT -o STEPS -m MODE [-v]\n"); return 3; }
-    atexit(AtExit);
-    for (i = 0; i < count; i++, seed0++) { History(steps); sReads += (unsigned long)readCount; }
-    isDone = 1;
-    printf("PASS page=%u mode=%d seeds=%u..%u ops=%lu cuts=%lu mounts=%lu remounts=%lu decays=%lu "
-           "ended=%lu programs=%lu erases=%lu reads=%lu\n", (unsigned)PAGE, mode,
-           seed0 - (uint32_t)count, seed0 - 1u, sOps, sCuts, sMounts, sRemounts, sDecays, sEnded,
-           sPrograms, sErases, sReads);
+    for (history = seed; history < (seed + count); history++)
+    {
+        rng = ((unsigned)history * 2654435761u) + 12345u;
+        History(steps);
+    }
+    printf("nandfuzz: %ld histories of %ld steps from %ld, mode %d, pages of %d x %d: PASS; "
+           "%lu reads, %lu programs and erases\n", count, steps, seed, optMode, PAGE, PAGES, reads,
+           writes);
     return 0;
 }

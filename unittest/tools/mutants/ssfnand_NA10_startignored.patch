@@ -1,0 +1,19 @@
+Control: A start page that failed is ignored: the block is used.
+Entry: NA10
+Check: std -d 3 -m 4
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -509,8 +509,9 @@
+         if (SSF_NAND_PORT_ERASE(nand->portCtx, b) == false) continue;
+         nand->sequence++;
+         /* Did both start pages program? If not the block is passed over */
+-        if (_SSFNANDWritePage(nand, b, 0, SSF_NAND_KIND_START, sector, 0, NULL, 0) &&
+-            _SSFNANDWritePage(nand, b, 1, SSF_NAND_KIND_START, sector, 0, NULL, 0))
++        (void)_SSFNANDWritePage(nand, b, 0, SSF_NAND_KIND_START, sector, 0, NULL, 0);
++        (void)_SSFNANDWritePage(nand, b, 1, SSF_NAND_KIND_START, sector, 0, NULL, 0);
++        if (true)
+         {
+             nand->blockState[b] = SSF_NAND_BLOCK_USED;
+             *blockOut = b;

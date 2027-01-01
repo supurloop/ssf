@@ -1,0 +1,17 @@
+Control: Mount reads the second page of every block, blank ones too.
+Entry: NA12
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -396,8 +396,9 @@
+     {
+         if (_SSFNANDReadPage(nand, b, 0, &kind, &hdr, &isMarked) == false) return false;
+         nand->blockState[b] = isMarked ? SSF_NAND_BLOCK_MARKED : SSF_NAND_BLOCK_FREE;
+-        if (isMarked || (kind == SSF_NAND_PAGE_BLANK)) continue;
++        if (isMarked) continue;
+         if (_SSFNANDReadPage(nand, b, 1, &kind1, &hdr1, NULL) == false) return false;
++        if (kind == SSF_NAND_PAGE_BLANK) continue;
+         /* Is the first start page lost? */
+         if (kind != SSF_NAND_PAGE_START)
+         {

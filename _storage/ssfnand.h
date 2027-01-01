@@ -46,6 +46,8 @@ extern "C" {
 /* Defines                                                                                       */
 /* --------------------------------------------------------------------------------------------- */
 #define SSF_NAND_ECC_BITS_UNKNOWN (0xffu)  /* A page read that cannot report its corrected bits */
+#define SSF_NAND_HEADER_SIZE      (32u)    /* Bytes of a page the layer uses before the sector's */
+#define SSF_NAND_START_PAGES      (2u)     /* Pages of a block that hold no sector bytes */
 
 /* --------------------------------------------------------------------------------------------- */
 /* Typedefs                                                                                      */
@@ -64,13 +66,11 @@ typedef enum
 /* NAND device geometry, as the port states it */
 typedef struct
 {
-    uint16_t blockCount;               /* Blocks the layer owns, 2..SSF_NAND_MAX_BLOCKS */
-    uint16_t pagesPerBlock;            /* 4..SSF_NAND_MAX_PAGES_PER_BLOCK */
-    uint16_t pageSize;                 /* Data bytes, 512..SSF_NAND_MAX_PAGE_SIZE */
+    uint16_t blockCount;               /* Blocks the layer owns, 3..SSF_NAND_MAX_BLOCKS */
+    uint16_t pagesPerBlock;            /* 3..SSF_NAND_MAX_PAGES_PER_BLOCK */
+    uint16_t pageSize;                 /* Data bytes, 33..SSF_NAND_MAX_PAGE_SIZE */
     uint16_t spareSize;                /* Spare bytes, 1..SSF_NAND_MAX_SPARE_SIZE */
-    uint8_t codewords;                 /* ECC codewords per page; pageSize is a multiple */
     uint8_t bbmOffset;                 /* Spare byte of page 0 with the bad mark, < spareSize */
-    uint8_t scrubBits;                 /* Corrected bits that get a sector rewritten; 0: never */
 } SSFNANDGeometry_t;
 
 /* One partition: an upper volume's virtual sectors */
@@ -89,17 +89,18 @@ typedef struct
     uint32_t sectorSize;
     uint16_t firstSector;              /* Device-wide index of its first virtual sector */
     uint16_t sectorCount;
-    uint16_t imagePages;               /* Pages of a compacted image of one sector */
     uint32_t magic;
 } SSFNANDPart_t;
 
-/* Per virtual sector state; fields private */
+/* Where the runs of one sector lie in its block; fields private */
 typedef struct
 {
-    uint16_t block;                    /* SSF_NAND_NONE: erased */
-    uint16_t ext;                      /* Pages of block that hold acknowledged data */
-    uint8_t flags;
-} SSFNANDSector_t;
+    uint16_t sector;                   /* SSF_NAND_MAX_SECTORS and above: unused */
+    uint16_t age;                      /* Higher: used later */
+    bool hasBad;                       /* A page past the start pages is neither good nor blank */
+    uint32_t offset[SSF_NAND_MAX_PAGES_PER_BLOCK];
+    uint16_t len[SSF_NAND_MAX_PAGES_PER_BLOCK]; /* 0: the page holds no run that counts */
+} SSFNANDLoaded_t;
 
 /* Caller allocated; fields are private to ssfnand */
 typedef struct SSFNAND
@@ -110,34 +111,14 @@ typedef struct SSFNAND
     uint16_t sectorCount;              /* Over all partitions */
     uint8_t partCount;
     SSFNANDPart_t part[SSF_NAND_MAX_PARTS];
-    SSFNANDSector_t sector[SSF_NAND_MAX_SECTORS];
-    uint32_t eraseCount[SSF_NAND_MAX_BLOCKS];
-    uint16_t blockStamp[SSF_NAND_MAX_BLOCKS]; /* Low half of its first epoch; Mount only */
+    uint16_t block[SSF_NAND_MAX_SECTORS];  /* The sector's block; none: it reads erased */
+    uint16_t next[SSF_NAND_MAX_SECTORS];   /* Its next page to program; 0: not looked at yet */
     uint8_t blockState[SSF_NAND_MAX_BLOCKS];
-    uint32_t logOffset[SSF_NAND_MAX_SECTORS][SSF_NAND_MAX_PAGES_PER_BLOCK];
-    uint16_t logLen[SSF_NAND_MAX_SECTORS][SSF_NAND_MAX_PAGES_PER_BLOCK];
-    uint8_t writeBuf[SSF_NAND_MAX_PAGE_SIZE + SSF_NAND_MAX_SPARE_SIZE];
-    uint8_t readBuf[SSF_NAND_MAX_PAGE_SIZE + SSF_NAND_MAX_SPARE_SIZE];
-    uint16_t readBlock;                /* Page in readBuf, if isReadValid */
-    uint16_t readPage;
-    uint8_t readKind;                  /* What readBuf holds, SSF_NAND_PAGE_ */
-    bool isReadValid;
-    bool isPortFailed;                 /* A port read failed since last cleared */
-    bool isPortDown;                   /* The last port read failed, of readBlock/readPage */
-    bool isRemountNeeded;              /* No writes until a new mount */
-    bool isSettled;                    /* This session's own map is on NAND */
-    bool isMapScrub;                   /* A map page corrected bits at the threshold, or is lost */
-    bool isMapScrubbed;                /* The task moved the map in this round of the patrol */
-    uint16_t mapBlock;                 /* Holds the newest map, SSF_NAND_NONE before the first */
-    uint16_t mapCommit;                /* Its last commit */
-    uint32_t epoch;                    /* Of mapBlock, once isSettled */
-    uint32_t maxEpoch;                 /* Highest seen or written */
-    uint32_t floor;                    /* No map with a lower epoch counts any more */
-    uint32_t sequence;                 /* Highest page sequence seen or written */
-    uint16_t weakSector;               /* Has the newest log page of the mount; NONE if moved */
-    uint16_t patrolSector;             /* Next page the task's patrol reads; sectorCount: map */
-    uint16_t patrolPage;
-    SSFNANDEcc_t readEcc;              /* ECC result of the last port read */
+    uint16_t lastBlock;                /* The block taken or passed over last */
+    uint64_t sequence;                 /* Of the last take */
+    SSFNANDLoaded_t loaded[SSF_NAND_LOADED_SECTORS];
+    uint16_t age;
+    uint8_t buf[SSF_NAND_MAX_PAGE_SIZE + SSF_NAND_MAX_SPARE_SIZE];
 #if SSF_CONFIG_ENABLE_THREAD_SUPPORT == 1
     SSF_NAND_THREAD_SYNC_DECLARATION;  /* Instance lock */
 #endif
@@ -155,10 +136,7 @@ void SSFNANDUnmount(SSFNAND_t *nand);
 SSFNANDPart_t *SSFNANDGetPart(SSFNAND_t *nand, uint8_t index);
 bool SSFNANDRead(void *ctx, uint32_t offset, uint8_t *dataOut, size_t len);
 bool SSFNANDProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len);
-bool SSFNANDEraseStart(void *ctx, uint32_t offset);
-bool SSFNANDIsBusy(void *ctx);
-bool SSFNANDIsRemountNeeded(SSFNAND_t *nand);
-bool SSFNANDTask(SSFNAND_t *nand);
+bool SSFNANDErase(void *ctx, uint32_t offset);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test                                                                                     */

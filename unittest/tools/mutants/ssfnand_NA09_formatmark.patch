@@ -1,0 +1,15 @@
+Control: Format erases blocks with a factory mark.
+Entry: NA09
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -369,7 +369,7 @@
+     {
+         isOK = _SSFNANDReadPage(nand, b, 0, &kind, &hdr, &isMarked);
+         /* Is the block good from the factory? Then it is erased; one that fails is left */
+-        if (isOK && (isMarked == false)) (void)SSF_NAND_PORT_ERASE(portCtx, b);
++        if (isOK) (void)SSF_NAND_PORT_ERASE(portCtx, b);
+     }
+     memset(nand, 0, sizeof(SSFNAND_t));
+     return isOK;

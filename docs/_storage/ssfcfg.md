@@ -82,8 +82,8 @@ What the port must do:
   and any wait for a busy device over, when the macro ends.
 - **An erase that fails:** retry in the port, and if it still fails drop the programs of that
   sector until an erase of it succeeds. `ssfcfg` programs next, as it is told nothing, and
-  bytes over old ones are no block. Over an [`ssfnand`](ssfnand.md) partition this is a must:
-  [`SSFNANDProgram()`](ssfnand.md#ssfnandprogram) traps on bytes programmed twice.
+  bytes over old ones are no block. An [`ssfnand`](ssfnand.md) partition does this itself: a
+  sector whose erase failed takes no program until an erase of it succeeds.
 - **A read that fails:** retry in the port. If it still fails, fill the buffer with `0xff`, never
   with old or partial data: the block then reads as not found. `ssfcfg` sets its own buffers to
   `0xff` before a read, so a port that leaves the buffer as it was does the same there; the

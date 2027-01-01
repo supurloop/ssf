@@ -1,0 +1,22 @@
+Control: SSFNANDErase() runs without the lock.
+Entry: NA13
+Caught-by: fsrace
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -809,7 +809,7 @@
+     SSF_REQUIRE((offset % part->sectorSize) == 0);
+     SSF_REQUIRE((offset / part->sectorSize) < part->sectorCount);
+ 
+-    SSF_NAND_THREAD_SYNC_ACQUIRE(nand);
++    (void)nand;
+     sector = _SSFNANDSplit(part, offset, &pos);
+     isOK = _SSFNANDTake(nand, sector, &b);
+     /* Was a block taken? */
+@@ -833,6 +833,5 @@
+         /* No, a block passed over may name the sector: no programs until it is erased */
+         nand->next[sector] = nand->geo.pagesPerBlock;
+     }
+-    SSF_NAND_THREAD_SYNC_RELEASE(nand);
+     return isOK;
+ }

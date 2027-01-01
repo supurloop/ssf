@@ -1,0 +1,15 @@
+Control: A take programs a block without erasing it first.
+Entry: NA09
+Check: std -d 3 -m 1
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -506,7 +506,6 @@
+         b = (uint16_t)((nand->lastBlock + 1u) % nand->geo.blockCount);
+         nand->lastBlock = b;
+         if (nand->blockState[b] != SSF_NAND_BLOCK_FREE) continue;
+-        if (SSF_NAND_PORT_ERASE(nand->portCtx, b) == false) continue;
+         nand->sequence++;
+         /* Did both start pages program? If not the block is passed over */
+         if (_SSFNANDWritePage(nand, b, 0, SSF_NAND_KIND_START, sector, 0, NULL, 0) &&

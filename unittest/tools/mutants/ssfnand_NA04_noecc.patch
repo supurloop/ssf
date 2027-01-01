@@ -1,0 +1,14 @@
+Control: A page counts though the ECC did not correct it.
+Entry: NA04
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -165,7 +165,6 @@
+     SSF_REQUIRE((ecc > SSF_NAND_ECC_MIN) && (ecc < SSF_NAND_ECC_MAX));
+ 
+     buf = nand->buf;
+-    if (ecc == SSF_NAND_ECC_UNCORRECTABLE) return SSF_NAND_PAGE_BAD;
+     for (i = 0; (i < nand->geo.pageSize) && (buf[i] == 0xffu); i++);
+     if (i == nand->geo.pageSize) return SSF_NAND_PAGE_BLANK;
+     if (memcmp(buf, _SSFNANDPageMagic, sizeof(_SSFNANDPageMagic)) != 0) return SSF_NAND_PAGE_BAD;

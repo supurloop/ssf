@@ -30,9 +30,10 @@ factory bad blocks and worn blocks.
   - A program writes one whole page (data, and spare or `NULL` for all `0xFF`).
   - A page is programmed once between erases, and pages of a block go in ascending order;
     skipping pages is allowed.
-  - One exception, after an erase that failed `PART` ([`SSFNANDSimFail_t`](#definitions)): a
-    used page that it left, and that reads erased, may be programmed, once. The layer above
-    cannot tell such a page from an erased one. See
+  - Two exceptions, for a used page that reads erased: the layer above cannot tell it from an
+    erased one. A page that an erase failed `PART` ([`SSFNANDSimFail_t`](#definitions)) left
+    may be programmed, once. The last page used of a block, where a program cut
+    `NEARLY_ERASED` left it, may be programmed. See
     [`SSFNANDSimPageProgram()`](#ssfnandsimpageprogram).
   - No program of a free page whose last read showed more bit errors than the ECC corrects
     ([`SSFNANDSimFlipBit()`](#ssfnandsimflipbit)): it read `UNCORRECTABLE`, not clean erased. A
@@ -333,9 +334,10 @@ not clean erased. A page that read `CORRECTED` is clean erased, all `0xFF`. It p
 one whose bit errors no read showed; the call returns `true` and the page keeps the errors: it then reads `CORRECTED` or `UNCORRECTABLE` by their count, so the layer above must read
 back what it programs.
 
-A used page is reached only after an erase of its block that failed `PART`: every other erase
-frees the pages, and before an erase the page is below the last one used. Such a page traps
-unless it reads erased, in one of two ways:
+A used page is reached after an erase of its block that failed `PART`, or as the last page used
+of its block: every other erase frees the pages, and any other used page is below the last one
+used, which traps. Such a page traps unless it reads erased, in one of two ways (the last page
+used: only the first):
 
 - **Nearly erased**: left so by a program cut of kind `NEARLY_ERASED`, or by an erase cut of
   kind `NEARLY_ERASED` or `MARGINAL`. It reads all `0xFF` with 1 bit corrected and holds

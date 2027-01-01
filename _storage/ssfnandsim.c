@@ -625,8 +625,12 @@ bool SSFNANDSimPageProgram(void *ctx, uint16_t block, uint16_t page, const uint8
     SSF_REQUIRE((spare == NULL) || (spare[sim->geo.bbmOffset] == 0xffu));
     SSF_REQUIRE((sim->blockState[block] &
                  (SSF_NAND_SIM_BLOCK_FACTORY_BAD | SSF_NAND_SIM_BLOCK_INCOMPLETE)) == 0);
-    SSF_REQUIRE(page >= _SSFNANDSimGetNext(sim, block));
-    /* Above, but used: an erase that failed PART left it. It may read erased to the layer above */
+    /* In order, but for the last page used where a cut program left it reading erased */
+    SSF_REQUIRE((page >= _SSFNANDSimGetNext(sim, block)) ||
+                (((page + 1u) == _SSFNANDSimGetNext(sim, block)) &&
+                 ((state & SSF_NAND_SIM_PAGE_NEARLY) != 0)));
+    /* Used: a cut program, or an erase that failed PART, left it. It may read erased to the */
+    /* layer above                                                                            */
     SSF_REQUIRE(((state & SSF_NAND_SIM_PAGE_USED) == 0) ||
                 ((state & (SSF_NAND_SIM_PAGE_NEARLY | SSF_NAND_SIM_PAGE_HIDDEN)) != 0));
     /* A page last read uncorrectable is not clean erased to the layer above; corrected is */

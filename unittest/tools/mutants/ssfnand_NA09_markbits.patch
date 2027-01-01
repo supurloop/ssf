@@ -1,0 +1,16 @@
+Control: A factory mark needs 9 clear bits: no block is marked.
+Entry: NA09
+Check: std -d 3 -m 0 -f 0
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -62,7 +62,7 @@
+ #define SSF_NAND_VERSION       (1u)
+ #define SSF_NAND_KIND_START    (0x5au)
+ #define SSF_NAND_KIND_DATA     (0xa5u)
+-#define SSF_NAND_MARK_BITS     (4u)            /* Bits clear in a bad block mark, at least */
++#define SSF_NAND_MARK_BITS     (9u)            /* Bits clear in a bad block mark, at least */
+ 
+ /* Byte offsets of the fields of a page header */
+ #define SSF_NAND_AT_VERSION    (4u)

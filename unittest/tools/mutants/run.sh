@@ -1,7 +1,7 @@
 #!/bin/sh
 # Mutants of ssffs, ssffsr and ssfnand: each patch here breaks one promise in a copy of
 # _storage/ssffs.c, ssffsr.c or ssfnand.c. The module's unit test runs against it in three builds
-# (ssffsr in four); the mutant is caught if any run fails or runs past the limit. A patch's
+# (ssffsr in four, ssfnand in two); the mutant is caught if any run fails or runs past the limit. A patch's
 # Caught-by line says what should happen: "unit" must be caught; "argued", "deadstack", "ctcheck",
 # "fsrace" and "fsresources" are expected to survive the unit tests (README.md says why; the tools
 # catch theirs). The unmutated module must pass in every build first.
@@ -30,9 +30,9 @@ inc="$inc -I$root/_osal -I$root/_opt -I$root/_net"
 cc="gcc -O2 -w $inc -DSSF_CONFIG_HAVE_OPENSSL=0"
 if [ -n "${TRACE:-}" ]; then cc="$cc -g"; fi
 
-# The ten builds: the default and PU 16 ones of ssffs and ssffsr, the 512-byte-sector ones,
+# The nine builds: the default and PU 16 ones of ssffs and ssffsr, the 512-byte-sector ones,
 # ssffsr's shortest record maximum, shorter than its own service records, and ssfnand at
-# its defaults, with no spare and no pre-erased block, and with the largest blocks and pages.
+# its defaults and with the largest blocks and pages.
 # fs1 and fs16 have 4 KB sectors, as ssffs-p1 has: with the default 64 KB ones a run takes longer
 flags() {
     case $1 in
@@ -46,7 +46,6 @@ flags() {
     fsr512) echo "-DSSF_FSR_PROGRAM_UNIT=1 -DSSF_FSR_SECTOR_SIZE=512 -DSSF_FSR_MAX_RECORD=100" ;;
     fsrrec1) echo "-DSSF_FSR_PROGRAM_UNIT=16 -DSSF_FSR_SECTOR_SIZE=4096 -DSSF_FSR_MAX_RECORD=1" ;;
     nand)   echo "" ;;
-    nand0)  echo "-DSSF_NAND_SPARE_BLOCKS=0 -DSSF_NAND_PRE_ERASED=0" ;;
     nandmax) echo "-DSSF_NAND_MAX_BLOCKS=15808 -DSSF_NAND_MAX_PAGES_PER_BLOCK=512" \
                  "-DSSF_NAND_MAX_PAGE_SIZE=16384 -DSSF_NAND_MAX_SPARE_SIZE=2048" ;;
     esac
@@ -55,7 +54,7 @@ builds() {
     case $1 in
     ssffs)  echo fs1 fs16 fs512 ;;
     ssffsr) echo fsr1 fsr16 fsr512 fsrrec1 ;;
-    *)      echo nand nand0 nandmax ;;
+    *)      echo nand nandmax ;;
     esac
 }
 

@@ -1,0 +1,16 @@
+Control: A program is refused with one page of the budget left.
+Entry: NA06
+Check: p4 -d 4 -m 0
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -745,7 +745,7 @@
+     slot = _SSFNANDLoad(nand, sector);
+     if (slot == NULL) return false;
+     p = nand->next[sector];
+-    if (p >= nand->geo.pagesPerBlock) return false;
++    if (p >= (nand->geo.pagesPerBlock - 1u)) return false;
+     nand->next[sector]++;
+     /* Did the page fail? */
+     if (_SSFNANDWritePage(nand, nand->block[sector], p, SSF_NAND_KIND_DATA, sector, pos, data,

@@ -351,3 +351,16 @@ after a change to one of the modules or to a simulator, and replace the entry be
   once
   aarch64, armhf, i686, m68k, mips, mips64, mips64el, mipsel, mipsn32, mipsn32el, powerpc and
   riscv64: all 12 pass all three, each at program units 16 and 1. No timing failure was seen.
+
+2027-01-01  ssfnand replaced by the layer of wip/ssfnand_standard.txt (one block a sector). The
+  rows above that name ssfnand are of the old layer. On the host, all pass:
+  tools/fsnandcheck/run.sh all (JOBS=20): 28 complete searches with no history found, 6 min;
+      walks: 48 runs of 40000 histories; faults: 26 of 26 mutants found.
+  tools/fsfuzz/run.sh -n 40 nand: 36 jobs (6 fault classes, 2 devices). tools/fsrace/run.sh: clean,
+      and it reports each of the 3 lock mutants. tools/fsresources, fsbuildcheck, fsportcheck.
+  unittest/tools/mutants/run.sh '^ssfnand_': 40 mutants, 0 not as expected.
+  features.sh nandloaded1 nandloaded255 nandupper2 nandupper4 nandupper8 nandparts255 nandcw1
+      nanderr1 nandmin nandmax nandsimerr1 nandsimcw1; nandupperall (a fault at every NAND
+      operation, read outages at every 7th read): program units 16 and 1, 80 s with the build.
+  Cross targets, in the image localhost/ssf-cross, --nand all and --tests "SSFNANDSimUnitTest
+      SSFNANDUnitTest" all: all 12 pass both.

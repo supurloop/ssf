@@ -1,0 +1,15 @@
+Control: A run found lost at a read is dropped without a note: its bytes then read 0xFF.
+Entry: NA05
+Check: std -d 3 -m 32
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -677,7 +677,6 @@
+             {
+                 /* No, it is lost from now on, and the byte is looked for again */
+                 slot->len[hit] = 0;
+-                slot->hasBad = true;
+                 continue;
+             }
+             memcpy(dataOut, &nand->buf[SSF_NAND_HEADER_SIZE + (pos - hdr.offset)], lim - pos);

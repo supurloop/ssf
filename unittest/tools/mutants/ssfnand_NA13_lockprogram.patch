@@ -1,0 +1,23 @@
+Control: SSFNANDProgram() runs without the lock.
+Entry: NA13
+Caught-by: fsrace
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -776,7 +776,7 @@
+     SSF_REQUIRE(len > 0);
+     SSF_REQUIRE(((uint64_t)offset + len) <= ((uint64_t)part->sectorCount * part->sectorSize));
+ 
+-    SSF_NAND_THREAD_SYNC_ACQUIRE(nand);
++    (void)nand;
+     while (isOK && (len > 0))
+     {
+         sector = _SSFNANDSplit(part, offset, &pos);
+@@ -787,7 +787,6 @@
+         data += n;
+         len -= n;
+     }
+-    SSF_NAND_THREAD_SYNC_RELEASE(nand);
+     return isOK;
+ }
+ 

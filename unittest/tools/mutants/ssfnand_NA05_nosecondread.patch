@@ -1,0 +1,17 @@
+Control: Mount does not take a block by its second start page when the first is lost.
+Entry: NA05
+Check: std -d 3 -m 32
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -402,8 +402,7 @@
+         if (kind != SSF_NAND_PAGE_START)
+         {
+             /* Yes, the second says the same, if it is good */
+-            if (kind1 != SSF_NAND_PAGE_START) continue;
+-            hdr = hdr1;
++            continue;
+         }
+         /* Is this the highest sequence so far? Then takes go on after this block */
+         if ((isAny == false) || (hdr.sequence > top))

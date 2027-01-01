@@ -1,0 +1,15 @@
+Control: A run of another sector in a block counts as one of the block's sector.
+Entry: NA04
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -593,7 +593,7 @@
+         if (kind == SSF_NAND_PAGE_BLANK) continue;
+         last = p;
+         /* Is it a run of this sector? */
+-        if ((kind == SSF_NAND_PAGE_DATA) && (hdr.sector == sector))
++        if (kind == SSF_NAND_PAGE_DATA)
+         {
+             /* Yes, its place is kept */
+             slot->offset[p] = hdr.offset;

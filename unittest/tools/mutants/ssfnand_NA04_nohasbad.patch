@@ -1,0 +1,17 @@
+Control: A page of a block that is no run of its sector is not noted: blank bytes read 0xFF.
+Entry: NA04
+Check: std -d 3 -m 32
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -601,8 +601,7 @@
+         }
+         else
+         {
+-            /* No, it may have held any bytes of the sector */
+-            slot->hasBad = true;
++            /* No */
+         }
+     }
+     /* Is this the first look at the sector since Mount? Then programs go on after its pages */

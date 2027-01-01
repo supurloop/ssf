@@ -1,7 +1,7 @@
 /* --------------------------------------------------------------------------------------------- */
-/* fsrimage: crafted ssffsr volumes, as fsimage.c. Arguments: SEED COUNT MODE; MODE 0 with the   */
-/* right key and CRCs, 1 forged without the key, 2 no counter block is used twice through cuts,  */
-/* failures and Mounts, 3 as 2 with rollbacks of the flash, 4 a forged header in the spare.      */
+/* fsrimage: crafted ssffsr volumes, mounted and used. Arguments: SEED COUNT MODE; MODE 0 with   */
+/* the right key and CRCs, 1 forged without the key, 2 no counter block is used twice through    */
+/* cuts, failures and Mounts, 3 as 2 with rollbacks of the flash, 4 a forged header in the spare.*/
 /* --------------------------------------------------------------------------------------------- */
 #include <stdint.h>
 #include <stddef.h>

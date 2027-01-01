@@ -9,7 +9,7 @@ The construction (docs/_storage/ssffsr.md, Encryption; wip/stream_plan.txt 19.2)
   - Keys: HKDF-SHA256 of the 32-byte key with the volume's 16-byte salt; info "ssffsr v1 enc"
     (AES-256-CTR key), "ssffsr v1 mac" (record CMAC key), "ssffsr v1 hdr" (header CMAC key), 32
     bytes each, and "ssffsr v1 kcv" (8-byte key check value). ssffs, under the same key and salt,
-    uses "ssffs v1 siv" (64 bytes), "ssffs v1 rec" (32) and "ssffs v1 kcv" (8): every derived key
+    uses "ssffs v2 siv" (64 bytes), "ssffs v2 dir" (32) and "ssffs v2 kcv" (8): every derived key
     and check value of the two modules differs, checked here.
   - Record header (8 bytes): length (LE16), type, consumer, CRC-32 of those 4 bytes (LE32).
   - Counter block: sequence (BE32) || position in sector (BE32) || record nonce (BE64).
@@ -104,8 +104,8 @@ def c_bytes(name, data, indent="    "):
 def main():
     fsr = {"enc": kdf(b"ssffsr v1 enc", 32), "mac": kdf(b"ssffsr v1 mac", 32),
            "hdr": kdf(b"ssffsr v1 hdr", 32), "kcv": kdf(b"ssffsr v1 kcv", 8)}
-    fs = {"siv": kdf(b"ssffs v1 siv", 64), "rec": kdf(b"ssffs v1 rec", 32),
-          "kcv": kdf(b"ssffs v1 kcv", 8)}
+    fs = {"siv": kdf(b"ssffs v2 siv", 64), "dir": kdf(b"ssffs v2 dir", 32),
+          "kcv": kdf(b"ssffs v2 kcv", 8)}
     # LS07, AS05: no two purposes or modules share a key (compared on the shorter length)
     allk = list(fsr.values()) + list(fs.values())
     for a in range(len(allk)):
@@ -130,7 +130,7 @@ def main():
     out.append(c_bytes("_fsrOracleKCV", fsr["kcv"]))
     out.append("/* ssffs's, under the same key and salt: none equals an ssffsr key */")
     out.append(c_bytes("_fsrOracleFSSivKey", fs["siv"]))
-    out.append(c_bytes("_fsrOracleFSRecKey", fs["rec"]))
+    out.append(c_bytes("_fsrOracleFSDirKey", fs["dir"]))
     out.append(c_bytes("_fsrOracleFSKCV", fs["kcv"]))
 
     out.append("/* Records: payload byte j of record i is ((j * 29) + (i * 53) + (j >> 7) + 1) & "

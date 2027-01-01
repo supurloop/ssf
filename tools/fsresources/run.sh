@@ -4,7 +4,7 @@
 # ssffssim (the port the documented peaks name) and its dependencies for Cortex-M4 with
 # arm-none-eabi-gcc -Os, as tools/stack-usage does, at the two configurations
 # its doc gives the range for:
-#   ssffs   low: no encryption, 4 sectors, 8 files; high: encryption, 32 sectors, 32 files
+#   ssffs   low: no encryption, 8 files;    high: encryption, 32 files
 #   ssffsr  low: no encryption, one consumer;       high: encryption, 4 consumers
 #   ssfnand its defaults, without its port's stack, as its doc has it: no simulator
 # and fails on
@@ -125,8 +125,8 @@ check() {
     [ $ok = 1 ]
 }
 
-fs_lo="-DSSF_FS_ENABLE_ENCRYPTION=0 -DSSF_FS_MAX_SECTORS=4 -DSSF_FS_MAX_FILES=8"
-fs_hi="-DSSF_FS_ENABLE_ENCRYPTION=1 -DSSF_FS_MAX_SECTORS=32 -DSSF_FS_MAX_FILES=32"
+fs_lo="-DSSF_FS_ENABLE_ENCRYPTION=0 -DSSF_FS_MAX_FILES=8"
+fs_hi="-DSSF_FS_ENABLE_ENCRYPTION=1 -DSSF_FS_MAX_FILES=32"
 fsr_lo="-DSSF_FSR_ENABLE_ENCRYPTION=0 -DSSF_FSR_MAX_CONSUMERS=1"
 fsr_hi="-DSSF_FSR_ENABLE_ENCRYPTION=1 -DSSF_FSR_MAX_CONSUMERS=4"
 nand=""

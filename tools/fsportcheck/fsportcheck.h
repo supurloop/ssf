@@ -3,7 +3,8 @@
 /*                                                                                               */
 /* fsportcheck.h                                                                                 */
 /* Checks an ssffs or ssffsr port on real flash (spec T14): erase, program, read and busy        */
-/* behaviour of the four port macros on a scratch range of three sectors. Destructive.           */
+/* behaviour of the port macros (ssffsr's four, ssffs's three) on a scratch range of three       */
+/* sectors. Destructive.                                                                         */
 /*                                                                                               */
 /* Use: compile fsportcheck.c into the target build where the port macros and options are seen,  */
 /* as ssffs.c (or, with SSF_FSPC_FOR_FSR 1, ssffsr.c) sees them, and call SSFFSPortCheck() with  */
@@ -13,7 +14,8 @@
 /* Checks: erases read blank, whole and in odd pieces; programs of one unit at each sector edge  */
 /* and runs across each page boundary read back; bytes outside a program or erase, and the       */
 /* neighbour sectors, stay as they were; a READ and a PROGRAM at once after a non-blocking       */
-/* ERASE_START wait for the erase; IS_BUSY is false with no erase and clears within pollMax.     */
+/* ERASE_START wait for the erase; IS_BUSY is false with no erase and clears within pollMax. An  */
+/* ssffs ERASE returns when done; one that returns before fails the same read and program.       */
 /* Cannot check: stale or partial data returned as success, retries of transient errors, ECC     */
 /* errors returning false, or bus locking; these need fault injection on the part or review.     */
 /*                                                                                               */
@@ -56,7 +58,7 @@ typedef enum
 {
     SSF_FSPC_OK = 0,
     SSF_FSPC_IDLE_BUSY,                /* IS_BUSY true with no erase started */
-    SSF_FSPC_ERASE_START,              /* ERASE_START returned false */
+    SSF_FSPC_ERASE_START,              /* ERASE_START or ERASE returned false */
     SSF_FSPC_ERASE_TIMEOUT,            /* IS_BUSY still true after pollMax polls */
     SSF_FSPC_READ,                     /* READ returned false */
     SSF_FSPC_PROGRAM,                  /* PROGRAM returned false */

@@ -373,6 +373,19 @@ static void _SSFFSRUTProgramHeader(uint16_t i, const SSFFSRHeader_t *hdr)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Programs _ssfFSRUTSnap over the whole erased simulator, a sector at a time.                   */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRUTProgramSnap(void)
+{
+    uint32_t at;
+
+    for (at = 0; at < sizeof(_ssfFSRUTSnap); at += SSF_FSR_SECTOR_SIZE)
+    {
+        SSF_ASSERT(SSFFSSimProgram(&_ssfFSRUTSim, at, &_ssfFSRUTSnap[at], SSF_FSR_SECTOR_SIZE));
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Programs an unencrypted version-1 header into sector i of the simulator.                      */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSRUTPutHeader(uint16_t i, uint32_t sequence, uint64_t sectorStart)
@@ -571,7 +584,7 @@ static void _SSFFSRUTFormat(void)
     /* Foreign data decodes as no header: as a blank device */
     _SSFFSRUTSimInit();
     for (i = 0; i < sizeof(_ssfFSRUTSnap); i++) _ssfFSRUTSnap[i] = (uint8_t)((i * 7u) + (i >> 9));
-    SSF_ASSERT(SSFFSSimProgram(&_ssfFSRUTSim, 0, _ssfFSRUTSnap, sizeof(_ssfFSRUTSnap)));
+    _SSFFSRUTProgramSnap();
     SSF_ASSERT(SSFFSRFormat(&_ssfFSRUTSim, SSF_FSR_UT_SECTORS, NULL, 0, NULL, &outcome));
     _SSFFSRUTCheckFormatted(0, 1, 0);
 
@@ -1037,7 +1050,7 @@ static void _SSFFSRUTMount(void)
     _SSFFSRUTSimInit();
     _SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_NOT_FORMATTED);
     for (i = 0; i < sizeof(_ssfFSRUTSnap); i++) _ssfFSRUTSnap[i] = (uint8_t)((i * 7u) + (i >> 9));
-    SSF_ASSERT(SSFFSSimProgram(&_ssfFSRUTSim, 0, _ssfFSRUTSnap, sizeof(_ssfFSRUTSnap)));
+    _SSFFSRUTProgramSnap();
     _SSFFSRUTMountAs(&vol, SSF_FSR_OUTCOME_NOT_FORMATTED);
 
     /* Format then Mount: empty at Format's start; head room plus two more sectors are free */
@@ -9849,7 +9862,7 @@ static void _SSFFSRUTOracle(void)
     uint8_t mac[SSF_FSR_KEY_SIZE];
     uint8_t kcv[SSF_FSR_KCV_SIZE];
     uint8_t nonce[SSF_FSR_REC_NONCE_SIZE];
-    const uint8_t *fsKeys[3] = { _fsrOracleFSSivKey, &_fsrOracleFSSivKey[32], _fsrOracleFSRecKey };
+    const uint8_t *fsKeys[3] = { _fsrOracleFSSivKey, &_fsrOracleFSSivKey[32], _fsrOracleFSDirKey };
     const uint8_t *fsrKeys[3] = { _fsrOracleEncKey, _fsrOracleMacKey, _fsrOracleHdrKey };
     size_t i;
     size_t j;

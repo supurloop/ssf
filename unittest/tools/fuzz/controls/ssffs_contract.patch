@@ -1,15 +1,15 @@
-Control: A version failing its CRCs reads as KEY, outside ReadFile's row: spec C01.
+Control: A file that fails its CRC reads as KEY, outside ReadFile's row: spec C01.
 Harness: ssffs
 Expect: not in its doc row
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -2964,7 +2964,7 @@
-     {
-         /* Yes, wipe the output */
-         _SSFFSWipe(bufOut, SSF_FS_VER_LENGTH(ver) - skip);
--        return SSF_FS_OUTCOME_CORRUPT;
-+        return SSF_FS_OUTCOME_KEY;
-     }
- 
+@@ -1136,7 +1136,7 @@
+         (SSF_FS_PORT_READ(vol->ctx, (h * _SSFFSHalfSize(vol)) + _SSFFSFileOffset(vol, idx),
+                           bufOut, ent->length) == false)) outcome = SSF_FS_OUTCOME_DEVICE;
+     else if (SSFCRC32(bufOut, ent->length, SSF_CRC32_INITIAL) != ent->crc)
+-    { outcome = SSF_FS_OUTCOME_CORRUPT; }
++    { outcome = SSF_FS_OUTCOME_KEY; }
  #if SSF_FS_ENABLE_ENCRYPTION == 1
+     else if (vol->encrypted)
+     {

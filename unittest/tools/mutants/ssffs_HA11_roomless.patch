@@ -1,0 +1,14 @@
+Control: One program unit less than there is counts as free.
+Entry: HA11
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1088,6 +1088,7 @@ static bool _SSFFSRoom(const SSFFSVol_t
+         used += SSF_FS_FILES_OFFSET(vol->fileCount + 1u) - SSF_FS_FILES_OFFSET(vol->fileCount);
+     }
+     size = _SSFFSHalfSize(vol);
++    used += SSF_FS_PROGRAM_UNIT;
+     *roomOut = (used <= size) ? (size - used) : 0;
+     return (used <= size);
+ }

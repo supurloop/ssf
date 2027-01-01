@@ -1,0 +1,14 @@
+Control: Matching halves are not always written in the same order.
+Entry: HR04
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -610,6 +610,7 @@ static SSFFSOutcome_t _SSFFSPickSource(S
+     /* Does neither half hold the directory in RAM? Then the flash does not answer, or worse */
+     if ((check[0].isDir == false) && (check[1].isDir == false)) return SSF_FS_OUTCOME_DEVICE;
+     vol->half = _SSFFSIsSecondBetter(check, 0) ? 1u : 0u;
++    { static uint8_t t; t ^= 1u; if (vol->isMatching) vol->half = t; }
+     *isReadableOut = check[vol->half].isReadable;
+     return SSF_FS_OUTCOME_OK;
+ }

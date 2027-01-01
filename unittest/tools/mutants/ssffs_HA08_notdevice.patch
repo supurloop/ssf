@@ -1,0 +1,14 @@
+Control: A half whose check failed after its directory was read does not count as not answering.
+Entry: HA08
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -952,7 +952,6 @@ static SSFFSOutcome_t _SSFFSChooseHalf(S
+         if ((result[h] == SSF_FS_OUTCOME_OK) || (result[h] == SSF_FS_OUTCOME_KEY))
+         {
+             _SSFFSCheckHalf(vol, h, SSF_FS_MAX_FILES, &check[h]);
+-            if (check[h].isDir == false) result[h] = SSF_FS_OUTCOME_DEVICE;
+         }
+     }
+     if ((check[0].isDir == false) && (check[1].isDir == false))

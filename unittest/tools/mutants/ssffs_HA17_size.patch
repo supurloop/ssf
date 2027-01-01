@@ -1,0 +1,17 @@
+Control: Size runs without the lock.
+Entry: HA17
+Caught-by: fsrace
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1321,10 +1321,8 @@ bool SSFFSSize(SSFFSVol_t *vol, const ch
+     SSF_REQUIRE(_SSFFSIsNameValid(nameStr));
+     SSF_REQUIRE(fileLenOut != NULL);
+ 
+-    SSF_FS_THREAD_SYNC_ACQUIRE(vol);
+     isFound = _SSFFSFind(vol, nameStr, &idx);
+     *fileLenOut = isFound ? vol->entry[idx].length : 0;
+-    SSF_FS_THREAD_SYNC_RELEASE(vol);
+     return _SSFFSResult(outcomeOutOpt, isFound ? SSF_FS_OUTCOME_OK : SSF_FS_OUTCOME_NOT_FOUND);
+ }
+ 

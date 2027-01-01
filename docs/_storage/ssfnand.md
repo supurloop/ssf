@@ -58,7 +58,7 @@ no heap.
   on, and [`SSFNANDIsRemountNeeded()`](#ssfnandisremountneeded) returns `true`: unmount the volumes
   and the layer and mount them again ([Usage](#usage)). The page is then gone or reads again, and
   what was there before it stands. The upper volumes do not name it: each write returns
-  `DEVICE`, or, from `ssffs` once it has left sectors out, `FULL` or `TOO_MANY_FILES`.
+  `DEVICE`.
   Only a program, an erase or the scrub of [`SSFNANDTask()`](#ssfnandtask) sets it: between the
   mount and the first of them, an upper read of that page can return `DEVICE` first.
 - **Spare blocks:** a cut or a port outage while the map or a sector is being written can keep 2
@@ -205,21 +205,18 @@ void AppStorageIdle(void)
     if (_appIsUp) (void)SSFNANDTask(&_appNand);
 }
 
-/* After an ssffs or ssffsr call returned DEVICE, or (isFull) FULL or TOO_MANY_FILES with files */
-/* that should fit: mounts all three again if that can help. Returns true if the call is worth   */
-/* trying again, once. On false look at _appIsUp: if it is false nothing is mounted. Use no      */
-/* volume then, and call this again, later, until it returns true.                               */
-bool AppStorageRecover(bool isFull)
+/* After an ssffs or ssffsr call returned DEVICE: mounts all three again if that can help.       */
+/* Returns true if the call is worth trying again, once. On false look at _appIsUp: if it is     */
+/* false nothing is mounted. Use no volume then, and call this again, later, until it returns    */
+/* true.                                                                                         */
+bool AppStorageRecover(void)
 {
     SSFFSOutcome_t fs;
     SSFFSROutcome_t fsr;
-    SSFFSStat_t stat;
 
     if (_appIsUp)
     {
-        SSFFSStat(&_appFS, &stat);
-        if ((isFull == false) && (stat.excludedSectors == 0) &&
-            (SSFNANDIsRemountNeeded(&_appNand) == false)) return false;
+        if (SSFNANDIsRemountNeeded(&_appNand) == false) return false;
         SSFFSUnmount(&_appFS);
         SSFFSRUnmount(&_appFSR);
         SSFNANDUnmount(&_appNand);
@@ -229,16 +226,11 @@ bool AppStorageRecover(bool isFull)
 }
 ```
 
-Call `AppStorageRecover()` whenever an upper write, remove or append returns `DEVICE`,
-or `FULL` or `TOO_MANY_FILES` with files that should fit, and try the call once more if it
-returns `true`:
+Call `AppStorageRecover()` whenever an upper write, remove or append returns `DEVICE`, and try
+the call once more if it returns `true`:
 
 - After a power cut that left the newest page marginal, every program and erase fails until this
   remount ([Notes](#notes)), and trying the upper call again does not clear it.
-- An outage of the flash can leave a small `ssffs` volume (seen with up to 5 sectors) returning
-  `DEVICE` or `FULL` in the same way, though the layer asks for nothing. Rarely (seen with 3
-  sectors) it is `FULL` with no sector left out, so the example mounts again after each such
-  `FULL`.
 - If the outage still lasts, the Mount fails too, and no volume is mounted until a later
   `AppStorageRecover()` returns `true`: a call on one traps. No data is lost.
 
@@ -246,8 +238,9 @@ Each upper module calls the layer through its port macros, with its `_ENABLE_STO
 option set to `0`. The simplest build is one wrapper file per module, compiled in place of the
 module's `.c`. It sets the option before any SSF header, includes `ssfnand.h`, defines the
 macros, then includes the module. The unit tests build both modules this way
-([`ssfnand_ssffs.c`](../../unittest/_storage/ssfnand_ssffs.c)); ssffsr's is the same with
-`SSF_FSR_` and `ssffsr.c`.
+([`ssfnand_ssffs.c`](../../unittest/_storage/ssfnand_ssffs.c)). ssffsr's is the same with
+`SSF_FSR_` and `ssffsr.c`, but that it has two macros for the erase: `SSF_FSR_PORT_ERASE_START` is
+`SSFNANDEraseStart` and `SSF_FSR_PORT_IS_BUSY` is `SSFNANDIsBusy`.
 
 <!-- doccheck: skip a whole source file: the option must precede ssfport.h -->
 ```c
@@ -257,8 +250,7 @@ macros, then includes the module. The unit tests build both modules this way
 
 #define SSF_FS_PORT_READ(ctx, offset, buf, len) SSFNANDRead(ctx, offset, buf, len)
 #define SSF_FS_PORT_PROGRAM(ctx, offset, data, len) SSFNANDProgram(ctx, offset, data, len)
-#define SSF_FS_PORT_ERASE_START(ctx, offset) SSFNANDEraseStart(ctx, offset)
-#define SSF_FS_PORT_IS_BUSY(ctx) SSFNANDIsBusy(ctx)
+#define SSF_FS_PORT_ERASE(ctx, offset) SSFNANDEraseStart(ctx, offset)
 #include "ssffs.c"
 ```
 
@@ -296,7 +288,7 @@ With page size `S`, `pagesPerBlock` `P` and upper sector size `V`:
 **Wear:** block erases are about (upper programs x pages each) / `L`, plus the map's: one for
 every `(P - 4) / 2 + 1` moves and upper erases, plus 2 for each mount that writes and one for each
 other sector first written after it. They spread over every good block not in use. Example: 300
-small programs a day into 4 KB ssffs sectors (`L = 61`) is about 5 erases a day. Spread over a
+small programs a day into 4 KB ssffsr sectors (`L = 61`) is about 5 erases a day. Spread over a
 1024-block device, each block is erased about once every 7 months.
 
 <a id="ex-profile"></a>
@@ -305,7 +297,7 @@ small programs a day into 4 KB ssffs sectors (`L = 61`) is about 5 erases a day.
 
 | Option | On NAND |
 |--------|---------|
-| `SSF_FS_SECTOR_SIZE`, `SSF_FSR_SECTOR_SIZE` | Any size up to `(P - 1) x Pp`; it need not match the NAND block. Smaller sectors give a longer log per block (fewer compactions); ssffsr's 64 KB default fits 2 KB x 64 pages. |
+| `SSF_FS_SECTOR_SIZE`, `SSF_FSR_SECTOR_SIZE` | Any size up to `(P - 1) x Pp`; it need not match the NAND block. Smaller sectors give a longer log per block (fewer compactions); the 64 KB default of both fits 2 KB x 64 pages. |
 | `SSF_FS_PROGRAM_UNIT`, `SSF_FSR_PROGRAM_UNIT` | Any; the layer accepts every program unit. |
 | `SSF_FS_WORK_BUF_SIZE`, `SSF_FSR_WORK_BUF_SIZE` | Larger means fewer, larger programs, each costing at least one page, so fewer pages and compactions (encrypted writes gain most); costs stack. Up to `Pp` is useful. |
 | Volume `sectorCount` | Each sector is one block; give the partition the same count. |
@@ -663,7 +655,7 @@ bool SSFNANDIsRemountNeeded(SSFNAND_t *nand);
 
 Tells why programs and erases fail: the newest log page read at Mount and has failed since, as a
 page a power cut left marginal can, or one that decays ([Notes](#notes)). Check it when an upper
-module returns `DEVICE`, `FULL` or `TOO_MANY_FILES`. Rare: the page must fail between the mount and the first write. A program, an erase or the task's scrub
+module returns `DEVICE`. Rare: the page must fail between the mount and the first write. A program, an erase or the task's scrub
 sets it, a read does not: after `DEVICE` from an upper read with this still `false`, try a write or mount again.
 
 | Parameter | Direction | Type | Description |
@@ -673,8 +665,7 @@ sets it, a read does not: after `DEVICE` from an upper read with this still `fal
 **Returns:** `true` if every program and erase fails until the upper volumes and `nand` are
 unmounted and mounted again; else `false`.
 
-`AppStorageRecover()` in [Usage](#usage) shows what to do then, and in the cases in which this
-returns `false` and a new mount helps all the same.
+`AppStorageRecover()` in [Usage](#usage) shows what to do then.
 
 <a id="ssfnandtask"></a>
 

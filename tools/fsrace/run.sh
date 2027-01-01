@@ -37,8 +37,8 @@ done
 nandsrcs="$here/nandrace.c $work/src/ssfnand.c $root/_storage/ssfnandsim.c $root/ssfport.c"
 nandsrcs="$nandsrcs $root/_edc/ssfcrc32.c $root/_edc/ssfcrc16.c $root/_crypto/ssfprng.c"
 nandsrcs="$nandsrcs $root/_crypto/ssfaes.c $root/_crypto/ssfcrypt.c"
-pu16="-DSSF_FS_PROGRAM_UNIT=16 -DSSF_FSR_PROGRAM_UNIT=16 -DSSF_FSR_SECTOR_SIZE=4096"
-pu16="$pu16 -DSSF_FSR_MAX_RECORD=1024"
+pu16="-DSSF_FS_PROGRAM_UNIT=16 -DSSF_FS_SECTOR_SIZE=4096 -DSSF_FSR_PROGRAM_UNIT=16"
+pu16="$pu16 -DSSF_FSR_SECTOR_SIZE=4096 -DSSF_FSR_MAX_RECORD=1024"
 
 failed=0
 for build in pu1 pu16 nand; do

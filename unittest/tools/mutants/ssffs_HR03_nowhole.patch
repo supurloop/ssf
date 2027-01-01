@@ -1,0 +1,14 @@
+Control: A half with a damaged file ranks as high as a whole one.
+Entry: HR03
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -589,7 +589,6 @@ static bool _SSFFSIsSecondBetter(const S
+ 
+     /* HR03 of the standard: whole, then whole but for the file replaced, marked, newer, half 0 */
+     if (check[0].isDir != check[1].isDir) return check[1].isDir;
+-    if (check[0].isWhole != check[1].isWhole) return check[1].isWhole;
+     if (check[0].isRestWhole != check[1].isRestWhole) return check[1].isRestWhole;
+     if (check[0].isMarked != check[1].isMarked) return check[1].isMarked;
+     return (newer != 0) && (newer < 0x80000000ul);

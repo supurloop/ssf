@@ -1,23 +1,23 @@
 /* --------------------------------------------------------------------------------------------- */
 /* fuzz_ssffs.c                                                                                  */
 /* libFuzzer harness: the ssffs file system on hostile and damaged flash images (spec C03, C04,  */
-/* T08; plan wip/fs_fuzz_plan.txt).                                                              */
+/* T08; HA14, HT06 of wip/ssffs_standard.txt).                                                   */
 /*                                                                                               */
 /* Byte 0 modulo 3 picks the mode; byte 1 picks one of four genuine images, built at start-up    */
-/* (encrypted or not, lightly used or churned through many reclaims):                            */
+/* (encrypted or not, with 6 or with 240 changes behind it):                                     */
 /*   0  Raw (crafted): bytes 1.. repeated over the whole volume.                                  */
 /*   1  Patched (crafted): the genuine image, then records of 3 bytes (offset low, offset high,   */
-/*      xor) from byte 3 on. If byte 2 bit 0 is set, every header and slot that has its magic     */
-/*      then gets its extent CRC (and its file CRC when it has one extent) and its own CRC        */
-/*      recomputed, so forged fields get past the CRCs.                                           */
-/*   2  Accidental: the genuine image, mounted; up to 8 writes, removes and reclaim steps from    */
+/*      xor) from byte 3 on. If byte 2 bit 0 is set, both directories then get their CRC          */
+/*      recomputed, so forged fields get past it; if bit 1 is set too, the bytes patched on half 0 */
+/*      go to half 1 as well.                                                                     */
+/*   2  Accidental: the genuine image, mounted; up to 8 writes, removes and repairs from          */
 /*      the input, with one power cut or one device failure armed; then, as the input says, one  */
 /*      kind of damage of spec F03 to F06: one or more decay events (bit flips, unreadable        */
 /*      units), or one bad read, or a read outage. Each kind alone and with the cut, as the spec  */
 /*      claims them (F01 to F07: "each alone and with F02").                                      */
 /* Then every public call runs on the image, with the key and without: Mount, ListNext over      */
 /* every name, Size and ReadFile of each, Stat, WriteFile of a new and an existing name, Remove,  */
-/* Reclaim to done or 64 steps, Unmount, Mount again.                                            */
+/* Repair, Unmount, Mount again.                                                                 */
 /*                                                                                               */
 /* Findings (abort):                                                                             */
 /*   - any ASan or UBSan report (C04);                                                           */
@@ -61,9 +61,10 @@ static void FSContractFail(const char *call, bool result, int outcome)
     abort();
 }
 
-#define FZ_SECTORS (8u)
+#define FZ_SECTORS (4u)
 #define FZ_MEM ((size_t)FZ_SECTORS * SSF_FS_SECTOR_SIZE)
 #define FZ_BASES (4u)
+#define FZ_HALF (FZ_MEM / 2u)
 #define FZ_LIMIT_S (2)
 #define FZ_SITES (64u)
 #define FZ_NAMES (6u)
@@ -73,8 +74,8 @@ static uint8_t _base[FZ_BASES][FZ_MEM];
 static bool _baseEnc[FZ_BASES];
 static SSFFSSim_t _sim;
 static SSFFSVol_t _vol;
-static uint8_t _buf[SSF_FS_MAX_FILE_SIZE + 64u];
-static uint8_t _data[SSF_FS_MAX_FILE_SIZE];
+static uint8_t _buf[FZ_HALF];
+static uint8_t _data[FZ_HALF];
 static const uint8_t _key[SSF_FS_KEY_SIZE] = { 0x4b, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 };
 static const uint8_t _salt[SSF_FS_SALT_SIZE] = { 0x53, 0xa1, 7 };
 static const char *_names[FZ_NAMES] = { "a", "cfg", "net.json", "b-2", "keys_0", "z" };
@@ -229,7 +230,6 @@ static void _FZBuild(unsigned b)
     SSFFSOutcome_t o;
     unsigned i;
     unsigned n;
-    bool more;
 
     memset(_mem, 0xff, sizeof(_mem));
     _FZSim();
@@ -239,13 +239,13 @@ static void _FZBuild(unsigned b)
     n = (b & 2u) ? 40u : 1u;
     for (i = 0; i < (FZ_NAMES * n); i++)
     {
-        size_t len = (i % FZ_NAMES == 2u) ? (SSF_FS_SECTOR_SIZE + 300u) : (17u + (i * 37u) % 700u);
+        size_t len = (i % FZ_NAMES == 2u) ? (SSF_FS_SECTOR_SIZE / 2u) : (17u + (i * 37u) % 700u);
 
         if (len > sizeof(_data)) len = sizeof(_data);
         _FZFill(len, (uint8_t)i);
         (void)SSFFSWriteFile(&_vol, _names[i % FZ_NAMES], _data, len, &o);
         if ((i % 7u) == 6u) (void)SSFFSRemove(&_vol, _names[(i + 3u) % FZ_NAMES], &o);
-        if ((i % 5u) == 4u) (void)SSFFSReclaim(&_vol, &more, &o);
+        if ((i % 5u) == 4u) (void)SSFFSRepair(&_vol, &o);
     }
     SSFFSUnmount(&_vol);
     SSFFSSimDeInit(&_sim);
@@ -254,48 +254,20 @@ static void _FZBuild(unsigned b)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Redoes the CRCs of every header and slot that has its magic (mode 1).                         */
+/* Redoes the CRC of both directories, where their count fits the half (mode 1).                 */
 /* --------------------------------------------------------------------------------------------- */
 static void _FZFixCRCs(void)
 {
-    uint32_t s;
-    uint32_t c;
-    uint32_t at;
+    uint8_t *dir;
+    size_t size;
+    unsigned h;
 
-    for (s = 0; s < FZ_SECTORS; s++)
+    for (h = 0; h < 2u; h++)
     {
-        uint8_t *sec = &_mem[(size_t)s * SSF_FS_SECTOR_SIZE];
-
-        for (c = 0; c < 2u; c++)
-        {
-            uint8_t *h = &sec[SSF_FS_HEADER_COPY_OFFSET(c)];
-
-            if ((h[0] == 0x53u) && (h[1] == 0x46u) && (h[2] == 0x53u) && (h[3] == 0x53u))
-            {
-                SSF_PUTU32LE(&h[SSF_FS_HEADER_SIZE - 4u],
-                             SSFCRC32(h, SSF_FS_HEADER_SIZE - 4u, SSF_CRC32_INITIAL));
-            }
-        }
-        for (at = SSF_FS_HEADER_REGION; (at + SSF_FS_SLOT_SIZE) <= SSF_FS_SECTOR_SIZE;
-             at += SSF_FS_SLOT_REGION)
-        {
-            uint8_t *sl = &sec[at];
-            uint32_t off;
-            uint32_t len;
-
-            if (sl[0] != 0x5au) continue;
-            off = (uint32_t)sl[12] | ((uint32_t)sl[13] << 8);
-            len = (uint32_t)sl[14] | ((uint32_t)sl[15] << 8);
-            if ((len != 0u) && (off < SSF_FS_SECTOR_SIZE) && (len <= (SSF_FS_SECTOR_SIZE - off)))
-            {
-                uint32_t crc = SSFCRC32(&sec[off], len, SSF_CRC32_INITIAL);
-
-                SSF_PUTU32LE(&sl[16], crc);
-                if (sl[3] == 1u) SSF_PUTU32LE(&sl[20], crc);
-            }
-            SSF_PUTU32LE(&sl[SSF_FS_SLOT_SIZE - 4u],
-                         SSFCRC32(sl, SSF_FS_SLOT_SIZE - 4u, SSF_CRC32_INITIAL));
-        }
+        dir = &_mem[h * FZ_HALF];
+        size = SSF_FS_DIR_SIZE((uint32_t)dir[14] | ((uint32_t)dir[15] << 8));
+        if (size > FZ_HALF) continue;
+        SSF_PUTU32LE(&dir[size - 4u], SSFCRC32(dir, size - 4u, SSF_CRC32_INITIAL));
     }
 }
 
@@ -311,7 +283,6 @@ static void _FZUse(void)
     SSFFSStat_t st;
     size_t len;
     unsigned i;
-    bool more = true;
 
     for (i = 0; i < (SSF_FS_MAX_FILES + 2u); i++)
     {
@@ -326,8 +297,7 @@ static void _FZUse(void)
     (void)SSFFSWriteFile(&_vol, "fz", _data, 100u, &o);
     if (first[0] != 0) (void)SSFFSWriteFile(&_vol, first, _data, 333u, &o);
     if (second[0] != 0) (void)SSFFSRemove(&_vol, second, &o);
-    for (i = 0; (i < 64u) && more; i++)
-    { if (SSFFSReclaim(&_vol, &more, &o) == false) break; }
+    (void)SSFFSRepair(&_vol, &o);
     SSFFSStat(&_vol, &st);
 }
 
@@ -366,7 +336,6 @@ static void _FZAccidental(const uint8_t *in, size_t n, unsigned b)
     unsigned ops;
     unsigned i;
     unsigned damage;
-    bool more;
 
     memcpy(g, in, (n < sizeof(g)) ? n : sizeof(g));
     _inCall = 0;
@@ -387,14 +356,14 @@ static void _FZAccidental(const uint8_t *in, size_t n, unsigned b)
         for (i = 0; i < ops; i++)
         {
             uint8_t op = g[1u + i];
-            size_t len = (size_t)(op >> 3) * 211u;
+            size_t len = (size_t)(op >> 3) * 97u;
             const char *name = _names[(op >> 2) % FZ_NAMES];
 
             if (len > sizeof(_data)) len = sizeof(_data);
             _FZFill(len, op);
             if ((op & 3u) <= 1u) (void)SSFFSWriteFile(&_vol, name, _data, len, &o);
             else if ((op & 3u) == 2u) (void)SSFFSRemove(&_vol, name, &o);
-            else (void)SSFFSReclaim(&_vol, &more, &o);
+            else (void)SSFFSRepair(&_vol, &o);
         }
         SSFFSUnmount(&_vol);
     }
@@ -503,6 +472,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 
                 _mem[(off + data[i + 2u]) % FZ_MEM] ^= data[i + 2u] | 1u;
             }
+            if ((size > 2u) && ((data[2] & 3u) == 3u)) memcpy(&_mem[FZ_HALF], _mem, FZ_HALF);
             if ((size > 2u) && (data[2] & 1u)) _FZFixCRCs();
         }
     }

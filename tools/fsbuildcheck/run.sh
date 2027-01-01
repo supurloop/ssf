@@ -37,41 +37,27 @@ case_() {
     bad=$((bad + 1))
 }
 
-# ssffs: program unit, sector size, sectors, files, file size, extent, buffer, flags
+# ssffs: program unit, sector size, files, buffer, flags, port
 case_ ssffs ok -DSSF_FS_PROGRAM_UNIT=16
 case_ ssffs "SSF_FS_PROGRAM_UNIT must be" -DSSF_FS_PROGRAM_UNIT=3
 case_ ssffs "SSF_FS_PROGRAM_UNIT must be" -DSSF_FS_PROGRAM_UNIT=32
-case_ ssffs ok -DSSF_FS_SECTOR_SIZE=512 -DSSF_FS_MAX_FILE_SIZE=1024 -DSSF_FS_MIN_EXTENT=64
-case_ ssffs "SSF_FS_SECTOR_SIZE must be" -DSSF_FS_SECTOR_SIZE=256 -DSSF_FS_MIN_EXTENT=64
+case_ ssffs ok -DSSF_FS_SECTOR_SIZE=512
+case_ ssffs "SSF_FS_SECTOR_SIZE must be" -DSSF_FS_SECTOR_SIZE=256
 case_ ssffs ok -DSSF_FS_SECTOR_SIZE=65536
 case_ ssffs "SSF_FS_SECTOR_SIZE must be" -DSSF_FS_SECTOR_SIZE=131072
 case_ ssffs "SSF_FS_SECTOR_SIZE must be" -DSSF_FS_SECTOR_SIZE=4100 -DSSF_FS_PROGRAM_UNIT=8
-case_ ssffs ok -DSSF_FS_MAX_SECTORS=2
-case_ ssffs "SSF_FS_MAX_SECTORS must be" -DSSF_FS_MAX_SECTORS=1
-case_ ssffs ok -DSSF_FS_MAX_SECTORS=65535
-case_ ssffs "SSF_FS_MAX_SECTORS must be" -DSSF_FS_MAX_SECTORS=65536
 case_ ssffs ok -DSSF_FS_MAX_FILES=1
 case_ ssffs "SSF_FS_MAX_FILES must be" -DSSF_FS_MAX_FILES=0
 case_ ssffs ok -DSSF_FS_MAX_FILES=32767
 case_ ssffs "SSF_FS_MAX_FILES must be" -DSSF_FS_MAX_FILES=32768
-case_ ssffs ok -DSSF_FS_MAX_FILE_SIZE=1
-case_ ssffs "SSF_FS_MAX_FILE_SIZE must be at least 1" -DSSF_FS_MAX_FILE_SIZE=0
-case_ ssffs ok -DSSF_FS_MIN_EXTENT=1 -DSSF_FS_MAX_FILE_SIZE=253
-case_ ssffs "SSF_FS_MIN_EXTENT must be" -DSSF_FS_MIN_EXTENT=0
-case_ ssffs "SSF_FS_MIN_EXTENT must be" -DSSF_FS_MIN_EXTENT=4096
-# The extent count is bounded by SSF_FS_MAX_EXTENTS, whatever SSF_FS_MIN_EXTENT is (A4-06)
-case_ ssffs ok -DSSF_FS_MIN_EXTENT=1 -DSSF_FS_MAX_FILE_SIZE=254
-case_ ssffs ok -DSSF_FS_MIN_EXTENT=1 -DSSF_FS_MAX_FILE_SIZE=65024 -DSSF_FS_SECTOR_SIZE=65536
+case_ ssffs ok -DSSF_FS_WORK_BUF_SIZE=1
 case_ ssffs ok -DSSF_FS_WORK_BUF_SIZE=16 -DSSF_FS_PROGRAM_UNIT=16
+case_ ssffs "SSF_FS_WORK_BUF_SIZE must be" -DSSF_FS_WORK_BUF_SIZE=0
 case_ ssffs "SSF_FS_WORK_BUF_SIZE must be" -DSSF_FS_WORK_BUF_SIZE=8 -DSSF_FS_PROGRAM_UNIT=16
 case_ ssffs "SSF_FS_WORK_BUF_SIZE must be" -DSSF_FS_WORK_BUF_SIZE=24 -DSSF_FS_PROGRAM_UNIT=16
-case_ ssffs "SSF_FS_ENABLE_STORAGE_SIM must be" -DSSF_FS_ENABLE_STORAGE_SIM=2
-case_ ssffs "SSF_FS_ENABLE_STORAGE_SIM is 0: define" -DSSF_FS_ENABLE_STORAGE_SIM=0
 case_ ssffs ok -DSSF_FS_SIM_MAX_UNREADABLE=255
 case_ ssffs "SSF_FS_SIM_MAX_UNREADABLE must be" -DSSF_FS_SIM_MAX_UNREADABLE=0
 case_ ssffs "SSF_FS_SIM_MAX_UNREADABLE must be" -DSSF_FS_SIM_MAX_UNREADABLE=256
-case_ ssffs "SSF_FS_EXHAUSTIVE_UNIT_TEST must be" -DSSF_FS_EXHAUSTIVE_UNIT_TEST=2
-case_ ssffs "SSF_FS_ENDURANCE_TEST must be" -DSSF_FS_ENDURANCE_TEST=2
 case_ ssffs ok -DSSF_FS_ENABLE_ENCRYPTION=0
 case_ ssffs "SSF_FS_ENABLE_ENCRYPTION must be" -DSSF_FS_ENABLE_ENCRYPTION=2
 case_ ssffs ok -DSSF_FS_STACK_WIPE_SIZE=0
@@ -79,12 +65,19 @@ case_ ssffs ok -DSSF_FS_STACK_WIPE_SIZE=8
 case_ ssffs ok -DSSF_FS_STACK_WIPE_SIZE=4194304
 case_ ssffs "SSF_FS_STACK_WIPE_SIZE must be" -DSSF_FS_STACK_WIPE_SIZE=12
 case_ ssffs "SSF_FS_STACK_WIPE_SIZE must be" -DSSF_FS_STACK_WIPE_SIZE=4194312
-# Derived: extents of the largest file at 512-byte sectors; the 24-bit index length
-case_ ssffs ok -DSSF_FS_SECTOR_SIZE=512 -DSSF_FS_MAX_FILE_SIZE=9469
-case_ ssffs "SSF_FS_MAX_EXTENTS (derived from the options) must be at most 32" \
-    -DSSF_FS_SECTOR_SIZE=512 -DSSF_FS_MAX_FILE_SIZE=9470
-case_ ssffs "SSF_FS_MAX_FILE_SIZE + SSF_FS_TAG_SIZE must fit" -DSSF_FS_MAX_FILE_SIZE=16777200 \
-    -DSSF_FS_SECTOR_SIZE=65536 -DSSF_FS_MIN_EXTENT=65535
+case_ ssffs "SSF_FS_ENABLE_STORAGE_SIM must be" -DSSF_FS_ENABLE_STORAGE_SIM=2
+case_ ssffs "SSF_FS_ENABLE_STORAGE_SIM is 0: define" -DSSF_FS_ENABLE_STORAGE_SIM=0
+# Each of the three port macros is asked for, and the three are enough
+fsread="-DSSF_FS_ENABLE_STORAGE_SIM=0 -DSSF_FS_PORT_READ(c,o,b,n)=false"
+fsprog="-DSSF_FS_PORT_PROGRAM(c,o,d,n)=false"
+fserase="-DSSF_FS_PORT_ERASE(c,o)=false"
+# shellcheck disable=SC2086
+{
+case_ ssffs ok $fsread $fsprog $fserase
+case_ ssffs "SSF_FS_ENABLE_STORAGE_SIM is 0: define" $fsread $fsprog
+case_ ssffs "SSF_FS_ENABLE_STORAGE_SIM is 0: define" $fsread $fserase
+case_ ssffs "SSF_FS_ENABLE_STORAGE_SIM is 0: define" -DSSF_FS_ENABLE_STORAGE_SIM=0 $fsprog $fserase
+}
 
 # ssfcfg: sector size, unchanged-check chunk (A2-06), sector count
 case_ ssfcfg ok -DSSF_CFG_MAX_SECTORS=1

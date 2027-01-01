@@ -1,0 +1,14 @@
+Control: Names out of order, or twice, are accepted in a directory.
+Entry: HA14
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -867,7 +867,6 @@ static SSFFSOutcome_t _SSFFSReadDir(SSFF
+     {
+         ent = &vol->entry[i];
+         if ((_SSFFSIsNameValid(ent->name) == false) ||
+-            ((i > 0) && (strcmp(vol->entry[i - 1u].name, ent->name) >= 0)) ||
+             (ent->length > room)) return SSF_FS_OUTCOME_NOT_FORMATTED;
+         room -= SSF_FS_ROUND_UP_PU(ent->length);
+     }

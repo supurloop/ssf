@@ -1,0 +1,15 @@
+Control: The change is made from the worse half, over the better one.
+Entry: HA02
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -744,7 +744,7 @@ static SSFFSOutcome_t _SSFFSMakeChange(S
+ 
+     SSF_REQUIRE((vol != NULL) && (chg != NULL));
+ 
+-    from = vol->half;
++    from = SSF_FS_OTHER(vol->half);
+     vol->isMatching = false;
+     _SSFFSSwapEntry(vol, chg->idx, chg->isOld, chg->isNew ? &chg->newEntry : NULL);
+     vol->generation++;

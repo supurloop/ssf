@@ -1,0 +1,15 @@
+Control: The newer generation does not win.
+Entry: HR03
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -592,7 +592,7 @@ static bool _SSFFSIsSecondBetter(const S
+     if (check[0].isWhole != check[1].isWhole) return check[1].isWhole;
+     if (check[0].isRestWhole != check[1].isRestWhole) return check[1].isRestWhole;
+     if (check[0].isMarked != check[1].isMarked) return check[1].isMarked;
+-    return (newer != 0) && (newer < 0x80000000ul);
++    return false;
+ }
+ 
+ /* --------------------------------------------------------------------------------------------- */

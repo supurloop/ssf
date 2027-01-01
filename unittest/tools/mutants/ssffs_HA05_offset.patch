@@ -1,0 +1,15 @@
+Control: The files after the one replaced are copied from the wrong place.
+Entry: HA05
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -680,7 +680,7 @@ static bool _SSFFSWriteHalf(const SSFFSV
+     {
+         /* Is this where the change was made? Then the old file there is passed over */
+         if ((chgOpt != NULL) && (i == chgOpt->idx) && chgOpt->isOld)
+-        { piece.offset += SSF_FS_ROUND_UP_PU(chgOpt->oldEntry.length); }
++        {}
+         piece.length = vol->entry[i].length;
+         /* Is this file the new one, or one to copy? */
+         if ((chgOpt != NULL) && (i == chgOpt->idx) && chgOpt->isNew)

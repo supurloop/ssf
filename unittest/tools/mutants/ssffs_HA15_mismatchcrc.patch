@@ -1,0 +1,14 @@
+Control: A directory without its CRC is judged by its fields.
+Entry: HA15
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -832,7 +832,6 @@ static SSFFSOutcome_t _SSFFSReadDir(SSFF
+         (SSF_FS_PORT_READ(vol->ctx, at + raw.length, tail, sizeof(tail)) == false))
+     { return SSF_FS_OUTCOME_DEVICE; }
+     /* A cut Format can leave any part of a directory: without its CRC it says nothing */
+-    if (crc != _SSFFSGet(tail, 4)) return SSF_FS_OUTCOME_NOT_FORMATTED;
+     if ((buf[4] != SSF_FS_FORMAT_VERSION) || (buf[5] > SSF_FS_FLAG_ENCRYPTED) ||
+         (buf[6] != SSF_FS_PROGRAM_UNIT) || (buf[7] != SSF_FS_NAME_MAX_LEN) ||
+         (_SSFFSGet(&buf[8], 4) != SSF_FS_SECTOR_SIZE) ||

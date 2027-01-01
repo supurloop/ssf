@@ -35,6 +35,5 @@
 
 #define SSF_FS_PORT_READ(ctx, offset, buf, len) SSFNANDRead(ctx, offset, buf, len)
 #define SSF_FS_PORT_PROGRAM(ctx, offset, data, len) SSFNANDProgram(ctx, offset, data, len)
-#define SSF_FS_PORT_ERASE_START(ctx, offset) SSFNANDEraseStart(ctx, offset)
-#define SSF_FS_PORT_IS_BUSY(ctx) SSFNANDIsBusy(ctx)
+#define SSF_FS_PORT_ERASE(ctx, offset) SSFNANDEraseStart(ctx, offset)
 #include "ssffs.c"

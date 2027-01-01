@@ -1,0 +1,14 @@
+Control: An unreadable file in the source does not stop a change of another file.
+Entry: HN07
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1283,7 +1283,6 @@ static SSFFSOutcome_t _SSFFSWriteBody(SS
+                       _SSFFSFileOffset(vol, chg.idx), NULL)) return SSF_FS_OUTCOME_UNCHANGED;
+     }
+     /* Does another file not read? It could not be copied */
+-    if (isReadable == false) return SSF_FS_OUTCOME_DEVICE;
+     return _SSFFSMakeChange(vol, &chg);
+ }
+ 

@@ -1,31 +1,23 @@
-Control: Reads repeat until two copies agree, trapping after three: C03 under F07; mode 2 aborts.
+Control: The confirm mark is read until two reads agree, trapping after three: HA14 under F07; mode 2 aborts.
 Harness: ssffs
 Expect: SSF assertion .*\(accidental damage\)
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -625,8 +625,22 @@
+@@ -519,9 +519,16 @@
+ static bool _SSFFSIsMarked(const SSFFSVol_t *vol, uint8_t h)
+ {
+     uint8_t unit[SSF_FS_PROGRAM_UNIT];
++    uint8_t again[SSF_FS_PROGRAM_UNIT];
++    uint32_t markAt;
++    uint8_t tries;
  
-     /* Was the flash seen not to answer? Nothing more is asked of it */
-     if (vol->readGuard == SSF_FS_GUARD_SILENT) return false;
--    return SSF_FS_PORT_READ(vol->ctx, offset, buf, len) ||
--           (_SSFFSIsReadWorthwhile(vol) && SSF_FS_PORT_READ(vol->ctx, offset, buf, len));
-+    if ((SSF_FS_PORT_READ(vol->ctx, offset, buf, len) ||
-+         (_SSFFSIsReadWorthwhile(vol) && SSF_FS_PORT_READ(vol->ctx, offset, buf, len))) == false)
-+    { return false; }
-+    {
-+        uint8_t again[64];
-+        uint8_t tries = 0;
-+
-+        while ((len <= sizeof(again)) && SSF_FS_PORT_READ(vol->ctx, offset, again, len) &&
-+               (memcmp(again, buf, len) != 0))
-+        {
-+            memcpy(buf, again, len);
-+            tries++;
-+            SSF_ASSERT(tries < 3u);
-+        }
-+    }
-+    return true;
- }
+     SSF_REQUIRE((vol != NULL) && (h < SSF_FS_HALVES));
  
- /* --------------------------------------------------------------------------------------------- */
++    markAt = (h * _SSFFSHalfSize(vol)) + SSF_FS_MARK_OFFSET(vol->fileCount);
++    for (tries = 0; SSF_FS_PORT_READ(vol->ctx, markAt, unit, sizeof(unit)) &&
++                    SSF_FS_PORT_READ(vol->ctx, markAt, again, sizeof(again)) &&
++                    (memcmp(unit, again, sizeof(unit)) != 0); tries++) SSF_ASSERT(tries < 1u);
+     return SSF_FS_PORT_READ(vol->ctx, (h * _SSFFSHalfSize(vol)) +
+                             SSF_FS_MARK_OFFSET(vol->fileCount), unit, sizeof(unit)) &&
+            _SSFFSIsAll(unit, sizeof(unit), 0);

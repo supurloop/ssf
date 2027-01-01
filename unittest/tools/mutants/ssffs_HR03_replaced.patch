@@ -1,0 +1,16 @@
+Control: Damage to the file being replaced does not count against a half, so a half that holds only damage of it is not ranked below a whole one.
+Entry: HR03
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -562,8 +562,7 @@ static void _SSFFSCheckHalf(const SSFFSV
+         checkOut->contents = SSFCRC32(buf, sizeof(buf), checkOut->contents);
+         if ((isRead == false) || (crc != vol->entry[i].crc))
+         {
+-            checkOut->isWhole = false;
+-            if (i != skip) checkOut->isRestWhole = false;
++            if (i != skip) checkOut->isWhole = checkOut->isRestWhole = false;
+         }
+         if ((isRead == false) && (i != skip)) checkOut->isReadable = false;
+         piece.offset += SSF_FS_ROUND_UP_PU(vol->entry[i].length);

@@ -30,17 +30,15 @@ Cases (the name selects it on the command line):
   fs-mount, fs-write, fs-read    SSFFSMount, SSFFSWriteFile (a new file), SSFFSReadFile on an
                                  encrypted volume. Each secret (key and content) has its own
                                  volume, set up outside the measured call.
-  fs-rewrite                     SSFFSWriteFile of a file's content again over a stored copy
-                                 forged to match it up to a byte that differs per secret: the
-                                 full compare of stored and new bytes (spec AS08).
+  fs-rewrite                     SSFFSWriteFile of a file's content again (UNCHANGED).
   fsr-mount, fsr-append,         SSFFSRMount, SSFFSRAppend, SSFFSRReadRecord on an encrypted
   fsr-read                       volume; each secret is a key, a payload and a Mount seed.
   fsr-forged                     SSFFSRReadRecord of a record whose stored tag matches the true
                                  one up to a byte that differs per secret (spec LS09).
-  fs-forged-slot,                SSFFSMount over a slot, or over both header copies of a sector,
-  fs-forged-header               whose tag is forged that way, CRC rewritten (AS08).
-  fs-forged-data                 SSFFSReadFile over stored data forged with its CRC-32 kept, so
-                                 the keyed slot tag passes and the SIV check fails (AS08).
+  fs-forged-dir                  SSFFSMount over two halves whose directory tag is forged that
+                                 way, CRC rewritten (HA24 of wip/ssffs_standard.txt).
+  fs-forged-data                 SSFFSReadFile over stored data forged in both halves with its
+                                 CRC-32 kept, so that only the SIV check fails (HA24).
   fsr-forged-head,               SSFFSRMount over a forged head header; a reader's first read
   fsr-forged-header,             through a forged header of an older sector; SSFFSRMount over a
   fsr-forged-mount               forged last record. CRCs rewritten as a forger would (LS09).
@@ -53,7 +51,7 @@ Cases (the name selects it on the command line):
 
 Not covered: internal ssfbn / ssffe25519 functions (wip/ct_branch_audit.txt has the method),
 the key check value compares of ssffs and ssffsr (the value is stored in the clear in every
-header), ECDSA sign with SSF_ECDSA_CONFIG_VERIFY_AFTER_SIGN 1 (its verify runs on public data, which
+header), ssffs's compares of what it writes with what flash holds (ciphertext, both on flash), ECDSA sign with SSF_ECDSA_CONFIG_VERIFY_AFTER_SIGN 1 (its verify runs on public data, which
 the comparison would not exclude), memory access patterns seen by a cache, operand-dependent
 instruction timing (such as an early-terminating multiply or divide), and secrets not tried.
 
@@ -90,7 +88,7 @@ CASES = collections.OrderedDict([
     ('ed25519-sign', 9), ('poly1305', 10), ('aesgcm', 11), ('ctmemeq', 12), ('planted', 13),
     ('fs-mount', 14), ('fs-write', 15), ('fs-read', 16), ('fs-rewrite', 17), ('fsr-mount', 18),
     ('fsr-append', 19), ('fsr-read', 20), ('fsr-forged', 21),
-    ('fs-forged-slot', 22), ('fs-forged-header', 23), ('fsr-forged-head', 24),
+    ('fs-forged-dir', 22), ('fsr-forged-head', 24),
     ('fsr-forged-header', 25), ('fsr-forged-mount', 26), ('fs-forged-data', 27),
 ])
 
@@ -110,6 +108,7 @@ INC_DIRS = ['.', '_time', '_codec', '_crypto', '_ecc', '_edc', '_fsm', '_debug',
             '_struct', '_ui', '_osal', '_opt', '_net']
 DEFS = ['-DSSF_CONFIG_ENABLE_UNIT_TESTS=0', '-DSSF_CONFIG_HAVE_OPENSSL=0',
         '-DSSF_CONFIG_ENABLE_THREAD_SUPPORT=0', '-DSSF_FS_ENABLE_ENCRYPTION=1',
+        '-DSSF_FS_SECTOR_SIZE=4096',
         '-DSSF_FSR_ENABLE_ENCRYPTION=1']
 LIB_SRCS = ['_crypto/' + f for f in sorted(os.listdir(os.path.join(REPO, '_crypto')))
             if f.endswith('.c')] + ['_codec/ssfasn1.c', '_edc/ssfcrc32.c', '_storage/ssffs.c',

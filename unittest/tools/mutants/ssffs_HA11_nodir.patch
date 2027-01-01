@@ -1,0 +1,15 @@
+Control: The longer directory of a new file is not counted.
+Entry: HA11
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1085,7 +1085,7 @@ static bool _SSFFSRoom(const SSFFSVol_t
+     else
+     {
+         /* A new file also makes the directory longer */
+-        used += SSF_FS_FILES_OFFSET(vol->fileCount + 1u) - SSF_FS_FILES_OFFSET(vol->fileCount);
++        used += 0;
+     }
+     size = _SSFFSHalfSize(vol);
+     *roomOut = (used <= size) ? (size - used) : 0;

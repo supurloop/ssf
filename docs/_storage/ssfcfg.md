@@ -40,8 +40,8 @@ sector. Writes of unchanged data are skipped; reads return the stored version fo
   [`SSFCfgRewrite()`](#ssfcfgrewrite).
 - **When to use [`ssffs`](ssffs.md) instead:** each changed write erases the same sector, with no
   wear levelling; there is no second copy; and the data is stored in clear, with a CRC that finds
-  damage but proves nothing about who wrote it. For data that must survive a cut, changes often,
-  or is secret (a private key), use `ssffs`, with a key for secrets.
+  damage but proves nothing about who wrote it. For data that must survive a cut or is secret
+  (a private key), use `ssffs`, with a key for secrets.
 - The header is stored in the CPU's byte order: storage written by a build of the other byte order
   reads as no valid block.
 - **Without thread support** (`SSF_CONFIG_ENABLE_THREAD_SUPPORT` `0`) there is no lock: calls on

@@ -687,7 +687,7 @@ bool SSFFSSimRead(void *ctx, uint32_t offset, uint8_t *dataOut, size_t len)
 /* --------------------------------------------------------------------------------------------- */
 bool SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len)
 {
-    /* Traps a range that is misaligned, out of the device or not fully erased */
+    /* Traps a range that is misaligned, out of the device or its sector, or not fully erased */
     SSFFSSim_t *sim = _SSFFSSimFromCtx(ctx);
     uint8_t mask[SSF_PRNG_RANDOM_MAX_SIZE];
     SSFFSSimOp_t op;
@@ -699,6 +699,7 @@ bool SSFFSSimProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len
     SSF_REQUIRE(len > 0);
     SSF_REQUIRE(((offset % sim->programUnit) == 0) && ((len % sim->programUnit) == 0));
     SSF_REQUIRE((offset < sim->memSize) && (len <= (sim->memSize - offset)));
+    SSF_REQUIRE((offset / sim->sectorSize) == ((offset + (len - 1u)) / sim->sectorSize));
     _SSFFSSimWait(sim);
     /* Erased, decayed, or 0 only in marginal or weak bits: those read erased before */
     for (i = 0; i < len; i++)

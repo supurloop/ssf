@@ -157,7 +157,7 @@ static uint8_t _dsBadKey[32];
 static uint8_t _dsSalt[16];
 static uint8_t _dsSeed[SSF_FSR_SEED_SIZE];
 static uint8_t _dsData[DS_DATA];
-static uint8_t _dsRead[SSF_FS_MAX_FILE_SIZE];
+static uint8_t _dsRead[DS_DATA];
 static SSFFSOutcome_t _dsFsOut;
 static SSFFSROutcome_t _dsFsrOut;
 static SSFFSStat_t _dsStat;
@@ -377,7 +377,9 @@ void __wrap__SSFAESKSBlockEncryptNoCheck(const SSFAESKeySchedule_t *ks, const ui
 void __wrap_SSFAESBlockEncrypt(const uint8_t *pt, size_t ptLen, uint8_t *ctOut, size_t ctSize,
                                const uint8_t *key, size_t keyLen, uint8_t nr, uint8_t nk)
 {
-    if (_dsIsLogging == false)
+    /* The simulator's own random bytes are no secret, and it runs below the wiped stack */
+    if ((_dsIsLogging == false) || (key == _dsFsSim.prng.entropy) ||
+        (key == _dsFsrSim.prng.entropy))
     {
         __real_SSFAESBlockEncrypt(pt, ptLen, ctOut, ctSize, key, keyLen, nr, nk);
         return;
@@ -591,10 +593,11 @@ static void _DSFsQuery(void)
     (void)SSFFSListNext(&_dsFs, _dsName, sizeof(_dsName), &_dsLen, &_dsFsOut);
     SSFFSStat(&_dsFs, &_dsStat);
 }
-static void _DSFsReclaim(void) { (void)SSFFSReclaim(&_dsFs, &_dsMore, &_dsFsOut); }
+static void _DSFsRepair(void) { (void)SSFFSRepair(&_dsFs, &_dsFsOut); }
 static void _DSFsWriteB(void)
 { (void)SSFFSWriteFile(&_dsFs, "b", _dsData, 700, &_dsFsOut); }
-static void _DSFsStat(void) { SSFFSStat(&_dsFs, &_dsStat); }
+static void _DSFsFormatOther(void)
+{ (void)SSFFSFormat(&_dsFsSim, DS_SECTORS, _dsBadKey, 32, _dsSalt, &_dsFsOut); }
 static void _DSFsReadB(void)
 { (void)SSFFSReadFile(&_dsFs, "b", _dsRead, sizeof(_dsRead), &_dsLen, &_dsFsOut); }
 static void _DSFsRemoveB(void) { (void)SSFFSRemove(&_dsFs, "b", &_dsFsOut); }
@@ -640,77 +643,11 @@ static void _DSFill(uint8_t *buf, size_t n, uint32_t *x)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Works on the volume until a deletion record waits for its release while a sector has a slot   */
-/* lost to a cut, then scans Stat, which does the release (K4-01); returns false if it never is. */
-/* --------------------------------------------------------------------------------------------- */
-static bool _DSStatOwed(uint32_t x)
-{
-    char name[3] = "f0";
-    unsigned int n;
-    unsigned int i;
-    bool isTomb;
-    bool isLost;
-
-    SSFFSUnmount(&_dsFs);
-    _DSFsFormat();
-    _DSFsMount();
-    for (n = 0; n < 60000u; n++)
-    {
-        SSFFSSimSetEraseBusy(&_dsFsSim, 3);
-        x = (x * 1103515245u) + 12345u;
-        name[1] = (char)('0' + ((x >> 16) % 5u));
-        switch ((x >> 20) % 9u)
-        {
-        case 0: case 1: case 2: case 3:
-            if (((x >> 26) % 4u) == 0)
-            { SSFFSSimReadOutageAt(&_dsFsSim, (x >> 3) % 200u, 1u + ((x >> 11) % 60u)); }
-            (void)SSFFSWriteFile(&_dsFs, name, _dsData, 1u + ((x >> 9) % 2900u), &_dsFsOut);
-            break;
-        case 4: case 5:
-            (void)SSFFSRemove(&_dsFs, name, &_dsFsOut);
-            break;
-        case 6:
-            (void)SSFFSReclaim(&_dsFs, &_dsMore, &_dsFsOut);
-            break;
-        case 7:
-            if (((x >> 25) % 8u) != 0) break;
-            SSFFSSimCutAt(&_dsFsSim, (x >> 28) % 3u, SSF_FS_SIM_CUT_TORN);
-            for (i = 0; i < 4u; i++)
-            { (void)SSFFSWriteFile(&_dsFs, name, _dsData, 500u + i, &_dsFsOut); }
-            SSFFSSimPowerOn(&_dsFsSim);
-            memset(&_dsFs, 0, sizeof(_dsFs));
-            _DSFsMount();
-            if (_dsFsOut != SSF_FS_OUTCOME_OK) return false;
-            break;
-        default:
-            break;
-        }
-        SSFFSSimDisarm(&_dsFsSim);
-        for (isTomb = false, i = 0; i < SSF_FS_MAX_FILES; i++)
-        { if (_dsFs.entry[i].flags & SSF_FS_ENTRY_TOMB_NEEDED) isTomb = true; }
-        for (isLost = false, i = 0; i < DS_SECTORS; i++)
-        {
-            if (_dsFs.sector[i].state == SSF_FS_SECTOR_ERASING) isTomb = false;
-            if ((_dsFs.sector[i].slotCount > 0) &&
-                ((_dsFs.sector[i].marks & SSF_FS_MARK_PROVEN) == 0)) isLost = true;
-        }
-        if ((_dsFs.isReleaseOwed == false) || (isTomb == false) || (isLost == false)) continue;
-        _DSRun("ssffs Stat with a release owed", _DSFsStat);
-        /* Did it use the key? If not the scan proves nothing: go on, that call not counted */
-        if ((DS_IS_STRICT == false) || (_dsBlocks != 0)) return true;
-        _dsCalls--;
-        memset(&_dsCall[_dsCalls], 0, sizeof(_dsCall[0]));
-    }
-    return false;
-}
-
-/* --------------------------------------------------------------------------------------------- */
 /* One pass over every call with secrets made from x.                                            */
 /* --------------------------------------------------------------------------------------------- */
 static void _DSPass(uint32_t x)
 {
     uint16_t head;
-    int i;
 
     memset(_dsTable, 0, sizeof(_dsTable));
     memset(_dsKeyWord, 0, sizeof(_dsKeyWord));
@@ -740,7 +677,7 @@ static void _DSPass(uint32_t x)
     _DSAddPRK(_dsKey);
     _DSAddPRK(_dsBadKey);
     _DSAddDerived(_dsFs.sivKey, sizeof(_dsFs.sivKey));
-    _DSAddDerived(_dsFs.recKey, sizeof(_dsFs.recKey));
+    _DSAddDerived(_dsFs.dirKey, sizeof(_dsFs.dirKey));
     _DSAddDerived(_dsFsr.encKey, sizeof(_dsFsr.encKey));
     _DSAddDerived(_dsFsr.macKey, sizeof(_dsFsr.macKey));
     _DSAddDerived(_dsFsr.hdrKey, sizeof(_dsFsr.hdrKey));
@@ -764,37 +701,36 @@ static void _DSPass(uint32_t x)
     _DSRun("ssffs Size ListNext Stat", _DSFsQuery);
     _DSRun("ssffs WriteFile small", _DSFsWriteSmall);
     _DSRun("ssffs ReadFile small", _DSFsRead);
-    for (i = 0; i < 8; i++)
-    {
-        _DSFsWrite();
-        _DSFsWriteSmall();
-    }
-    _DSRun("ssffs Reclaim", _DSFsReclaim);
-    /* A write cut in its slot: Mount finds a lost slot, so it and the calls after it check   */
-    /* slot tags of that sector below their deepest frames (A7-01)                             */
-    _DSFsWriteB();
+    _DSRun("ssffs WriteFile another", _DSFsWriteB);
+    _DSRun("ssffs Repair unchanged", _DSFsRepair);
+    /* The file damaged in the half in use: ReadFile turns to the other one */
+    SSFFSSimFlipBit(&_dsFsSim, SSF_FS_FILES_OFFSET(2u), 0);
+    _DSRun("ssffs ReadFile other half", _DSFsRead);
+    if (_dsFsOut != SSF_FS_OUTCOME_DEGRADED) printf("FAIL\tssffs ReadFile other half: not so\n");
+    _DSRun("ssffs Repair", _DSFsRepair);
+    if (_dsFsOut != SSF_FS_OUTCOME_OK) printf("FAIL\tssffs Repair: nothing repaired\n");
+    /* A write cut in its first erase: one half is left, and each call after it works from that */
+    SSFFSSimCutAt(&_dsFsSim, 0, SSF_FS_SIM_CUT_TORN);
+    _DSRun("ssffs WriteFile cut", _DSFsWriteB);
     SSFFSSimCutAt(&_dsFsSim, 0, SSF_FS_SIM_CUT_TORN);
     (void)SSFFSWriteFile(&_dsFs, "b", _dsData, 901, &_dsFsOut);
     SSFFSSimPowerOn(&_dsFsSim);
-    memset(&_dsFs, 0, sizeof(_dsFs));
+    SSFFSUnmount(&_dsFs);
     _DSRun("ssffs Mount after cut", _DSFsMount);
-    if ((_dsFsOut != SSF_FS_OUTCOME_OK) || (_dsFs.lostCount == 0))
-    { printf("FAIL\tssffs Mount after cut: no lost slot\n"); }
-    _DSRun("ssffs Stat after cut", _DSFsStat);
+    if (_dsFsOut != SSF_FS_OUTCOME_DEGRADED) printf("FAIL\tssffs Mount after cut: both halves\n");
     _DSRun("ssffs ReadFile after cut", _DSFsReadB);
     _DSRun("ssffs WriteFile after cut", _DSFsWriteB);
-    _DSRun("ssffs WriteFile a after cut", _DSFsWrite);
-    _DSRun("ssffs Reclaim after cut", _DSFsReclaim);
-    _DSRun("ssffs Remove after cut", _DSFsRemoveB);
+    _DSRun("ssffs Remove", _DSFsRemoveB);
+    _DSRun("ssffs Remove absent", _DSFsRemoveB);
     /* A wrong key in RAM makes ReadFile give AUTH_FAIL */
     _dsFs.sivKey[0] ^= 1u;
     _DSRun("ssffs ReadFile AUTH_FAIL", _DSFsRead);
     if (_dsFsOut != SSF_FS_OUTCOME_AUTH_FAIL) printf("FAIL\tssffs ReadFile not AUTH_FAIL\n");
     _dsFs.sivKey[0] ^= 1u;
-    _DSRun("ssffs Remove", _DSFsRemove);
-    if (_DSStatOwed(x) == false) printf("FAIL\tssffs Stat with a release owed: none found\n");
+    _DSRun("ssffs Remove last", _DSFsRemove);
     _DSRun("ssffs Unmount", _DSFsUnmount);
     _DSRun("ssffs Mount wrong key", _DSFsMountBadKey);
+    _DSRun("ssffs Format other key", _DSFsFormatOther);
 
     _DSRun("ssffsr Format", _DSFsrFormat);
     _DSRun("ssffsr Mount", _DSFsrMount);

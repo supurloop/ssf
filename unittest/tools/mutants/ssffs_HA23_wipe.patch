@@ -1,0 +1,14 @@
+Control: ReadFile does not wipe the stack it used.
+Entry: HA23
+Caught-by: deadstack
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1208,7 +1208,6 @@ bool SSFFSReadFile(SSFFSVol_t *vol, cons
+         if ((outcome == SSF_FS_OUTCOME_OK) || (outcome == SSF_FS_OUTCOME_DEGRADED))
+         { *readLenOut = vol->entry[idx].length; }
+     }
+-    SSF_FS_WIPE_STACK(vol->encrypted);
+     SSF_FS_THREAD_SYNC_RELEASE(vol);
+     return _SSFFSResult(outcomeOutOpt, outcome);
+ }

@@ -190,33 +190,21 @@
 # same build refuses pools below its floor at compile time. wip/sntpc_plan.txt 17.7 runs it apart.)
 #
 # ssffs options at their edges (wip/fs_plan.txt 29, FS-V04); these rows run the ssffs and ssffssim
-# tests. Each fixed-geometry ssffs test runs only where the options it was written for hold; the
-# model test runs at any options (D102):
+# tests. Each ssffs test runs only where the options leave it the room it needs:
 #
 #   fsp2, fsp4, fsp8   SSF_FS_PROGRAM_UNIT 2, 4, 8 (the main build's -D in the ninja file; the
 #                      ssffs-p1 program covers 1)
 #   fswb1        SSF_FS_WORK_BUF_SIZE 1 at program unit 1 (the buffer must hold a unit)
 #   fswb16, fswb4k     SSF_FS_WORK_BUF_SIZE 16 and 4096
 #   fsenc0       SSF_FS_ENABLE_ENCRYPTION 0
-#   fssec512     SSF_FS_SECTOR_SIZE 512, SSF_FS_MAX_FILE_SIZE 1536, SSF_FS_MIN_EXTENT 32 (the
-#                default file size and extent do not fit 512-byte sectors)
-#   fssec512x2   the same with SSF_FS_MAX_SECTORS 2
-#   fssec512big  SSF_FS_SECTOR_SIZE 512 with the largest file it takes, 7423
+#   fssec512     SSF_FS_SECTOR_SIZE 512, the smallest
 #   fsodd        SSF_FS_SECTOR_SIZE 4099 at program unit 1
 #   fssec5000    SSF_FS_SECTOR_SIZE 5000 at program unit 8
 #   fssec32k     SSF_FS_SECTOR_SIZE 32768
-#   fssec64k     SSF_FS_SECTOR_SIZE 65536, the largest
-#   fsfsize40k   SSF_FS_MAX_FILE_SIZE 40000 in the default sectors
-#   fsfsize100k  SSF_FS_MAX_FILE_SIZE 100000 in 64 KB sectors (stored length past 16 bits)
-#   fsmaxsec2    SSF_FS_MAX_SECTORS 2, the smallest
+#   fssec64k     SSF_FS_SECTOR_SIZE 65536, the default and the largest (the other rows build with
+#                4 KB sectors, as the main build does)
 #   fsfiles1     SSF_FS_MAX_FILES 1
-#   fsfiles128, fsfiles2000   SSF_FS_MAX_FILES 128 and 2000 (tests that fill the index run where
-#                a full index fits their volume)
-#   fsfiles2000s32k   SSF_FS_MAX_FILES 2000 in 32 KB sectors, where a full index of 2000 fits
-#   fsfsize1     SSF_FS_MAX_FILE_SIZE 1
-#   fsminext64   SSF_FS_MIN_EXTENT 64
-#   fsminext1024 SSF_FS_MIN_EXTENT 1024 (the splits of a reclaim's victim differ there)
-#   fsminext1p1, fsminext4095p1   SSF_FS_MIN_EXTENT 1 and 4095, its ends, at program unit 1
+#   fsfiles128, fsfiles2000   SSF_FS_MAX_FILES 128 and 2000
 #   fssimunread1, fssimunread255  SSF_FS_SIM_MAX_UNREADABLE 1 and 255, its ends; these rows run
 #                only the ssffssim test
 #
@@ -277,9 +265,8 @@
 # Slow parts of the storage tests (spec T12), each at program units 16 and 1; minutes each, so they
 # run only when named. slow_runs.txt beside this directory has the last results:
 #
-#   fsexhaust    the decay test of ssffs on every bit
-#   fsrexhaust, fsrexhaustp1   the same for ssffsr, in 4 KB sectors (64 KB: over 50 min)
-#   fsendure, fsrendure     their endurance tests, with the wear reports
+#   fsrexhaust, fsrexhaustp1   the decay test of ssffsr on every bit, in 4 KB sectors (64 KB: over 50 min)
+#   fsrendure    the endurance test of ssffsr, with the wear report
 #   nandupperall  ssffs and ssffsr on ssfnand with a fault at every NAND operation (NUP_STRIDE 1)
 #
 # The curve / RSA-size combinations and crypto profiles of run.sh (which needs MSBuild on
@@ -420,25 +407,14 @@ fswb1|SSF_FS_PROGRAM_UNIT=1 SSF_FS_WORK_BUF_SIZE=1
 fswb16|SSF_FS_WORK_BUF_SIZE=16
 fswb4k|SSF_FS_WORK_BUF_SIZE=4096
 fsenc0|SSF_FS_ENABLE_ENCRYPTION=0
-fssec512|SSF_FS_SECTOR_SIZE=512 SSF_FS_MAX_FILE_SIZE=1536 SSF_FS_MIN_EXTENT=32
-fssec512x2|SSF_FS_SECTOR_SIZE=512 SSF_FS_MAX_FILE_SIZE=1536 SSF_FS_MIN_EXTENT=32 SSF_FS_MAX_SECTORS=2
-fssec512big|SSF_FS_SECTOR_SIZE=512 SSF_FS_MAX_FILE_SIZE=7423 SSF_FS_MIN_EXTENT=32
+fssec512|SSF_FS_SECTOR_SIZE=512
 fsodd|SSF_FS_SECTOR_SIZE=4099 SSF_FS_PROGRAM_UNIT=1
 fssec5000|SSF_FS_SECTOR_SIZE=5000 SSF_FS_PROGRAM_UNIT=8
 fssec32k|SSF_FS_SECTOR_SIZE=32768
 fssec64k|SSF_FS_SECTOR_SIZE=65536
-fsfsize40k|SSF_FS_MAX_FILE_SIZE=40000
-fsfsize100k|SSF_FS_SECTOR_SIZE=65536 SSF_FS_MAX_FILE_SIZE=100000 SSF_FS_MIN_EXTENT=1024
-fsmaxsec2|SSF_FS_MAX_SECTORS=2
 fsfiles1|SSF_FS_MAX_FILES=1
 fsfiles128|SSF_FS_MAX_FILES=128
 fsfiles2000|SSF_FS_MAX_FILES=2000
-fsfiles2000s32k|SSF_FS_SECTOR_SIZE=32768 SSF_FS_MAX_FILES=2000
-fsfsize1|SSF_FS_MAX_FILE_SIZE=1
-fsminext64|SSF_FS_MIN_EXTENT=64
-fsminext1024|SSF_FS_MIN_EXTENT=1024
-fsminext1p1|SSF_FS_PROGRAM_UNIT=1 SSF_FS_MIN_EXTENT=1
-fsminext4095p1|SSF_FS_PROGRAM_UNIT=1 SSF_FS_MIN_EXTENT=4095
 fsrp2|SSF_FSR_PROGRAM_UNIT=2
 fsrp4|SSF_FSR_PROGRAM_UNIT=4
 fsrp8|SSF_FSR_PROGRAM_UNIT=8
@@ -479,8 +455,6 @@ nandspare65533|SSF_NAND_SPARE_BLOCKS=65533
 nandupper2|SSF_FS_PROGRAM_UNIT=2 SSF_FSR_PROGRAM_UNIT=2
 nandupper4|SSF_FS_PROGRAM_UNIT=4 SSF_FSR_PROGRAM_UNIT=4
 nandupper8|SSF_FS_PROGRAM_UNIT=8 SSF_FSR_PROGRAM_UNIT=8
-fsexhaust|SSF_FS_EXHAUSTIVE_UNIT_TEST=1
-fsendure|SSF_FS_ENDURANCE_TEST=1
 fsrexhaust|SSF_FSR_EXHAUSTIVE_UNIT_TEST=1
 fsrexhaustp1|SSF_FSR_PROGRAM_UNIT=1 SSF_FSR_EXHAUSTIVE_UNIT_TEST=1
 fsrendure|SSF_FSR_ENDURANCE_TEST=1
@@ -586,7 +560,7 @@ _opt_header() {
 }
 
 want="$*"
-slow=" fsexhaust fsrexhaust fsrexhaustp1 fsendure fsrendure nandupperall "   # Not in a run of all
+slow=" fsrexhaust fsrexhaustp1 fsrendure nandupperall "   # Not in a run of all
 fail=0
 # A row name that is not in the table would be skipped, and the run would pass without it
 for name in $want; do
@@ -635,9 +609,10 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
             grep -q "^cflags = .*-DSSF_FS_PROGRAM_UNIT=$val\( \|\$\)" "$nf" || bad="$bad $mac"
             continue
         fi
-        # ... and ssffsr's program unit, sector size and record maximum (on the line after)
+        # ... and both modules' sector size, ssffsr's program unit and record maximum (on the lines
+        # after)
         case "$mac" in
-            SSF_FSR_PROGRAM_UNIT|SSF_FSR_SECTOR_SIZE|SSF_FSR_MAX_RECORD)
+            SSF_FS_SECTOR_SIZE|SSF_FSR_PROGRAM_UNIT|SSF_FSR_SECTOR_SIZE|SSF_FSR_MAX_RECORD)
                 nf=$d/unittest/$ninja_file
                 sed -i.bak "s/-D$mac=[0-9]*/-D$mac=$val/" "$nf" && rm -f "$nf.bak"
                 grep -q -- "-D$mac=$val\( \|\$\)" "$nf" || bad="$bad $mac"
@@ -681,7 +656,7 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
     progs=""
     case "$name" in
         thread0)  progs="ssffs-p1 ssffsr-p1 ssfnand-upper-p16 ssfnand-upper-p1" ;;
-        fsenc0|fsexhaust|fsendure) progs="ssffs-p1" ;;
+        fsenc0) progs="ssffs-p1" ;;
         fsrenc0|fsrendure)  progs="ssffsr-p1" ;;
         nandupperall) progs="ssfnand-upper-p16 ssfnand-upper-p1" ;;
         fsrcons4) progs="ssffsr-p1 ssfnand-upper-p16" ;;
@@ -694,7 +669,6 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
                  vt="$vt SSFFSRUnitTest" ;;
         cfg*) vt="SSFCfgUnitTest" ;;
         fssim*) vt="SSFFSSimUnitTest" ;;
-        fsexhaust|fsendure) vt="SSFFSUnitTest" ;;
         fsrexhaust*|fsrendure) vt="SSFFSRUnitTest" ;;
         fsr*) vt="$FSR_TESTS" ;;
         fs*) vt="$FS_TESTS" ;;

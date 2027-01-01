@@ -1,5 +1,5 @@
 #!/bin/sh
-# Dead-stack scan of ssffs and ssffsr (spec AS06, LS08; T09): builds deadstack.c and runs it for
+# Dead-stack scan of ssffs and ssffsr (HA23 of wip/ssffs_standard.txt; spec LS08, T09): builds deadstack.c and runs it for
 # every combination of
 #   compiler      gcc and clang for this host; arm-none-eabi-gcc and clang for Cortex-M0+, M3,
 #                 M4F and M33 under qemu-arm
@@ -9,11 +9,10 @@
 #                 even single words of a key, and of AES states that give one (FS-38).
 #                 off ("no wipe"): the options at 0. Finds 8-byte pieces of a secret, so a wipe
 #                 missing in the source is not hidden by the one at the end of the call.
-#                 big: on, at program unit 1, with 128 files and 31 extents a file, which put
-#                 Mount's and WriteFile's key use deeper: the default size must grow with the
-#                 options (A7-01).
-#                 many: on, at program unit 1, with 2048 sectors, whose arrays in Format and Stat
-#                 put their key use deeper (K4-01).
+#                 big: on, at program unit 1, with 128 ssffs files, which make the volume object in
+#                 Format's frame 4 times as large.
+#                 work: on, at program unit 1, with ssffs's work buffer at 1024 bytes, which puts
+#                 key use deeper: the default size must grow with the option (A7-01).
 # Every hit (a secret left on the stack after a public call returns) must be in known.txt, and
 # every line of known.txt must still occur, so a fix shows up as a failure until its line is
 # removed. A missing compiler or qemu-arm is skipped, and said.
@@ -117,11 +116,11 @@ if [ "$5" = nowipe ]; then
     size=0
 elif [ "$5" = big ]; then
     name="$name big"
-    def="$def -DSSF_FS_MAX_FILES=128 -DSSF_FS_MAX_FILE_SIZE=118000 -DSSF_FS_MIN_EXTENT=512"
+    def="$def -DSSF_FS_MAX_FILES=128"
     size=${WIPE:-}
-elif [ "$5" = many ]; then
-    name="$name many"
-    def="$def -DSSF_FS_MAX_SECTORS=2048"
+elif [ "$5" = work ]; then
+    name="$name work"
+    def="$def -DSSF_FS_WORK_BUF_SIZE=1024"
     size=${WIPE:-}
 else
     size=${WIPE:-}
@@ -158,7 +157,7 @@ xargs -P "$jobs" -n 3 sh "$work/deps.sh" < "$work/list"
 while read -r l; do
     for u in 1 16; do echo "$l $u wipe"; echo "$l $u nowipe"; done
     echo "$l 1 big"
-    echo "$l 1 many"
+    echo "$l 1 work"
 done < "$work/list" | xargs -P "$jobs" -n 5 sh "$work/one.sh"
 
 bad=0

@@ -1,0 +1,14 @@
+Control: More files than the volume object holds are accepted.
+Entry: HA14
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -837,7 +837,6 @@ static SSFFSOutcome_t _SSFFSReadDir(SSFF
+         (buf[6] != SSF_FS_PROGRAM_UNIT) || (buf[7] != SSF_FS_NAME_MAX_LEN) ||
+         (_SSFFSGet(&buf[8], 4) != SSF_FS_SECTOR_SIZE) ||
+         (_SSFFSGet(&buf[12], 2) != vol->sectorCount)) return SSF_FS_OUTCOME_MISMATCH;
+-    if (count > SSF_FS_MAX_FILES) return SSF_FS_OUTCOME_TOO_MANY_FILES;
+     if (SSF_FS_FILES_OFFSET(count) > _SSFFSHalfSize(vol)) return SSF_FS_OUTCOME_NOT_FORMATTED;
+     vol->encrypted = (buf[5] == SSF_FS_FLAG_ENCRYPTED);
+     vol->generation = _SSFFSGet(&buf[16], 4);

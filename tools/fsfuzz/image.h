@@ -1,6 +1,6 @@
 /* --------------------------------------------------------------------------------------------- */
-/* Shared by fsimage.c and fsrimage.c: the random numbers, a flash that fails, a trap for asserts */
-/* and hangs, and the checks of every port call.                                                 */
+/* For fsrimage.c: the random numbers, a flash that fails, a trap for asserts and hangs, and the */
+/* checks of every port call.                                                                    */
 /* --------------------------------------------------------------------------------------------- */
 #include <stdio.h>
 #include <stdlib.h>

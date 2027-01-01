@@ -279,7 +279,8 @@ fs_wrap="-Wl,--wrap=SSFPortAssert,--wrap=SSFFSSimRead,--wrap=SSFFSSimProgram"
 fs_wrap="$fs_wrap,--wrap=SSFFSSimEraseStart"
 if [ "$harness" = "all" ] || [ "$harness" = "ssffs" ]; then
     # Seeds are committed in tools/fuzz/seed_ssffs/ (byte 0 modulo 3 = mode, byte 1 the image)
-    run_one ssffs "-DSSF_FS_ENABLE_ENCRYPTION=1u ${FUZZ_FS_DEFS:-}" "$fs_wrap"
+    run_one ssffs "-DSSF_FS_ENABLE_ENCRYPTION=1u -DSSF_FS_SECTOR_SIZE=4096u ${FUZZ_FS_DEFS:-}" \
+        "$fs_wrap"
 fi
 if [ "$harness" = "all" ] || [ "$harness" = "ssffsr" ]; then
     # Seeds are committed in tools/fuzz/seed_ssffsr/ (byte 0 modulo 3 = mode, byte 1 the image)
@@ -289,7 +290,7 @@ fi
 
 # Controls: one container builds each harness's library once, then each patched module and its
 # harness, fuzzes it from the seeds and checks the abort against the patch's Expect line
-fs_defs="-DSSF_FS_ENABLE_ENCRYPTION=1u ${FUZZ_FS_DEFS:-}"
+fs_defs="-DSSF_FS_ENABLE_ENCRYPTION=1u -DSSF_FS_SECTOR_SIZE=4096u ${FUZZ_FS_DEFS:-}"
 fsr_defs="-DSSF_FSR_ENABLE_ENCRYPTION=1u -DSSF_FSR_SECTOR_SIZE=4096u -DSSF_FSR_MAX_RECORD=256u"
 fsr_defs="$fsr_defs -DSSF_FSR_MAX_CONSUMERS=2u ${FUZZ_FS_DEFS:-}"
 if [ "$harness" = "controls" ]; then

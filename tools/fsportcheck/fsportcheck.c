@@ -4,7 +4,8 @@
 /* fsportcheck.c                                                                                 */
 /* Checks an ssffs or ssffsr port on real flash (spec T14). Build it as the module is built,     */
 /* with the same options and port macros; with SSF_FSPC_FOR_FSR 1 it checks the SSF_FSR_PORT_    */
-/* macros at ssffsr's geometry, else the SSF_FS_PORT_ macros at ssffs's.                         */
+/* macros at ssffsr's geometry, else the SSF_FS_PORT_ macros at ssffs's, whose erase returns     */
+/* when it is done: no IS_BUSY, and what follows an erase needs no wait.                         */
 /*                                                                                               */
 /* BSD-3-Clause License                                                                          */
 /* Copyright 2026 Supurloop Software LLC                                                         */
@@ -57,13 +58,13 @@
 #define SSF_FSPC_SECTOR_SIZE ((uint32_t)SSF_FS_SECTOR_SIZE)
 #define SSF_FSPC_PROGRAM_UNIT ((uint32_t)SSF_FS_PROGRAM_UNIT)
 #if !defined(SSF_FS_PORT_READ) || !defined(SSF_FS_PORT_PROGRAM) || \
-    !defined(SSF_FS_PORT_ERASE_START) || !defined(SSF_FS_PORT_IS_BUSY)
-#error Define the four SSF_FS_PORT_ macros, as for ssffs on the target.
+    !defined(SSF_FS_PORT_ERASE)
+#error Define the three SSF_FS_PORT_ macros, as for ssffs on the target.
 #endif
 #define SSF_FSPC_READ(ctx, offset, buf, len) SSF_FS_PORT_READ(ctx, offset, buf, len)
 #define SSF_FSPC_PROGRAM(ctx, offset, data, len) SSF_FS_PORT_PROGRAM(ctx, offset, data, len)
-#define SSF_FSPC_ERASE_START(ctx, offset) SSF_FS_PORT_ERASE_START(ctx, offset)
-#define SSF_FSPC_IS_BUSY(ctx) SSF_FS_PORT_IS_BUSY(ctx)
+#define SSF_FSPC_ERASE_START(ctx, offset) SSF_FS_PORT_ERASE(ctx, offset)
+#define SSF_FSPC_IS_BUSY(ctx) ((void)(ctx), false)
 #endif
 
 /* Most bytes read or programmed per port call; a multiple of the program unit that divides the  */

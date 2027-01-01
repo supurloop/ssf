@@ -156,7 +156,6 @@ static void _RaceFSWork(SSFFSVol_t *vol, uint8_t id)
     SSFFSStat_t stat;
     SSFFSOutcome_t outcome;
     size_t len;
-    bool isMore;
     uint32_t r;
 
     for (r = 0; r < RACE_ROUNDS; r++)
@@ -183,7 +182,7 @@ static void _RaceFSWork(SSFFSVol_t *vol, uint8_t id)
             snprintf(name, sizeof(name), "t%u.1", (unsigned)id);
             (void)SSFFSRemove(vol, name, NULL);
         }
-        (void)SSFFSReclaim(vol, &isMore, NULL);
+        (void)SSFFSRepair(vol, NULL);
     }
 }
 

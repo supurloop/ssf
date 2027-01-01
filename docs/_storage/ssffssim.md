@@ -25,8 +25,8 @@ injects power cuts, device failures, bit decay and read errors.
   of `SSFFSFormat()`/`SSFFSMount()` (or the `ssffsr` equivalents), which check that its
   geometry matches their build.
 - **Strict rules (trap via `SSF_REQUIRE`):** accesses stay inside the device; programs are
-  program-unit aligned in offset and length and touch only `0xFF` (or decayed, marginal
-  or weak) bytes; erases are whole, aligned sectors. No pages: a program may be any length.
+  program-unit aligned in offset and length, stay within one sector, and touch only `0xFF` (or decayed, marginal
+  or weak) bytes; erases are whole, aligned sectors. No pages: a program may be as long as its sector.
 - **Op:** one `SSFFSSimProgram()` or `SSFFSSimEraseStart()` call. Fault hooks count ops, not
   reads or busy polls; [`SSFFSSimReadFaultAt()`](#ssffssimreadfaultat) counts reads instead.
 - **Erase in flight** ([`SSFFSSimSetEraseBusy()`](#ssffssimseterasebusy)): with busy polls N > 0
@@ -328,7 +328,7 @@ Port program (`SSF_FS_PORT_PROGRAM`, `SSF_FSR_PORT_PROGRAM`), under the
 bool SSFFSSimEraseStart(void *ctx, uint32_t offset);
 ```
 
-Port erase start (`SSF_FS_PORT_ERASE_START`, `SSF_FSR_PORT_ERASE_START`): completes an erase in
+Port erase start (`SSF_FSR_PORT_ERASE_START`; `SSF_FS_PORT_ERASE`, with busy polls 0): completes an erase in
 flight first, then sets the sector to `0xFF` and clears its unreadable marks, at once or, with
 busy polls set, when the erase completes.
 
@@ -348,7 +348,7 @@ busy polls set, when the erase completes.
 bool SSFFSSimIsBusy(void *ctx);
 ```
 
-Port busy query (`SSF_FS_PORT_IS_BUSY`, `SSF_FSR_PORT_IS_BUSY`); not an op. The call after the
+Port busy query (`SSF_FSR_PORT_IS_BUSY`); not an op. The call after the
 last busy answer completes the erase.
 
 | Parameter | Direction | Type | Description |

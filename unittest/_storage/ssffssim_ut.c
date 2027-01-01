@@ -208,6 +208,9 @@ static void _SSFFSSimUTRules(size_t pu)
     SSF_ASSERT_TEST(SSFFSSimProgram(NULL, 1024u, data, pu));
     SSF_ASSERT_TEST(SSFFSSimProgram(&sim, (uint32_t)(SSF_FS_SIM_UT_MEM_SIZE - pu), data,
                                     2u * pu));
+    /* Two erased units, but of two sectors */
+    SSF_ASSERT_TEST(SSFFSSimProgram(&sim, (uint32_t)(SSF_FS_SIM_UT_SECTOR_SIZE - pu), data,
+                                    2u * pu));
     SSF_ASSERT_TEST(SSFFSSimRead(&sim, SSF_FS_SIM_UT_MEM_SIZE - 1u, buf, 2));
     SSF_ASSERT_TEST(SSFFSSimRead(&sim, 0, NULL, 2));
     SSF_ASSERT_TEST(SSFFSSimRead(&sim, 0, buf, 0));

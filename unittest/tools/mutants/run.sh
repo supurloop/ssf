@@ -33,13 +33,13 @@ if [ -n "${TRACE:-}" ]; then cc="$cc -g"; fi
 # The ten builds: the default and PU 16 ones of ssffs and ssffsr, the 512-byte-sector ones,
 # ssffsr's shortest record maximum, shorter than its own Service records (FS-40), and ssfnand at
 # its defaults, with no spare and no pre-erased block, and with the largest blocks and pages.
-# fs1 keeps the default 64-byte work buffer: with ssffs-p1's 8 bytes a run takes 110 s, not 17
+# fs1 and fs16 have 4 KB sectors, as ssffs-p1 has: with the default 64 KB ones a run takes longer
 flags() {
     case $1 in
-    fs1)    echo "-DSSF_FS_PROGRAM_UNIT=1" ;;
-    fs16)   echo "-DSSF_FS_PROGRAM_UNIT=16" ;;
-    fs512)  echo "-DSSF_FS_PROGRAM_UNIT=1 -DSSF_FS_SECTOR_SIZE=512 -DSSF_FS_MAX_FILE_SIZE=1536" \
-                 "-DSSF_FS_MIN_EXTENT=32" ;;
+    fs1)    echo "-DSSF_FS_PROGRAM_UNIT=1 -DSSF_FS_SECTOR_SIZE=4096" ;;
+    fs16)   echo "-DSSF_FS_PROGRAM_UNIT=16 -DSSF_FS_SECTOR_SIZE=4096" ;;
+    fs512)  echo "-DSSF_FS_PROGRAM_UNIT=4 -DSSF_FS_SECTOR_SIZE=512 -DSSF_FS_MAX_FILES=5" \
+                 "-DSSF_FS_WORK_BUF_SIZE=8" ;;
     fsr1)   echo "-DSSF_FSR_PROGRAM_UNIT=1" ;;
     fsr16)  echo "-DSSF_FSR_PROGRAM_UNIT=16 -DSSF_FSR_SECTOR_SIZE=4096" \
                  "-DSSF_FSR_MAX_RECORD=1024" ;;

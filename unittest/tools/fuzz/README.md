@@ -297,10 +297,11 @@ behavior either side hits on adversarial input also surfaces as an abort.
   `SSFINIGObjPrint` writes must be read back and print the same.
 - `fuzz_ssffs` and `fuzz_ssffsr` — the [`ssffs`](../../../docs/_storage/ssffs.md) file system
   and the [`ssffsr`](../../../docs/_storage/ssffsr.md) record log on hostile and damaged flash
-  images (spec C03 and C04 in `wip/fs_fsr_assurance_spec.txt`). Byte 0 modulo 3 picks the
+  images (spec C03 and C04 in `wip/fs_fsr_assurance_spec.txt`, HA14 in `wip/ssffs_standard.txt`). Byte 0 modulo 3 picks the
   mode, byte 1 one of four genuine images (encrypted or not, lightly or heavily used). 0: the
   data repeated over the volume. 1: a genuine image with 3-byte xor records, and, if byte 2
-  bit 0 is set, every header and slot or record CRC recomputed, so forged fields pass. 2: a
+  bit 0 is set, every directory CRC (ssffs) or header and record CRC recomputed, so forged fields
+  pass. 2: a
   short history on a genuine image with one power cut or device failure, then decay, a bad
   read or a read outage; after a cut, 1 to 8 bits of the cut op may also read either way at
   random on every read (spec F07). Every public call then runs, with the key and without, and Mount
@@ -342,16 +343,17 @@ touched) and names its harness and the abort it must cause (`Expect:`, an extend
 log). One container builds each library once, then each patched copy, and fuzzes it from the
 seeds; a control not caught within the time, or whose patch no longer applies with no fuzz, is
 reported as `MISSED` and the run goes on, then exits 1. Logs are in
-`build/fuzz/controls/<name>/log`. The nine controls: the slot extent-count bound removed
-(sanitizer report), the ssffsr service-record check removed (ASan), an assertion on a bad slot
+`build/fuzz/controls/<name>/log`. The nine controls: the bound on a directory's file lengths
+removed (`ssffs_length`: an access outside the region), the ssffsr service-record check removed (ASan), an assertion on a bad directory
 CRC or on a bad ssffsr record-header CRC (must abort as accidental damage), a loop on a bad
-slot CRC (must be stopped by the 2 s limit, not by libFuzzer's 30 s timeout), a ReadFile
+directory CRC (must be stopped by the 2 s limit, not by libFuzzer's 30 s timeout), a ReadFile
 or ReadRecord outcome outside its doc row (`ssffs_contract`, `ssffsr_contract`), and an
 assertion on repeated reads that disagree (`ssffs_marginal`, `ssffsr_marginal`). On 2026-12-20
 the first four were caught within 55,000 inputs in each of three runs; with the torn-slot seed
 all five were caught in 50 s, the three CRC controls on the seeds. On 2026-12-22 all seven
 were caught, the two contract controls within 11,763 inputs and on the seeds; then, built
-natively with clang, all nine, the two marginal ones within 39 inputs.
+natively with clang, all nine, the two marginal ones within 39 inputs. The ssffs ones were written
+again for its new layout: on 2026-12-31 all nine were caught in 100 s each, built natively.
 
 `FUZZ_NATIVE=1 unittest/tools/fuzz/run.sh ssffs 60` builds and runs on the host with its own
 clang and OpenSSL headers: no container and no network. An abort makes the run exit 1. Set
@@ -477,7 +479,11 @@ With the HelloRetryRequest (Step 5): a second change_cipher_spec after the retry
 aborts at once on seed s9. A clean 600 s run: 1,579,569 inputs, 2,628 exec/s, 0 aborts (peak
 RSS 454 MB).
 
-`fuzz_ssffs` and `fuzz_ssffsr` (2026-12-20; same host, clang 23 native): no finding. The
+`fuzz_ssffs` on the ssffs of two mirrored halves (2026-12-31; native clang): 28,409 inputs in 60 s,
+0 aborts, 0 time-outs.
+
+`fuzz_ssffsr`, and `fuzz_ssffs` on the ssffs before that one (2026-12-20; same host, clang 23
+native): no finding. The
 only allowed stop is the simulator refusing a program over bytes that are not erased, on
 crafted ssffs images. Three runs of 50 s each at program unit 1, and two at 16: 34,000 to
 40,000 inputs per ssffs run, 55,000 to 64,000 per ssffsr run, 0 aborts. Through `run.sh`
@@ -503,7 +509,7 @@ a name) each abort within 2,800 inputs.
 
 `unittest/tools/fuzz/seed_ssffs/` and `unittest/tools/fuzz/seed_ssffsr/` hold `m<mode>_i<image>`:
 per image a raw input, three CRC-fixed patches, and a history with a torn cut and one kind of
-damage. `seed_ssffs/m2_i0_torn` leaves a slot torn by the cut, so the CRC controls are caught on
+damage. `seed_ssffs/m2_i0_torn` leaves a directory torn by the cut, so the CRC controls are caught on
 the seeds at once rather than when the fuzzer finds one.
 
 `unittest/tools/fuzz/seed_tlv/` holds items with fields of one, two and four bytes, a repeated

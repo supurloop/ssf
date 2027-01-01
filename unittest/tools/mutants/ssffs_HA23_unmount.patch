@@ -1,0 +1,15 @@
+Control: Unmount leaves the derived keys in RAM.
+Entry: HA23
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1066,7 +1066,7 @@ void SSFFSUnmount(SSFFSVol_t *vol)
+ 
+     /* No other call may overlap Unmount: the lock is not held here */
+     SSF_FS_THREAD_SYNC_DEINIT(vol);
+-    _SSFFSClearVol(vol);
++    vol->magic = 0;
+ }
+ 
+ /* --------------------------------------------------------------------------------------------- */

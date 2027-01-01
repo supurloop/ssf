@@ -17,7 +17,8 @@ includes = -I.. -I../_time -I../_codec -I../_crypto -I../_ecc -I../_edc -I../_fs
     -I_codec -I_crypto -I_net
 
 cflags = $cflags_common -Wlogical-op -O3 -DSSF_FS_PROGRAM_UNIT=16 $
-    -DSSF_FSR_PROGRAM_UNIT=16 -DSSF_FSR_SECTOR_SIZE=4096 -DSSF_FSR_MAX_RECORD=1024
+    -DSSF_FS_SECTOR_SIZE=4096 -DSSF_FSR_PROGRAM_UNIT=16 -DSSF_FSR_SECTOR_SIZE=4096 $
+    -DSSF_FSR_MAX_RECORD=1024
 cflags_p1 = $cflags_common -Wlogical-op -O3 -DSSF_FS_PROGRAM_UNIT=1
 ldflags = -lm -lpthread -lcrypto
 
@@ -317,14 +318,15 @@ build ssf: link $builddir/main.o $builddir/ssfport.o $
     $builddir/_net/ssftlsd.o        $builddir/_net/ssftlsd_ut.o $
     $builddir/_net/ssftlsrec.o
 
-# ssffs at SSF_FS_PROGRAM_UNIT 1 (D58); the main binary builds ssffs at 16. The work buffer is
-# 8 bytes, smaller than the SIV tag (audit 2 S09), so the main binary covers the default 64
+# ssffs at SSF_FS_PROGRAM_UNIT 1 (D58); the main binary builds ssffs at 16. Both have 4 KB sectors.
+# The work buffer is 8 bytes, smaller than the SIV tag (audit 2 S09), so the main binary covers the
+# default 256
 build $builddir/p1/ssffs.o:          cc_obj ../_storage/ssffs.c
-    cflags = $cflags_p1 -DSSF_FS_WORK_BUF_SIZE=8
+    cflags = $cflags_p1 -DSSF_FS_WORK_BUF_SIZE=8 -DSSF_FS_SECTOR_SIZE=4096
 build $builddir/p1/ssffs_ut.o:       cc_obj _storage/ssffs_ut.c
-    cflags = $cflags_p1 -DSSF_FS_WORK_BUF_SIZE=8
+    cflags = $cflags_p1 -DSSF_FS_WORK_BUF_SIZE=8 -DSSF_FS_SECTOR_SIZE=4096
 build $builddir/p1/ssffs_p1_main.o:  cc_obj _storage/ssffs_p1_main.c
-    cflags = $cflags_p1 -DSSF_FS_WORK_BUF_SIZE=8
+    cflags = $cflags_p1 -DSSF_FS_WORK_BUF_SIZE=8 -DSSF_FS_SECTOR_SIZE=4096
 build ssffs-p1: link $builddir/p1/ssffs_p1_main.o $builddir/p1/ssffs.o $
     $builddir/p1/ssffs_ut.o $builddir/_storage/ssffssim.o $builddir/ssfport.o $
     $builddir/_edc/ssfcrc32.o $builddir/_crypto/ssfprng.o $builddir/_crypto/ssfaes.o $

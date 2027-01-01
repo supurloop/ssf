@@ -39,15 +39,13 @@
 #define CT_FSR_APPEND (19)
 #define CT_FSR_READ (20)
 #define CT_FSR_FORGED (21)
-#define CT_FS_FORGED_SLOT (22)
-#define CT_FS_FORGED_HEADER (23)
+#define CT_FS_FORGED_DIR (22)
 #define CT_FSR_FORGED_HEAD (24)
 #define CT_FSR_FORGED_HEADER (25)
 #define CT_FSR_FORGED_MOUNT (26)
 #define CT_FS_FORGED_DATA (27)
 #define CT_IS_FS (((CTCHECK_CASE >= CT_FS_MOUNT) && (CTCHECK_CASE <= CT_FS_REWRITE)) || \
-                  (CTCHECK_CASE == CT_FS_FORGED_SLOT) || (CTCHECK_CASE == CT_FS_FORGED_HEADER) || \
-                  (CTCHECK_CASE == CT_FS_FORGED_DATA))
+                  (CTCHECK_CASE == CT_FS_FORGED_DIR) || (CTCHECK_CASE == CT_FS_FORGED_DATA))
 #define CT_IS_FSR (((CTCHECK_CASE >= CT_FSR_MOUNT) && (CTCHECK_CASE <= CT_FSR_FORGED)) || \
                    ((CTCHECK_CASE >= CT_FSR_FORGED_HEAD) && (CTCHECK_CASE <= CT_FSR_FORGED_MOUNT)))
 
@@ -144,12 +142,6 @@ static void _CTSimInit(uint8_t *mem, size_t memSize, uint16_t sectors, size_t se
 /* Where a forged tag first differs from the true one, per measured call: across its words */
 static const uint8_t _ctTagAt[CT_NUM_SECRETS] = { 0u, 1u, 3u, 7u, 8u, 15u };
 
-/* Rewrites the CRC-32 that ends a ssffs header or slot of size bytes, as a forger would. */
-static void _CTFixCRC(uint8_t *rec, size_t size)
-{
-    SSF_PUTU32LE(&rec[size - 4u], SSFCRC32(rec, (uint32_t)(size - 4u), SSF_CRC32_INITIAL));
-}
-
 /* True if a CTR stream of blocks blocks from a counter block ending in low never carries out of */
 /* its last byte: the increment then takes the same path for every secret (ssfaesctr). The     */
 /* counter block is public, stored on flash, but follows from the key and content.             */
@@ -172,13 +164,60 @@ static const SSFAESSIVAD_t _ctAD = { (const uint8_t *)"f", 1u };
 static SSFFSOutcome_t _ctOutcome;
 #endif
 
+#if CTCHECK_CASE == CT_FS_FORGED_DIR
+/* Forges the tag of both halves' directory (one file) at byte at; CRCs redone as a forger would */
+static void _CTForgeDirs(uint8_t at)
+{
+    const uint32_t size = SSF_FS_DIR_SIZE(1u);
+    uint8_t *dir;
+    uint8_t h;
+
+    for (h = 0; h < 2u; h++)
+    {
+        dir = &_ctFsMem[h * (sizeof(_ctFsMem) / 2u)];
+        dir[(size - SSF_FS_TAIL_SIZE) + at] ^= 0x01u;
+        SSF_PUTU32LE(&dir[size - 4u], SSFCRC32(dir, size - 4u, SSF_CRC32_INITIAL));
+    }
+}
+#endif
+
+#if CTCHECK_CASE == CT_FS_FORGED_DATA
+/* Forges both stored copies of the file near byte at with their CRC-32 kept: the directory binds */
+/* the data by its CRC, which is linear, and its SIV tag, so ReadFile's SIV check runs on a        */
+/* forger's bytes. Its path must not depend on where they differ (A7-02). One bit is flipped; the  */
+/* next four bytes take the difference of the two CRC states back out. False if the CRC changed.   */
+static bool _CTForgeData(size_t at)
+{
+    uint8_t *data;
+    uint32_t crc;
+    uint32_t d;
+    uint8_t was;
+    uint8_t h;
+    size_t j;
+
+    if (at > (CT_FS_LEN - 5u)) at = CT_FS_LEN - 5u;
+    for (h = 0; h < 2u; h++)
+    {
+        data = &_ctFsMem[(h * (sizeof(_ctFsMem) / 2u)) + SSF_FS_FILES_OFFSET(1u)];
+        crc = SSFCRC32(data, CT_FS_LEN, SSF_CRC32_INITIAL);
+        was = data[at];
+        data[at] ^= 0x01u;
+        d = SSFCRC32(&was, 1, SSF_CRC32_INITIAL) ^ SSFCRC32(&data[at], 1, SSF_CRC32_INITIAL);
+        for (j = 0; j < 4u; j++) data[at + 1u + j] ^= (uint8_t)(d >> (8u * j));
+        if (SSFCRC32(data, CT_FS_LEN, SSF_CRC32_INITIAL) != crc) return false;
+    }
+    return true;
+}
+#endif
+
 /* Sets up candidate c's volume for case n of the measured calls; false if c is not used. */
 static bool _CTFsSetup(int c, int n)
 {
-    /* REWRITE: where the stored copy differs from the content, across the work buffer chunks */
+#if CTCHECK_CASE == CT_FS_FORGED_DATA
+    /* Where the stored copies differ from the content */
     static const size_t at[CT_NUM_SECRETS] = { 0u, 1u, 17u, 64u, 130u, CT_FS_LEN - 1u };
+#endif
     uint8_t v[16];
-    size_t i;
     bool ok;
 
     if (_ctIsMounted) SSFFSUnmount(&_ctFs);
@@ -196,69 +235,16 @@ static bool _CTFsSetup(int c, int n)
     if (!SSFFSWriteFile(&_ctFs, "f", _ctData, sizeof(_ctData), NULL))
     { printf("setup failed\n"); return false; }
 #endif
-#if (CTCHECK_CASE == CT_FS_MOUNT) || (CTCHECK_CASE == CT_FS_FORGED_SLOT) || \
-    (CTCHECK_CASE == CT_FS_FORGED_HEADER)
+#if (CTCHECK_CASE == CT_FS_MOUNT) || (CTCHECK_CASE == CT_FS_FORGED_DIR)
     SSFFSUnmount(&_ctFs);
     _ctIsMounted = false;
 #endif
-#if CTCHECK_CASE == CT_FS_FORGED_SLOT
-    /* The file's slot, the first written slot of any sector (slot k of sector i is at the */
-    /* sector's start + SSF_FS_HEADER_REGION + k * SSF_FS_SLOT_REGION): its tag forged      */
-    for (i = 0; i < CT_FS_SECTORS; i++)
-    {
-        if (_ctFsMem[(i * SSF_FS_SECTOR_SIZE) + SSF_FS_HEADER_REGION] != 0xFFu) break;
-    }
-    if (i == CT_FS_SECTORS) { printf("setup failed\n"); return false; }
-    _ctFsMem[(i * SSF_FS_SECTOR_SIZE) + SSF_FS_HEADER_REGION + SSF_FS_SLOT_TAG_AT +
-             _ctTagAt[n]] ^= 0x01u;
-    _CTFixCRC(&_ctFsMem[(i * SSF_FS_SECTOR_SIZE) + SSF_FS_HEADER_REGION], SSF_FS_SLOT_SIZE);
-#elif CTCHECK_CASE == CT_FS_FORGED_HEADER
-    /* Both header copies of sector 0, forged alike: their tags (the copies are compared */
-    /* with each other, both public)                                                      */
-    _ctFsMem[SSF_FS_HEADER_TAG_AT + _ctTagAt[n]] ^= 0x01u;
-    _ctFsMem[SSF_FS_HEADER_COPY_OFFSET(1) + SSF_FS_HEADER_TAG_AT + _ctTagAt[n]] ^= 0x01u;
-    _CTFixCRC(_ctFsMem, SSF_FS_HEADER_SIZE);
-    _CTFixCRC(&_ctFsMem[SSF_FS_HEADER_COPY_OFFSET(1)], SSF_FS_HEADER_SIZE);
-    (void)i;
-#elif CTCHECK_CASE == CT_FS_REWRITE
-    /* A forged stored copy that matches the content up to at[n]: the full compare must take */
-    /* the same path wherever the difference is                                              */
-    SSFAESSIVEncrypt(_ctFs.sivKey, sizeof(_ctFs.sivKey), &_ctAD, 1, _ctData, sizeof(_ctData), v,
-                     _ctBuf, sizeof(_ctBuf));
-    for (i = 0; (i + CT_FS_LEN) <= sizeof(_ctFsMem); i++)
-    {
-        if (memcmp(&_ctFsMem[i], _ctBuf, CT_FS_LEN) == 0) break;
-    }
-    if ((i + CT_FS_LEN) > sizeof(_ctFsMem)) { printf("setup failed\n"); return false; }
-    _ctFsMem[i + at[n]] ^= 0x01u;
+#if CTCHECK_CASE == CT_FS_FORGED_DIR
+    _CTForgeDirs(_ctTagAt[n]);
 #elif CTCHECK_CASE == CT_FS_FORGED_DATA
-    /* Stored data forged with its CRC-32 kept: the keyed slot tag binds the data only by that */
-    /* CRC, which is linear, so the tag passes and ReadFile's SIV check runs on a forger's     */
-    /* bytes. Its path must not depend on where they differ (A7-02). One bit is flipped; the   */
-    /* next four bytes take the difference of the two CRC states back out.                     */
-    SSFAESSIVEncrypt(_ctFs.sivKey, sizeof(_ctFs.sivKey), &_ctAD, 1, _ctData, sizeof(_ctData), v,
-                     _ctBuf, sizeof(_ctBuf));
-    for (i = 0; (i + CT_FS_LEN) <= sizeof(_ctFsMem); i++)
-    {
-        if (memcmp(&_ctFsMem[i], _ctBuf, CT_FS_LEN) == 0) break;
-    }
-    if ((i + CT_FS_LEN) > sizeof(_ctFsMem)) { printf("setup failed\n"); return false; }
-    {
-        size_t p = i + ((at[n] <= (CT_FS_LEN - 5u)) ? at[n] : (CT_FS_LEN - 5u));
-        uint8_t was = _ctFsMem[p];
-        uint32_t d;
-        size_t j;
-
-        _ctFsMem[p] ^= 0x01u;
-        d = SSFCRC32(&was, 1, SSF_CRC32_INITIAL) ^ SSFCRC32(&_ctFsMem[p], 1, SSF_CRC32_INITIAL);
-        for (j = 0; j < 4u; j++) _ctFsMem[p + 1u + j] ^= (uint8_t)(d >> (8u * j));
-    }
-    if (SSFCRC32(&_ctFsMem[i], CT_FS_LEN, SSF_CRC32_INITIAL) !=
-        SSFCRC32(_ctBuf, CT_FS_LEN, SSF_CRC32_INITIAL)) { printf("setup failed\n"); return false; }
-#else
-    (void)i;
-    (void)n;
+    if (!_CTForgeData(at[n])) { printf("setup failed\n"); return false; }
 #endif
+    (void)n;
     return true;
 }
 #endif
@@ -410,7 +396,7 @@ int main(void)
 #endif
         isMounted = true;
         MarkStart();
-#if (CTCHECK_CASE == CT_FS_FORGED_SLOT) || (CTCHECK_CASE == CT_FS_FORGED_HEADER)
+#if CTCHECK_CASE == CT_FS_FORGED_DIR
         /* Forged: whatever Mount makes of it, it must not depend on where the tag differs */
         isMounted = SSFFSMount(&_ctFs, &_ctSim, CT_FS_SECTORS, _ctKey, sizeof(_ctKey), NULL);
 #elif CTCHECK_CASE == CT_FS_MOUNT

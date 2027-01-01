@@ -1,0 +1,14 @@
+Control: The buffer keeps the bytes of a file that failed its checks.
+Entry: HA21
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1148,7 +1148,6 @@ static SSFFSOutcome_t _SSFFSReadCopy(con
+         { outcome = SSF_FS_OUTCOME_AUTH_FAIL; }
+     }
+ #endif
+-    if (outcome != SSF_FS_OUTCOME_OK) _SSFFSWipe(bufOut, ent->length);
+     return outcome;
+ }
+ 

@@ -62,25 +62,24 @@ static bool FSContractCheck(const char *call, bool result, int outcome, int max,
 /* ssffs rows, as docs/_storage/ssffs.md Returns lines                                           */
 /* --------------------------------------------------------------------------------------------- */
 #define FSC_FS(o) (1ul << SSF_FS_OUTCOME_##o)
-#define FSC_FS_FORMAT_TRUE (FSC_FS(OK))
-#define FSC_FS_FORMAT_FALSE (FSC_FS(DEVICE) | FSC_FS(MISMATCH))
-#define FSC_FS_MOUNT_TRUE (FSC_FS(OK))
+#define FSC_FS_FORMAT_TRUE (FSC_FS(OK) | FSC_FS(DEGRADED))
+#define FSC_FS_FORMAT_FALSE (FSC_FS(DEVICE))
+#define FSC_FS_MOUNT_TRUE (FSC_FS(OK) | FSC_FS(DEGRADED))
 #define FSC_FS_MOUNT_FALSE (FSC_FS(NOT_FORMATTED) | FSC_FS(MISMATCH) | FSC_FS(KEY) | \
                             FSC_FS(TOO_MANY_FILES) | FSC_FS(DEVICE))
-#define FSC_FS_READFILE_TRUE (FSC_FS(OK) | FSC_FS(OLDER_VERSION))
+#define FSC_FS_READFILE_TRUE (FSC_FS(OK) | FSC_FS(DEGRADED))
 #define FSC_FS_READFILE_FALSE (FSC_FS(NOT_FOUND) | FSC_FS(BUF_TOO_SMALL) | FSC_FS(CORRUPT) | \
                                FSC_FS(AUTH_FAIL) | FSC_FS(DEVICE))
-#define FSC_FS_WRITEFILE_TRUE (FSC_FS(OK) | FSC_FS(UNCHANGED))
-#define FSC_FS_WRITEFILE_FALSE (FSC_FS(FULL) | FSC_FS(TOO_MANY_FILES) | FSC_FS(TOO_LARGE) | \
-                                FSC_FS(DEVICE))
-#define FSC_FS_SIZE_TRUE (FSC_FS(OK) | FSC_FS(OLDER_VERSION))
+#define FSC_FS_WRITEFILE_TRUE (FSC_FS(OK) | FSC_FS(UNCHANGED) | FSC_FS(DEGRADED))
+#define FSC_FS_WRITEFILE_FALSE (FSC_FS(FULL) | FSC_FS(TOO_MANY_FILES) | FSC_FS(DEVICE))
+#define FSC_FS_SIZE_TRUE (FSC_FS(OK))
 #define FSC_FS_SIZE_FALSE (FSC_FS(NOT_FOUND))
-#define FSC_FS_REMOVE_TRUE (FSC_FS(OK) | FSC_FS(NOT_FOUND))
-#define FSC_FS_REMOVE_FALSE (FSC_FS(FULL) | FSC_FS(DEVICE))
+#define FSC_FS_REMOVE_TRUE (FSC_FS(OK) | FSC_FS(NOT_FOUND) | FSC_FS(DEGRADED))
+#define FSC_FS_REMOVE_FALSE (FSC_FS(DEVICE))
 #define FSC_FS_LISTNEXT_TRUE (FSC_FS(OK))
 #define FSC_FS_LISTNEXT_FALSE (FSC_FS(NOT_FOUND))
-#define FSC_FS_RECLAIM_TRUE (FSC_FS(OK) | FSC_FS(UNCHANGED))
-#define FSC_FS_RECLAIM_FALSE (FSC_FS(DEVICE))
+#define FSC_FS_REPAIR_TRUE (FSC_FS(OK) | FSC_FS(UNCHANGED) | FSC_FS(DEGRADED))
+#define FSC_FS_REPAIR_FALSE (FSC_FS(DEVICE))
 
 #define FSC_FS_CHECK(call, row, r, o) \
     (void)FSContractCheck(call, r, (int)(o), (int)SSF_FS_OUTCOME_MAX, FSC_FS_##row##_TRUE, \
@@ -190,16 +189,16 @@ static bool FSCListNext(SSFFSVol_t *vol, char *nameStrInOut, size_t nameStrSize,
     return r;
 }
 
-static bool FSCReclaim(SSFFSVol_t *vol, bool *moreWorkOutOpt, SSFFSOutcome_t *outcomeOutOpt)
+static bool FSCRepair(SSFFSVol_t *vol, SSFFSOutcome_t *outcomeOutOpt)
 {
     bool r;
 
     if (outcomeOutOpt != NULL) *outcomeOutOpt = SSF_FS_OUTCOME_MAX;
-    r = SSFFSReclaim(vol, moreWorkOutOpt, outcomeOutOpt);
+    r = SSFFSRepair(vol, outcomeOutOpt);
 
     if (outcomeOutOpt != NULL)
     {
-        FSC_FS_CHECK("SSFFSReclaim", RECLAIM, r, *outcomeOutOpt);
+        FSC_FS_CHECK("SSFFSRepair", REPAIR, r, *outcomeOutOpt);
     }
     return r;
 }
@@ -211,7 +210,7 @@ static bool FSCReclaim(SSFFSVol_t *vol, bool *moreWorkOutOpt, SSFFSOutcome_t *ou
 #define SSFFSSize FSCSize
 #define SSFFSRemove FSCRemove
 #define SSFFSListNext FSCListNext
-#define SSFFSReclaim FSCReclaim
+#define SSFFSRepair FSCRepair
 #endif /* FSC_WRAP_FS */
 
 #ifdef FSC_WRAP_FSR

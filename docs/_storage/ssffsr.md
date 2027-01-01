@@ -531,8 +531,9 @@ example in `_opt/ssffsr_opt.h`):
   a sector header read as data that is not there would lose records or reuse sequences.
   **Retry transient errors in the port**, so `false` means the data did not read back. ssffsr
   reads once more and takes a second failure as damage ([Failed reads](#notes)).
-- The macros match [`ssffs`](ssffs.md#porting)'s, so one port can serve both, each volume on its
-  own range and `ctx`. **Lock the bus in the port** if volumes or drivers share it.
+- The read and program macros match [`ssffs`](ssffs.md#porting)'s, so one port can serve both, each
+  volume on its own range and `ctx`; ssffs's one erase macro is `ERASE_START`, then a wait for
+  `IS_BUSY` to end. **Lock the bus in the port** if volumes or drivers share it.
 - **The port changes only what it is asked to:** a program or erase alters no flash outside the
   requested range, and nothing but ssffsr writes the volume's sectors.
 - `SSF_FSR_SECTOR_SIZE` must be the erase size, and `SSF_FSR_PROGRAM_UNIT` the smallest program

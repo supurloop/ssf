@@ -1,0 +1,15 @@
+Control: Stored content is written again.
+Entry: HA10
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1278,7 +1278,7 @@ static SSFFSOutcome_t _SSFFSWriteBody(SS
+         /* Yes, if both halves have just this content there is nothing to do */
+         ent = &vol->entry[chg.idx];
+         chg.oldEntry = *ent;
+-        if (vol->isMatching && (memcmp(ent, &chg.newEntry, sizeof(SSFFSEntry_t)) == 0) &&
++        if (false && (memcmp(ent, &chg.newEntry, sizeof(SSFFSEntry_t)) == 0) &&
+             _SSFFSRun(vol, &piece, SSF_FS_OP_COMPARE, (vol->half * _SSFFSHalfSize(vol)) +
+                       _SSFFSFileOffset(vol, chg.idx), NULL)) return SSF_FS_OUTCOME_UNCHANGED;
+     }

@@ -1,0 +1,15 @@
+Control: A half of another key takes no part, so an older half of this key is used.
+Entry: HA22
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -949,7 +949,7 @@ static SSFFSOutcome_t _SSFFSChooseHalf(S
+         generation[h] = vol->generation;
+         crc[h] = vol->dirCRC;
+         /* A half of another key takes part: it may be the newest, and then the key is wrong */
+-        if ((result[h] == SSF_FS_OUTCOME_OK) || (result[h] == SSF_FS_OUTCOME_KEY))
++        if (result[h] == SSF_FS_OUTCOME_OK)
+         {
+             _SSFFSCheckHalf(vol, h, SSF_FS_MAX_FILES, &check[h]);
+             if (check[h].isDir == false) result[h] = SSF_FS_OUTCOME_DEVICE;

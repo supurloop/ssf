@@ -1,0 +1,15 @@
+Control: The check of a half loses its place after a file whose length is no whole unit.
+Entry: HA04, HR03
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -566,7 +566,7 @@ static void _SSFFSCheckHalf(const SSFFSV
+             if (i != skip) checkOut->isRestWhole = false;
+         }
+         if ((isRead == false) && (i != skip)) checkOut->isReadable = false;
+-        piece.offset += SSF_FS_ROUND_UP_PU(vol->entry[i].length);
++        piece.offset += vol->entry[i].length;
+     }
+ }
+ 

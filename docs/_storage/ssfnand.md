@@ -419,9 +419,9 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 9.2 KB | — | 512 B | — |
+| 9.3 KB | — | 520 B | — |
 
-- Peak stack excludes the port's calls, made up to 456 B deep: a port that uses more than 56 B
+- Peak stack excludes the port's calls, made up to 464 B deep: a port that uses more than 56 B
   adds the rest. With `ssfnandsim` as the port it is 1.0 KB. An upper volume's peak stack adds
   `SSFNANDProgram()`'s.
 - `SSFNAND_t` is caller-owned: about 190 + 2 x (`SSF_NAND_MAX_PAGE_SIZE` +
@@ -593,18 +593,24 @@ Returns once the data is on NAND and read back. The bytes' place is read first: 
 the sector's last erase. That is checked (`SSF_REQUIRE`) only against the sector's log: over bytes
 a move has put into the image, the program returns `true` and changes them.
 
+A program that crosses sectors is one program for each sector, in order: each is done or not done
+on its own, both after `false` and after a power cut. All of it is checked against the logs before
+anything is written.
+
 | Parameter | Direction | Type | Description |
 |-----------|-----------|------|-------------|
 | `ctx` | in | `void *` | A partition handle |
 | `offset` | in | `uint32_t` | Byte in the partition |
 | `data` | in | `const uint8_t *` | `len` bytes. Non-`NULL`. |
-| `len` | in | `size_t` | ≥ 1; the bytes within one sector |
+| `len` | in | `size_t` | ≥ 1; the bytes within the partition, across sectors too |
 
-**Returns:** `true` if programmed; `false`, with the old data still in place, if no block could
-take it (none left or the port failed), if a byte's place does not read (erase the sector first,
-or write elsewhere), or if a [new mount is needed](#ssfnandisremountneeded). Failed bytes may be
+**Returns:** `true` if all of it is programmed; `false`, with the old data still in place from the
+sector that failed on, if no block could take it (none left or the port failed), if a byte's place
+does not read (erase the sector first, or write elsewhere), or if a
+[new mount is needed](#ssfnandisremountneeded). Failed bytes of a program within one sector may be
 programmed again, with any data; if nothing more is written to the device, they may appear after a
-remount.
+remount. After a failed program across sectors, erase them before programming there again: the
+first ones may be written.
 
 <a id="ssfnanderasestart"></a>
 

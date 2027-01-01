@@ -199,8 +199,6 @@ bool PProg(void *ctx, uint32_t off, const uint8_t *data, size_t len)
     _FFCheckRange(ctx, off, len, true);
     if (((off % SSF_FS_PROGRAM_UNIT) != 0) || ((len % SSF_FS_PROGRAM_UNIT) != 0))
     { _FFFail("program not aligned to the unit"); }
-    if ((off / SSF_FS_SECTOR_SIZE) != ((off + len - 1u) / SSF_FS_SECTOR_SIZE))
-    { _FFFail("program crosses a sector"); }
     if (_ffIsOff) return false;
     isFault = _FFIsFault();
     for (i = off / SSF_FS_PROGRAM_UNIT; i < ((off + len) / SSF_FS_PROGRAM_UNIT); i++)

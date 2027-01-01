@@ -17,7 +17,7 @@ C04).
 ## Running
 
 ```sh
-unittest/tools/mutants/run.sh                 # all 329, about 10 minutes on 24 CPUs
+unittest/tools/mutants/run.sh                 # all 331, about 10 minutes on 24 CPUs
 unittest/tools/mutants/run.sh 'ssffsr_LR14'   # those whose name matches a regex
 ```
 
@@ -165,8 +165,8 @@ names the mutants that survive the unit tests; the sections after the table say 
 
 ## ssfnand
 
-87 mutants, each named after the first entry of the NAND standard it breaks. The unit tests catch
-82, each in every build but `ssfnand_NA12_aheadused`, `ssfnand_NA12_aheaddecay`, `ssfnand_NA15_ties`
+89 mutants, each named after the first entry of the NAND standard it breaks. The unit tests catch
+84, each in every build but `ssfnand_NA12_aheadused`, `ssfnand_NA12_aheaddecay`, `ssfnand_NA15_ties`
 and `ssfnand_NA07_aheadoutage`, which need a pre-erased block, and `ssfnand_NA14_erasecache`, which
 the build with no spare block misses, and `tools/fsrace` the 5 without the lock. The table is of first entries.
 Every NA entry has one. For NA17 `unittest/_storage/ssfnand_upper_main.c`, ssffs and ssffsr on the
@@ -175,7 +175,7 @@ without `lock` in the name that there were on 2026-12-28.
 
 | Entry | Promise | Mutants | Caught | Survive |
 |---|---|---|---|---|
-| NA01 | Durability | 17 | 17 |  |
+| NA01 | Durability | 18 | 18 |  |
 | NA02 | A cut op is done or not done | 1 | 1 |  |
 | NA03 | A cut op is settled before anything is built on it | 7 | 7 |  |
 | NA04 | A failed call changes nothing | 2 | 2 |  |
@@ -190,7 +190,7 @@ without `lock` in the name that there were on 2026-12-28.
 | NA13 | Reads write nothing | 2 | 2 |  |
 | NA14 | Verify, retire, scrub | 16 | 16 |  |
 | NA15 | Bounded work and even wear | 5 | 5 |  |
-| NA16 | Misuse, crafted flash and threads | 8 | 3 | `ssfnand_NA16_lockerase`, `ssfnand_NA16_lockprogram`, `ssfnand_NA16_lockread`, `ssfnand_NA16_lockremount`, `ssfnand_NA16_locktask` |
+| NA16 | Misuse, crafted flash and threads | 9 | 4 | `ssfnand_NA16_lockerase`, `ssfnand_NA16_lockprogram`, `ssfnand_NA16_lockread`, `ssfnand_NA16_lockremount`, `ssfnand_NA16_locktask` |
 | NA17 | The upper volumes keep their promises | 1 | 1 |  |
 | NP13 | Spare blocks: what Format checks | 2 | 2 |  |
 

@@ -3,6 +3,16 @@ SLOW RUNS OF THE STORAGE TESTS (T12 of wip/fs_fsr_assurance_spec.txt)
 The parts of the evidence for ssffs, ssffsr and ssfnand that no quick run covers. Run them again
 after a change to one of the modules or to a simulator, and replace the entry below.
 
+2027-01-01, ssfnand takes programs across sectors (D16), ssffs no longer splits at them (git hash-object: ssfnand.c
+            f1b17b63, ssffs.c b3c6dea4, ssffssim.c 76901947). Same host. All pass.
+
+  mutants/run.sh: the 89 of ssfnand and the 46 of ssffs, 0 not as expected.
+  tools/fsfuzz/run.sh: fs and nand with seed 700001 (fs -n 200). tools/fsnandcheck/run.sh, SECS=20 LIMIT=400.
+  ssfnand-upper, ssffs-p1, ssffsr-p1; ssfnand, ssfnandsim and ssffssim also under ASan and UBSan.
+  Cross targets: --nand all and --tests "SSFFSSimUnitTest SSFNANDSimUnitTest SSFNANDUnitTest SSFFSUnitTest" all:
+  12 pass each. tools/fsrace, fsresources, fsportcheck, linkcheck, namecheck, doccheck: pass.
+  Not run again: features.sh, the full unit suite. Nothing ran on real hardware.
+
 2027-01-01, ssffs after the decisions on AM1 to AM7 of its standard (git hash-object: ssffs.c 27f90f79; the other
             modules and the simulators as below). Same host. All pass. The rows below not named here stand.
 

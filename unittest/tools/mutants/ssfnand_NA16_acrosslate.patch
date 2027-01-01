@@ -1,0 +1,15 @@
+Control: Only the first sector of a program is checked for bytes programmed twice.
+Entry: NA16
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -1938,7 +1938,7 @@ bool SSFNANDProgram(void *ctx, uint32_t
+ 
+     /* Checked under the lock, asserted after the release: the task or a write may move s */
+     SSF_NAND_THREAD_SYNC_ACQUIRE(nand);
+-    for (done = 0; (done < len) && isUnwritten; done += n)
++    for (done = 0; (done == 0) && isUnwritten; done += n)
+     {
+         n = _SSFNANDSpan(part, offset + (uint32_t)done, len - done, &s, &within);
+         isUnwritten = (nand->sector[s].block == SSF_NAND_NONE) ||

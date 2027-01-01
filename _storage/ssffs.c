@@ -390,9 +390,7 @@ static bool _SSFFSRun(const SSFFSVol_t *vol, const SSFFSPiece_t *piece, SSFFSOp_
 #endif
     for (done = 0; (done < piece->length) && isGood; done += n)
     {
-        /* A program stays in its sector: ssfnand takes no other */
-        n = SSF_FS_SECTOR_SIZE - ((at + done) % SSF_FS_SECTOR_SIZE);
-        n = SSF_MIN(SSF_MIN(n, SSF_FS_WORK_BUF_SIZE), piece->length - done);
+        n = SSF_MIN(SSF_FS_WORK_BUF_SIZE, piece->length - done);
         /* The bytes, and zeros up to a whole program unit */
         memset(work, 0, sizeof(work));
         if (piece->from == SSF_FS_FROM_DIR) _SSFFSDirBytes(vol, done, work, n);

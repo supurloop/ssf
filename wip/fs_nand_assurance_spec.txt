@@ -4,7 +4,8 @@ ssfnand: RELIABILITY ASSURANCE SPECIFICATION
 Date       : 2026-12-27, interface at 51dfc127 (branch mqtt)
 Status     : settled 2026-12-27 by decisions D1 to D7 at the end, and frozen (CHANGE CONTROL);
              NA10, NA14, NF06, NP13 and NF03 amended 2026-12-28 by D8 to D12, NA12 2026-12-29 by D13,
-             Combined faults 2026-12-29 by D14, NA12 2026-12-31 by D15.
+             Combined faults 2026-12-29 by D14, NA12 2026-12-31 by D15,
+             the term program 2027-01-01 by D16.
              Nothing is open. No verdict on the code is given here. Where the docs
              or the code differ from an entry, this file is the standard and they are to change.
 Purpose    : what ssffs, ssffsr and the application may rely on when they run on ssfnand, stated so
@@ -39,6 +40,9 @@ TERMS
                  a mount and another way before the session's first write is acknowledged. A doubtful
                  page that reads the same all that time is not one: writes must then succeed.
   Old, new       a sector's bytes before and after one upper program or erase.
+  Program        [D16] the part of one SSFNANDProgram() call that is in one sector. A call across sectors
+                 is one program for each, in order; it returns true if all did, and stops at the first
+                 that fails.
 
 =====================================================================================================
 NP  PRECONDITIONS
@@ -383,3 +387,7 @@ D14 2026-12-29  An erase of a sector that is already erased writes nothing, so i
 D15 2026-12-31  The last erase in NA12 is one whose failure was reported or can be read (no NQ entry; K3-06
     of wip/fs_audit_10.txt). A block that reads wholly erased after a cut erase and then one that
     failed and reported success cannot be told from a good one.
+D16 2027-01-01  SSFNANDProgram() takes bytes across sectors, as one program for each sector (the term program;
+    no NQ entry). NA01 to NA04 hold for each of them, not for the call as a whole. Not chosen: all or
+    nothing over sectors, which needs one map change for several sectors and which no upper volume
+    relies on; a trap, as before, which made ssffs split its programs for this layer alone.

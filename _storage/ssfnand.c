@@ -1905,29 +1905,50 @@ bool SSFNANDRead(void *ctx, uint32_t offset, uint8_t *dataOut, size_t len)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Port program: writes len bytes of data at offset, in one sector; true once verified on NAND.  */
+/* Returns how many of len bytes at offset of part are in its sector, *sOut, from *withinOut on. */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFNANDSpan(const SSFNANDPart_t *part, uint32_t offset, size_t len,
+                             uint16_t *sOut, uint32_t *withinOut)
+{
+    SSF_REQUIRE((part != NULL) && (sOut != NULL) && (withinOut != NULL));
+
+    *sOut = (uint16_t)(part->firstSector + (offset / part->sectorSize));
+    *withinOut = offset % part->sectorSize;
+    return (uint32_t)SSF_MIN(len, (size_t)(part->sectorSize - *withinOut));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Port program: writes len bytes of data at offset, a sector at a time; true once all of it is  */
+/* verified on NAND.                                                                             */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFNANDProgram(void *ctx, uint32_t offset, const uint8_t *data, size_t len)
 {
     SSFNANDPart_t *part = _SSFNANDPartFromCtx(ctx);
     SSFNAND_t *nand = part->nand;
-    uint16_t s;
+    size_t done;
     uint32_t within;
-    bool isOK = false;
-    bool isUnwritten;
+    uint32_t n;
+    uint16_t s;
+    bool isOK = true;
+    bool isUnwritten = true;
 
     SSF_REQUIRE(data != NULL);
     SSF_REQUIRE(len > 0);
     SSF_REQUIRE(((uint64_t)offset + len) <= ((uint64_t)part->sectorCount * part->sectorSize));
-    within = offset % part->sectorSize;
-    SSF_REQUIRE(((uint64_t)within + len) <= part->sectorSize);
-    s = (uint16_t)(part->firstSector + (offset / part->sectorSize));
 
     /* Checked under the lock, asserted after the release: the task or a write may move s */
     SSF_NAND_THREAD_SYNC_ACQUIRE(nand);
-    isUnwritten = (nand->sector[s].block == SSF_NAND_NONE) ||
-                  (_SSFNANDIsLogged(nand, s, within, (uint32_t)len) == false);
-    if (isUnwritten) isOK = _SSFNANDProgramBody(nand, s, within, data, (uint32_t)len);
+    for (done = 0; (done < len) && isUnwritten; done += n)
+    {
+        n = _SSFNANDSpan(part, offset + (uint32_t)done, len - done, &s, &within);
+        isUnwritten = (nand->sector[s].block == SSF_NAND_NONE) ||
+                      (_SSFNANDIsLogged(nand, s, within, n) == false);
+    }
+    for (done = 0; (done < len) && isUnwritten && isOK; done += n)
+    {
+        n = _SSFNANDSpan(part, offset + (uint32_t)done, len - done, &s, &within);
+        isOK = _SSFNANDProgramBody(nand, s, within, &data[done], n);
+    }
     SSF_NAND_THREAD_SYNC_RELEASE(nand);
     SSF_REQUIRE(isUnwritten);
     return isOK;

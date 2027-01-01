@@ -25,8 +25,8 @@ injects power cuts, device failures, bit decay and read errors.
   of `SSFFSFormat()`/`SSFFSMount()` (or the `ssffsr` equivalents), which check that its
   geometry matches their build.
 - **Strict rules (trap via `SSF_REQUIRE`):** accesses stay inside the device; programs are
-  program-unit aligned in offset and length, stay within one sector, and touch only `0xFF` (or decayed, marginal
-  or weak) bytes; erases are whole, aligned sectors. No pages: a program may be as long as its sector.
+  program-unit aligned in offset and length, can cross sectors, and touch only `0xFF` (or decayed, marginal
+  or weak) bytes; erases are whole, aligned sectors. No pages: a program may have any length.
 - **Op:** one `SSFFSSimProgram()` or `SSFFSSimEraseStart()` call. Fault hooks count ops, not
   reads or busy polls; [`SSFFSSimReadFaultAt()`](#ssffssimreadfaultat) counts reads instead.
 - **Erase in flight** ([`SSFFSSimSetEraseBusy()`](#ssffssimseterasebusy)): with busy polls N > 0

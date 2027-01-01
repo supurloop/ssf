@@ -159,7 +159,8 @@ HP01 Geometry. Sector size and program unit are the device's, or a whole multipl
      16). The same sectorCount at Format and Mount.
 HP02 READ returns false for any read that did not deliver the stored data, never stale or partial data
      as success. Uncorrectable ECC returns false; it does not trap or reset.
-HP03 PROGRAM splits at page boundaries. PROGRAM and ERASE return only when done.
+HP03 PROGRAM splits at page boundaries, and takes programs across sectors. PROGRAM and ERASE return
+     only when done.
 HP04 The port feeds the watchdog while it waits. One sector erase can take seconds, and one call can
      make up to sectorCount erases in a row (HN03).
 HP05 The port changes flash only inside the requested range, nothing else writes the region, and the
@@ -341,7 +342,8 @@ AMENDMENTS (found while writing the code; each DECIDED by the owner 2027-01-01)
 AM1  NOT TAKEN: a further rank in HR03, so that with a different file damaged in each half a write of
      one of them keeps the other. It takes two faults; HN06 declares it.
 AM2  NOT TAKEN: programs that never cross a multiple of the work buffer, so that a port need not split
-     them at pages. HP03 stands. They still stay in one sector, as ssfnand traps any other.
+     them at pages. HP03 stands. Nor do they stay in one sector (the owner, 2027-01-01):
+     ssfnand takes programs across sectors since D16 of fs_nand_assurance_spec.txt.
 AM3  NOT TAKEN: a second look at both halves before NOT_FORMATTED. It takes two faults; HN06 declares
      it. HA08 is worded for what one fault can do: one unreadable half is no reason for DEVICE, or a
      cut first Format could leave flash that can never be formatted.

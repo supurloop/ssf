@@ -270,8 +270,8 @@ example in `_opt/ssffs_opt.h`):
 - **`offset`** is relative to the volume, `0` to `sectorCount x SSF_FS_SECTOR_SIZE - 1`; the
   port adds the base address. Erases are sector-aligned; programs are multiples of
   `SSF_FS_PROGRAM_UNIT` in offset and length.
-- **Programs** are up to `SSF_FS_WORK_BUF_SIZE` bytes, stay in one sector and can cross pages: split
-  them at the page boundaries of serial NOR, as the example below does.
+- **Programs** are up to `SSF_FS_WORK_BUF_SIZE` bytes and can cross pages and sectors: split them at
+  the page boundaries of serial NOR, as the example below does, which splits them at sectors too.
 - **Watchdog:** kick it in the port's wait. One erase can take seconds, and one call can make up
   to `sectorCount` erases.
 - **`READ`** returns `false` for any read that did not deliver the stored data. Retry short errors (bus,

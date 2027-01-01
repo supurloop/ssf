@@ -208,9 +208,6 @@ static void _SSFFSSimUTRules(size_t pu)
     SSF_ASSERT_TEST(SSFFSSimProgram(NULL, 1024u, data, pu));
     SSF_ASSERT_TEST(SSFFSSimProgram(&sim, (uint32_t)(SSF_FS_SIM_UT_MEM_SIZE - pu), data,
                                     2u * pu));
-    /* Two erased units, but of two sectors */
-    SSF_ASSERT_TEST(SSFFSSimProgram(&sim, (uint32_t)(SSF_FS_SIM_UT_SECTOR_SIZE - pu), data,
-                                    2u * pu));
     SSF_ASSERT_TEST(SSFFSSimRead(&sim, SSF_FS_SIM_UT_MEM_SIZE - 1u, buf, 2));
     SSF_ASSERT_TEST(SSFFSSimRead(&sim, 0, NULL, 2));
     SSF_ASSERT_TEST(SSFFSSimRead(&sim, 0, buf, 0));
@@ -236,6 +233,15 @@ static void _SSFFSSimUTRules(size_t pu)
     SSFFSSimGetCounters(&sim, &counters);
     SSF_ASSERT((counters.reads == 0) && (counters.programs == 0) && (counters.erases == 0));
     SSF_ASSERT(_ssfFSSimUTEraseCounts[1] == 2);
+
+    /* A program across two sectors lands in both, and each is erased alone */
+    i = (3u * SSF_FS_SIM_UT_SECTOR_SIZE) - pu;
+    SSF_ASSERT(SSFFSSimProgram(&sim, (uint32_t)i, data, 2u * pu));
+    SSF_ASSERT(memcmp(&_ssfFSSimUTMem[i], data, 2u * pu) == 0);
+    SSF_ASSERT_TEST(SSFFSSimProgram(&sim, (uint32_t)(i + pu), data, pu));
+    SSF_ASSERT(SSFFSSimEraseStart(&sim, 2u * SSF_FS_SIM_UT_SECTOR_SIZE));
+    SSF_ASSERT(_SSFFSSimUTAllEqual(&_ssfFSSimUTMem[i], pu, 0xffu));
+    SSF_ASSERT(memcmp(&_ssfFSSimUTMem[i + pu], &data[pu], pu) == 0);
     SSFFSSimDeInit(&sim);
 }
 

@@ -1,0 +1,15 @@
+Control: A program across sectors goes on after one that failed, and returns true if the last one did not.
+Entry: NA01
+Caught-by: unit
+
+--- a/_storage/ssfnand.c
++++ b/_storage/ssfnand.c
+@@ -1944,7 +1944,7 @@ bool SSFNANDProgram(void *ctx, uint32_t
+         isUnwritten = (nand->sector[s].block == SSF_NAND_NONE) ||
+                       (_SSFNANDIsLogged(nand, s, within, n) == false);
+     }
+-    for (done = 0; (done < len) && isUnwritten && isOK; done += n)
++    for (done = 0; (done < len) && isUnwritten; done += n)
+     {
+         n = _SSFNANDSpan(part, offset + (uint32_t)done, len - done, &s, &within);
+         isOK = _SSFNANDProgramBody(nand, s, within, &data[done], n);

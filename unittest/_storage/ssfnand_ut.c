@@ -144,7 +144,7 @@ static uint8_t _ssfNANDUTModel[SSF_NAND_UT_MODEL_SIZE];
 static uint8_t _ssfNANDUTOld[SSF_NAND_UT_MODEL_SIZE];
 static uint8_t _ssfNANDUTNew[SSF_NAND_UT_MODEL_SIZE];
 static uint8_t _ssfNANDUTBuf[SSF_NAND_UT_P0_SIZE * 2u];
-static uint8_t _ssfNANDUTData[SSF_NAND_UT_P0_SIZE];
+static uint8_t _ssfNANDUTData[SSF_NAND_UT_P0_SIZE * 2u];
 static uint16_t _ssfNANDUTCursor[SSF_NAND_UT_SECTORS];   /* Next erased byte per sector */
 static uint8_t _ssfNANDUTCodewords = SSF_NAND_UT_CW;     /* Of the unit test device */
 static bool _ssfNANDUTIsBitCount = true;                 /* The device reports corrected bits */
@@ -465,7 +465,7 @@ static void _SSFNANDUTDBC(void)
     SSF_ASSERT_TEST(SSFNANDUnmount(NULL));
     SSF_ASSERT_TEST(SSFNANDGetPart(nand, 0));
 
-    /* Port functions: valid ctx, ranges inside the partition, programs inside one sector,    */
+    /* Port functions: valid ctx, ranges inside the partition, ranges also for programs,     */
     /* erases of whole sectors, no program over programmed bytes (U2)                         */
     _SSFNANDUTFresh();
     part = SSFNANDGetPart(nand, 1);
@@ -478,7 +478,7 @@ static void _SSFNANDUTDBC(void)
     SSF_ASSERT_TEST(SSFNANDProgram(NULL, 0, _ssfNANDUTData, 1));
     SSF_ASSERT_TEST(SSFNANDProgram(part, 0, NULL, 1));
     SSF_ASSERT_TEST(SSFNANDProgram(part, 0, _ssfNANDUTData, 0));
-    SSF_ASSERT_TEST(SSFNANDProgram(part, SSF_NAND_UT_P1_SIZE - 1u, _ssfNANDUTData, 2));
+    SSF_ASSERT_TEST(SSFNANDProgram(part, (2u * SSF_NAND_UT_P1_SIZE) - 1u, _ssfNANDUTData, 2));
     SSF_ASSERT_TEST(SSFNANDProgram(part, 2u * SSF_NAND_UT_P1_SIZE, _ssfNANDUTData, 1));
     SSF_ASSERT_TEST(SSFNANDEraseStart(NULL, 0));
     SSF_ASSERT_TEST(SSFNANDEraseStart(part, 1));
@@ -664,6 +664,79 @@ static void _SSFNANDUTBasic(void)
     { SSF_ASSERT(_SSFNANDUTProgram(4, (uint32_t)s * 3u, 3, (uint8_t)s)); }
     SSF_ASSERT(_SSFNANDUTProgram(4, 300, 200, 31));
     _SSFNANDUTCheck();
+}
+
+#define SSF_NAND_UT_ACROSS_OPS (80u)
+
+/* --------------------------------------------------------------------------------------------- */
+/* Unit tests programs across sectors (D16): one program for each sector, in order.              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFNANDUTAcross(void)
+{
+    /* The end of sector 0, all of sector 1 and the start of sector 2 */
+    const uint32_t at = SSF_NAND_UT_P0_SIZE - 5u;
+    const size_t len = SSF_NAND_UT_P0_SIZE + 12u;
+    const uint32_t ends[] = { 5u, SSF_NAND_UT_P0_SIZE + 5u, SSF_NAND_UT_P0_SIZE + 12u };
+    SSFNANDSimCounters_t c0;
+    SSFNANDSimCounters_t c1;
+    SSFNANDPart_t *part;
+    uint32_t op;
+    uint32_t seen;
+    uint32_t at0;
+    uint32_t i;
+    bool isOK;
+
+    /* All of it lands, in written and unwritten sectors, and up to the partition's end */
+    _SSFNANDUTFresh();
+    SSF_ASSERT(_SSFNANDUTProgram(1, 0, 1, 1));
+    SSF_ASSERT(_SSFNANDUTErase(1));
+    part = SSFNANDGetPart(&_ssfNANDUTNand, 0);
+    _SSFNANDUTFill(2);
+    SSF_ASSERT(SSFNANDProgram(part, at, _ssfNANDUTData, len));
+    memcpy(&_ssfNANDUTModel[at], _ssfNANDUTData, len);
+    i = (SSF_NAND_UT_P0_SECTORS * SSF_NAND_UT_P0_SIZE) - (SSF_NAND_UT_P0_SIZE + 7u);
+    SSF_ASSERT(SSFNANDProgram(part, i, _ssfNANDUTData, SSF_NAND_UT_P0_SIZE + 7u));
+    memcpy(&_ssfNANDUTModel[i], _ssfNANDUTData, SSF_NAND_UT_P0_SIZE + 7u);
+    _SSFNANDUTCheck();
+
+    /* A byte in the last sector's log is programmed twice: it traps before anything is written */
+    _SSFNANDUTFresh();
+    SSF_ASSERT(_SSFNANDUTProgram(2, 6, 1, 3));
+    part = SSFNANDGetPart(&_ssfNANDUTNand, 0);
+    SSFNANDSimGetCounters(&_ssfNANDUTSim, &c0);
+    SSF_ASSERT_TEST(SSFNANDProgram(part, at, _ssfNANDUTData, len));
+    SSFNANDSimGetCounters(&_ssfNANDUTSim, &c1);
+    SSF_ASSERT(memcmp(&c0.programs, &c1.programs, sizeof(c0.programs)) == 0);
+    _SSFNANDUTCheck();
+
+    /* A cut at each operation, then one failed read at each: the first sectors are new, the     */
+    /* others old, none is mixed; true only if all are new                                       */
+    seen = 0;
+    for (op = 0; op < (2u * SSF_NAND_UT_ACROSS_OPS); op++)
+    {
+        at0 = op % SSF_NAND_UT_ACROSS_OPS;
+        _SSFNANDUTFresh();
+        part = SSFNANDGetPart(&_ssfNANDUTNand, 0);
+        _SSFNANDUTFill(4);
+        if (op < SSF_NAND_UT_ACROSS_OPS)
+        { SSFNANDSimCutAt(&_ssfNANDUTSim, at0, SSF_NAND_SIM_CUT_CLEAN); }
+        else SSFNANDSimReadFailAt(&_ssfNANDUTSim, at0, 1);
+        isOK = SSFNANDProgram(part, at, _ssfNANDUTData, len);
+        SSFNANDSimCutAt(&_ssfNANDUTSim, UINT32_MAX, SSF_NAND_SIM_CUT_CLEAN);
+        SSFNANDSimReadFailAt(&_ssfNANDUTSim, 0, 0);
+        if ((op < SSF_NAND_UT_ACROSS_OPS) && (isOK == false)) SSFNANDSimPowerOn(&_ssfNANDUTSim);
+        SSF_ASSERT(_SSFNANDUTMount());
+        part = SSFNANDGetPart(&_ssfNANDUTNand, 0);
+        SSF_ASSERT(SSFNANDRead(part, at, _ssfNANDUTBuf, len));
+        for (i = 0; (i < 3u) && (memcmp(_ssfNANDUTBuf, _ssfNANDUTData, ends[i]) == 0); i++) { }
+        SSF_ASSERT((i == 3u) || (isOK == false));
+        seen |= (1u << i);
+        if (i > 0) memcpy(&_ssfNANDUTModel[at], _ssfNANDUTData, ends[i - 1u]);
+        _SSFNANDUTCheck();
+        /* The last ones come after the program's end */
+        SSF_ASSERT(isOK || (at0 < (SSF_NAND_UT_ACROSS_OPS - 1u)));
+    }
+    SSF_ASSERT(seen == 0x0fu);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -2588,6 +2661,7 @@ static void _SSFNANDUTOneCodeword(void)
 
     _ssfNANDUTCodewords = 1u;
     _SSFNANDUTBasic();
+    _SSFNANDUTAcross();
     _SSFNANDUTCycles();
     _SSFNANDUTCuts(SSF_NAND_SIM_CUT_TORN);
     _SSFNANDUTFailures(SSF_NAND_SIM_FAIL_STATUS);
@@ -4339,6 +4413,7 @@ void SSFNANDUnitTest(void)
     _SSFNANDUTDBC();
     _SSFNANDUTFormat();
     _SSFNANDUTBasic();
+    _SSFNANDUTAcross();
     _SSFNANDUTCycles();
     for (cut = SSF_NAND_SIM_CUT_CLEAN; cut < SSF_NAND_SIM_CUT_MAX;
          cut = (SSFNANDSimCut_t)(cut + 1)) _SSFNANDUTCuts(cut);

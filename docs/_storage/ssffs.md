@@ -13,7 +13,7 @@ cut leaves either the old or the new files. Optional AES-SIV encryption; no heap
 ## [↑](#ssffs--power-fail-safe-flash-file-system) Dependencies
 
 - [`ssfport.h`](../../ssfport.h), [`_opt/ssffs_opt.h`](../../_opt/ssffs_opt.h)
-- [`ssfcrc32`](../_edc/ssfcrc32.md)
+- [`ssfcrc32`](../_edc/ssfcrc32.md), [`ssfstr`](../_codec/ssfstr.md)
 - [`ssffssim`](ssffssim.md) when `SSF_FS_ENABLE_STORAGE_SIM` is `1` (the default)
 - [`ssfaessiv`](../_crypto/ssfaessiv.md), [`ssfaescmac`](../_crypto/ssfaescmac.md),
   [`ssfhkdf`](../_crypto/ssfhkdf.md), [`ssfcrypt`](../_crypto/ssfcrypt.md) when

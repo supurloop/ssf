@@ -43,6 +43,7 @@
 #include "ssf.h"
 #include "ssfassert.h"
 #include "ssfcrc32.h"
+#include "ssfstr.h"
 #include "ssffs.h"
 #if SSF_FS_ENABLE_ENCRYPTION == 1
 #include "ssfaescmac.h"
@@ -58,6 +59,7 @@
 #define SSF_FS_DIR_MAGIC (0x32534653ul)    /* "SFS2", stored little endian */
 #define SSF_FS_FLAG_ENCRYPTED (0x01u)
 #define SSF_FS_BUILD_SIZE (14u)            /* The header's first bytes, which a build fixes */
+#define SSF_FS_INFO_MAX_SIZE (16u)         /* Of a key derivation label, with its terminator */
 #define SSF_FS_HALVES (2u)
 #define SSF_FS_OTHER(h) ((uint8_t)((h) ^ 1u))
 #define SSF_FS_NO_HALF (0xffu)
@@ -172,6 +174,19 @@ static bool _SSFFSIsNameValid(const char *nameStr)
         return false;
     }
     return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the length of str, whose terminator is within its first strSize bytes.                */
+/* --------------------------------------------------------------------------------------------- */
+static size_t _SSFFSStrLen(const char *str, size_t strSize)
+{
+    size_t len;
+
+    SSF_REQUIRE(str != NULL);
+
+    SSF_ASSERT(SSFStrLen(str, strSize, &len));
+    return len;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -455,7 +470,8 @@ static void _SSFFSDerive(const SSFFSVol_t *vol, const uint8_t *key, const char *
     SSF_REQUIRE((vol != NULL) && (key != NULL) && (infoStr != NULL) && (derivedOut != NULL));
 
     SSF_ASSERT(SSFHKDF(SSF_HMAC_HASH_SHA256, vol->salt, SSF_FS_SALT_SIZE, key, SSF_FS_KEY_SIZE,
-                       (const uint8_t *)infoStr, strlen(infoStr), derivedOut, derivedSize));
+                       (const uint8_t *)infoStr, _SSFFSStrLen(infoStr, SSF_FS_INFO_MAX_SIZE),
+                       derivedOut, derivedSize));
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1094,7 +1110,7 @@ void SSFFSStat(SSFFSVol_t *vol, SSFFSStat_t *statOut)
 /* Returns OK if file idx of half h is in bufOut, else CORRUPT, AUTH_FAIL or DEVICE, and zeros.  */
 /* --------------------------------------------------------------------------------------------- */
 static SSFFSOutcome_t _SSFFSReadCopy(const SSFFSVol_t *vol, uint16_t idx, uint8_t h,
-                                     uint8_t *bufOut)
+                                     uint8_t *bufOut, size_t bufSize)
 {
     const SSFFSEntry_t *ent;
     SSFFSOutcome_t outcome = SSF_FS_OUTCOME_OK;
@@ -1106,6 +1122,7 @@ static SSFFSOutcome_t _SSFFSReadCopy(const SSFFSVol_t *vol, uint16_t idx, uint8_
     SSF_REQUIRE(idx < vol->fileCount);
 
     ent = &vol->entry[idx];
+    SSF_REQUIRE(ent->length <= bufSize);
     /* Does the file not read, or not pass its CRC? */
     if ((ent->length > 0) &&
         (SSF_FS_PORT_READ(vol->ctx, (h * _SSFFSHalfSize(vol)) + _SSFFSFileOffset(vol, idx),
@@ -1117,7 +1134,7 @@ static SSFFSOutcome_t _SSFFSReadCopy(const SSFFSVol_t *vol, uint16_t idx, uint8_
     {
         /* Authenticate with the name as associated data and decrypt in place */
         ad.data = (const uint8_t *)ent->name;
-        ad.dataLen = strlen(ent->name);
+        ad.dataLen = _SSFFSStrLen(ent->name, sizeof(ent->name));
         if (SSFAESSIVDecrypt(vol->sivKey, SSF_FS_SIV_KEY_SIZE, &ad, 1, bufOut, ent->length,
                              ent->tag, bufOut, ent->length) == false)
         { outcome = SSF_FS_OUTCOME_AUTH_FAIL; }
@@ -1130,7 +1147,8 @@ static SSFFSOutcome_t _SSFFSReadCopy(const SSFFSVol_t *vol, uint16_t idx, uint8_
 /* --------------------------------------------------------------------------------------------- */
 /* Reads file idx from the half in use, or from the other if it fails there.                     */
 /* --------------------------------------------------------------------------------------------- */
-static SSFFSOutcome_t _SSFFSReadEither(SSFFSVol_t *vol, uint16_t idx, uint8_t *bufOut)
+static SSFFSOutcome_t _SSFFSReadEither(SSFFSVol_t *vol, uint16_t idx, uint8_t *bufOut,
+                                       size_t bufSize)
 {
     SSFFSOutcome_t first;
     SSFFSOutcome_t second = SSF_FS_OUTCOME_CORRUPT;
@@ -1139,14 +1157,14 @@ static SSFFSOutcome_t _SSFFSReadEither(SSFFSVol_t *vol, uint16_t idx, uint8_t *b
 
     SSF_REQUIRE((vol != NULL) && (bufOut != NULL));
 
-    first = _SSFFSReadCopy(vol, idx, vol->half, bufOut);
+    first = _SSFFSReadCopy(vol, idx, vol->half, bufOut, bufSize);
     if (first == SSF_FS_OUTCOME_OK) return first;
     vol->isMatching = false;
     h = SSF_FS_OTHER(vol->half);
     dir = _SSFFSDirPiece(vol);
     /* Does the other half have the same directory? Then the file is at the same place in it */
     if (_SSFFSRun(vol, &dir, SSF_FS_OP_COMPARE, h * _SSFFSHalfSize(vol), NULL))
-    { second = _SSFFSReadCopy(vol, idx, h, bufOut); }
+    { second = _SSFFSReadCopy(vol, idx, h, bufOut, bufSize); }
     if (second == SSF_FS_OUTCOME_OK) return SSF_FS_OUTCOME_DEGRADED;
     /* Did a read fail in either copy? It may be good later, so that is told first */
     if ((first == SSF_FS_OUTCOME_DEVICE) || (second == SSF_FS_OUTCOME_DEVICE))
@@ -1179,7 +1197,7 @@ bool SSFFSReadFile(SSFFSVol_t *vol, const char *nameStr, uint8_t *bufOut, size_t
     }
     else
     {
-        outcome = _SSFFSReadEither(vol, idx, bufOut);
+        outcome = _SSFFSReadEither(vol, idx, bufOut, bufSize);
         /* Was the file read, from either half? */
         if ((outcome == SSF_FS_OUTCOME_OK) || (outcome == SSF_FS_OUTCOME_DEGRADED))
         { *readLenOut = vol->entry[idx].length; }
@@ -1204,13 +1222,13 @@ static void _SSFFSNewEntry(const SSFFSVol_t *vol, const char *nameStr, const uin
     SSF_REQUIRE((chg != NULL) && (pieceOut != NULL));
 
     ent = &chg->newEntry;
-    memcpy(ent->name, nameStr, strlen(nameStr));
+    memcpy(ent->name, nameStr, _SSFFSStrLen(nameStr, sizeof(ent->name)));
     ent->length = dataLen;
 #if SSF_FS_ENABLE_ENCRYPTION == 1
     if (vol->encrypted)
     {
         ad.data = (const uint8_t *)nameStr;
-        ad.dataLen = strlen(nameStr);
+        ad.dataLen = _SSFFSStrLen(nameStr, sizeof(ent->name));
         SSFAESSIVTag(vol->sivKey, SSF_FS_SIV_KEY_SIZE, &ad, 1, data, dataLen, ent->tag);
     }
 #endif

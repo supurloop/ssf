@@ -28,7 +28,7 @@ includes="-I. -I_time -I_codec -I_crypto -I_ecc -I_edc -I_fsm -I_debug -I_storag
     -I_osal -I_opt -I_net -Itools/fsportcheck"
 common="ssfport.c _edc/ssfcrc16.c _edc/ssfcrc32.c _crypto/ssfprng.c _crypto/ssfaes.c
     _crypto/ssfcrypt.c _crypto/ssfaesctr.c _crypto/ssfhkdf.c _crypto/ssfhmac.c _crypto/ssfsha2.c
-    _crypto/ssfsha1.c _struct/ssfbfifo.c"
+    _crypto/ssfsha1.c _struct/ssfbfifo.c _codec/ssfstr.c"
 failed=0
 
 # check NAME SOURCES FLAGS...: builds $out/NAME and runs it

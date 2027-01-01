@@ -103,7 +103,7 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/ssfmutants.XXXXXX")
 lib="_storage/ssffssim.c _storage/ssfnandsim.c ssfport.c _edc/ssfcrc32.c _edc/ssfcrc16.c"
 lib="$lib _crypto/ssfprng.c _crypto/ssfaes.c"
 lib="$lib _crypto/ssfcrypt.c _crypto/ssfaessiv.c _crypto/ssfaescmac.c _crypto/ssfaesctr.c"
-lib="$lib _crypto/ssfhkdf.c _crypto/ssfhmac.c _crypto/ssfsha2.c _crypto/ssfsha1.c"
+lib="$lib _codec/ssfstr.c _crypto/ssfhkdf.c _crypto/ssfhmac.c _crypto/ssfsha2.c _crypto/ssfsha1.c"
 lib="$lib _crypto/ssfsha3.c"
 echo 'void SSFNANDUnitTest(void);' > "$work/ssfnand_main.c"
 echo 'int main(void) { SSFNANDUnitTest(); }' >> "$work/ssfnand_main.c"

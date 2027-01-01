@@ -30,6 +30,7 @@ inc="$inc -I$root/_fsm -I$root/_debug -I$root/_storage -I$root/_struct -I$root/_
 inc="$inc -I$root/_osal -I$root/_opt -I$root/_net"
 srcs="$here/fsrace.c $work/src/ssffs.c $work/src/ssffsr.c $root/_storage/ssffssim.c"
 srcs="$srcs $root/ssfport.c $root/_edc/ssfcrc32.c $root/_crypto/ssfprng.c"
+srcs="$srcs $root/_codec/ssfstr.c"
 for f in aes crypt aessiv aescmac aesctr hkdf hmac sha2 sha1 sha3; do
     srcs="$srcs $root/_crypto/ssf$f.c"
 done

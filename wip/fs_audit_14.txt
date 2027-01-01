@@ -204,3 +204,9 @@ For the owner to decide (not changed):
       strcmp is used for order, which SSFStrCmp does not give. ssfstr would be one more dependency.
   R4  "SSF shall not block": every call waits for its programs and erases, by design (HD, ssffs.md
       Notes: not from an interrupt handler; the port feeds the watchdog).
+Decided by the owner, 2027-01-01:
+  R1  Left as it is; the rule is not changed.
+  R2  Done: both functions take bufSize, and _SSFFSReadCopy requires the file's length to fit.
+  R3  Done: the four strlen calls are SSFStrLen, through _SSFFSStrLen; ssffs depends on ssfstr.
+      strcmp stays, for the order.
+  R4  Left as it is; the waiting is documented.

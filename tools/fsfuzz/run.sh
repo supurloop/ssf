@@ -108,7 +108,8 @@ includes="-I. -I_time -I_codec -I_crypto -I_ecc -I_edc -I_fsm -I_debug -I_storag
     -I_osal -I_opt -I_net"
 common="_storage/ssffssim.c ssfport.c _edc/ssfcrc32.c _crypto/ssfprng.c _crypto/ssfaes.c
     _crypto/ssfcrypt.c _crypto/ssfaessiv.c _crypto/ssfaescmac.c _crypto/ssfaesctr.c
-    _crypto/ssfhkdf.c _crypto/ssfhmac.c _crypto/ssfsha2.c _crypto/ssfsha1.c _crypto/ssfsha3.c"
+    _crypto/ssfhkdf.c _crypto/ssfhmac.c _crypto/ssfsha2.c _crypto/ssfsha1.c _crypto/ssfsha3.c
+    _codec/ssfstr.c"
 
 # fsfuzz has a port and a flash of its own, and no -Wall
 audit_flags="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined

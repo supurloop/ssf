@@ -4,11 +4,11 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1146,7 +1146,7 @@
+@@ -1148,7 +1148,7 @@
      dir = _SSFFSDirPiece(vol);
      /* Does the other half have the same directory? Then the file is at the same place in it */
      if (_SSFFSRun(vol, &dir, SSF_FS_OP_COMPARE, h * _SSFFSHalfSize(vol), NULL))
--    { second = _SSFFSReadCopy(vol, idx, h, bufOut); }
+-    { second = _SSFFSReadCopy(vol, idx, h, bufOut, bufSize); }
 +    { second = first; }
      if (second == SSF_FS_OUTCOME_OK) return SSF_FS_OUTCOME_DEGRADED;
      /* Did a read fail in either copy? It may be good later, so that is told first */

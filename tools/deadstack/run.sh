@@ -87,7 +87,7 @@ cat > "$work/deps.sh" << 'EOF'
 setup "$1" "$2" "$3"
 d="$work/deps/$1-$2$3"
 mkdir -p "$d"
-srcs="$root/_edc/ssfcrc32.c"
+srcs="$root/_edc/ssfcrc32.c $root/_codec/ssfstr.c"
 [ "$2" != host ] || srcs="$srcs $root/ssfport.c"
 for f in prng aes crypt aessiv aescmac aesctr hkdf hmac sha2 sha1 sha3; do
     srcs="$srcs $root/_crypto/ssf$f.c"

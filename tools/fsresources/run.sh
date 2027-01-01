@@ -50,6 +50,7 @@ inc="-I$root -I$root/_time -I$root/_codec -I$root/_crypto -I$root/_ecc -I$root/_
 inc="$inc -I$root/_fsm -I$root/_debug -I$root/_storage -I$root/_struct -I$root/_ui"
 inc="$inc -I$root/_osal -I$root/_opt -I$root/_net"
 deps="$root/_storage/ssffssim.c $root/_edc/ssfcrc16.c $root/_edc/ssfcrc32.c"
+deps="$deps $root/_codec/ssfstr.c"
 for f in prng aes crypt aessiv aescmac aesctr hkdf hmac sha2 sha1 sha3; do
     deps="$deps $root/_crypto/ssf$f.c"
 done

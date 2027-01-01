@@ -353,6 +353,7 @@ build ssffs-p1-asan: link $builddir/p1/ssffs_p1_main.o $builddir/p1/ssffs.o $
     $builddir/p1/ssffs_ut.o $builddir/_storage/ssffssim.o $builddir/ssfport.o $
     $builddir/_edc/ssfcrc32.o $builddir/_crypto/ssfprng.o $builddir/_crypto/ssfaes.o $
     $builddir/_crypto/ssfcrypt.o $builddir/_crypto/ssfaessiv.o $builddir/_crypto/ssfaescmac.o $
+    $builddir/_codec/ssfstr.o $
     $builddir/_crypto/ssfaesctr.o $builddir/_crypto/ssfhkdf.o $builddir/_crypto/ssfhmac.o $
     $builddir/_crypto/ssfsha2.o $builddir/_crypto/ssfsha1.o $builddir/_crypto/ssfsha3.o
 
@@ -381,6 +382,7 @@ build ssfnand-upper-p16-asan: link $builddir/nand/16/ssfnand_upper_main.o $
     $builddir/_storage/ssfnand.o $builddir/_storage/ssfnandsim.o $builddir/ssfport.o $
     $builddir/_edc/ssfcrc16.o $builddir/_edc/ssfcrc32.o $builddir/_crypto/ssfprng.o $
     $builddir/_crypto/ssfaes.o $builddir/_crypto/ssfcrypt.o $builddir/_crypto/ssfaessiv.o $
+    $builddir/_codec/ssfstr.o $
     $builddir/_crypto/ssfaescmac.o $builddir/_crypto/ssfaesctr.o $builddir/_crypto/ssfhkdf.o $
     $builddir/_crypto/ssfhmac.o $builddir/_crypto/ssfsha2.o $builddir/_crypto/ssfsha1.o $
     $builddir/_crypto/ssfsha3.o
@@ -396,6 +398,7 @@ build ssfnand-upper-p1-asan: link $builddir/nand/1/ssfnand_upper_main.o $
     $builddir/_storage/ssfnand.o $builddir/_storage/ssfnandsim.o $builddir/ssfport.o $
     $builddir/_edc/ssfcrc16.o $builddir/_edc/ssfcrc32.o $builddir/_crypto/ssfprng.o $
     $builddir/_crypto/ssfaes.o $builddir/_crypto/ssfcrypt.o $builddir/_crypto/ssfaessiv.o $
+    $builddir/_codec/ssfstr.o $
     $builddir/_crypto/ssfaescmac.o $builddir/_crypto/ssfaesctr.o $builddir/_crypto/ssfhkdf.o $
     $builddir/_crypto/ssfhmac.o $builddir/_crypto/ssfsha2.o $builddir/_crypto/ssfsha1.o $
     $builddir/_crypto/ssfsha3.o

@@ -1,0 +1,326 @@
+=====================================================================================================
+ssffs (TWO MIRRORED HALVES): STANDARD
+=====================================================================================================
+Date       : 2026-12-31, branch ssffs-redesign
+Status     : APPROVED by the owner 2026-12-31, the HQ entries included. The code is being written.
+Purpose    : what the new ssffs is, what it promises and what it does not. The code, the docs and the
+             tests are judged against this file; where they differ, they are to change.
+Replaces   : the AR and AS entries of wip/fs_fsr_assurance_spec.txt (the old spec), and its C, P, F,
+             N and T entries as far as ssffs goes. They still bind ssffsr.
+Goal       : least complexity. For configuration files that change rarely. Going back to the last
+             good state after a fault is acceptable.
+Ids        : stable. Never renumber; add at the end of a group, mark a dropped one WITHDRAWN.
+
+  HD  owner's decisions     HF  fault classes     HN  declared limits
+  HQ  choices approved      HR  design rules      HT  test evidence
+  HP  preconditions         HA  assurances
+
+Terms      : half     one of two equal parts of the region, each a full copy of all files
+             change   a WriteFile or Remove that alters the files, or a Repair
+             whole    a half whose directory is valid and whose every file passes its CRC
+             marked   a half whose confirm mark is programmed
+             matching two marked halves with the same valid directory and the same file bytes
+             source, target   the half a change reads from, and the other one
+Typical    : 64 KB sectors, a region of 1 MB: 16 sectors, 8 (512 KB) in each half.
+
+=====================================================================================================
+HD  OWNER'S DECISIONS
+=====================================================================================================
+HD1  Every change writes both halves. Not chosen: one half in turn (a decayed bit could bring back a
+     removed file).
+HD2  64 KB sectors and a 1 MB region are the typical case.
+HD3  Encryption stays a compile-time option, on by default. A volume is encrypted only if a key is
+     given to Format, as before.
+HD4  The new design replaces ssffs in place. The two fixes of audit 13 are not applied.
+HD5  The port macros may change if that makes the design simpler.
+HD6  A change copies a damaged file as it is (HR06), for least complexity. Not chosen: refusing the
+     change until the file is rewritten or removed; going on without the file.
+
+=====================================================================================================
+HR  DESIGN RULES
+=====================================================================================================
+HR01 Halves. Half 0 is the first sectorCount / 2 sectors, half 1 the rest. sectorCount is even and at
+     least 2. Matching halves hold the same bytes in every part in use, so a copy is a plain copy.
+
+HR02 Parts of a half, from its start, each padded with zeros to the program unit:
+       directory       all names, lengths, CRCs and tags, and the generation
+       confirm mark    one program unit: erased, or all zero when marked
+       files           packed, in the order of the directory; offsets follow from the lengths
+     Files share sectors, and a file may span several: sector boundaries mean nothing to the layout.
+     Sectors past the end of the last file are not read, erased or trusted.
+
+HR03 Choosing a half. One routine reads both halves and ranks them. First difference wins:
+       1  whole before not whole
+       2  marked before not marked
+       3  newer generation before older
+       4  half 0 before half 1
+     Without a valid directory a half does not take part. Mount, each change and Repair all use this
+     routine; there is no other recovery code.
+
+HR04 Order of a change, always the same. The chosen half is the source.
+       1  erase the target's sectors that the new contents need
+       2  program the files, then the directory with generation + 1, and check it all (HR06)
+       3  program the target's confirm mark and read it back        <- the change is made here
+       4  do 1 to 3 on the source half, with the target's bytes
+     Because of HR03.4 half 1 is always written first when the halves match. Both the mark and the
+     fixed order are needed: without either, one cut with a weak bit can lose every file (model, HT10).
+
+HR05 Not matching. If the halves do not match, a WriteFile of stored content, a Remove of an absent
+     file, and Repair do a change with the same files. So nothing is answered from one weak copy.
+
+HR06 Copy and check. A file the change does not touch is copied byte for byte with its entry, good or
+     damaged. A damaged file then fails its CRC in both halves and reads CORRUPT; it stops nothing else.
+     After programming, the copy is compared with the source, which is read again for it; new content
+     with the caller's data, the directory with the one in RAM. Comparing with the buffer just written
+     is not enough: one wrong read would then reach both halves. A difference, or a READ that fails,
+     ends the change: DEVICE before the target's mark, DEGRADED after it.
+
+HR07 Reading. ReadFile reads from the chosen half. If the file fails a check there and the other half
+     has the same directory, it reads the other copy.
+
+HR08 Generation. 32 bits, compared as a serial number: a is newer than b if (a - b) mod 2^32 is 1 to
+     2^31 - 1. It wraps without harm and can never be used up.
+
+HR09 Format is a change whose new contents are an empty directory. It takes the newest generation
+     with a good CRC in either half, whatever its key, and goes on from it.
+
+HR10 Left out on purpose: bad-sector replacement, wear levelling between sectors, reclaim, deletion
+     records, file versions, per-sector state in RAM, use of a half while its erase runs.
+
+-----------------------------------------------------------------------------------------------------
+Directory (little endian; format version 1, new magic)
+-----------------------------------------------------------------------------------------------------
+  At   Size  Field
+  0    4     Magic "SFS2"
+  4    1     Format version, 1
+  5    1     Flags: bit 0 encrypted; others 0
+  6    1     Program unit
+  7    1     Longest name, 15
+  8    4     Sector size
+  12   2     Sectors in the region
+  14   2     Number of files, n
+  16   4     Generation
+  20   8     Key check value; 0 without a key
+  28   16    Salt; 0 without a key
+  44   40n   Entries, names strictly rising in byte order:
+               0   16   name, zero filled (the last byte is always 0)
+               16  4    length
+               20  4    CRC-32 of the file as stored
+               24  16   AES-256-SIV tag; 0 without a key
+  ..   16    AES-256-CMAC of all the bytes before; 0 without a key
+  ..   4     CRC-32 of all the bytes before
+  Size: 64 + 40n, 1,344 bytes for 32 files. A directory is valid if its CRC, tag, fields, name order
+  and total size are all good. Keys: HKDF-SHA256 from the volume key and the salt, with the info
+  strings "ssffs v2 siv" (64 bytes), "ssffs v2 dir" (32) and "ssffs v2 kcv" (8).
+
+-----------------------------------------------------------------------------------------------------
+Functions
+-----------------------------------------------------------------------------------------------------
+  Call             true                          false
+  SSFFSFormat      OK DEGRADED                   DEVICE
+  SSFFSMount       OK DEGRADED                   NOT_FORMATTED MISMATCH KEY TOO_MANY_FILES DEVICE
+  SSFFSUnmount     (no outcome)
+  SSFFSStat        (no outcome)
+  SSFFSReadFile    OK DEGRADED                   NOT_FOUND BUF_TOO_SMALL CORRUPT AUTH_FAIL DEVICE
+  SSFFSSize        OK                            NOT_FOUND
+  SSFFSListNext    OK                            NOT_FOUND
+  SSFFSWriteFile   OK UNCHANGED DEGRADED         FULL TOO_MANY_FILES DEVICE
+  SSFFSRemove      OK NOT_FOUND DEGRADED         DEVICE
+  SSFFSRepair      OK UNCHANGED DEGRADED         DEVICE
+
+  DEGRADED   new. The call did what was asked, but the halves do not match: one copy is all there is.
+             Call SSFFSRepair, or make any change.
+  SSFFSRepair(vol, outcomeOutOpt)   new. Checks both halves and makes them match; UNCHANGED if they do.
+             It cannot mend a file damaged in every copy: that one reads CORRUPT until written again.
+             Call it after DEGRADED, and now and then on a device that seldom writes.
+  Gone       SSFFSReclaim, and the outcomes OLDER_VERSION and TOO_LARGE.
+  Signatures of the other calls stay.
+  SSFFSStat  totalBytes, maxWriteBytes (largest new file that fits now), fileCount, maxFiles,
+             generation (about the erases each used sector has had), encrypted, isMatching.
+
+-----------------------------------------------------------------------------------------------------
+Port and options
+-----------------------------------------------------------------------------------------------------
+  bool SSF_FS_PORT_READ(ctx, offset, buf, len)
+  bool SSF_FS_PORT_PROGRAM(ctx, offset, data, len)
+  bool SSF_FS_PORT_ERASE(ctx, offset)      returns when the erase is done; false if it failed
+  SSF_FS_PORT_ERASE replaces ERASE_START and IS_BUSY. No call ever uses flash while an erase runs.
+
+  SSF_FS_SECTOR_SIZE 65536, SSF_FS_PROGRAM_UNIT 1, SSF_FS_MAX_FILES 32, SSF_FS_WORK_BUF_SIZE 256,
+  SSF_FS_ENABLE_ENCRYPTION 1, SSF_FS_STACK_WIPE_SIZE, SSF_FS_ENABLE_STORAGE_SIM, the test options.
+  Gone: SSF_FS_MAX_SECTORS, SSF_FS_MAX_FILE_SIZE, SSF_FS_MIN_EXTENT.
+
+=====================================================================================================
+HP  PRECONDITIONS
+=====================================================================================================
+HP01 Geometry. Sector size and program unit are the device's, or a whole multiple (program unit up to
+     16). The same sectorCount at Format and Mount.
+HP02 READ returns false for any read that did not deliver the stored data, never stale or partial data
+     as success. Uncorrectable ECC returns false; it does not trap or reset.
+HP03 PROGRAM splits at page boundaries. PROGRAM and ERASE return only when done.
+HP04 The port feeds the watchdog while it waits. One sector erase can take seconds, and one call can
+     make up to sectorCount erases in a row (HN03).
+HP05 The port changes flash only inside the requested range, nothing else writes the region, and the
+     port locks the bus if drivers share the device.
+HP06 No call overlaps the same volume's Mount or Unmount, Format never runs on a mounted region, and
+     no call comes from an interrupt handler.
+HP07 The application formats only on NOT_FORMATTED, never on MISMATCH, KEY or DEVICE. KEY can mean
+     altered flash: check the key by other means first.
+HP08 Key: 32 secret bytes, one of its own for each volume. Salt: 16 random bytes, fresh at each Format.
+HP09 The application sizes the region so that all files together fit one half (HN01), and calls
+     Repair after DEGRADED.
+
+=====================================================================================================
+HF  FAULT CLASSES
+=====================================================================================================
+HF01 None: any sequence of valid calls.
+HF02 Power cut, at any instant. The operation cut may leave any subset of its bits changed.
+HF03 Weak bits: bits the cut operation touched read either way, and differently at each read, until
+     the sector is erased again.
+HF04 One failed operation: a program or erase that reports failure with no, part or all of its effect,
+     or reports success with no effect.
+HF05 One decay event: one stored bit flipped, or one program unit unreadable, anywhere.
+HF06 One bad read: it fails or returns wrong bits, and is good afterwards. Or an outage: every read
+     fails for a time.
+HF07 Attacker who reads the flash. HF08 Attacker who writes it while the device is off, without the
+     key and without access to RAM.
+HF09 Calls from several threads. HF10 Detectable misuse.
+An assurance holds for each class it lists alone; HF02 always includes HF03. "Cuts" means any number,
+each after a change has returned true since the one before. Two other faults together are HN06.
+
+=====================================================================================================
+HA  ASSURANCES
+=====================================================================================================
+Each entry names its test in HT. "Breaks it" is one observation that disproves the claim.
+
+Reliability
+HA01 Durable. Once WriteFile or Remove returns true, every later Mount gives that state.
+     Under HF02 to HF06. Breaks it: an acknowledged change missing. Test HT01, HT02, HT03.
+HA02 All or nothing. After a cut in a change every file is as before it, or as after it. Which of the
+     two may differ from Mount to Mount until a change or Repair returns true.
+     Under HF02. Breaks it: any third state; a mix of the two. Test HT01.
+HA03 A failed change is not made. After false, every file is as before, now and after later Mounts.
+     Under HF04, HF06. Breaks it: the new content later. Test HT02.
+     Limit: DEVICE when the confirm mark took effect but its check could not be read.
+HA04 One decay event loses nothing: every file reads its newest content, no removed file returns,
+     Mount succeeds, and the next change or Repair restores the second copy.
+     Under HF05, halves whole and matching before it. Breaks it: any file that differs. Test HT03.
+HA05 Files are independent. A change alters no other file, and damage to one file does not hinder
+     reading or changing another (HN07). Under HF01 to HF06. Breaks it: another file differs.
+     Test HT01 to HT04.
+HA06 Damaged content is never returned as good. CRC on every read; encrypted files also their tag.
+     Under HF02 to HF06. Limit: without a key, heavy damage passes a CRC-32 about once in 2^32; one
+     flipped bit is always found. Breaks it: true with bytes never written. Test HT03, HT04.
+HA07 Mount writes nothing, and a failed Mount leaves the volume object all zero.
+     Under all. Breaks it: one program or erase. Test HT01, HT06.
+HA08 Flash that does not answer is not blank. If no directory is found and a READ failed, Mount and
+     Format return DEVICE and nothing is written.
+     Under HF06. Breaks it: NOT_FORMATTED with every read failing. Test HT04.
+HA09 Format is all or nothing over a volume of the same geometry: after a cut, the old volume or the
+     new empty one; once Format returned true the old one never returns.
+     Under HF02, HF04. Breaks it: part of the old volume. Test HT01.
+HA10 Unchanged costs nothing. Writing stored content, or removing an absent file, makes no program
+     and no erase when the halves match. Breaks it: flash activity with UNCHANGED. Test HT05.
+HA11 Space is exact. A change succeeds if the resulting files and directory fit one half, and a new
+     file of maxWriteBytes always fits. A replace needs no room for the old copy. Remove works on a
+     full volume. FULL and TOO_MANY_FILES write nothing. Breaks it: FULL for what fits. Test HT05.
+HA12 Flash rules. Each program unit is programmed once between erases, aligned, inside the region;
+     every sector is erased by the call that programs it. No exception, even after cuts.
+     Under HF01 to HF06. Breaks it: a second program of a unit. Test HT01.
+HA13 Verified. All that was programmed is checked as HR06 says before the confirm mark. Breaks it: OK
+     after a silent failure; one wrong read that ends up stored. Test HT02, HT04.
+HA14 No trap, hang or reset from HF02 to HF06. No flash contents, crafted ones included, cause access
+     outside the volume object, stack, caller's buffers or region. Test HT06.
+HA15 Compatibility. Another sector size, program unit, sector count or format version gives MISMATCH;
+     more files than the build holds gives TOO_MANY_FILES. Neither writes. Test HT05.
+HA16 Misuse traps through SSF_REQUIRE before any output or flash change (HF10). Every outcome is one
+     the call's row lists. Test HT05.
+HA17 Threads. Each call on a mounted volume holds that volume's lock throughout. Volumes are
+     independent. Test HT08.
+HA18 No heap, no static RAM, bounded stack. One directory in RAM: about 40 bytes a file. Test HT09.
+
+Security (encrypted volumes)
+HA19 File content reaches flash only as AES-256-SIV ciphertext, with the name as associated data. No
+     key reaches flash. Test HT07.
+HA20 Content, names, lengths and deletions count only under the directory's tag. Changed or foreign
+     bytes read AUTH_FAIL or CORRUPT, or from the other copy if that is genuine. Test HT06.
+HA21 On AUTH_FAIL no unauthenticated plaintext is left in the caller's buffer. Test HT06.
+HA22 A missing or wrong key, or a key for an unencrypted volume, gives KEY and writes nothing. The half
+     HR03 ranks first by CRC decides; Mount never falls back to an older half because of a key.
+     Test HT05, HT06.
+HA23 No key, derived key or decrypted data is left on the stack after any call; derived keys are wiped
+     by Unmount and a failed Mount. Test HT07.
+HA24 No branch or early exit depends on key or content, and writing needs no random numbers. Test HT07.
+
+=====================================================================================================
+HN  DECLARED LIMITS
+=====================================================================================================
+HN01 Half the region. All files plus the directory must fit one half: a little under 512 KB of 1 MB.
+HN02 Wear. Each change erases every sector in use once: about 100,000 changes on typical NOR. Early
+     sectors wear most; nothing spreads it. Not for files that change all the time.
+HN03 Time. A call blocks until both halves are written. Estimates for SPI NOR, 64 KB erase 0.15 s
+     typical and 2 s worst, plus programming:
+       files under about 60 KB    2 erases     0.3 s typical     4 s worst
+       region full                16 erases    2.4 s typical    32 s worst
+     Each change and each UNCHANGED also reads everything in use, in both halves.
+HN04 A sector that is bad for good makes the volume read-only: files read, and changes return DEVICE
+     (the first may return true with DEGRADED, if the bad sector is in the half written second).
+HN05 Weak bits with a second cut. A cut, then another cut before any change or Repair has returned
+     true, with bits that read differently in between, can lose files, possibly all. So can a failed
+     operation in that window, which may also make a failed change show. Found with the model (HT10).
+HN06 Two other faults. Between a cut or DEGRADED and the next complete change, one copy is all there is:
+     decay in it can lose a file, or go back to the state before. Two decay events that hit the same
+     file in both halves lose that file. If they hit different files, one in each half, both still read,
+     but the next change keeps only one of them and the other then reads CORRUPT.
+HN07 Unreadable file (flash with ECC). If part of a file cannot be read at all in the chosen half, and
+     the other half is not whole either, changes to other files return DEVICE until that file is written
+     or removed: a brief failure cannot be told from a lasting one. On NOR without ECC a decayed bit
+     reads as a wrong value, and this does not happen.
+HN08 Attacker. Names, lengths and equal content are visible; old content stays on flash until erased.
+     A whole older image is genuine, and so is another volume's under the same key. Files can always be
+     destroyed. A keyless Mount cannot tell a forged unencrypted volume. AES uses lookup tables.
+HN09 A build of other geometry formats over the old volume without HA09's promise.
+HN10 Over ssfnand: one decay event there reaches a page or a block. Whether both halves can share one
+     is to be settled before this is promised on NAND.
+
+=====================================================================================================
+HT  TEST EVIDENCE
+=====================================================================================================
+HT01 Cuts. Every operation of Format, WriteFile, Remove and Repair is cut, in every shape the simulator
+     has, weak bits included, at program units 1, 2, 4, 8 and 16; then Mount, full check, a further
+     change, full check. Long histories of cuts as well.
+HT02 Failures. The same with each operation failing in each way of HF04.
+HT03 Decay. Every bit of both halves of a small volume flipped, and every unit unreadable; then Mount,
+     check, change, check.
+HT04 Reads. Each read of each call fails or is wrong once; outages that start and end at each read.
+     A wrong read while a file is copied must never be stored.
+HT05 Functions. Every row of the outcome table, exact space at the limits, misuse, mismatch, keys.
+HT06 Crafted images, CRCs made valid, under address and undefined-behaviour sanitizers.
+HT07 Crypto. Flash image and dead stack scanned for keys and plaintext; compiled code checked for
+     branches on secrets; the format checked against an independent implementation.
+HT08 Threads under a race detector.
+HT09 Resources: stack, RAM, operation counts, compared with the doc.
+HT10 Model. The rules HR03 to HR05 checked exhaustively on a small abstract model (one file).
+     Run 2026-12-31: holds for one cut with any weak bits, one failed operation, one decay event, six
+     cuts without weak bits, and one failure with four such cuts. It finds HN05, and it fails, as it
+     must, without the confirm mark or with a free choice of which half to write first. It does not
+     cover HR06 with several files: HT03 and HT04 do. The model goes into tools/fsfuzz with the code.
+HT11 Negative controls. For each HA entry a mutant that breaks it is caught, or an argument says why it
+     cannot be tested. Random histories run against an independent model under sanitizers.
+
+=====================================================================================================
+HQ  CHOICES MADE WHILE WRITING (approved 2026-12-31)
+=====================================================================================================
+HQ1  A confirm mark (one program unit a half). It removes the danger named before: one cut with a weak
+     bit losing every file.
+HQ2  SETTLED by HD6.
+HQ3  OLDER_VERSION goes away. DEGRADED says instead that only one copy is left.
+HQ4  SSFFSRepair is added, so a device that seldom writes can restore its second copy.
+HQ5  The erase macro blocks (SSF_FS_PORT_ERASE), and SSF_FS_PORT_IS_BUSY goes away.
+HQ6  SSF_FS_WORK_BUF_SIZE goes from 64 to 256: one program for each NOR page, for 192 bytes more stack.
+
+=====================================================================================================
+RELEASE RULE
+=====================================================================================================
+As before (decision 28 of the old spec): permanent loss, a removed file back, or Mount failing for good
+after one cut or one fault in ordinary use blocks a release. Anything that needs two is an HN entry.

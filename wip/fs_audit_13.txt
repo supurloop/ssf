@@ -1,0 +1,60 @@
+AUDIT 13, ssffs ONLY, 2026-12-31
+====================================================================================================
+Code      acd73d2e (ssffs.c 1adff583, as frozen in e1dcaa28).
+Method    One reviewer: ssffs.c, ssffs.h, its options and ssffs.md read whole; a new tester with a flash and a
+          file model of its own, which tries every operation of a call as a failure or a cut, and decayed bits,
+          from random states. Programs, patch and logs: /var/tmp/ssf-audit13 (s1/sweep.c, s1/build.sh).
+COUNTS    High 1   Medium 0   Low 1   Info 0. Both OPEN. The source is not changed.
+VERDICT   O1-01 BREAKS THE RELEASE RULE (decision 28): one decayed bit, and a removed file is back, or Mount
+          fails for good. It is in the frozen code. The proposed fix is a few lines.
+
+HIGH
+O1-01  P2, AR08, AR11, C10  ssffs.c:4599 _SSFFSDropDecayed: a dropped file with a deletion record leaves no trace.
+       What:   Reclaim finds a file's newest record decayed, with no version in the index to fall back on or none
+               that fits. With no deletion record needed the name becomes a suspect, and a later Remove voids what
+               is left of it. With one needed the entry stays, but without OLDER_VERSION. A version older
+               than the two the index holds, but newer than the deletion record, can still be in another sector.
+       Then:   (a) Remove gives true (NOT_FOUND), writes and voids nothing, and the next Mount reads that version,
+                   OK or OLDER_VERSION.
+               (b) Without a Remove: once the deletion record is released the entry is free, new names fill the
+                   index, and Mount gives TOO_MANY_FILES (50 more Mounts, all the same).
+       Needs:  ONE decayed bit. A name removed, written again at least twice, its versions in two sectors.
+               No cut, no failed operation. ssffs.md "Bit decay" says one bit never brings a removed file back.
+       Seen:   (a) 165 of 188,784 cases, in all four builds (program units 1, 2, 8, 16); with the fix 0 of
+               567,992. (b) 25 of 65,920 and 36 of 75,000 (units 1, 16); with the fix 0 of the same cases.
+               The cases are aimed at this state: the rate says nothing about the field.
+       Repeat: v/base/sweep_p1 6 272 1          (b): FILL=1 v/base/sweep_p1 6 272 1
+       Fix:    Set OLDER_VERSION in both cases. First hunk of proposed_fix.patch.
+
+LOW
+O1-02  P2, AR11  ssffs.c:6136 _SSFFSRemoveBody: the suspect mark is cleared before the result is looked at.
+       What:   In a Remove, reclaim drops the file's decayed record and the name becomes a suspect. The entry is
+               then set up again with the name only. If that reclaim failed (a retirement mark or the erase), the
+               call's own second try finds no entry and gives true (NOT_FOUND); the next Mount reads an
+               older version.
+       Needs:  TWO faults: a decayed bit and a failed program or erase in the same Remove. Does not block.
+       Seen:   9 of 679,248 cases; with the fix 0 of the same cases.
+       Repeat: v/base/sweep_p1 4 118 1
+       Fix:    Keep the entry a suspect there. Second hunk. Each hunk cures only its own finding.
+
+WHY NOT FOUND BEFORE
+  fsfuzz has the decay (decay1), but the state is rare in its histories: 563 jobs with new seeds pass on the
+  faulty code. The unit tests pass on it too; _SSFFSUTRemoveDropped is the nearest one.
+
+RAN CLEAN, on the code as it is
+  New tester: 928,332 cases of one cut, one failed operation or one decayed bit anywhere, and 793,368 of a
+  decayed record and a Remove, all but those aimed at O1-01.
+  tools/fsfuzz/run.sh fs, seed 13000001, count 300: 563 jobs. fsfuzz in four configurations run.sh does not
+  build (units 2 and 8; minimum extent 1 and 2047; work buffer 1024; 64 KB sectors): 72 jobs.
+  ssffs unit tests at units 1 and 16. gcc -fanalyzer and clang --analyze: no warning. -Wall -Wextra -Wconversion
+  -Wshadow -Wpedantic with both, ten configurations: none in ssffs.c or ssffs.h.
+  SSFFSVol_t on Cortex-M4 agrees with ssffs.md (3,640 bytes; 120 more with encryption).
+RAN CLEAN, on a copy with the fix
+  ssffs unit tests at units 1 and 16; tools/fsfuzz/run.sh fs, seed 14000001, count 100: 563 jobs.
+
+TO DO IF THE FIX IS TAKEN
+  A unit test and a mutant for each finding; the ssffs mutants; the other checks of the release rule that touch
+  ssffs; modes 4 and 6 of the new tester into tools/fsfuzz.
+STILL OPEN FROM AUDIT 12, for ssffs: N4-03, N5-04 (_SSFFSMayComeBack), N5-07. Not looked at again.
+NOT COVERED
+  Real hardware, big endian, cross targets, threads, ssffs on ssfnand, the mutants.

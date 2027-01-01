@@ -7,6 +7,10 @@ Purpose    : what an application may rely on, stated so that the implementation 
 Sources    : docs/_storage/ssffs.md, docs/_storage/ssffsr.md, _storage/ssffs.h, _storage/ssffsr.h,
              _opt/ssffs_opt.h, _opt/ssffsr_opt.h. Not the .c files or the tests, except where a
              GAP below says so.
+Amended    : 2026-12-31: every AR and AS entry is WITHDRAWN, as ssffs is being redesigned. Its
+             standard is wip/ssffs_standard.txt, which also takes the place of the C, P, F, N and T
+             entries here as far as ssffs goes. They still bind ssffsr, as do LR and LS. The
+             withdrawn text describes the ssffs of branch mqtt, up to e1dcaa28.
 Status     : settled 2026-12-20 by the 16 decisions at the end. Where the docs or the code differ
              from an entry marked [S], this file is the standard and they are to be changed.
 Ids        : stable. Never renumber; add at the end of a group, mark a dropped one WITHDRAWN.
@@ -235,7 +239,7 @@ C14  [D] No busy loop
 =====================================================================================================
 AR  ssffs RELIABILITY
 =====================================================================================================
-AR01 [D] Durability
+AR01 WITHDRAWN [D] Durability
      Shall: when WriteFile or Remove returns true, the change is complete on flash and is what
        every later Mount gives.
      Under: F02, F03 (failures of other operations, before or after).
@@ -250,14 +254,14 @@ AR01 [D] Durability
        lost (added 2026-12-31, K1-03).
      Refuted by: an acknowledged write or remove missing after a cut and Mount.
 
-AR02 [D] Atomic replace
+AR02 WITHDRAWN [D] Atomic replace
      Shall: after a cut in WriteFile the file reads either its whole old content or its whole new
        content. After a cut in Remove it reads its whole old content or NOT_FOUND. Never a mix,
        a part, or an error.
      Under: F02.
      Refuted by: any third result.
 
-AR03 [D] A failed change is not made
+AR03 WITHDRAWN [D] A failed change is not made
      Shall: when WriteFile or Remove returns false the file keeps its previous content, now and
        after the next Mount.
      Under: F02 after the call, F03.
@@ -269,13 +273,13 @@ AR03 [D] A failed change is not made
        be gone at a later Mount (amended 2026-12-29, I1-07).
      Refuted by: new content, or NOT_FOUND after a failed Remove, at any later time.
 
-AR04 [D] Isolation between files
+AR04 WITHDRAWN [D] Isolation between files
      Shall: no write, remove, reclaim, cut, or failure in them changes the content or presence of
        any other file. A CORRUPT or AUTH_FAIL file leaves the others unaffected.
      Under: F02, F03.
      Refuted by: a file not named in the call that changes.
 
-AR05 [D] Marginal records never win
+AR05 WITHDRAWN [D] Marginal records never win
      Shall: a cut record that reads as lost at one Mount and whole at a later one never replaces an
        acknowledged write, and never brings back a removed file. The same for a sector whose
        retirement mark was cut.
@@ -296,7 +300,7 @@ AR05 [D] Marginal records never win
        lost (added 2026-12-31, K1-03).
      Refuted by: an older content or removed file returned outside the limits.
 
-AR06 [D] Damaged content is detected
+AR06 WITHDRAWN [D] Damaged content is detected
      Shall: ReadFile never returns, with true, bytes other than one version written under that name
        in one call. Every CRC is checked on every read.
      Under: F04 to F07. Not F09: see AS02.
@@ -304,7 +308,7 @@ AR06 [D] Damaged content is detected
        bit is always found.
      Refuted by: true with bytes never written as a whole to that name.
 
-AR07 [D] Fallback to the previous version
+AR07 WITHDRAWN [D] Fallback to the previous version
      Shall: if the newest version fails its CRC and the previous version is still on flash, ReadFile
        returns the previous one with OLDER_VERSION, never OK, and so does Size once a ReadFile or
        Mount has found the damage. Bytes of bufOut past the length that the bad version filled
@@ -323,7 +327,7 @@ AR07 [D] Fallback to the previous version
      Refuted by: OK with the older content while the newer version's records are still found; a
        fallback that exists and is not used.
 
-AR08 [D] One decay event damages at most one file
+AR08 WITHDRAWN [D] One decay event damages at most one file
      Shall: after F04 anywhere in the volume, at most one file reads other than its acknowledged
        content, through later reclaims and Mounts too. No sector is lost and no removed file comes
        back.
@@ -336,7 +340,7 @@ AR08 [D] One decay event damages at most one file
        if its void mark decays until it does not read (audit 4 D1-06, added 2026-12-28).
      Refuted by: a second file affected; a removed file back; a Mount failure (but see AR09).
 
-AR09 [D] The volume stays mountable
+AR09 WITHDRAWN [D] The volume stays mountable
      Shall: no cut leaves a formatted volume NOT_FORMATTED, since an erase that would leave no
        sector with a header waits until another has one. One decay event does not either.
      Under: F02, F03, F04.
@@ -344,14 +348,14 @@ AR09 [D] The volume stays mountable
        fails before the next write or reclaim.
      Refuted by: NOT_FORMATTED, MISMATCH or KEY from a volume that mounted, outside the limit.
 
-AR10 [D] Reclaim loses nothing
+AR10 WITHDRAWN [D] Reclaim loses nothing
      Shall: reclaim copies every live record before its erase, checks it, and prefers an intact
        copy elsewhere over a decayed one. A version is dropped only if no intact copy exists or if
        it is a previous version that does not fit, as documented.
      Under: F02, F03, F04, F06 (two reads before a record counts as bad).
      Refuted by: an intact current version missing after reclaim.
 
-AR11 [D] Deletion lasts
+AR11 WITHDRAWN [D] Deletion lasts
      Shall: a removed file stays removed until written again, through reclaims, cuts and Mounts,
        whatever older records of it remain. A lost deletion record is written again from the index.
      Under: F02, F03, F04, F07 (limits of AR05).
@@ -367,7 +371,7 @@ AR11 [D] Deletion lasts
      Refuted by: a removed name that reads or lists again outside that limit; records voided in
        place while an erase is in flight.
 
-AR12 [D] Format is all or nothing
+AR12 WITHDRAWN [D] Format is all or nothing
      Shall: a cut in Format leaves the old volume whole or the new empty one. Once the new one has
        mounted, or Format has returned OK, no later cut or device failure brings the old one back.
      Under: F02, F03.
@@ -378,13 +382,13 @@ AR12 [D] Format is all or nothing
      Refuted by: a partial old volume when a blank or file-free sector existed at the call; a file
        from before Format on a volume that mounted new.
 
-AR13 [D] Too large, too many, too full are refused whole
+AR13 WITHDRAWN [D] Too large, too many, too full are refused whole
      Shall: TOO_LARGE, TOO_MANY_FILES and FULL leave every file as it was. A build with a smaller
        SSF_FS_MAX_FILE_SIZE refuses to mount rather than drop larger files.
      Under: F01, F02.
      Refuted by: a change to any file after one of them.
 
-AR14 [D] Space promises hold
+AR14 WITHDRAWN [D] Space promises hold
      Shall: a write of at most maxWriteBytes succeeds. A write that fits freeBytes starts no
        erase and waits for none once Reclaim has run until moreWork is false. Remove works on a full
        volume.
@@ -399,7 +403,7 @@ AR14 [D] Space promises hold
        not until other files go), and DEVICE after an erase failure until the next Mount.
      Refuted by: FULL at or below maxWriteBytes outside the limit; an erase in such a write.
 
-AR15 [D] Unchanged write costs nothing
+AR15 WITHDRAWN [D] Unchanged write costs nothing
      Shall: writing the stored content again makes no program or erase and returns UNCHANGED,
        unless the file is in fallback; then it is written.
      Under: F01, F04.
@@ -408,13 +412,13 @@ AR15 [D] Unchanged write costs nothing
        2026-12-31, N1-01).
      Refuted by: flash activity with UNCHANGED; UNCHANGED for a file that reads OLDER_VERSION.
 
-AR16 [D] Listing is stable
+AR16 WITHDRAWN [D] Listing is stable
      Shall: ListNext returns each file that stays exactly once, in byte order, even if other files
        are added or removed between calls. Size, Stat's fileCount and the listing agree.
      Under: F01.
      Refuted by: a skipped, repeated or unordered name.
 
-AR17 [D] Worn sectors are fenced off and reported
+AR17 WITHDRAWN [D] Worn sectors are fenced off and reported
      Shall: a sector whose erase failed, whose header program failed after two erases in a row, or in
        which programs failed both before and after its last erase (unless fewer than two others
        would be left), is not used until the next Mount, its loss costs no file, and Stat reports
@@ -441,14 +445,14 @@ AR17 [D] Worn sectors are fenced off and reported
        there (K1-01).
      Refuted by: a record placed in an excluded sector; a file lost with it.
 
-AR18 [D] Counter exhaustion is safe
+AR18 WITHDRAWN [D] Counter exhaustion is safe
      Shall: with the 64-bit write counter used up, writes and removes return DEVICE and write
        nothing, and files still read. With the generation counter used up Format returns MISMATCH
        and writes nothing.
      Under: F01, F09 (a crafted counter is how it happens).
      Refuted by: a wrapped counter, or an older version that wins.
 
-AR19 [D] A transient bad read does not become a loss in reclaim, Mount or ReadFile
+AR19 WITHDRAWN [D] A transient bad read does not become a loss in reclaim, Mount or ReadFile
      Shall: one failed or wrong read of a slot, or of file data at Mount or in ReadFile, is read
        again before the record is treated as lost. A file hidden by a bad read at Mount keeps its
        entry and is checked again before its entry is reused. A sector's header copies are read
@@ -462,7 +466,7 @@ AR19 [D] A transient bad read does not become a loss in reclaim, Mount or ReadFi
        (added 2026-12-31, N4-01).
      Refuted by: a file erased after one bad read of an intact record, or of each header copy.
 
-AR20 [D] Flash that does not answer is not a blank volume
+AR20 WITHDRAWN [D] Flash that does not answer is not a blank volume
      Shall: if no sector header can be read at all, Mount and Format return DEVICE and write
        nothing, as LR13. The documented recipe then does not format over good files. If the flash
        stops answering during Mount or ReadFile, for any time, the call gives DEVICE, or the same
@@ -476,14 +480,14 @@ AR20 [D] Flash that does not answer is not a blank volume
 =====================================================================================================
 AS  ssffs SECURITY (encrypted volumes, unless it says otherwise)
 =====================================================================================================
-AS01 [D] Content confidentiality
+AS01 WITHDRAWN [D] Content confidentiality
      Shall: file content reaches flash only as AES-256-SIV ciphertext. No plaintext, key or derived
        key is ever programmed, cut or failed operations included.
      Under: F02, F03, F08.
      Limits: N01 to N03.
      Refuted by: any plaintext block or key byte run in a full flash image at any time.
 
-AS02 [D] Content authenticity, bound to the name
+AS02 WITHDRAWN [D] Content authenticity, bound to the name
      Shall: ReadFile returns true only for content that was written to this volume, under this key
        and salt, with this name. Changed, spliced, or truncated content, content of another name,
        and content of another volume give AUTH_FAIL or CORRUPT.
@@ -492,13 +496,13 @@ AS02 [D] Content authenticity, bound to the name
        volume or a whole image of another volume under the same key (N04).
      Refuted by: true with content never written to this name on this volume.
 
-AS03 [D] Authentication failure is closed
+AS03 WITHDRAWN [D] Authentication failure is closed
      Shall: on AUTH_FAIL the whole output buffer that was written is zero and there is no fallback
        to another version.
      Under: F09.
      Refuted by: any unauthenticated plaintext in bufOut after the call; content with AUTH_FAIL.
 
-AS04 [D] Key check
+AS04 WITHDRAWN [D] Key check
      Shall: a missing or wrong key, or a key for an unencrypted volume, fails Mount with KEY, and
        changes nothing on flash.
      Under: F01, F08.
@@ -506,27 +510,27 @@ AS04 [D] Key check
        Altered headers can give KEY or MISMATCH with the right key (N05).
      Refuted by: an unmodified encrypted volume that mounts with another key or none.
 
-AS05 [D] Volumes have their own keys
+AS05 WITHDRAWN [D] Volumes have their own keys
      Shall: the encryption key and the check value are derived by HKDF-SHA256 from the key and the
        volume's salt, with a purpose of their own, so two volumes under one key share no derived
        key, and no derived key is shared with ssffsr.
      Under: F08, F09, given P12.
      Refuted by: equal derived keys for different salts or modules.
 
-AS06 [D] Keys leave RAM
+AS06 WITHDRAWN [D] Keys leave RAM
      Shall: the derived key in the volume object is zeroed by Unmount and by a failed Mount. The
        caller's key is not kept.
      [S] No key, derived key or decrypted data is left on the stack after any call returns.
      Under: F01 to F09.
      Refuted by: key or plaintext bytes in the object or dead stack after the call.
 
-AS07 [D] No randomness needed to write
+AS07 WITHDRAWN [D] No randomness needed to write
      Shall: SIV encryption needs no nonce or RNG; repeating a write under any cut, rollback or reset
        reveals no more than that two versions are equal.
      Under: F02, F08, F09.
      Refuted by: a keystream relation between two different contents.
 
-AS08 [S] No timing leak of secrets through branches
+AS08 WITHDRAWN [S] No timing leak of secrets through branches
      Shall: no branch or early exit depends on the value of the key, a derived key, or file
        content, in ssffs and in every primitive it uses (AES, SIV, HKDF, the CRC over content). A
        tag compare takes the same time wherever the first difference is.
@@ -537,13 +541,13 @@ AS08 [S] No timing leak of secrets through branches
        depend on the key and the data (N15).
      Refuted by: a secret-dependent branch or early exit in the compiled code.
 
-AS09 [D] Standard constructions
+AS09 WITHDRAWN [D] Standard constructions
      Shall: AES-256-SIV is RFC 5297 with the name as associated data; HKDF is RFC 5869 with
        SHA-256. Flash bytes can be produced and checked by an independent implementation.
      Under: F01.
      Refuted by: a mismatch with an independent implementation of the documented construction.
 
-AS10 [S] File records, deletion records and headers are authentic
+AS10 WITHDRAWN [S] File records, deletion records and headers are authentic
      Shall: on an encrypted volume a sector header, file record or deletion record counts only if a
        keyed tag over all its fields verifies. A forged name, size, deletion, order or volume
        parameter has no effect on Mount, ReadFile, Size, ListNext, Stat, Remove or reclaim, and

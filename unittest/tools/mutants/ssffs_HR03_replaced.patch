@@ -4,12 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -558,7 +558,7 @@ static void _SSFFSCheckHalf(const SSFFSV
-         _SSFFSPut(buf, isRead ? crc : (~vol->entry[i].crc ^ h), sizeof(buf));
+@@ -558,7 +558,7 @@
          checkOut->contents = SSFCRC32(buf, sizeof(buf), checkOut->contents);
+         /* Is the file damaged, or not read? */
          if ((isRead == false) || (crc != vol->entry[i].crc))
 -        { checkOut->isWhole = false; }
 +        { if (i != skip) checkOut->isWhole = false; }
+         /* Is it one that a change would copy, and not read? */
          if ((isRead == false) && (i != skip)) checkOut->isReadable = false;
          piece.offset += SSF_FS_ROUND_UP_PU(vol->entry[i].length);
-     }

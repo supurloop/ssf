@@ -4,10 +4,10 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -941,7 +941,7 @@ static SSFFSOutcome_t _SSFFSChooseHalf(S
+@@ -930,7 +930,7 @@
          generation[h] = vol->generation;
          crc[h] = vol->dirCRC;
-         /* A half of another key takes part: it may be the newest, and then the key is wrong */
+         /* Is there a directory, of this key or another? One of another key may be the newest */
 -        if ((result[h] == SSF_FS_OUTCOME_OK) || (result[h] == SSF_FS_OUTCOME_KEY))
 +        if (result[h] == SSF_FS_OUTCOME_OK)
          {

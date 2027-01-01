@@ -4,8 +4,8 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1263,7 +1263,7 @@ static SSFFSOutcome_t _SSFFSWriteBody(SS
-         /* Yes, if both halves have just this content there is nothing to do */
+@@ -1253,7 +1253,7 @@
+         /* Yes, do both halves hold just this content? Then there is nothing to do */
          ent = &vol->entry[chg.idx];
          chg.oldEntry = *ent;
 -        if (vol->isMatching && (memcmp(ent, &chg.newEntry, sizeof(SSFFSEntry_t)) == 0) &&

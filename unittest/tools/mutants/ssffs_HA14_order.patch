@@ -4,11 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -860,7 +860,6 @@ static SSFFSOutcome_t _SSFFSReadDir(SSFF
-     {
-         ent = &vol->entry[i];
+@@ -840,7 +840,7 @@
+         memcpy(ent->tag, &buf[24], SSF_FS_TAG_SIZE);
+         /* A good CRC is no proof of good fields: is the name valid and next, the file in? */
          if ((_SSFFSIsNameValid(ent->name) == false) ||
 -            ((i > 0) && (strcmp(vol->entry[i - 1u].name, ent->name) >= 0)) ||
-             (ent->length > room)) return SSF_FS_OUTCOME_NOT_FORMATTED;
-         room -= SSF_FS_ROUND_UP_PU(ent->length);
++
+             (ent->length > room)) outcome = SSF_FS_OUTCOME_NOT_FORMATTED;
+         else room -= SSF_FS_ROUND_UP_PU(ent->length);
      }

@@ -158,7 +158,8 @@ HP  PRECONDITIONS
 HP01 Geometry. Sector size and program unit are the device's, or a whole multiple (program unit up to
      16). The same sectorCount at Format and Mount.
 HP02 READ returns false for any read that did not deliver the stored data, never stale or partial data
-     as success. Uncorrectable ECC returns false; it does not trap or reset.
+     as success. Uncorrectable ECC returns false; it does not trap or reset. One READ can be as long
+     as the longest file: ReadFile reads a file whole. A port whose driver has a limit splits it (AM9).
 HP03 PROGRAM splits at page boundaries, and takes programs across sectors. PROGRAM and ERASE return
      only when done.
 HP04 The port feeds the watchdog while it waits. One sector erase can take seconds, and one call can
@@ -237,6 +238,9 @@ HA14 No trap, hang or reset from HF02 to HF06. No flash contents, crafted ones i
      outside the volume object, stack, caller's buffers or region. Test HT06.
 HA15 Compatibility. Another sector size, program unit, sector count or format version gives MISMATCH;
      more files than the build holds gives TOO_MANY_FILES. Neither writes. Test HT05.
+     Limit: a directory that with its mark does not fit the half Mount is told of is not read, and
+     gives NOT_FORMATTED. That takes a Mount of fewer sectors than Format had (HP01) and more files
+     than that half's directory holds: over 11 at 512 byte sectors, over 1,636 at 64 KB (AM8).
 HA16 Misuse traps through SSF_REQUIRE before any output or flash change (HF10). Every outcome is one
      the call's row lists. Test HT05.
 HA17 Threads. Each call on a mounted volume holds that volume's lock throughout. Volumes are
@@ -356,3 +360,9 @@ AM6  TAKEN, as far as it holds: HN10. Tested with each page and each block lost.
      the block with ssfnand's map is an exception; ssfnand is frozen, so it is a limit.
 AM7  TAKEN: HR03, its last sentence. Between Mounts the directory in RAM is the truth: a half that holds
      another directory is not the volume's last state.
+
+AMENDMENTS OF AUDIT 14 (wip/fs_audit_14.txt; each DECIDED by the owner 2027-01-01)
+=====================================================================================================
+AM8  TAKEN: HA15, its limit. The code stays: MISMATCH there would make a flash that a cut first Format
+     left with a good magic and any file count impossible to format (the reason of AM3).
+AM9  TAKEN: HP02, its last two sentences. The port splits a long READ; ssffs does not read in pieces.

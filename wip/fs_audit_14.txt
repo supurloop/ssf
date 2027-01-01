@@ -1,0 +1,206 @@
+AUDIT 14, ssffs ONLY (THE TWO HALVES), SECURITY AND CORRECTNESS, 2027-01-01
+====================================================================================================
+Code      2d8219b5 (ssffs.c b3c6dea4). Standard: wip/ssffs_standard.txt.
+Goal      Convergence to a release. Complexity stays low. No change of the standard that adds code for a
+          very unlikely case.
+Method    One reviewer. ssffs.c, ssffs.h, the options, the standard and ssffs.md read whole, each HA entry
+          against the code. Then two tools, both new:
+          1  Every comparison, constant, sign and one-line statement of ssffs.c changed, one at a time: 893
+             variants, 884 build. Each ran against the unit test at program unit 1 and at 16 under
+             ASan and UBSan, 4 KB sectors; the survivors against four more builds (work buffer 1, 6 and
+             8, 5 files, no encryption). Lines of the contract checks, the wipes and the lock are left out:
+             tools/deadstack, ctcheck and fsrace have those.
+          2  A probe of each path the survivors showed to be untested, on the unchanged code, in four
+             builds under ASan and UBSan (sectors 512 and 4096; program unit 1, 8, 16; 5, 32, 40 files).
+          Scripts, lists and logs: /var/tmp/ssf-keep/ssffs-audit14 (gen.py, one.sh, two.sh, probe.c,
+          manifest.tsv, res.txt, res2.txt).
+COUNTS    High 0   Medium 0   Low 2 (both wording)   Info 1   Test gaps 10   Simplifications 4.
+VERDICT   NO DEFECT FOUND IN THE CODE. Nothing breaks the release rule. Each untested path behaves as the
+          standard says when probed.
+STATUS    ALL DECIDED BY THE OWNER AND DONE, 2027-01-01: see P5 (decisions and work), P6 (checks) and P7
+          (claude.ssf). Not committed. Left before a release: the hardware test; four points of P7 are
+          the owner's to decide.
+
+P1  CODE AGAINST THE STANDARD
+----------------------------------------------------------------------------------------------------
+P1-01  Low, wording  HA15, ssffs.c:817 _SSFFSReadDir. Mount of fewer sectors can say NOT_FORMATTED.
+       What:   The directory's length comes from its file count, and it is trusted only once its CRC is
+               good. A directory longer than the half Mount was told of is not read: NOT_FORMATTED.
+               HA15 and ssffs.md say MISMATCH for another sector count.
+       Needs:  Mount with fewer sectors than Format had (HP01 broken), and more files than fit that half's
+               directory: over 11 files at 512 byte sectors with 2 sectors, over 1,636 at 64 KB.
+       Seen:   probe G11: 512 byte sectors, 12 files, Format with 8 sectors, Mount with 2: NOT_FORMATTED.
+       Why not in code: a cut first Format can leave a good magic with any count. MISMATCH there, and that
+               flash could never be formatted (the reason of AM3 and of _UTOtherBuilds' last row).
+       Fix:    A limit under HA15 and one clause in the MISMATCH row of ssffs.md. No code.
+
+P1-02  Low, wording  HP02, ssffs.md Porting. The length of a READ is not stated.
+       What:   SSFFSReadFile reads a whole file with one SSF_FS_PORT_READ: up to one half, 512 KB in the
+               typical region. Every other read is at most SSF_FS_WORK_BUF_SIZE. The doc gives the most for
+               a program, and nothing for a read. A port whose read takes a 16 bit length, or has a transfer
+               limit, cuts the read short; tools/fsportcheck reads 1,024 bytes at most.
+       Fix:    One sentence in Porting and in HP02: a READ can be as long as the longest file; split it in
+               the port if the driver has a limit, and feed the watchdog. No code. Not chosen: reading in
+               pieces in ssffs.c, which is a loop more for what a port does in one line.
+
+P1-03  Info  ssffs.c:860. Bytes after the end of a stored name are not checked to be zero.
+       What:   A directory whose name has bytes after its NUL is valid, and SSFFSListNext copies all 16
+               bytes to the caller. Find and the order check use the string only, so nothing else differs.
+       Needs:  A forged directory. With a key it cannot be forged (HA20); without one HN08 has it.
+       Seen:   probe G8. No change proposed.
+
+P2  TEST GAPS: the code is right, and no test would notice if it were not
+----------------------------------------------------------------------------------------------------
+Of the 884 variants the two first builds catch 763, the four others 6 more. Of the 115 left, 73 change
+nothing that can be seen (zeroing of what is set again, an argument a call does not use, an early return
+that only saves reads); 6 are the simplifications of P3; 36 are the gaps below. Each gap is a promise of
+the standard. Each was probed on the unchanged code and holds.
+
+P2-01  HQ4, HR05, HT03. Damage to the second copy while mounted.
+       Repair, a write of stored content and a Remove of an absent name must find it and write both halves.
+       HT03 always mounts before the check. Without the line that checks the halves again in each change
+       (ssffs.c:600) only a random history notices, in three of six builds. This is what "call Repair now
+       and then" rests on.  Probe G1: 5 places x keyed and not: found and mended each time.
+P2-02  HT04. Mount when half 1 is the better one.
+       Its directory is read a second time at the end. Without the second CRC check (ssffs.c:854) or with
+       the test of that read weakened (956) every test passes; one wrong read there would then leave a wrong
+       directory in RAM, and the next change writes it to both halves. _UTWrongReads faults the changes, not
+       this Mount.  Probe G2: a flipped and a failed read at each third byte, each of six reads, 17,500
+       Mounts in all: none with a wrong file; the ones that fail say DEVICE.
+P2-03  HA11. A volume filled to its last byte, mounted again; a file of no bytes on it.
+       "ent->length >= room" in Mount (862) and "used < size" (1075) pass every test: such a volume would
+       not mount. _UTSpace mounts with one byte to spare.  Probe G3 holds.
+P2-04  HA11, HA14. As many files as SSF_FS_MAX_FILES: Mount, and Remove.
+       "count >= SSF_FS_MAX_FILES" (831) passes: a full directory would not mount. The Remove may move one
+       entry too many (716), a read past the array, and passes also under ASan: no test removes from a
+       full directory.  Probe G4 under ASan holds: first, last and middle entry.
+P2-05  HA19. A file of one byte.
+       With "length > 1" (388) it would be stored unencrypted, and with the same at 1118 not read at all.
+       No test has such a file.  Probe G5: reads back, and the stored byte differs from the plain one.
+P2-06  HR09. Format over a volume of another key, cut at each operation.
+       "whatever its key": with the generation taken only from a volume of the same key (981) every test
+       passes, and the old volume would win over the new one after the Format. HA09_generation has the same
+       key only.  Probe G6: key to key, none to key, key to none: the old volume or the new, never neither.
+P2-07  HR03. The only half with a directory has a damaged file and no mark.
+       The first rank (583) can be removed and every test passes: the half without a directory could then be
+       taken.  Probe G7: mounted, DEGRADED, the good file reads, the damaged one is written again.
+P2-08  HA14, HA15. Forged directories.
+       (a) One that fills the half so that the files would start past it: ssffs.c:832 is all that keeps the
+       mark's read inside the region, and it can be removed. (b) The same name twice (861). (c) A flag bit
+       this version does not know: MISMATCH (827).  Probe G8: NOT_FORMATTED, NOT_FORMATTED, MISMATCH.
+P2-09  HA16. The ends of the ranges of name characters: A, Z and 9 accepted; @ [ ` { / : trap (169, 170).
+       Probe G9 holds.
+P2-10  Small: which reason wins, and state that only SSFFSStat shows (15 variants).
+       ReadFile when the copies fail in different ways (1160 to 1162); the reason of Mount when only half 1
+       has one (910, 914) or an entry does not read (841); isMatching and the half in use after a change
+       or a failed one (739, 751, 755, 1152, 602); zeros in the padding (395). Not probed: each is one
+       line, and a wrong one gives a true answer with another name.
+
+P3  SIMPLER, WITH THE SAME BEHAVIOUR (optional; the tests pass with each)
+----------------------------------------------------------------------------------------------------
+P3-01  _SSFFSPickSource returns an outcome that is DEVICE or OK, and a flag. The three callers test both.
+       DEVICE is the case "neither half has the directory", and there the flag is false, which the callers
+       turn into DEVICE as well. Return the flag only: one parameter, three locals and three branches less,
+       about 9 lines.
+P3-02  ssffs.c:388 "&& (piece->length > 0)": not needed, a file of no bytes goes the same way. One condition.
+P3-03  ssffs.c:951 "generation[0] == generation[1]": implied by the equal directory CRCs beside it.
+P3-04  _SSFFSReadDir (complexity 25, the highest) reads a directory twice: once for its CRC, once into RAM,
+       and then checks the RAM form again. One pass can do both: about 10 lines and 4 branches less, and a
+       Mount reads each directory once less. It is the function all forged flash goes through, and it has no
+       defect. Not advised before the release unless a complexity under 20 is wanted.
+
+P4  LOOKED AT, NOTHING FOUND
+----------------------------------------------------------------------------------------------------
+Order    HR04 and the mark: each cut and each failed or silent operation in either half, by hand, for Format,
+         a change and Repair; the mark read back wrong is the limit HA03 names.
+Copy     HR06: a wrong read while a file is copied is not stored (the source is read again); damaged files
+         go to both halves as they are; an unreadable one stops other changes only (HN07).
+Space    HA11, HA12: room is exact, a program unit is programmed once, pads are part of the last program.
+Memory   HA14: the count is bounded before entries go to RAM; directory, mark and files stay in the half;
+         lengths cannot wrap (offsets under 2^31); ReadFile checks the buffer before the read.
+Keys     HA19 to HA24: keys are derived from each directory's own salt, and again when half 1 is read the
+         second time; a failed Mount, Unmount and Format clear them; a directory counts only with a good
+         tag; a forged half is passed over if the other is genuine, and gives KEY if it ranks first, never a
+         fall back (HA22); a failed read leaves zeros in the caller's buffer.
+Attacker Without the key: can destroy, roll back a whole image, or make Mount say KEY or NOT_FORMATTED (HN08,
+         HP07). No way found to get content accepted that the key did not make.
+Outcomes Every return against the table of the standard.
+Not done again: tools/fsfuzz and the hostile image fuzzer ran on this code earlier today (slow_runs.txt).
+Not covered: real hardware; threads beyond tools/fsrace; the crypto modules themselves.
+
+P5  DECISIONS OF THE OWNER (2027-01-01) AND THE WORK
+----------------------------------------------------------------------------------------------------
+P2     All ten tests: DONE in unittest/_storage/ssffs_ut.c, written and run against the unchanged code
+       first (they pass), then checked against the variants they are for (they catch them).
+       _UTLateDamage        P2-01, and of P2-10: Stat after a read that met damage, DEVICE before CORRUPT,
+                            and a Repair cut after its first half (found by the second sweep, below)
+       _UTSecondHalfMounts  P2-02        _UTLoneHalf  P2-07        _UTForged  P2-08, and the reasons of
+                            Mount when one half has none (P2-10)
+       _UTSpace             P2-03, P2-04, P2-05 and the zero padding
+       _UTKeys              P2-06, and AUTH_FAIL before CORRUPT      _UTMisuse  P2-09
+       _UTOtherBuilds       the unknown flag (P2-08 c)     _UTFails  Stat and the half in use after a
+                            change that one half took (P2-10)
+P1-01  The code stays; the limit is stated: HA15 and AM8 of the standard, the MISMATCH row of ssffs.md.
+P1-02  The port splits a long READ: HP02 and AM9 of the standard, Porting in ssffs.md. No code.
+P3-01  DONE. _SSFFSPickSource returns one bool.
+P3-02  DONE. A file of no bytes takes the keyed path like any other.
+P3-03  DONE. Mount compares the two directory CRCs only.
+P3-04  DONE. _SSFFSReadDir reads each directory once: the CRC is taken from the bytes as they go to
+       RAM. The fields of the build are compared with the bytes this build would write (one compare
+       in place of six). One outcome changed, inside the limit of P1-01: a directory of another build,
+       or with too many files, whose files would start past the half now gives NOT_FORMATTED where it
+       gave MISMATCH or TOO_MANY_FILES (that takes a directory within a program unit of the half's end).
+Module ssffs.c 1,393 lines (before 1,405). 53 functions, complexity 271 in all (287), 5.1 on average,
+       the highest 17 (25, _SSFFSReadDir), 6 above 10, 2 above 15 (3). Flash 5.2 to 6.0 KB (5.4 to 6.3):
+       ssffs.md and README.md corrected. Stack unchanged.
+Mutants of unittest/tools/mutants: 16 patches no longer applied (11 by comments, 5 by the code); all 46
+       are redone and give what they name.
+
+P6  CHECKS ON THE CHANGED CODE
+----------------------------------------------------------------------------------------------------
+Sweep     Every variant again, of the new ssffs.c, against the new tests: 822 variants, 813 build,
+          750 caught (before: 884 and 769). The 63 left were each read: zeroing of what is set again,
+          field widths no test size reaches, the first byte of the blank check, an early return that
+          saves reads, a read of one entry past the array in a Remove (no write), the half in use
+          after a change both halves took, and the second of two checks that one bad read cannot pass
+          (the re-read's CRC and its compare with the first). One of them is caught only with a work
+          buffer of 1 byte (the row fswb1).
+          The sweep found one more gap after P3-03: nothing tested that two halves with the same files
+          under directories of two generations do not match. Test added (in _UTLateDamage).
+Unit      ssffs unit test in 6 scratch builds (program unit 1, 4, 8, 16; sectors 512 and 4096; work
+          buffer 8; 1, 5, 32 files; no encryption), 4 of them under ASan and UBSan: pass. The test
+          takes 7.0 s at 4 KB sectors, before 6.6 s.
+Tools     unittest/tools/mutants (46, 0 not as expected); tools/fsfuzz fs -s 700001 -n 200 (73 jobs, 0
+          failed); hostile images 60 s at program unit 1 and 16 (37,109 and 38,328 inputs, no stop);
+          fsrace; fscontract; ctcheck (52 cases); deadstack; fsresources; fsbuildcheck; doccheck;
+          linkcheck; namecheck: all pass.
+Matrix    features.sh, 19 rows in 3 groups: fsp2 fsp4 fsp8 fswb1 fswb16 fswb4k fsenc0 fssec512 fsodd
+          fssec5000 fssec32k fssec64k fsfiles1 fsfiles128 fsfiles2000 nandupper2 nandupper4 nandupper8
+          nandupperall (ssffs on ssfnand, a fault at every NAND operation): all ok, 0 warnings.
+Cross     cross-test --ssffs all under qemu: 12 targets pass at program units 16 and 1.
+Not run   tools/fsnandcheck, the full unit suite, real hardware. ssffsr and ssfnand are not changed.
+
+P7  ssffs AGAINST claude.ssf
+----------------------------------------------------------------------------------------------------
+Checked: ssffs.c, ssffs.h, ssffs_opt.h, ssffs.md and the new test code, rule by rule.
+Fixed (comments and names only, no behaviour):
+  - Function headers of more than one line: _SSFFSChooseHalf, _SSFFSRoom (and _SSFFSReadDir, rewritten).
+  - Conditions of more than one term without a question before them: 13, each given one.
+  - A comment that named an entry of the standard (HR03), and the file header's pointer to wip/.
+  - _SSFFSDerive: the size of keyOut was outSize; now derivedOut, derivedSize.
+  - One expression without its parentheses: (~crc ^ h).
+Meets the rules: DBC in every function but the six helpers ssffs.md lists; the magic of a mounted
+  volume; public functions return bool with the outcome as an output; no heap, no static RAM; fixed
+  width little endian encoding by shifts (either byte order, 8 to 64 bit); one declaration a line; no
+  tabs, no unprintable characters; Direction values of the doc tables; namecheck, doccheck, linkcheck.
+For the owner to decide (not changed):
+  R1  "Functions that may fail shall return a bool": ten static functions return an outcome
+      (_SSFFSReadDir, _SSFFSCheckKey, _SSFFSChooseHalf, _SSFFSMakeChange, the three bodies,
+      _SSFFSReadCopy, _SSFFSReadEither, _SSFFSWhyNone). ssffsr does the same in 5. A bool with an
+      output each would add code.
+  R2  "Buffers of variable size pass the size": _SSFFSReadCopy and _SSFFSReadEither take bufOut
+      without its size; SSFFSReadFile checks the size before it calls them.
+  R3  "Standard C only where SSF has no replacement": strlen (4 places), where ssfstr has SSFStrLen.
+      strcmp is used for order, which SSFStrCmp does not give. ssfstr would be one more dependency.
+  R4  "SSF shall not block": every call waits for its programs and erases, by design (HD, ssffs.md
+      Notes: not from an interrupt handler; the port feeds the watchdog).

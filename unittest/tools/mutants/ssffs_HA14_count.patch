@@ -4,11 +4,11 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -830,7 +830,6 @@ static SSFFSOutcome_t _SSFFSReadDir(SSFF
-         (buf[6] != SSF_FS_PROGRAM_UNIT) || (buf[7] != SSF_FS_NAME_MAX_LEN) ||
-         (_SSFFSGet(&buf[8], 4) != SSF_FS_SECTOR_SIZE) ||
-         (_SSFFSGet(&buf[12], 2) != vol->sectorCount)) return SSF_FS_OUTCOME_MISMATCH;
--    if (count > SSF_FS_MAX_FILES) return SSF_FS_OUTCOME_TOO_MANY_FILES;
-     if (SSF_FS_FILES_OFFSET(count) > _SSFFSHalfSize(vol)) return SSF_FS_OUTCOME_NOT_FORMATTED;
-     vol->encrypted = (buf[5] == SSF_FS_FLAG_ENCRYPTED);
-     vol->generation = _SSFFSGet(&buf[16], 4);
+@@ -822,7 +822,6 @@
+     /* Is it of another build, or too long for this one? Told at the end, if the CRC holds */
+     _SSFFSDirBytes(vol, 0, own, sizeof(own));
+     if (memcmp(buf, own, sizeof(own)) != 0) outcome = SSF_FS_OUTCOME_MISMATCH;
+-    else if (count > SSF_FS_MAX_FILES) outcome = SSF_FS_OUTCOME_TOO_MANY_FILES;
+     room = _SSFFSHalfSize(vol) - SSF_FS_FILES_OFFSET(count);
+     at += SSF_FS_HEADER_SIZE;
+     for (i = 0; i < count; i++)

@@ -99,7 +99,7 @@ cut leaves either the old or the new files. Optional AES-SIV encryption; no heap
   | `AUTH_FAIL` | `ReadFile` (false) | The file failed authentication in both halves: the flash was altered |
   | `DEVICE` | `Format`, `Mount`, `ReadFile`, `WriteFile`, `Remove`, `Repair` (false) | A read, program or erase failed. The change is not made, now or later; call again. One exception: if the confirm mark landed but could not be read back, the change shows at a later Mount. `Mount`: the flash does not answer; try again, never format on it |
   | `NOT_FORMATTED` | `Mount` (false) | Neither half has a directory |
-  | `MISMATCH` | `Mount` (false) | Formatted with another sector size, program unit, sector count or format version |
+  | `MISMATCH` | `Mount` (false) | Formatted with another sector size, program unit, sector count or format version. One exception: a `sectorCount` smaller than `Format` had gives `NOT_FORMATTED` if the directory does not fit that smaller half (over 11 files at 512-byte sectors, over 1,636 at 64 KB) |
   | `KEY` | `Mount` (false) | Key missing, wrong, or given for an unencrypted volume; or the directories of an encrypted volume were altered |
 
 - **Threads** (`SSF_CONFIG_ENABLE_THREAD_SUPPORT` `1`): each mounted volume has its own mutex,
@@ -274,6 +274,8 @@ example in `_opt/ssffs_opt.h`):
   the page boundaries of serial NOR, as the example below does, which splits them at sectors too.
 - **Watchdog:** kick it in the port's wait. One erase can take seconds, and one call can make up
   to `sectorCount` erases.
+- **Reads** can be as long as the longest file: `SSFFSReadFile()` reads a file with one `READ`. If
+  the driver has a length limit, split the read in the port, and kick the watchdog there.
 - **`READ`** returns `false` for any read that did not deliver the stored data. Retry short errors (bus,
   ECC) inside the port. ECC errors must return `false`, not fault: a cut can leave a unit with bad ECC
   that Mount must read past. A port that reports success with wrong bytes, such as all `0xFF` from a
@@ -391,7 +393,7 @@ Cortex-M4, arm-none-eabi-gcc `-Os`; how the ranges are measured: [README](../../
 
 | Flash | Static RAM | Peak Stack | Heap |
 |-------|------------|------------|------|
-| 5.4–6.3 KB | — | 2.1–4.5 KB | — |
+| 5.2–6.0 KB | — | 2.0–4.5 KB | — |
 
 - Low end: no encryption, 8 files. High end: encryption, 32 files.
 - The peak is `SSFFSFormat()`'s: it has a volume object on its stack, 40 bytes for each file of

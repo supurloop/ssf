@@ -4,11 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -944,7 +944,6 @@ static SSFFSOutcome_t _SSFFSChooseHalf(S
+@@ -933,7 +933,7 @@
          if ((result[h] == SSF_FS_OUTCOME_OK) || (result[h] == SSF_FS_OUTCOME_KEY))
          {
              _SSFFSCheckHalf(vol, h, SSF_FS_MAX_FILES, &check[h]);
 -            if (check[h].isDir == false) result[h] = SSF_FS_OUTCOME_DEVICE;
++
          }
      }
-     if ((check[0].isDir == false) && (check[1].isDir == false))
+     /* Does neither half hold a volume? */

@@ -1,0 +1,368 @@
+=====================================================================================================
+ssfnand (ONE BLOCK A SECTOR): STANDARD
+=====================================================================================================
+Date       : 2027-01-01, branch mqtt
+Status     : APPROVED by the owner 2027-01-01, the NQ entries included. No code is written yet, and
+             ssfnand.c is not changed: the code is a separate decision (ND1). The design rules (NR)
+             are to pass the checker of NT01 before code is accepted; what that changes here is to
+             be listed under AMENDMENTS at the end.
+Purpose    : what the new ssfnand is, what ssffs, ssffsr and the application may rely on when they
+             run on it, and what it does not promise. The code, the docs and the tests are judged
+             against this file; where they differ, they are to change.
+Replaces   : wip/fs_nand_assurance_spec.txt (the old standard) and wip/nand_recovery_design.txt, once
+             the code follows. Until then the old standard binds the code in the repository.
+Goal       : least complexity. The layer gives what NOR flash gives, and no more: wip/
+             ssffs_standard.txt and wip/ssffsr_standard.txt are written for NOR and ask nothing else.
+Ids        : new. Those of the old standard are not carried over; where one is meant it is "old NA02".
+
+  ND  owner's decisions     NF  fault classes     NL  declared limits
+  NQ  choices decided       NR  design rules      NT  test evidence
+  NP  preconditions         NA  assurances
+
+Terms      : sector    a virtual sector of an upper volume, erased and programmed as NOR is
+             block     a NAND erase block;  page  a NAND page, programmed once, whole
+             payload   page size less 32 bytes: the sector bytes one page holds
+             good      a page with the layer's magic and a good CRC, read OK or CORRECTED
+             blank     a page that reads all 0xFF, OK or CORRECTED
+             bad       a page that is neither
+             session   from one Mount to the next cut or Unmount
+             acknowledged   an SSFNANDProgram() or SSFNANDErase() that returned true
+Typical    : 2 KB pages, 64 pages a block (128 KB), 1,024 blocks or more. ssffs: 64 KB sectors.
+
+=====================================================================================================
+ND  OWNER'S DECISIONS (2027-01-01)
+=====================================================================================================
+ND1  This standard first, as the target of a simpler ssfnand; the code replaces the layer afterwards,
+     on a separate decision.
+ND2  A power cut leaves what it leaves on NOR. A cut program may leave its bytes old, new, mixed or
+     unreadable; a cut erase its sector in any state. Nothing outside changes. Not chosen: all new or
+     all old, settled before anything is built on it (old NA02 to NA04).
+ND3  Faults as in the upper standards: each assurance holds for cuts alone, any number, or for one
+     other fault alone. Two together are a limit. Not chosen: any number of cuts with one other fault.
+ND4  A cut page may read in any way at any time. What it can change stays inside the cut program's
+     bytes, or the cut erase's sector. Not chosen: a limit, as weak bits are in ssffsr; full
+     consistency whatever such a page does, as before.
+ND5  A block that fails an erase or a program is passed over: another free block is taken. Nothing
+     about it is recorded; if it is taken again and fails again it is passed over again. Not chosen:
+     reporting only, as the upper modules do on NOR; retiring it on flash, as before.
+ND6  No task. The layer works only inside the calls of the upper modules: no patrol, no scrubbing.
+     A page that no longer corrects reads as failed, and the upper module deals with it as on NOR.
+ND7  Nothing is read back. The layer trusts the status the part reports for a program and an erase.
+     ssffs reads back all it writes through the layer; ssffsr declares an unreported failure a limit.
+ND8  A fixed budget of pages for each sector and no copying. A program that finds no page left
+     returns false until the sector is erased. Not chosen: copying the sector to a new block.
+ND9  Two cuts in a row in one sector, each leaving a page that reads blank and later does not, with
+     no acknowledged program between them, are a limit (NL03), as HN05 is in ssffs. Not chosen: a
+     move of the sector to a fresh block at the first program of each session.
+
+=====================================================================================================
+NR  DESIGN RULES
+=====================================================================================================
+NR01 One block a sector. A sector that holds anything is in one block; the other blocks are free.
+     There is no map, no log of changes and no other state on flash: the pages of a block say which
+     sector it is and what the sector holds. A sector with no block reads all 0xFF.
+
+NR02 Page. 32 bytes of header, then the payload (table below). A start page names the sector and
+     holds no bytes. A data page holds one run of the sector's bytes: offset, length, the bytes. The
+     spare area is never written.
+
+NR03 Sequence. One counter for the device, 64 bits, one more for each page programmed. It never
+     wraps and has no end in practice. At Mount it is the highest in any good page that was read.
+
+NR04 Erase of a sector.
+       1  take the next free block (NR09) and erase it
+       2  program its start page: the sector, the next sequence
+       3  the sector is in that block from now on
+       4  erase the block the sector was in; it is free, whatever that erase says
+     If step 1 or 2 reports a failure the block is passed over and the next free block is tried
+     (ND5). With no block left the call returns false and the sector is as before.
+
+NR05 Program. The bytes are cut into runs of up to one payload, each written as one data page at the
+     next page of the sector's block, in order. A sector with no block gets one first, as in NR04
+     steps 1 to 3. The first program to a sector in a session passes over one page (NR07). With no
+     page left the call returns false. A page program that reports failure returns false too: the
+     page is passed over, nothing is moved (ND8), and the upper module's next erase of the sector
+     takes another block.
+
+NR06 Read. For each byte of the sector:
+       a good data page of its block holds it     the byte of the page with the highest sequence
+       else, the block has a bad page             the read returns false
+       else                                       0xFF
+     A read returns true only if no byte of it says false. A port read that returns false makes
+     the call return false, and nothing is concluded from it.
+
+NR07 The next page. It is the page after the last one of the block that is not blank. At the first
+     program to a sector in a session one more page is passed over: the first blank page may be one
+     that a cut left and that only reads blank (ND4). In a block the session erased itself nothing
+     is passed over.
+
+NR08 Mount. Reads pages of each block from page 0 up to the first good or blank one, and writes
+     nothing.
+       1  A block whose bad block mark is set is never used (NP05).
+       2  A block with a good page belongs to the sector that page names.
+       3  Where two blocks name one sector, the one that holds the good page with the highest
+          sequence is the sector's; at equal sequences the one with more good pages, then the one
+          with the lower number. The other is free.
+       4  Every other block is free.
+     Mount returns false only if a port read returned false. A blank device mounts with every
+     sector erased. There is no format mark, and nothing is recovered or repaired at Mount.
+
+NR09 Free blocks. They are taken in rising block number, round and round, starting after the block
+     with the highest sequence at Mount. A free block is always erased before it is used. No erase
+     counts are kept.
+
+NR10 RAM. For each sector its block; for each block one bit, free or not; for the sectors last
+     used, where each page's run lies (NQ4). Nothing for each page of the device.
+
+NR11 Format erases every block without a bad block mark, in rising order. A block that does not
+     erase is left as it is.
+
+NR12 Left out on purpose: the map and its epochs, commits, the settling of cut operations, the
+     request for a new mount, kept blocks and the count K, compaction, the task, patrol and scrub,
+     read-back, retired blocks on flash, erase counts, the busy poll.
+
+-----------------------------------------------------------------------------------------------------
+Page header (little endian; version 1, new magic)
+-----------------------------------------------------------------------------------------------------
+  At   Size  Field
+  0    4     Magic "SNA2"
+  4    1     Version, 1
+  5    1     Kind: 0x5a start, 0xa5 data
+  6    2     Sector, counted over all partitions
+  8    8     Sequence
+  16   4     Offset of the run in the sector; 0 in a start page
+  20   2     Length n of the run, 1 to the payload; 0 in a start page
+  22   6     0
+  28   4     CRC-32 of bytes 0 to 27 and the n bytes of the run
+  32   n     The run. The rest of the page is left 0xFF.
+
+-----------------------------------------------------------------------------------------------------
+Functions
+-----------------------------------------------------------------------------------------------------
+  SSFNANDFormat(nand, portCtx, geo, parts, partCount)      true; false if a port read failed
+  SSFNANDMount(nand, portCtx, geo, parts, partCount)       true; false if a port read failed
+  SSFNANDUnmount(nand)
+  SSFNANDGetPart(nand, index)                              the handle an upper volume's port passes on
+  SSFNANDRead(ctx, offset, dataOut, len)                   NR06
+  SSFNANDProgram(ctx, offset, data, len)                   NR05; across sectors, one sector after another
+  SSFNANDErase(ctx, offset)                                NR04; returns when it is done
+  Gone: SSFNANDEraseStart (now SSFNANDErase), SSFNANDIsBusy, SSFNANDIsRemountNeeded, SSFNANDTask,
+  scrubBits of the geometry.
+  A partition is a count of sectors and their size, as before. The size is at most the payload
+  times the pages of a block less 2.
+
+  Port: READ(ctx, block, page, dataOut, spareOut, eccOut), PROGRAM(ctx, block, page, data),
+  ERASE(ctx, block), as before.
+
+=====================================================================================================
+NP  PRECONDITIONS
+=====================================================================================================
+NP01 The part is SLC: a cut or failed program changes only the page being programmed.
+NP02 ECC is in the device or controller. READ returns true with OK, CORRECTED or UNCORRECTABLE, never
+     OK or CORRECTED for wrong data. It returns false only if the page could not be read at all. The
+     port tries a read again itself if its bus can fail for a moment: the layer reads once.
+NP03 An erased page reads all 0xFF, data and spare, with OK or CORRECTED.
+NP04 PROGRAM is one whole-page program and leaves the spare 0xFF. ERASE returns when it is done. Each
+     returns false if the device reports a failure: nothing is read back (ND7).
+NP05 Page 0 shows a factory bad block mark at bbmOffset with 4 or more bits clear. On a good block
+     that byte reads 0xFF but for up to 3 flipped bits, also when the page does not correct.
+NP06 Nothing else writes the blocks given to the layer. The port locks a shared bus.
+NP07 Geometry and partitions at Mount are those of the Format. The layer does not detect a change.
+NP08 An upper volume programs a byte at most once between erases of its sector. The layer does not
+     check it: the later page counts.
+NP09 Blocks. At least 2 good blocks more than there are sectors, and as many more as the part may
+     lose in its life (2 % is usual). With none free an erase returns false (NL06).
+NP10 Budget. A sector takes one page for each run of up to one payload, and one more in each session
+     that programs it; a block has its pages less 1 for them. The upper volume is set up to fit:
+       ssffs    SSF_FS_WORK_BUF_SIZE is the payload. A 64 KB sector then takes 33 pages, and a few
+                for the directory and the mark, of 63.
+       ssffsr   SSF_FSR_WORK_BUF_SIZE is at least the longest record with its header and check, so
+                that a record is one program. A sector then holds at most about as many records as
+                the block has pages; more sectors hold more records.
+NP11 Mount, Unmount and Format of an instance overlap no other call on it. No call comes from an
+     interrupt handler: calls wait for programs and erases.
+NP12 A Format that a cut interrupted is run again, and each upper volume is formatted after it.
+NP13 The port feeds the watchdog while it waits. An erase of a sector makes 2 block erases, and more
+     if blocks fail.
+
+=====================================================================================================
+NF  FAULT CLASSES
+=====================================================================================================
+NF01 None: any sequence of valid calls.
+NF02 Power cut, at any instant. The page of a cut program reads good, blank or bad. The pages of a
+     block whose erase was cut each read as before, blank or bad.
+NF03 Weak page: a page of NF02 reads differently at each read, for any number of sessions, until
+     its block is erased.
+NF04 One failed operation: a program or erase that reports failure with no, part or all of its
+     effect.
+NF05 One decay event: one page, good before, that no longer corrects from some time on.
+NF06 One bad read: a page reads UNCORRECTABLE once and good afterwards. Or an outage: every port
+     read returns false for a time, and programs and erases may fail during it.
+NF07 Corrected bits: any page may read CORRECTED.
+NF08 Bad blocks: factory marked ones, and blocks that stop erasing or programming.
+NF09 Any bytes on flash: crafted images, and blocks that hold something else.
+NF10 Calls from several threads within NP11. NF11 Detectable misuse.
+An assurance holds for each class it lists alone. NF02 always includes NF03, but for NL03. "Cuts"
+means any number of them in a row. NF07 and NF08 are the part's normal life and go with every class.
+
+=====================================================================================================
+NA  ASSURANCES
+=====================================================================================================
+Each entry names its test in NT. "Breaks it" is one observation that disproves the claim.
+
+NA01 Durable. Bytes of an acknowledged program read as programmed, and a sector of an acknowledged
+     erase reads 0xFF where nothing was programmed since, in this session and all later ones, until
+     the sector is erased again.
+     Under NF01 to NF04. Limits: NL03; NL04, a failure that is not reported. Breaks it: acknowledged
+     bytes that read otherwise or read false with no fault going on. Test NT01, NT02.
+NA02 What a cut costs. After a cut in a program, each of its bytes reads old or new, or the read
+     returns false. After a cut in an erase, each byte of the sector reads old or 0xFF, or the read
+     returns false. Bytes of that sector that were never programmed may read false too, until its
+     next erase (NQ2). No byte of another sector changes, and no acknowledged byte of this one.
+     Under NF02, NF03. Breaks it: a change in another sector; an acknowledged byte changed; bytes
+     never given to the layer. Test NT01.
+NA03 What a failure costs. After a program or erase that returned false, the same holds as NA02 says
+     for a cut. Under NF04, NF06, NF08. Test NT02.
+NA04 Never wrong data as good. SSFNANDRead() returns true only with bytes NA01 to NA03 allow: every
+     page counts only with its CRC-32 and the part's ECC. Programmed bytes never read 0xFF with true
+     other than by an erase of their sector, begun or done.
+     Under NF02 to NF08. Limit: NL05. Breaks it: true with older, mixed or foreign bytes; an
+     acknowledged byte that reads 0xFF. Test NT01 to NT03.
+NA05 What decay costs. One decay event makes at most one sector's bytes read false: those of the
+     lost page, and those never programmed. Good pages of that sector and every other sector read
+     as before. An erase of the sector ends it.
+     Under NF05. Breaks it: another sector affected; a good page's bytes lost. Test NT03.
+NA06 Writes come back. After any cut, failure, decay, bad read or outage, once it is over, an erase
+     of a sector succeeds and the sector then takes its budget of programs. Nothing leaves a sector
+     or the device read-only, and nothing needs a new mount.
+     Under NF02 to NF08, with the blocks of NP09. Breaks it: an erase that fails with a good free
+     block and no fault going on. Test NT01, NT02.
+NA07 Mount succeeds, and writes nothing. Mount returns true for any device whose port answers every
+     read, and false, with the instance not mounted, if a port read returned false. Mount, Read,
+     GetPart and Unmount make no program and no erase.
+     Under NF02 to NF09. Breaks it: any other result; one program or erase. Test NT01, NT04.
+NA08 An outage looks like an outage. While the port's reads return false, every read of the layer
+     returns false. Nothing is given up or recorded because of it: after the outage every
+     acknowledged byte reads as before.
+     Under NF06. Breaks it: true from a read in the outage; data lost after it. Test NT04.
+NA09 NAND rules. A page is programmed once between erases of its block, whole, in rising order, and
+     only in a block erased since the layer last took it. The spare is never written. A block with a
+     factory mark is never programmed or erased.
+     Under NF02 to NF08. Limit: NL03. Breaks it: any such port call. Test NT01.
+NA10 Bad blocks are passed over. A block that reports a failed erase or program costs the call
+     nothing if another free block is there: the call succeeds on that one.
+     Under NF04, NF08. Limit: a failed program of a data page returns false (NR05). Test NT02.
+NA11 Wear is spread. Free blocks are taken in turn, so erases are even over the blocks that come
+     free. Under NF01. Limit: NL07. Test NT06.
+NA12 Bounded work. No call loops without bound or allocates memory. Mount reads one page of each
+     block, and more only in blocks whose first pages are bad. No heap, no static RAM. Test NT06.
+NA13 No trap, hang or reset from NF02 to NF08. No flash contents, crafted ones included, make a call
+     read or write outside the instance, its stack, the caller's buffers or the blocks given to the
+     layer. Misuse traps through SSF_REQUIRE before any flash change. With thread support on, each
+     call on a mounted instance holds its one lock throughout. Test NT05.
+NA14 The upper volumes keep their promises. With ssffs and ssffsr unchanged on ssfnand, every HA
+     entry of ssffs_standard.txt and every RA entry of ssffsr_standard.txt holds, where HF and RF
+     faults are the NF faults of the same kind.
+     Limits: the reach of one decay event is a page and the never programmed bytes of its sector,
+     not one program unit; the budget of NP10. Breaks it: an upper entry refuted over ssfnand and
+     not on NOR, outside these limits. Test NT07.
+
+=====================================================================================================
+NL  DECLARED LIMITS
+=====================================================================================================
+NL01 Two faults together, or a cut with another fault: only NA09, NA13 and "no wrong data as good"
+     (NA04, but for NL05) are claimed.
+NL02 Budget. A sector takes a fixed number of programs between erases (NP10). Many small programs
+     use it up before the sector's bytes are used; the program then returns false.
+NL03 Two cuts in a row (ND9). A cut leaves a page that reads blank; the first program to that sector
+     in the next session is cut as well and its page reads blank too. A later program can then land
+     on a page that was cut: its bytes, acknowledged, may read false. Never as wrong data (NA04).
+NL04 A program that fails without a word (ND7). Nothing is read back, so the call returns true and
+     the bytes read false later. ssffs finds it at once by its own read-back; in ssffsr it is RN16.
+NL05 Stale block. A cut between steps 2 and 4 of an erase leaves the sector's old block with its
+     data. If the start page of the new block then decays, and nothing was programmed after it, the
+     sector reads its old bytes, with true. It takes a cut and a decay.
+NL06 No free block. With every free block bad, an erase returns false for good. Data still reads.
+NL07 Dynamic wear only. Blocks whose sectors are never erased are never moved.
+NL08 Decay of data that is not read. Nothing patrols (ND6): a page that stops correcting is found
+     when it is read, and its bytes are lost then. ssffs has its second half; ssffsr loses that
+     sector's records.
+NL09 Changed geometry or partitions with no new Format (NP07). A Format whose cut is not repeated
+     (NP12) leaves blocks of the old volumes: a sector may show their data.
+NL10 MLC, TLC, QLC and pseudo-SLC.
+NL11 Time. Mount reads every block once. The first use of a sector reads its block, every page. An
+     erase of a sector makes two block erases.
+
+=====================================================================================================
+NT  TEST EVIDENCE
+=====================================================================================================
+NT01 Exhaustive within bounds. tools/fsnandcheck, rewritten for the rules above, runs the layer on
+     the smallest devices that have every rule in them, through every order of calls, cut points,
+     readings of a cut page (NF03) and single faults, to a stated depth. Its device and its expected
+     bytes come from this file, not from the code. A search stopped by time is no evidence. The
+     design rules pass it as a prototype before the code is accepted.
+NT02 Failures. Every operation of Erase, Program and Format fails in each way of NF04, and with
+     each block bad for good.
+NT03 Decay. Every page of a small device lost in turn; then a full read of every sector.
+NT04 Reads. Each read of each call is bad once; outages over a whole call and over Mount.
+NT05 Crafted images with valid CRCs, under address and undefined-behaviour sanitizers; misuse;
+     threads under a race detector.
+NT06 Resources: stack, RAM, reads at Mount, erase counts of each block, compared with the doc.
+NT07 The upper unit tests run on the layer with a fault at every NAND operation (nandupperall), and
+     random histories of both upper modules on it.
+NT08 Random histories of the layer alone against an independent model (tools/fsfuzz nandfuzz,
+     rewritten), at full geometry. Its allowed limits are the NL entries and nothing else.
+NT09 Negative controls. For each NA entry a mutant that breaks it is caught, or an argument says why
+     it cannot be tested. NL03 and NL05 are run too, to show that they cost what they say.
+NT10 Cross targets, as for the upper modules.
+
+=====================================================================================================
+NQ  CHOICES (each DECIDED by the owner 2027-01-01)
+=====================================================================================================
+NQ1  One block a sector (NR01). The budget of ND8 is then the pages of a block, and the only number
+     to set is the upper volume's sector size. Not chosen: several blocks a sector, set at Format,
+     which needs an order among a sector's blocks and a rule for a cut between them.
+NQ2  Bytes never programmed read false while their sector's block holds a bad page (NR06, NA02).
+     A page that does not read cannot say which bytes it held. So a cut program can make other
+     blank bytes of its sector read false until the sector is erased: a little more than ND2 says.
+     ssffs erases before it writes; ssffsr gives up the rest of a sector after a cut on NOR as well.
+     Not chosen: reading such bytes as 0xFF, which lets lost data read as erased.
+NQ3  A sector erase erases two blocks: the new one before use, the old one after (NR04). The first
+     because a free block may hold a cut page (ND4); the second so that old data is gone and one
+     decay cannot bring it back (NA04). Not chosen: one erase, with old data as a limit of one fault.
+NQ4  The place of each page's run is kept in RAM for the sectors last used, 2 by default, and read
+     from the block again when another sector is used (NR10). Not chosen: a table for every sector,
+     which is RAM for each page of the device.
+NQ5  A 64-bit sequence for every page (NR03). It decides between two blocks of one sector, and
+     between two pages with the same bytes. Not chosen: 32 bits, which a large device can use up.
+NQ6  A failed program of a data page returns false and nothing is moved (NR05, NA10). ND5 is met
+     at the upper module's next erase of that sector, which takes another block. Not chosen: moving
+     the sector's pages to another block within the call, which is the copying ND8 leaves out.
+NQ7  No format mark and no geometry on flash (NR08, NP07), as before: a blank device mounts erased,
+     and the upper volumes say NOT_FORMATTED.
+NQ8  Partitions stay: one device holds an ssffs and an ssffsr volume.
+NQ9  SSFNANDEraseStart becomes SSFNANDErase (it returns when done). The upper port macros change
+     by that one name.
+
+=====================================================================================================
+RELEASE RULE
+=====================================================================================================
+As for the upper modules: after cuts alone, or one fault in ordinary use, any of these blocks a
+release: acknowledged data lost or changed; wrong data returned as good; a sector or the device that
+takes no more writes; Mount failing with a port that answers. Anything that needs two faults is an
+NL entry.
+
+=====================================================================================================
+WHAT GOES, AGAINST THE OLD STANDARD
+=====================================================================================================
+  old NA02 to NA04   a cut op done or not done, settled, a failed call changes nothing     ND2
+  old NA08, NP10     the request for a new mount                                            ND2, NA06
+  old NP13, NL04     K good blocks, 4 + 2 for each cut, outage and decay                    ND3, NP09
+  old NA14, NP11     read-back, retired blocks on flash, scrub, the task                    ND5 to ND7
+  old NA11, NL02,    image and commit pages, compaction                                     ND8, NA05
+  old NL03
+  old NL05           an end of the sequence at 0xFFF00000                                   NQ5
+  old NA17           the old upper spec                                                     NA14
+  HN10 of ssffs      its limit "the block with ssfnand's map" has no map to lose            NR01
+  Kept: durability, no wrong data as good, Mount that writes nothing, the NAND rules, outages,
+  bad blocks passed over, partitions, memory safety.

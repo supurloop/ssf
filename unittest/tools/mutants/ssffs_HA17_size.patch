@@ -4,7 +4,7 @@ Caught-by: fsrace
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1321,10 +1321,8 @@ bool SSFFSSize(SSFFSVol_t *vol, const ch
+@@ -1306,10 +1306,8 @@ bool SSFFSSize(SSFFSVol_t *vol, const ch
      SSF_REQUIRE(_SSFFSIsNameValid(nameStr));
      SSF_REQUIRE(fileLenOut != NULL);
  

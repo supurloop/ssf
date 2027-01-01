@@ -271,9 +271,8 @@ LS09  No timing leak of secrets through branches
 LS10  Standard constructions
       No mutant; the reason is in unittest/tools/mutants/README.md
 HR03  Choosing a half
-      ssffs_HA04_late                 _UTDamaged
+      ssffs_HA04_late                 _UTDamagedThenCut
       ssffs_HR03_nomark               _UTWrap
-      ssffs_HR03_norest               _UTDamaged
       ssffs_HR03_nowhole              _UTDamagedThenCut
       ssffs_HR03_older                _UTDamagedThenCut
       ssffs_HR03_replaced             _UTDamagedThenCut
@@ -290,11 +289,11 @@ HR08  Generation
 HA01  Durable
       ssffs_HA01_onehalf              _UTSpace
 HA02  All or nothing
-      ssffs_HA02_source               _UTDamaged
+      ssffs_HA02_source               _UTDamagedThenCut
 HA03  A failed change is not made
       ssffs_HA03_noundo               _UTBadForGood
 HA04  One decay event loses nothing
-      ssffs_HA04_late                 _UTDamaged
+      ssffs_HA04_late                 _UTDamagedThenCut
       ssffs_HA04_nofallback           _UTDamaged
 HA05  Files are independent
       ssffs_HA05_offset               _UTCalls
@@ -303,9 +302,7 @@ HA06  Damaged content is never returned as good
 HA07  Mount writes nothing, and a failed Mount leaves the volume object all zero
       ssffs_HA07_clear                _UTFirstFormat
 HA08  Flash that does not answer is not blank
-      ssffs_HA08_lookorder            _UTOneHalfMounts
-      ssffs_HA08_notdevice            _UTOneHalfMounts
-      ssffs_HA08_onelook              _UTOneHalfMounts
+      ssffs_HA08_notdevice            _UTMountOutages
 HA09  Format is all or nothing over a volume of the same geometry
       ssffs_HA09_generation           _UTCuts
 HA10  Unchanged costs nothing
@@ -464,7 +461,7 @@ HN07 PINNED   _UTDamaged: changes to other files give DEVICE until the unreadabl
 HN08 PART     Forged unencrypted directories are used: _UTCrafted, fuzz_ssffs, fsfuzz -m craft. The
               rest is advice, or timing of a part.
 HN09 NOT OBS  In one build: a Format over the volume of a build of other geometry.
-HN10 PART     unittest/_storage/ssfnand_upper_main.c: cuts and failures at the NAND operations, with
-              ssffs above. Decay of a page is not put in there; blocks are never shared.
+HN10 PINNED   unittest/_storage/ssfnand_upper_main.c: each page and each block lost in turn, but for the
+              block with ssfnand's map. Files that read older without that one: seen, no test.
 
-PINNED 33, PART 5, GAP 0, NOT OBS 15, SEE 7.
+PINNED 34, PART 4, GAP 0, NOT OBS 15, SEE 7.

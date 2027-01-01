@@ -4,7 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1171,7 +1171,7 @@ static SSFFSOutcome_t _SSFFSReadEither(S
+@@ -1156,7 +1156,7 @@ static SSFFSOutcome_t _SSFFSReadEither(S
      dir = _SSFFSDirPiece(vol);
      /* Does the other half have the same directory? Then the file is at the same place in it */
      if (_SSFFSRun(vol, &dir, SSF_FS_OP_COMPARE, h * _SSFFSHalfSize(vol), NULL))

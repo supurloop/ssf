@@ -4,7 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1344,7 +1344,7 @@ static SSFFSOutcome_t _SSFFSRemoveBody(S
+@@ -1329,7 +1329,7 @@ static SSFFSOutcome_t _SSFFSRemoveBody(S
      /* Is there no such file? Said only once both halves agree */
      if (chg.isOld == false)
      {

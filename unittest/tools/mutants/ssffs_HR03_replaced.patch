@@ -4,13 +4,12 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -562,8 +562,7 @@ static void _SSFFSCheckHalf(const SSFFSV
+@@ -558,7 +558,7 @@ static void _SSFFSCheckHalf(const SSFFSV
+         _SSFFSPut(buf, isRead ? crc : (~vol->entry[i].crc ^ h), sizeof(buf));
          checkOut->contents = SSFCRC32(buf, sizeof(buf), checkOut->contents);
          if ((isRead == false) || (crc != vol->entry[i].crc))
-         {
--            checkOut->isWhole = false;
--            if (i != skip) checkOut->isRestWhole = false;
-+            if (i != skip) checkOut->isWhole = checkOut->isRestWhole = false;
-         }
+-        { checkOut->isWhole = false; }
++        { if (i != skip) checkOut->isWhole = false; }
          if ((isRead == false) && (i != skip)) checkOut->isReadable = false;
          piece.offset += SSF_FS_ROUND_UP_PU(vol->entry[i].length);
+     }

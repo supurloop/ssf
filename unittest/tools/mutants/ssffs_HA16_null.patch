@@ -4,7 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1319,7 +1319,6 @@ bool SSFFSSize(SSFFSVol_t *vol, const ch
+@@ -1304,7 +1304,6 @@ bool SSFFSSize(SSFFSVol_t *vol, const ch
      SSF_REQUIRE(vol != NULL);
      SSF_REQUIRE(vol->magic == SSF_FS_INIT_MAGIC);
      SSF_REQUIRE(_SSFFSIsNameValid(nameStr));

@@ -116,7 +116,6 @@ typedef struct
     bool isDir;                        /* It holds that directory */
     bool isMarked;
     bool isWhole;                      /* Every file passes its CRC */
-    bool isRestWhole;                  /* The same, but for the file a change replaces */
     bool isReadable;                   /* No read of a file failed */
     uint32_t contents;                 /* CRC-32 of the CRCs its files have */
 } SSFFSCheck_t;
@@ -391,10 +390,9 @@ static bool _SSFFSRun(const SSFFSVol_t *vol, const SSFFSPiece_t *piece, SSFFSOp_
 #endif
     for (done = 0; (done < piece->length) && isGood; done += n)
     {
-        /* A program stays in its sector, and in its flash page if the work buffer is a page long */
-        n = (at + done) % SSF_FS_SECTOR_SIZE;
-        n = SSF_MIN(SSF_FS_SECTOR_SIZE - n, SSF_FS_WORK_BUF_SIZE - (n % SSF_FS_WORK_BUF_SIZE));
-        n = SSF_MIN(piece->length - done, n);
+        /* A program stays in its sector: ssfnand takes no other */
+        n = SSF_FS_SECTOR_SIZE - ((at + done) % SSF_FS_SECTOR_SIZE);
+        n = SSF_MIN(SSF_MIN(n, SSF_FS_WORK_BUF_SIZE), piece->length - done);
         /* The bytes, and zeros up to a whole program unit */
         memset(work, 0, sizeof(work));
         if (piece->from == SSF_FS_FROM_DIR) _SSFFSDirBytes(vol, done, work, n);
@@ -528,7 +526,7 @@ static bool _SSFFSIsMarked(const SSFFSVol_t *vol, uint8_t h)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Checks half h against the directory in RAM. File skip, if any, may be damaged or unreadable.  */
+/* Checks half h against the directory in RAM. File skip, if any, need not be readable.          */
 /* --------------------------------------------------------------------------------------------- */
 static void _SSFFSCheckHalf(const SSFFSVol_t *vol, uint8_t h, uint16_t skip,
                             SSFFSCheck_t *checkOut)
@@ -549,7 +547,6 @@ static void _SSFFSCheckHalf(const SSFFSVol_t *vol, uint8_t h, uint16_t skip,
     if (checkOut->isDir == false) return;
     checkOut->isMarked = _SSFFSIsMarked(vol, h);
     checkOut->isWhole = true;
-    checkOut->isRestWhole = true;
     checkOut->isReadable = true;
     piece.from = SSF_FS_FROM_FLASH;
     piece.offset = base + SSF_FS_FILES_OFFSET(vol->fileCount);
@@ -561,10 +558,7 @@ static void _SSFFSCheckHalf(const SSFFSVol_t *vol, uint8_t h, uint16_t skip,
         _SSFFSPut(buf, isRead ? crc : (~vol->entry[i].crc ^ h), sizeof(buf));
         checkOut->contents = SSFCRC32(buf, sizeof(buf), checkOut->contents);
         if ((isRead == false) || (crc != vol->entry[i].crc))
-        {
-            checkOut->isWhole = false;
-            if (i != skip) checkOut->isRestWhole = false;
-        }
+        { checkOut->isWhole = false; }
         if ((isRead == false) && (i != skip)) checkOut->isReadable = false;
         piece.offset += SSF_FS_ROUND_UP_PU(vol->entry[i].length);
     }
@@ -587,10 +581,9 @@ static bool _SSFFSIsSecondBetter(const SSFFSCheck_t *check, uint32_t newer)
 {
     SSF_REQUIRE(check != NULL);
 
-    /* HR03 of the standard: whole, then whole but for the file replaced, marked, newer, half 0 */
+    /* HR03 of the standard: whole, then marked, then newer, then half 0 */
     if (check[0].isDir != check[1].isDir) return check[1].isDir;
     if (check[0].isWhole != check[1].isWhole) return check[1].isWhole;
-    if (check[0].isRestWhole != check[1].isRestWhole) return check[1].isRestWhole;
     if (check[0].isMarked != check[1].isMarked) return check[1].isMarked;
     return (newer != 0) && (newer < 0x80000000ul);
 }
@@ -933,7 +926,6 @@ static SSFFSOutcome_t _SSFFSChooseHalf(SSFFSVol_t *vol, const uint8_t *keyOpt)
 {
     SSFFSCheck_t check[SSF_FS_HALVES];
     SSFFSOutcome_t result[SSF_FS_HALVES];
-    SSFFSOutcome_t why;
     uint32_t generation[SSF_FS_HALVES];
     uint32_t crc[SSF_FS_HALVES];
     uint8_t h;
@@ -956,14 +948,7 @@ static SSFFSOutcome_t _SSFFSChooseHalf(SSFFSVol_t *vol, const uint8_t *keyOpt)
         }
     }
     if ((check[0].isDir == false) && (check[1].isDir == false))
-    {
-        why = _SSFFSWhyNone(result);
-        /* NOT_FORMATTED costs the files if it is wrong: it takes a second look that agrees, in the */
-        /* same order, so that one outage cannot hide a good half both times and spare the other    */
-        for (h = SSF_FS_HALVES; (h-- > 0) && (why != SSF_FS_OUTCOME_KEY); )
-        { if (_SSFFSReadDir(vol, h) != result[h]) why = SSF_FS_OUTCOME_DEVICE; }
-        return why;
-    }
+    { return _SSFFSWhyNone(result); }
     vol->half = _SSFFSIsSecondBetter(check, generation[1] - generation[0]) ? 1u : 0u;
     vol->isMatching = (generation[0] == generation[1]) && (crc[0] == crc[1]) &&
                       _SSFFSIsMatching(&check[0], &check[1]);

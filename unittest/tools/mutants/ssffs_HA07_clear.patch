@@ -4,7 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1047,7 +1047,6 @@ bool SSFFSMount(SSFFSVol_t *vol, void *c
+@@ -1032,7 +1032,6 @@ bool SSFFSMount(SSFFSVol_t *vol, void *c
      /* Did Mount fail? Then no key material is left behind */
      if (outcome != SSF_FS_OUTCOME_OK)
      {

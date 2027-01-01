@@ -4,7 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1278,7 +1278,7 @@ static SSFFSOutcome_t _SSFFSWriteBody(SS
+@@ -1263,7 +1263,7 @@ static SSFFSOutcome_t _SSFFSWriteBody(SS
          /* Yes, if both halves have just this content there is nothing to do */
          ent = &vol->entry[chg.idx];
          chg.oldEntry = *ent;

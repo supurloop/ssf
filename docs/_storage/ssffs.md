@@ -71,7 +71,9 @@ cut leaves either the old or the new files. Optional AES-SIV encryption; no heap
   - *Two other faults.* Between a cut or `DEGRADED` and the next complete change there is one copy:
     decay in it can lose a file or go back to the state before. Decay of the same file in both halves
     loses that file. If it hits different files, one in each half, both still read, but the next
-    change can keep only one of them, unless it writes the other.
+    change, whichever file it writes, can lose one of them. And if the one good half reads wrong
+    during a Mount, that gives `NOT_FORMATTED`, and a Format then loses every file: on a device that
+    had files, mount once more before you format.
   - *A sector that is bad for good* makes the volume read-only: every file still reads, and changes
     return `DEVICE`. If the sector is in the half written second, the first change returns `true`
     with `DEGRADED`.
@@ -268,9 +270,8 @@ example in `_opt/ssffs_opt.h`):
 - **`offset`** is relative to the volume, `0` to `sectorCount x SSF_FS_SECTOR_SIZE - 1`; the
   port adds the base address. Erases are sector-aligned; programs are multiples of
   `SSF_FS_PROGRAM_UNIT` in offset and length.
-- **Programs** never cross a sector, or a multiple of `SSF_FS_WORK_BUF_SIZE` in it. With the default,
-  256, none crosses a page of serial NOR if the volume starts at a page. With another size, split
-  programs at page boundaries.
+- **Programs** are up to `SSF_FS_WORK_BUF_SIZE` bytes, stay in one sector and can cross pages: split
+  them at the page boundaries of serial NOR, as the example below does.
 - **Watchdog:** kick it in the port's wait. One erase can take seconds, and one call can make up
   to `sectorCount` erases.
 - **`READ`** returns `false` for any read that did not deliver the stored data. Retry short errors (bus,
@@ -296,9 +297,11 @@ example in `_opt/ssffs_opt.h`):
 - **On SLC NAND:** use [`ssfnand`](ssfnand.md) as the port, with `SSF_FS_PORT_ERASE` as
   `SSFNANDEraseStart`. Each sector is a virtual sector of the layer, so `SSF_FS_SECTOR_SIZE` need not
   match the NAND block; options for NAND are in its [NAND profile](ssfnand.md#ex-profile).
-  - *A lost page loses no file.* Each sector has a NAND block of its own, so a page or a block
-    past the ECC is in one half only. Pump [`SSFNANDTask()`](ssfnand.md#ssfnandtask), which scrubs
-    weak pages.
+  - *A lost page loses no file*, nor does a lost block that holds data: each sector has a NAND block
+    of its own, so either is in one half only. The block with the layer's map is the exception: if
+    both copies of its last change are lost, files can read older or be gone
+    ([The map and decay](ssfnand.md#notes)). Pump [`SSFNANDTask()`](ssfnand.md#ssfnandtask), which
+    scrubs weak pages.
   - *`DEVICE` on every change* after a power cut can mean the layer asks for a remount: check
     [`SSFNANDIsRemountNeeded()`](ssfnand.md#ssfnandisremountneeded) and mount the layer and its
     volumes again, as in its [Usage](ssfnand.md#usage). No data is lost.

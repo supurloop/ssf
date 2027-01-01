@@ -4,7 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -996,7 +996,7 @@ bool SSFFSFormat(void *ctxOpt, uint16_t
+@@ -981,7 +981,7 @@ bool SSFFSFormat(void *ctxOpt, uint16_t
      outcome = _SSFFSChooseHalf(&vol, keyOpt);
      /* Is there a volume, of any key? The new one goes on from it and overwrites it last */
      if ((outcome == SSF_FS_OUTCOME_OK) || (outcome == SSF_FS_OUTCOME_KEY))

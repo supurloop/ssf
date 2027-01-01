@@ -4,7 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -680,7 +680,7 @@ static bool _SSFFSWriteHalf(const SSFFSV
+@@ -673,7 +673,7 @@ static bool _SSFFSWriteHalf(const SSFFSV
      {
          /* Is this where the change was made? Then the old file there is passed over */
          if ((chgOpt != NULL) && (i == chgOpt->idx) && chgOpt->isOld)

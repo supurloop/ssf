@@ -4,7 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1148,7 +1148,6 @@ static SSFFSOutcome_t _SSFFSReadCopy(con
+@@ -1133,7 +1133,6 @@ static SSFFSOutcome_t _SSFFSReadCopy(con
          { outcome = SSF_FS_OUTCOME_AUTH_FAIL; }
      }
  #endif

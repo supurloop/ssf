@@ -4,7 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1283,7 +1283,6 @@ static SSFFSOutcome_t _SSFFSWriteBody(SS
+@@ -1268,7 +1268,6 @@ static SSFFSOutcome_t _SSFFSWriteBody(SS
                        _SSFFSFileOffset(vol, chg.idx), NULL)) return SSF_FS_OUTCOME_UNCHANGED;
      }
      /* Does another file not read? It could not be copied */

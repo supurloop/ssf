@@ -4,7 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -867,7 +867,6 @@ static SSFFSOutcome_t _SSFFSReadDir(SSFF
+@@ -860,7 +860,6 @@ static SSFFSOutcome_t _SSFFSReadDir(SSFF
      {
          ent = &vol->entry[i];
          if ((_SSFFSIsNameValid(ent->name) == false) ||

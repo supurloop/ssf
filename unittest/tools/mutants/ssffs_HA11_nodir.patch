@@ -4,7 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1085,7 +1085,7 @@ static bool _SSFFSRoom(const SSFFSVol_t
+@@ -1070,7 +1070,7 @@ static bool _SSFFSRoom(const SSFFSVol_t
      else
      {
          /* A new file also makes the directory longer */

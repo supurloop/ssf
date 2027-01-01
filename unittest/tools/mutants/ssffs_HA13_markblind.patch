@@ -4,7 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -704,7 +704,7 @@ static bool _SSFFSWriteHalf(const SSFFSV
+@@ -697,7 +697,7 @@ static bool _SSFFSWriteHalf(const SSFFSV
      memset(unit, 0, sizeof(unit));
      (void)SSF_FS_PORT_PROGRAM(vol->ctx, base + SSF_FS_MARK_OFFSET(vol->fileCount), unit,
                                sizeof(unit));

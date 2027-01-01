@@ -17,7 +17,7 @@ C04).
 ## Running
 
 ```sh
-unittest/tools/mutants/run.sh                 # all 332, about 10 minutes on 24 CPUs
+unittest/tools/mutants/run.sh                 # all 329, about 10 minutes on 24 CPUs
 unittest/tools/mutants/run.sh 'ssffsr_LR14'   # those whose name matches a regex
 ```
 
@@ -79,8 +79,8 @@ survives is a missing test: write the test, show it failing on the mutant, then 
 
 ## By entry
 
-245 mutants of ssffs and ssffsr cover 76 of the 77 entries below: HA, HR and HN are those of ssffs,
-C, LR and LS those of ssffsr. The unit tests catch 226; the tools catch 17 more. The last column
+242 mutants of ssffs and ssffsr cover 76 of the 77 entries below: HA, HR and HN are those of ssffs,
+C, LR and LS those of ssffsr. The unit tests catch 223; the tools catch 17 more. The last column
 names the mutants that survive the unit tests; the sections after the table say why.
 
 | Entry | Promise | Mutants | Caught | Survive |
@@ -92,7 +92,7 @@ names the mutants that survive the unit tests; the sections after the table say 
 | HA05 | Files are independent | 1 | 1 |  |
 | HA06 | Damaged content is never returned as good | 1 | 1 |  |
 | HA07 | Mount writes nothing, and a failed Mount leaves the volume object all zero | 1 | 1 |  |
-| HA08 | Flash that does not answer is not blank | 3 | 3 |  |
+| HA08 | Flash that does not answer is not blank | 1 | 1 |  |
 | HA09 | Format is all or nothing over a volume of the same geometry | 1 | 1 |  |
 | HA10 | Unchanged costs nothing | 1 | 1 |  |
 | HA11 | Space is exact | 2 | 2 |  |
@@ -109,7 +109,7 @@ names the mutants that survive the unit tests; the sections after the table say 
 | HA22 | A missing or wrong key, or a key for an unencrypted volume, gives KEY and writes nothing | 1 | 1 |  |
 | HA23 | No key, derived key or decrypted data is left on the stack after any call | 3 | 1 | `ssffs_HA23_ctr`, `ssffs_HA23_wipe` |
 | HA24 | No branch or early exit depends on key or content, and writing needs no random numbers | 1 | 0 | `ssffs_HA24_tag` |
-| HR03 | Choosing a half | 6 | 6 |  |
+| HR03 | Choosing a half | 5 | 5 |  |
 | HR04 | Order of a change, always the same | 1 | 1 |  |
 | HR05 | Not matching | 2 | 2 |  |
 | HR06 | Copy and check | 2 | 2 |  |

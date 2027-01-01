@@ -4,7 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1088,6 +1088,7 @@ static bool _SSFFSRoom(const SSFFSVol_t
+@@ -1073,6 +1073,7 @@ static bool _SSFFSRoom(const SSFFSVol_t
          used += SSF_FS_FILES_OFFSET(vol->fileCount + 1u) - SSF_FS_FILES_OFFSET(vol->fileCount);
      }
      size = _SSFFSHalfSize(vol);

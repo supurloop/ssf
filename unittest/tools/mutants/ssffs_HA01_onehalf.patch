@@ -4,7 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -759,7 +759,6 @@ static SSFFSOutcome_t _SSFFSMakeChange(S
+@@ -752,7 +752,6 @@ static SSFFSOutcome_t _SSFFSMakeChange(S
      }
      vol->half = SSF_FS_OTHER(from);
      /* The change is made; the source becomes the second copy */

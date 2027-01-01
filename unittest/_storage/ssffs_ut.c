@@ -647,7 +647,7 @@ static void _UTOneHalfMounts(void)
                 if (_UTMount(&outcome)) UT_CHECK(outcome == SSF_FS_OUTCOME_DEGRADED);
                 else
                 {
-                    UT_CHECK(outcome == SSF_FS_OUTCOME_DEVICE);
+                    /* HN06: any reason is possible, NOT_FORMATTED too; the next Mount is good */
                     SSFFSSimDisarm(&_utSim);
                     UT_CHECK(_UTMount(&outcome));
                 }
@@ -804,7 +804,7 @@ static void _UTDamaged(void)
     UT_CHECK(isFirst != isSecond);
     SSFFSUnmount(&_utVol);
 
-    /* But a write of either of the two takes the half that has the other, and loses none */
+    /* A write of either of the two stores it, and loses the other one at most */
     for (n = 0; n < 2u; n++)
     {
         st = _utOld;
@@ -813,7 +813,16 @@ static void _UTDamaged(void)
         SSFFSSimFlipBit(&_utSim, _UTFileAt(&st, 1u, 1u) + 9u, 2u);
         UT_CHECK(_UTMount(&outcome));
         st.ver[n] = 6u;
-        UT_CHECK(_UTWrite(n, 6u, &outcome) && (outcome == SSF_FS_OUTCOME_OK) && _UTHas(&st));
+        UT_CHECK(_UTWrite(n, 6u, &outcome) && (outcome == SSF_FS_OUTCOME_OK));
+        UT_CHECK(SSFFSReadFile(&_utVol, _utName[n], _utBuf, 600u, &len, &outcome));
+        if (SSFFSReadFile(&_utVol, _utName[1u - n], _utBuf, 600u, &len, &outcome) == false)
+        {
+            UT_CHECK(outcome == SSF_FS_OUTCOME_CORRUPT);
+            /* Written again, it is good */
+            UT_CHECK(_UTWrite(1u - n, st.ver[1u - n], &outcome) &&
+                     (outcome == SSF_FS_OUTCOME_OK));
+        }
+        UT_CHECK(_UTHas(&st));
         _UTGoOn(st);
     }
 

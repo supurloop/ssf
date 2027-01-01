@@ -4,7 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -401,7 +401,6 @@ static bool _SSFFSRun(const SSFFSVol_t *
+@@ -399,7 +399,6 @@ static bool _SSFFSRun(const SSFFSVol_t *
          else if (piece->from == SSF_FS_FROM_FLASH)
          { isGood = SSF_FS_PORT_READ(vol->ctx, piece->offset + done, work, n); }
  #if SSF_FS_ENABLE_ENCRYPTION == 1

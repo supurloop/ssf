@@ -4,7 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -744,7 +744,7 @@ static SSFFSOutcome_t _SSFFSMakeChange(S
+@@ -737,7 +737,7 @@ static SSFFSOutcome_t _SSFFSMakeChange(S
  
      SSF_REQUIRE((vol != NULL) && (chg != NULL));
  

@@ -4,7 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -832,7 +832,6 @@ static SSFFSOutcome_t _SSFFSReadDir(SSFF
+@@ -825,7 +825,6 @@ static SSFFSOutcome_t _SSFFSReadDir(SSFF
          (SSF_FS_PORT_READ(vol->ctx, at + raw.length, tail, sizeof(tail)) == false))
      { return SSF_FS_OUTCOME_DEVICE; }
      /* A cut Format can leave any part of a directory: without its CRC it says nothing */

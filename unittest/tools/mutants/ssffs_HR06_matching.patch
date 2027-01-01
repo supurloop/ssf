@@ -4,7 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -577,7 +577,7 @@ static bool _SSFFSIsMatching(const SSFFS
+@@ -571,7 +571,7 @@ static bool _SSFFSIsMatching(const SSFFS
  {
      SSF_REQUIRE((a != NULL) && (b != NULL));
  

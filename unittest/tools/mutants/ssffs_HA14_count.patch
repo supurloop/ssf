@@ -4,7 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -837,7 +837,6 @@ static SSFFSOutcome_t _SSFFSReadDir(SSFF
+@@ -830,7 +830,6 @@ static SSFFSOutcome_t _SSFFSReadDir(SSFF
          (buf[6] != SSF_FS_PROGRAM_UNIT) || (buf[7] != SSF_FS_NAME_MAX_LEN) ||
          (_SSFFSGet(&buf[8], 4) != SSF_FS_SECTOR_SIZE) ||
          (_SSFFSGet(&buf[12], 2) != vol->sectorCount)) return SSF_FS_OUTCOME_MISMATCH;

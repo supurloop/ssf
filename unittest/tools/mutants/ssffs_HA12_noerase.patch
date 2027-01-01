@@ -4,7 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -628,7 +628,7 @@ static bool _SSFFSErase(const SSFFSVol_t
+@@ -621,7 +621,7 @@ static bool _SSFFSErase(const SSFFSVol_t
      SSF_REQUIRE((vol != NULL) && (h < SSF_FS_HALVES) && (size <= _SSFFSHalfSize(vol)));
  
      base = h * _SSFFSHalfSize(vol);

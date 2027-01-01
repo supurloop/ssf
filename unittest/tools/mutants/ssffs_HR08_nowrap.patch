@@ -4,10 +4,10 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -964,7 +964,7 @@ static SSFFSOutcome_t _SSFFSChooseHalf(S
-         { if (_SSFFSReadDir(vol, h) != result[h]) why = SSF_FS_OUTCOME_DEVICE; }
-         return why;
+@@ -949,7 +949,7 @@ static SSFFSOutcome_t _SSFFSChooseHalf(S
      }
+     if ((check[0].isDir == false) && (check[1].isDir == false))
+     { return _SSFFSWhyNone(result); }
 -    vol->half = _SSFFSIsSecondBetter(check, generation[1] - generation[0]) ? 1u : 0u;
 +    vol->half = _SSFFSIsSecondBetter(check, (generation[1] > generation[0]) ? 1u : 0) ? 1u : 0u;
      vol->isMatching = (generation[0] == generation[1]) && (crc[0] == crc[1]) &&

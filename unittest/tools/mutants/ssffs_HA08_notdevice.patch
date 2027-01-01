@@ -4,7 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -952,7 +952,6 @@ static SSFFSOutcome_t _SSFFSChooseHalf(S
+@@ -944,7 +944,6 @@ static SSFFSOutcome_t _SSFFSChooseHalf(S
          if ((result[h] == SSF_FS_OUTCOME_OK) || (result[h] == SSF_FS_OUTCOME_KEY))
          {
              _SSFFSCheckHalf(vol, h, SSF_FS_MAX_FILES, &check[h]);

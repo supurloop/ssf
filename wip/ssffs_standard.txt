@@ -3,8 +3,7 @@ ssffs (TWO MIRRORED HALVES): STANDARD
 =====================================================================================================
 Date       : 2026-12-31, branch mqtt
 Status     : APPROVED by the owner 2026-12-31, the HQ entries included. The code is written. What
-             writing and testing it changed here is listed under AMENDMENTS at the end: those are
-             PROPOSED and wait for the owner.
+             writing and testing it changed here is listed under AMENDMENTS at the end.
 Purpose    : what the new ssffs is, what it promises and what it does not. The code, the docs and the
              tests are judged against this file; where they differ, they are to change.
 Replaces   : the AR and AS entries of wip/fs_fsr_assurance_spec.txt (the old spec), and its C, P, F,
@@ -53,20 +52,19 @@ HR02 Parts of a half, from its start, each padded with zeros to the program unit
 
 HR03 Choosing a half. One routine reads both halves and ranks them. First difference wins:
        1  whole before not whole
-       2  for a WriteFile or Remove: whole but for the file it replaces or removes, before not
-       3  marked before not marked
-       4  newer generation before older
-       5  half 0 before half 1
+       2  marked before not marked
+       3  newer generation before older
+       4  half 0 before half 1
      Without a valid directory a half does not take part. Mount, each change and Repair all use this
      routine; there is no other recovery code. Between Mounts the directory in RAM is the truth: a
-     half with another one counts as not whole, whatever its generation (amended, AM1).
+     half with another one counts as not whole, whatever its generation (AM7).
 
 HR04 Order of a change, always the same. The chosen half is the source.
        1  erase the target's sectors that the new contents need
        2  program the files, then the directory with generation + 1, and check it all (HR06)
        3  program the target's confirm mark and read it back        <- the change is made here
        4  do 1 to 3 on the source half, with the target's bytes
-     Because of HR03.5 half 1 is always written first when the halves match. Both the mark and the
+     Because of HR03.4 half 1 is always written first when the halves match. Both the mark and the
      fixed order are needed: without either, one cut with a weak bit can lose every file (model, HT10).
 
 HR05 Not matching. If the halves do not match, a WriteFile of stored content, a Remove of an absent
@@ -161,8 +159,7 @@ HP01 Geometry. Sector size and program unit are the device's, or a whole multipl
      16). The same sectorCount at Format and Mount.
 HP02 READ returns false for any read that did not deliver the stored data, never stale or partial data
      as success. Uncorrectable ECC returns false; it does not trap or reset.
-HP03 PROGRAM splits at page boundaries. PROGRAM and ERASE return only when done. A program never
-     crosses the end of a sector, nor a multiple of SSF_FS_WORK_BUF_SIZE in the region (AM2).
+HP03 PROGRAM splits at page boundaries. PROGRAM and ERASE return only when done.
 HP04 The port feeds the watchdog while it waits. One sector erase can take seconds, and one call can
      make up to sectorCount erases in a row (HN03).
 HP05 The port changes flash only inside the requested range, nothing else writes the region, and the
@@ -218,9 +215,9 @@ HA06 Damaged content is never returned as good. CRC on every read; encrypted fil
      flipped bit is always found. Breaks it: true with bytes never written. Test HT03, HT04.
 HA07 Mount writes nothing, and a failed Mount leaves the volume object all zero.
      Under all. Breaks it: one program or erase. Test HT01, HT06.
-HA08 Flash that does not answer is not blank. If no directory is found and a READ failed, or a second
-     look at both halves finds another answer, Mount and Format return DEVICE and nothing is written.
-     If one half only does not answer, the other serves, with DEGRADED (AM3).
+HA08 Flash that does not answer is not blank. If neither half can be read, Mount and Format return
+     DEVICE and nothing is written. If one half only cannot, the other serves, with DEGRADED.
+     Limit: HN06, a bad read when only one half is good.
      Under HF06. Breaks it: NOT_FORMATTED with every read failing. Test HT04.
 HA09 Format is all or nothing over a volume of the same geometry: after a cut, the old volume or the
      new empty one; once Format returned true the old one never returns.
@@ -279,8 +276,10 @@ HN05 Weak bits with a second cut. A cut, then another cut before any change or R
 HN06 Two other faults. Between a cut or DEGRADED and the next complete change, one copy is all there is:
      decay in it can lose a file, or go back to the state before. Two decay events that hit the same
      file in both halves lose that file. If they hit different files, one in each half, both still read,
-     but the next change keeps only one of them and the other then reads CORRUPT. Writing or
-     removing either of the two files first loses neither of them (HR03.2).
+     but the next change keeps only one of them and the other then reads CORRUPT.
+     That holds also when the change writes one of the two files: the other can be lost (AM1). And if
+     the one good half reads wrong, or not at all, during a Mount, that can fail for any reason,
+     NOT_FORMATTED included, and a Format then loses every file (AM3).
 HN07 Unreadable file (flash with ECC). If part of a file cannot be read at all in the chosen half, and
      the other half is not whole either, changes to other files return DEVICE until that file is written
      or removed: a brief failure cannot be told from a lasting one. On NOR without ECC a decayed bit
@@ -289,8 +288,10 @@ HN08 Attacker. Names, lengths and equal content are visible; old content stays o
      A whole older image is genuine, and so is another volume's under the same key. Files can always be
      destroyed. A keyless Mount cannot tell a forged unencrypted volume. AES uses lookup tables.
 HN09 A build of other geometry formats over the old volume without HA09's promise.
-HN10 SETTLED. Over ssfnand one decay event reaches a page or a block. Each sector there has a NAND
-     block of its own, so it is in one half only and HA04 holds (AM6).
+HN10 Over ssfnand HA04 holds for one decay event there, a page (NF07 of its standard), and for a
+     whole block that holds data: each sector has a NAND block of its own, so it is in one half only.
+     Limit: the block with ssfnand's map. Both copies of its last change are in it: with the whole
+     block lost an older map counts, and files read older, with true, or are gone (AM6).
 
 =====================================================================================================
 HT  TEST EVIDENCE
@@ -335,15 +336,21 @@ As before (decision 28 of the old spec): permanent loss, a removed file back, or
 after one cut or one fault in ordinary use blocks a release. Anything that needs two is an HN entry.
 
 =====================================================================================================
-AMENDMENTS (2026-12-31, found while writing the code; PROPOSED)
+AMENDMENTS (found while writing the code; each DECIDED by the owner 2027-01-01)
 =====================================================================================================
-AM1  HR03, one rank more. With a different file damaged in each half, a write of one of them could take
-     the half with the other one damaged, and then erase its last good copy. Found by the unit test.
-AM2  HP03. So a port whose page is the work buffer's size, or a multiple, need not split.
-AM3  HA08. One half that cannot be read, in Mount, is the case the second half is for. The second look
-     is for wrong reads, which say nothing: one could make a good volume look blank.
-AM4  HA18, HQ6. The stack is more than HQ6 says: with encryption the peak is 4.5 KB, before 2.9 KB.
-     Format's own volume object takes 1.4 KB at 32 files. Flash is 5.4 to 6.3 KB, before 22.2 to 24.6.
-AM5  HA24. Stored content is compared with new content by its tag, after encryption; that compare can
-     stop early and shows nothing that the flash does not.
-AM6  HN10. Settled from ssfnand's layout.
+AM1  NOT TAKEN: a further rank in HR03, so that with a different file damaged in each half a write of
+     one of them keeps the other. It takes two faults; HN06 declares it.
+AM2  NOT TAKEN: programs that never cross a multiple of the work buffer, so that a port need not split
+     them at pages. HP03 stands. They still stay in one sector, as ssfnand traps any other.
+AM3  NOT TAKEN: a second look at both halves before NOT_FORMATTED. It takes two faults; HN06 declares
+     it. HA08 is worded for what one fault can do: one unreadable half is no reason for DEVICE, or a
+     cut first Format could leave flash that can never be formatted.
+AM4  TAKEN: HA18, HQ6. The stack is more than HQ6 says: with encryption the peak is 4.5 KB, before 2.9
+     KB. Format's own volume object takes 1.4 KB at 32 files. Flash is 5.4 to 6.3 KB, before 22.2 to
+     24.6. The owner: a stack of a few KB is no problem, least of all during initialization.
+AM5  TAKEN: HA24. Stored content is compared with new content by its tag, after encryption; that compare
+     can stop early and shows nothing that the flash does not.
+AM6  TAKEN, as far as it holds: HN10. Tested with each page and each block lost. The test showed that
+     the block with ssfnand's map is an exception; ssfnand is frozen, so it is a limit.
+AM7  TAKEN: HR03, its last sentence. Between Mounts the directory in RAM is the truth: a half that holds
+     another directory is not the volume's last state.

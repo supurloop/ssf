@@ -4,7 +4,7 @@ Caught-by: fsresources
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -985,6 +985,10 @@ bool SSFFSFormat(void *ctxOpt, uint16_t
+@@ -970,6 +970,10 @@ bool SSFFSFormat(void *ctxOpt, uint16_t
      SSFFSVol_t vol;
      SSFFSOutcome_t outcome;
      uint32_t generation = 0;

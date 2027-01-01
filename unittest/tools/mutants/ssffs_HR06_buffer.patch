@@ -4,7 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -649,7 +649,7 @@ static bool _SSFFSStore(const SSFFSVol_t
+@@ -642,7 +642,7 @@ static bool _SSFFSStore(const SSFFSVol_t
  
      /* The compare produces the bytes again: one bad read of a source must not be stored */
      return _SSFFSRun(vol, piece, SSF_FS_OP_PROGRAM, at, NULL) &&

@@ -4,7 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1371,7 +1371,8 @@ bool SSFFSRemove(SSFFSVol_t *vol, const
+@@ -1356,7 +1356,8 @@ bool SSFFSRemove(SSFFSVol_t *vol, const
      outcome = _SSFFSRemoveBody(vol, nameStr);
      SSF_FS_WIPE_STACK(vol->encrypted);
      SSF_FS_THREAD_SYNC_RELEASE(vol);

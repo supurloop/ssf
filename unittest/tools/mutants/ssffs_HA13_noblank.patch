@@ -4,7 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -635,7 +635,7 @@ static bool _SSFFSErase(const SSFFSVol_t
+@@ -628,7 +628,7 @@ static bool _SSFFSErase(const SSFFSVol_t
      {
          n = SSF_MIN(end - at, (uint32_t)sizeof(work));
          if ((SSF_FS_PORT_READ(vol->ctx, base + at, work, n) == false) ||

@@ -4,7 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1135,7 +1135,7 @@ static SSFFSOutcome_t _SSFFSReadCopy(con
+@@ -1120,7 +1120,7 @@ static SSFFSOutcome_t _SSFFSReadCopy(con
      if ((ent->length > 0) &&
          (SSF_FS_PORT_READ(vol->ctx, (h * _SSFFSHalfSize(vol)) + _SSFFSFileOffset(vol, idx),
                            bufOut, ent->length) == false)) outcome = SSF_FS_OUTCOME_DEVICE;

@@ -4,7 +4,7 @@ Caught-by: fsresources
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -741,8 +741,10 @@ static void _SSFFSSwapEntry(SSFFSVol_t *
+@@ -734,8 +734,10 @@ static void _SSFFSSwapEntry(SSFFSVol_t *
  static SSFFSOutcome_t _SSFFSMakeChange(SSFFSVol_t *vol, const SSFFSChange_t *chg)
  {
      uint8_t from;

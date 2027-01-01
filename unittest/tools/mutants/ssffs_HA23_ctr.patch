@@ -4,7 +4,7 @@ Caught-by: deadstack
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -412,7 +412,6 @@ static bool _SSFFSRun(const SSFFSVol_t *
+@@ -410,7 +410,6 @@ static bool _SSFFSRun(const SSFFSVol_t *
          else isGood = _SSFFSIsStored(vol, at + done, work, n);
      }
  #if SSF_FS_ENABLE_ENCRYPTION == 1

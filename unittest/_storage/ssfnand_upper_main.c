@@ -4,8 +4,8 @@
 /* ssfnand_upper_main.c                                                                          */
 /* Runs ssffs and ssffsr over the NAND layer with a cut or failure at every NAND op (NAND plan   */
 /* N06) and with read faults (A8-07): bit errors within and past the ECC, read outages, reads    */
-/* that do not correct, and a cut page that is marginal or comes and goes. Built at the program  */
-/* units of ssffs-p1/ssffsr-p1 and of the main unit test binary.                                 */
+/* that do not correct, a cut page that is marginal or comes and goes, and lost blocks. Built at */
+/* the program units of ssffs-p1/ssffsr-p1 and of the main unit test binary.                     */
 /*                                                                                               */
 /* BSD-3-Clause License                                                                          */
 /* Copyright 2026 Supurloop Software LLC                                                         */
@@ -110,6 +110,8 @@
 #define NUP_FSR_TASK (4u)
 #define NUP_NAND_TASK (5u)
 #define NUP_REMOUNT (6u)
+
+#define NUP_SIM_PAGE_TORN (0x02u)      /* SSF_NAND_SIM_PAGE_TORN of ssfnandsim.c */
 
 typedef struct
 {
@@ -1223,6 +1225,45 @@ static uint32_t _NUPRunLostPage(uint32_t x, uint8_t cw)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* A block past the ECC: at snapshot A every used page of block b turns unreadable. It is in one  */
+/* half of ssffs at most, so after a new mount of all every file reads as the model (ssffs.md, on  */
+/* SLC NAND). Returns false, with nothing checked, for a block with no data and for the one that   */
+/* holds the layer's map: both copies are there, and without them an older map counts.             */
+/* --------------------------------------------------------------------------------------------- */
+static bool _NUPRunLostBlock(uint32_t b)
+{
+    SSFNANDGeometry_t geo;
+    SSFFSOutcome_t outcome;
+    uint32_t x;
+    uint32_t n = 0;
+
+    _NUPRestore(&_nupSnapA, _nupMemA);
+    _NUPMount();
+    if (b == _nupNand.mapBlock) return false;
+    for (x = b * NUP_PPB; x < ((b + 1u) * NUP_PPB); x++)
+    {
+        if (_NUPIsErased(x)) continue;
+        _nupSim.pageState[x] |= NUP_SIM_PAGE_TORN;
+        n++;
+    }
+    if (n == 0) return false;
+    _NUPLooseFiles();
+    SSFFSUnmount(&_nupFS);
+    SSFFSRUnmount(&_nupFSR);
+    SSFNANDUnmount(&_nupNand);
+    _NUPGeometry(&geo);
+    SSF_ASSERT(SSFNANDMount(&_nupNand, &_nupSim, &geo, _nupParts, 2));
+    SSF_ASSERT(SSFFSMount(&_nupFS, SSFNANDGetPart(&_nupNand, 0), NUP_FS_SECTORS,
+                          _nupIsKeyed ? _nupKey : NULL, _nupIsKeyed ? sizeof(_nupKey) : 0,
+                          &outcome));
+    _NUPLooseFiles();
+    /* Repair makes the second copy again */
+    SSF_ASSERT(SSFFSRepair(&_nupFS, &outcome) && (outcome != SSF_FS_OUTCOME_DEGRADED));
+    _NUPLooseFiles();
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Loses each page of a fresh device in turn. One holds the only header of ssffsr: the log is    */
 /* NOT_FORMATTED then, Format makes it again, and all runs on (C9-16).                           */
 /* --------------------------------------------------------------------------------------------- */
@@ -1249,6 +1290,7 @@ static uint32_t _NUPRunFaults(bool isKeyed)
     uint32_t lost = 0;
     uint32_t acked = 0;
     uint32_t flips = 0;
+    uint32_t blocks = 0;
 
     _NUPFresh(isKeyed);
     _nupRng = 2026u;
@@ -1273,12 +1315,13 @@ static uint32_t _NUPRunFaults(bool isKeyed)
             lost++;
             acked += r;
         }
+        for (r = 0; r < NUP_BLOCKS; r++) { if (_NUPRunLostBlock(r)) blocks++; }
         if (_nupSnapB.ops == UINT32_MAX) break;
         _nupSnapA = _nupSnapB;
         memcpy(_nupMemA, _nupMemB, NUP_MEM);
     }
     SSF_ASSERT((pages > (n / 4u)) && (outages > 0) && (lost > 0) && (acked > lost) &&
-               (flips > 0));
+               (flips > 0) && (blocks > seg));
     return n;
 }
 

@@ -4,7 +4,7 @@ Caught-by: unit
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -752,7 +752,6 @@ static SSFFSOutcome_t _SSFFSMakeChange(S
+@@ -745,7 +745,6 @@ static SSFFSOutcome_t _SSFFSMakeChange(S
      /* Did the first half fail? Then nothing was changed, and RAM goes back */
      if (_SSFFSWriteHalf(vol, SSF_FS_OTHER(from), chg) == false)
      {

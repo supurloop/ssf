@@ -1,0 +1,15 @@
+Control: The promise counts the two sectors that hold no files.
+Entry: LA11
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -756,7 +756,7 @@
+ 
+     SSF_REQUIRE(vol != NULL);
+ 
+-    promise = (((uint32_t)vol->sectorCount - SSF_FS_IDLE_SECTORS) / 2u) * SSF_FS_COST_ONE;
++    promise = (((uint32_t)vol->sectorCount) / 2u) * SSF_FS_COST_ONE;
+     for (i = 0; i < SSF_FS_MAX_FILES; i++)
+     {
+         if ((vol->entry[i].name[0] != 0) && (&vol->entry[i] != skipOpt))

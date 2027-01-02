@@ -1,0 +1,14 @@
+Control: The counter state of a record is not zeroed.
+Entry: LA24
+Caught-by: deadstack
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -565,7 +565,6 @@
+         if (isGood && isProgram) isGood = SSF_FS_PORT_PROGRAM(vol->ctx, offset + at, work, n);
+     }
+ #if SSF_FS_ENABLE_ENCRYPTION == 1
+-    if (vol->encrypted && (dataOpt != NULL)) SSFAESSIVCTRDeInit(&ctr);
+ #endif
+     _SSFFSWipe(work, sizeof(work));
+     if (isProgram == false) rec->crc = crc;

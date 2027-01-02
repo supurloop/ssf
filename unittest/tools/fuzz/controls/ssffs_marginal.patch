@@ -1,23 +1,19 @@
-Control: The confirm mark is read until two reads agree, trapping after three: HA14 under F07; mode 2 aborts.
+Control: A record header is read twice and the reads must agree: LA14 under F07; mode 2 aborts.
 Harness: ssffs
 Expect: SSF assertion .*\(accidental damage\)
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -519,9 +519,16 @@
- static bool _SSFFSIsMarked(const SSFFSVol_t *vol, uint8_t h)
- {
-     uint8_t unit[SSF_FS_PROGRAM_UNIT];
-+    uint8_t again[SSF_FS_PROGRAM_UNIT];
-+    uint32_t markAt;
-+    uint8_t tries;
- 
-     SSF_REQUIRE((vol != NULL) && (h < SSF_FS_HALVES));
- 
-+    markAt = (h * _SSFFSHalfSize(vol)) + SSF_FS_MARK_OFFSET(vol->fileCount);
-+    for (tries = 0; SSF_FS_PORT_READ(vol->ctx, markAt, unit, sizeof(unit)) &&
-+                    SSF_FS_PORT_READ(vol->ctx, markAt, again, sizeof(again)) &&
-+                    (memcmp(unit, again, sizeof(unit)) != 0); tries++) SSF_ASSERT(tries < 1u);
-     return SSF_FS_PORT_READ(vol->ctx, (h * _SSFFSHalfSize(vol)) +
-                             SSF_FS_MARK_OFFSET(vol->fileCount), unit, sizeof(unit)) &&
-            _SSFFSIsAll(unit, sizeof(unit), 0);
+@@ -368,8 +368,12 @@
+     if (((offset % SSF_FS_S) + SSF_FS_REC_HDR_SIZE) > SSF_FS_S) return SSF_FS_IS_BAD;
+     for (tries = 0; (tries < 2u) && (is != SSF_FS_IS_GOOD); tries++)
+     {
++        uint8_t again[SSF_FS_REC_HDR_BYTES];
++
+         if (_SSFFSRead(vol, offset, h, sizeof(h)) == false) is = SSF_FS_IS_UNREAD;
+         else is = _SSFFSRecParse(h, offset % SSF_FS_S, recOut);
++        SSF_ASSERT((_SSFFSRead(vol, offset, again, sizeof(again)) == false) ||
++                   (is == SSF_FS_IS_UNREAD) || (memcmp(h, again, sizeof(h)) == 0));
+     }
+     return is;
+ }

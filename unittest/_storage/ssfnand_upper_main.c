@@ -46,38 +46,41 @@
 /* Geometry: 4 KB virtual sectors at program unit 16 on small-page SLC (512 B x 32), the 64 KB   */
 /* sectors of the program unit 1 build on large pages (2 KB x 64). A sector takes one page for   */
 /* each program of up to a page's payload (ssfnand.md, the page budget), so the volumes are      */
-/* built to fit (ssfnand_upper.h): SSF_FS_WORK_BUF_SIZE is the payload, SSF_FSR_WORK_BUF_SIZE    */
-/* holds a whole record, and the records of this stream are long enough for a sector's pages to  */
-/* hold them.                                                                                    */
+/* built to fit (ssfnand_upper.h): SSF_FS_WORK_BUF_SIZE is the payload, SSF_FS_SECTOR_PROGRAMS   */
+/* the pages a block has for its sector, SSF_FSR_WORK_BUF_SIZE holds a whole record, and the     */
+/* records of this stream are long enough for a sector's pages to hold them.                     */
 /* --------------------------------------------------------------------------------------------- */
 #if SSF_FSR_SECTOR_SIZE <= 4096u
 #define NUP_PAGE SSF_NAND_UPPER_PAGE
 #define NUP_SPARE (16u)
-#define NUP_PPB (32u)
+#define NUP_PPB SSF_NAND_UPPER_PAGES
 #define NUP_CODEWORDS (1u)
 #define NUP_REC_MIN (200u)
 #define NUP_REC_MAX SSF_NAND_UPPER_RECORD
-#define NUP_STRIDE_DEFAULT (13u)
-#define NUP_FAULT_STRIDE_DEFAULT (31u)
-#define NUP_FAULT_FIRST_DEFAULT (29u)
-#define NUP_OUTAGE_STRIDE_DEFAULT (211u)
-#define NUP_PAGE_STRIDE_DEFAULT (13u)
+#define NUP_STRIDE_DEFAULT (3u)
+#define NUP_FAULT_STRIDE_DEFAULT (7u)
+#define NUP_FAULT_FIRST_DEFAULT (5u)
+#define NUP_OUTAGE_STRIDE_DEFAULT (53u)
+#define NUP_PAGE_STRIDE_DEFAULT (5u)
+#define NUP_NAND_OPS_MIN (400u)        /* NAND programs and erases of the stream, at least */
 #else
 #define NUP_PAGE SSF_NAND_UPPER_PAGE
 #define NUP_SPARE (64u)
-#define NUP_PPB (64u)
+#define NUP_PPB SSF_NAND_UPPER_PAGES
 #define NUP_CODEWORDS (4u)
 #define NUP_REC_MIN (1100u)
 #define NUP_REC_MAX (SSF_NAND_UPPER_RECORD - 4u)
-#define NUP_STRIDE_DEFAULT (61u)
-#define NUP_FAULT_STRIDE_DEFAULT (166u)
-#define NUP_FAULT_FIRST_DEFAULT (65u)
-#define NUP_OUTAGE_STRIDE_DEFAULT (2003u)
-#define NUP_PAGE_STRIDE_DEFAULT (37u)
+#define NUP_STRIDE_DEFAULT (1u)
+#define NUP_FAULT_STRIDE_DEFAULT (3u)
+#define NUP_FAULT_FIRST_DEFAULT (0u)
+#define NUP_OUTAGE_STRIDE_DEFAULT (101u)
+#define NUP_PAGE_STRIDE_DEFAULT (19u)
+#define NUP_NAND_OPS_MIN (100u)
 #endif
 #define NUP_PAYLOAD (NUP_PAGE - SSF_NAND_HEADER_SIZE)
-#if SSF_FS_WORK_BUF_SIZE != NUP_PAYLOAD
-#error Build ssffs on ssfnand with SSF_FS_WORK_BUF_SIZE at the payload of a page.
+#if (SSF_FS_WORK_BUF_SIZE != NUP_PAYLOAD) || (SSF_FS_SECTOR_PROGRAMS != (NUP_PPB - 2u))
+#error Build ssffs on ssfnand with SSF_FS_WORK_BUF_SIZE at the payload of a page and
+#error SSF_FS_SECTOR_PROGRAMS at the pages of a block but two.
 #endif
 #if (SSF_FSR_WORK_BUF_SIZE < (NUP_REC_MAX + 64u)) || (NUP_REC_MAX > SSF_FSR_MAX_RECORD)
 #error Build ssffsr on ssfnand with SSF_FSR_WORK_BUF_SIZE at a whole record or more.
@@ -106,7 +109,7 @@
 #ifndef NUP_PAGE_STRIDE
 #define NUP_PAGE_STRIDE NUP_PAGE_STRIDE_DEFAULT
 #endif
-#define NUP_FS_SECTORS (4u)
+#define NUP_FS_SECTORS (8u)
 #define NUP_FSR_SECTORS (3u)
 /* A block for each sector, the 2 the layer needs more, and 4: one is marked bad, one is worn */
 #define NUP_BLOCKS (NUP_FS_SECTORS + NUP_FSR_SECTORS + 2u + 4u)
@@ -121,7 +124,7 @@
 /* Stream op kinds */
 #define NUP_WRITE (0u)
 #define NUP_REMOVE (1u)
-#define NUP_REPAIR (2u)
+#define NUP_FS_TASK (2u)
 #define NUP_APPEND (3u)
 #define NUP_FSR_TASK (4u)
 #define NUP_NAND_TASK (5u)
@@ -177,6 +180,8 @@ static uint32_t _nupRng;
 static bool _nupPresent[NUP_FILES];
 static uint16_t _nupFileLen[NUP_FILES];
 static uint16_t _nupFileTag[NUP_FILES];
+static uint16_t _nupOpLen[NUP_OPS];    /* What write op i wrote, 0 if none: its length, its file */
+static uint8_t _nupOpFile[NUP_OPS];
 static uint16_t _nupRecLen[NUP_OPS + NUP_TAIL];
 static uint32_t _nupRecCount;
 static uint32_t _nupRecOldest;
@@ -340,9 +345,7 @@ static void _NUPCheckFile(uint8_t f, bool isAlt, bool present, uint16_t len, uin
     bool isOther = false;
 
     isRead = SSFFSReadFile(&_nupFS, _NUPName(f), _nupBuf, sizeof(_nupBuf), &readLen, &outcome);
-    SSF_ASSERT(isRead ? ((outcome == SSF_FS_OUTCOME_OK) ||
-                         (outcome == SSF_FS_OUTCOME_DEGRADED)) :
-                        (outcome == SSF_FS_OUTCOME_NOT_FOUND));
+    SSF_ASSERT(isRead ? (outcome == SSF_FS_OUTCOME_OK) : (outcome == SSF_FS_OUTCOME_NOT_FOUND));
     _NUPFill(_nupFileTag[f], _nupFileLen[f]);
     isModel = (isRead == _nupPresent[f]) &&
               ((isRead == false) ||
@@ -442,7 +445,7 @@ static void _NUPNextOp(uint32_t i, NUPOp_t *opOut)
         opOut->len = (uint16_t)(1u + (_NUPRand() % NUP_FILE_MAX));
     }
     else if (k < 9u) opOut->kind = NUP_REMOVE;
-    else if (k < 10u) opOut->kind = NUP_REPAIR;
+    else if (k < 10u) opOut->kind = NUP_FS_TASK;
     else if (k < 17u)
     {
         opOut->kind = NUP_APPEND;
@@ -467,6 +470,8 @@ static bool _NUPRunOp(uint32_t i, const NUPOp_t *op)
     {
     case NUP_WRITE:
         _NUPFill(i, op->len);
+        _nupOpLen[i] = op->len;
+        _nupOpFile[i] = op->file;
         isOK = SSFFSWriteFile(&_nupFS, _NUPName(op->file), _nupData, op->len, &fo);
         _nupIsAcked = isOK;
         if (isOK)
@@ -482,10 +487,13 @@ static bool _NUPRunOp(uint32_t i, const NUPOp_t *op)
         _nupIsAcked = isOK;
         if (isOK) _nupPresent[op->file] = false;
         else SSF_ASSERT(fo == SSF_FS_OUTCOME_DEVICE);
+        SSF_ASSERT((isOK == false) || (fo == SSF_FS_OUTCOME_OK) ||
+                   (fo == SSF_FS_OUTCOME_NOT_FOUND));
         return isOK;
-    case NUP_REPAIR:
-        _nupIsAcked = SSFFSRepair(&_nupFS, NULL);
-        return _nupIsAcked;
+    case NUP_FS_TASK:
+        /* ssffs has no task: the op stays in the stream, which keeps its other ops as they were */
+        _nupIsAcked = true;
+        return true;
     case NUP_APPEND:
         _NUPFill(_nupRecCount, op->len);
         _nupRecLen[_nupRecCount] = op->len;
@@ -783,8 +791,7 @@ static bool _NUPRunOutage(uint32_t rel, uint32_t count)
             isOK = _NUPTryMount(&fo, &ro);
             SSF_ASSERT(isOK || (((ro == SSF_FSR_OUTCOME_DEVICE) ||
                                  (ro == SSF_FSR_OUTCOME_NOT_FORMATTED)) &&
-                                ((fo == SSF_FS_OUTCOME_DEVICE) || (fo == SSF_FS_OUTCOME_OK) ||
-                                 (fo == SSF_FS_OUTCOME_DEGRADED))));
+                                ((fo == SSF_FS_OUTCOME_DEVICE) || (fo == SSF_FS_OUTCOME_OK))));
         }
         else isOK = _NUPRunOp(i, &op);
 
@@ -826,14 +833,57 @@ static bool _NUPIsErased(uint32_t x)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Lost page history: every file reads as the model. One lost page is in one half of ssffs at     */
-/* most, as each sector has a NAND block of its own (ssffs.md, on SLC NAND).                      */
+/* Checks every file against the model.                                                          */
 /* --------------------------------------------------------------------------------------------- */
-static void _NUPLooseFiles(void)
+static void _NUPModelFiles(void)
 {
     uint8_t f;
 
     for (f = 0; f < NUP_FILES; f++) _NUPCheckFile(f, false, false, 0, 0);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Lost page history: checks the files as mounted; returns how many are not as the model. A file */
+/* whose record a lost page held does not read (CORRUPT, DEVICE, AUTH_FAIL keyed), is gone, or   */
+/* reads as an earlier write of it had it; one that was removed may be back so. None reads what  */
+/* was never written to it (ssffs.md, bit decay; wip/ssffs_standard.txt LN01, LN02).             */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _NUPLooseFiles(void)
+{
+    SSFFSOutcome_t outcome;
+    size_t readLen;
+    uint32_t hurt = 0;
+    uint32_t i;
+    uint8_t f;
+
+    for (f = 0; f < NUP_FILES; f++)
+    {
+        readLen = 0;
+        if (SSFFSReadFile(&_nupFS, _NUPName(f), _nupBuf, sizeof(_nupBuf), &readLen, &outcome) ==
+            false)
+        {
+            SSF_ASSERT((outcome == SSF_FS_OUTCOME_NOT_FOUND) ||
+                       (outcome == SSF_FS_OUTCOME_CORRUPT) ||
+                       (outcome == SSF_FS_OUTCOME_DEVICE) ||
+                       (_nupIsKeyed && (outcome == SSF_FS_OUTCOME_AUTH_FAIL)));
+            if ((outcome != SSF_FS_OUTCOME_NOT_FOUND) || _nupPresent[f]) hurt++;
+            continue;
+        }
+        SSF_ASSERT(outcome == SSF_FS_OUTCOME_OK);
+        _NUPFill(_nupFileTag[f], _nupFileLen[f]);
+        if (_nupPresent[f] && (readLen == _nupFileLen[f]) &&
+            (memcmp(_nupBuf, _nupData, readLen) == 0)) continue;
+        /* Not the model's: then what an earlier write of this file wrote */
+        hurt++;
+        for (i = 0; i < NUP_OPS; i++)
+        {
+            if ((_nupOpLen[i] != readLen) || (_nupOpFile[i] != f)) continue;
+            _NUPFill(i, readLen);
+            if (memcmp(_nupBuf, _nupData, readLen) == 0) break;
+        }
+        SSF_ASSERT(i < NUP_OPS);
+    }
+    return hurt;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -882,11 +932,12 @@ static void _NUPLooseRecords(void)
 }
 
 static uint32_t _nupReformats;   /* Times _NUPLooseMount() formatted ssffsr again */
+static uint32_t _nupFormats;     /* Times a lost block left ssffs with no header */
 
 /* --------------------------------------------------------------------------------------------- */
-/* Lost page history: mounts all again. The layer and ssffs mount; ssffsr may report             */
-/* NOT_FORMATTED where the page held its only header (ssffsr.md, on SLC NAND) and is then        */
-/* formatted, with no record left.                                                               */
+/* Lost page history: mounts all again. The layer and ssffs mount, as a sector of ssffs has its  */
+/* header in two pages; ssffsr may report NOT_FORMATTED where the page held its only header      */
+/* (ssffsr.md, on SLC NAND) and is then formatted, with no record left.                          */
 /* --------------------------------------------------------------------------------------------- */
 static void _NUPLooseMount(void)
 {
@@ -897,7 +948,7 @@ static void _NUPLooseMount(void)
     size_t keyLen = _nupIsKeyed ? sizeof(_nupKey) : 0;
 
     if (_NUPTryMount(&fo, &ro)) return;
-    SSF_ASSERT((fo == SSF_FS_OUTCOME_OK) || (fo == SSF_FS_OUTCOME_DEGRADED));
+    SSF_ASSERT(fo == SSF_FS_OUTCOME_OK);
     SSF_ASSERT(ro == SSF_FSR_OUTCOME_NOT_FORMATTED);
     _nupReformats++;
     _NUPGeometry(&geo);
@@ -939,10 +990,10 @@ static uint32_t _NUPShadow(bool isCheck)
 /* --------------------------------------------------------------------------------------------- */
 /* A cut page that is lost later (SSF_NAND_SIM_CUT_MARGINAL, then SSFNANDSimAge): a cut at NAND   */
 /* program/erase op rel of the segment leaves a page that reads good at the next mount, and bad  */
-/* from lag ops after it. The cut op's file reads as before or after it, at each read one or the */
-/* other until it is written again, and every other file as the model; records may be lost with  */
-/* the page, none reads wrong (ssffsr.md, on SLC NAND). Returns false if the segment has no such */
-/* op.                                                                                           */
+/* from lag ops after it. Until then the cut op's file reads as before or after it and every     */
+/* other file as the model. From then on one file, and records, may be lost with the page        */
+/* (ssffs.md and ssffsr.md, on SLC NAND); none reads wrong. Returns false if the segment has no  */
+/* such op.                                                                                      */
 /* --------------------------------------------------------------------------------------------- */
 static bool _NUPRunAged(uint32_t rel, uint32_t lag)
 {
@@ -969,13 +1020,15 @@ static bool _NUPRunAged(uint32_t rel, uint32_t lag)
             if (((op.kind == NUP_WRITE) || (op.kind == NUP_REMOVE)) && (op.file == file))
             { isWritten = true; }
         }
-        else if (op.kind == NUP_APPEND) (void)_NUPRunOp(i, &op);
-        if (isWritten) _NUPLooseFiles();
+        else (void)_NUPRunOp(i, &op);
+        if (n >= lag) SSF_ASSERT(_NUPLooseFiles() <= 1u);
+        else if (isWritten) _NUPModelFiles();
         else _NUPStruckFiles();
         _NUPLooseRecords();
     }
     _NUPLooseMount();
-    if (isWritten) _NUPLooseFiles();
+    if (n > lag) SSF_ASSERT(_NUPLooseFiles() <= 1u);
+    else if (isWritten) _NUPModelFiles();
     else _NUPStruckFiles();
     _NUPLooseRecords();
     return true;
@@ -985,8 +1038,8 @@ static bool _NUPRunAged(uint32_t rel, uint32_t lag)
 /* One read that does not correct (SSFNANDSimReadFaultAt): at snapshot A, for every              */
 /* NUP_PAGE_STRIDE-th page from first, one such read of it, in a call or in the mount after it.  */
 /* The layer gives no byte of that page for the rest of the session (ssfnand.md, unreadable      */
-/* data): every file still reads as the model, no record reads wrong, and after the next mount   */
-/* of all nothing is lost. Returns the number of such reads made.                                */
+/* data): one file at most does not read as the model, no record reads wrong, and after the next */
+/* mount of all nothing is lost. Returns the number of such reads made.                          */
 /* --------------------------------------------------------------------------------------------- */
 static uint32_t _NUPRunOneBadRead(uint32_t first)
 {
@@ -1001,10 +1054,10 @@ static uint32_t _NUPRunOneBadRead(uint32_t first)
     {
         SSFNANDSimReadFaultAt(&_nupSim, (uint16_t)(x / NUP_PPB), (uint16_t)(x % NUP_PPB),
                               SSF_NAND_SIM_READ_FAULT_ECC, 1);
-        _NUPLooseFiles();
+        SSF_ASSERT(_NUPLooseFiles() <= 1u);
         _NUPLooseRecords();
         _NUPLooseMount();
-        _NUPLooseFiles();
+        SSF_ASSERT(_NUPLooseFiles() <= 1u);
         _NUPLooseRecords();
         SSFNANDSimReadFaultAt(&_nupSim, 0, 0, SSF_NAND_SIM_READ_FAULT_ECC, 0);
         _NUPMount();
@@ -1015,8 +1068,9 @@ static uint32_t _NUPRunOneBadRead(uint32_t first)
 
 /* --------------------------------------------------------------------------------------------- */
 /* A page past the ECC (SSFNANDSimFlipBit): at snapshot A page x takes one flipped bit more in   */
-/* codeword cw than the ECC corrects. The page is lost whole and may take files and records with */
-/* it, but no byte of a partition and no file or record reads wrong, at once or after a remount; */
+/* codeword cw than the ECC corrects. The page is lost whole and may take one file, and records, */
+/* with it, but no byte of a partition and no file or record reads wrong, at once or after a     */
+/* remount;                                                                                       */
 /* then the segment's ops run, each returns true or an outcome, and the same holds after each    */
 /* and after a last remount. Returns the number of ops acknowledged, UINT32_MAX if the page is   */
 /* erased.                                                                                       */
@@ -1042,7 +1096,7 @@ static uint32_t _NUPRunLostPage(uint32_t x, uint8_t cw)
     }
     (void)_NUPShadow(true);
     _nupIsCut = true;
-    _NUPLooseFiles();
+    SSF_ASSERT(_NUPLooseFiles() <= 1u);
     _NUPLooseRecords();
     do
     {
@@ -1051,27 +1105,32 @@ static uint32_t _NUPRunLostPage(uint32_t x, uint8_t cw)
         else (void)_NUPRunOp(i, &op);
         if (_nupIsAcked) acked++;
         _nupIsAcked = false;
-        _NUPLooseFiles();
+        SSF_ASSERT(_NUPLooseFiles() <= 1u);
         _NUPLooseRecords();
         i++;
     } while ((i < NUP_OPS) && ((i % NUP_EVERY) != 0));
     _NUPLooseMount();
-    _NUPLooseFiles();
+    SSF_ASSERT(_NUPLooseFiles() <= 1u);
     _NUPLooseRecords();
     return acked;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* A block past the ECC: at snapshot A every used page of block b turns unreadable. It is in one  */
-/* half of ssffs at most, so after a new mount of all every file reads as the model (ssffs.md, on  */
-/* SLC NAND). Returns false, with nothing checked, for a block with no data.                       */
+/* A block past the ECC: at snapshot A every used page of block b turns unreadable. To ssffs it  */
+/* is one sector: the files with a record there are lost or read as they were before, and if it  */
+/* held the only header the volume is NOT_FORMATTED and is formatted again. No file reads wrong, */
+/* and once each is written or removed again all read as the model (ssffs.md, on SLC NAND).      */
+/* Returns false, with nothing checked, for a block with no data.                                */
 /* --------------------------------------------------------------------------------------------- */
 static bool _NUPRunLostBlock(uint32_t b)
 {
     SSFNANDGeometry_t geo;
     SSFFSOutcome_t outcome;
+    const uint8_t *key = _nupIsKeyed ? _nupKey : NULL;
+    size_t keyLen = _nupIsKeyed ? sizeof(_nupKey) : 0;
     uint32_t x;
     uint32_t n = 0;
+    uint8_t f;
 
     _NUPRestore(&_nupSnapA, _nupMemA);
     _NUPMount();
@@ -1082,19 +1141,33 @@ static bool _NUPRunLostBlock(uint32_t b)
         n++;
     }
     if (n == 0) return false;
-    _NUPLooseFiles();
+    (void)_NUPLooseFiles();
     SSFFSUnmount(&_nupFS);
     SSFFSRUnmount(&_nupFSR);
     SSFNANDUnmount(&_nupNand);
     _NUPGeometry(&geo);
     SSF_ASSERT(SSFNANDMount(&_nupNand, &_nupSim, &geo, _nupParts, 2));
-    SSF_ASSERT(SSFFSMount(&_nupFS, SSFNANDGetPart(&_nupNand, 0), NUP_FS_SECTORS,
-                          _nupIsKeyed ? _nupKey : NULL, _nupIsKeyed ? sizeof(_nupKey) : 0,
-                          &outcome));
-    _NUPLooseFiles();
-    /* Repair makes the second copy again */
-    SSF_ASSERT(SSFFSRepair(&_nupFS, &outcome) && (outcome != SSF_FS_OUTCOME_DEGRADED));
-    _NUPLooseFiles();
+    if (SSFFSMount(&_nupFS, SSFNANDGetPart(&_nupNand, 0), NUP_FS_SECTORS, key, keyLen,
+                   &outcome) == false)
+    {
+        SSF_ASSERT(outcome == SSF_FS_OUTCOME_NOT_FORMATTED);
+        SSF_ASSERT(SSFFSFormat(SSFNANDGetPart(&_nupNand, 0), NUP_FS_SECTORS, key, keyLen,
+                               _nupIsKeyed ? _nupSalt : NULL, NULL));
+        SSF_ASSERT(SSFFSMount(&_nupFS, SSFNANDGetPart(&_nupNand, 0), NUP_FS_SECTORS, key, keyLen,
+                              &outcome));
+        _nupFormats++;
+    }
+    (void)_NUPLooseFiles();
+    /* The next write fixes: what is not in the model goes first, so that the rest has room */
+    for (f = 0; f < NUP_FILES; f++)
+    { if (_nupPresent[f] == false) SSF_ASSERT(SSFFSRemove(&_nupFS, _NUPName(f), NULL)); }
+    for (f = 0; f < NUP_FILES; f++)
+    {
+        if (_nupPresent[f] == false) continue;
+        _NUPFill(_nupFileTag[f], _nupFileLen[f]);
+        SSF_ASSERT(SSFFSWriteFile(&_nupFS, _NUPName(f), _nupData, _nupFileLen[f], NULL));
+    }
+    _NUPModelFiles();
     return true;
 }
 
@@ -1173,7 +1246,7 @@ int main(void)
 #endif
         cuts = _NUPRunAll(keyed == 1u, NUP_CUT);
         fails = _NUPRunAll(keyed == 1u, NUP_FAIL);
-        SSF_ASSERT((cuts > (500u / NUP_STRIDE)) && (cuts == fails));
+        SSF_ASSERT((cuts > (NUP_NAND_OPS_MIN / NUP_STRIDE)) && (cuts == fails));
         SSF_ASSERT(_NUPRunFaults(keyed == 1u) > 0);
     }
     printf("ssfnand-upper, SSF_FS_PROGRAM_UNIT %u, SSF_FSR_PROGRAM_UNIT %u: PASS\n",

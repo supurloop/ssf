@@ -197,14 +197,18 @@
 #   fswb1        SSF_FS_WORK_BUF_SIZE 1 at program unit 1 (the buffer must hold a unit)
 #   fswb16, fswb4k     SSF_FS_WORK_BUF_SIZE 16 and 4096
 #   fsenc0       SSF_FS_ENABLE_ENCRYPTION 0
-#   fssec512     SSF_FS_SECTOR_SIZE 512, the smallest
-#   fsodd        SSF_FS_SECTOR_SIZE 4099 at program unit 1
+#   fssec512     SSF_FS_SECTOR_SIZE 512, the smallest, with SSF_FS_MAX_FILES 4 (the directory of
+#                the default 32 does not fit it)
+#   fsodd        SSF_FS_SECTOR_SIZE 4100 at program unit 1 (no power of two; a multiple of 4)
 #   fssec5000    SSF_FS_SECTOR_SIZE 5000 at program unit 8
 #   fssec32k     SSF_FS_SECTOR_SIZE 32768
 #   fssec64k     SSF_FS_SECTOR_SIZE 65536, the default and the largest (the other rows build with
-#                4 KB sectors, as the main build does)
+#                4 KB sectors, as the main build does); about 3 min
 #   fsfiles1     SSF_FS_MAX_FILES 1
-#   fsfiles128, fsfiles2000   SSF_FS_MAX_FILES 128 and 2000
+#   fsfiles128, fsfiles2000   SSF_FS_MAX_FILES 128, the most whose directory fits a 4 KB
+#                sector, and 2000 in 64 KB sectors (about 2 min)
+#   fsprog       SSF_FS_SECTOR_PROGRAMS 14 with SSF_FS_WORK_BUF_SIZE 480: a sector that takes
+#                14 programs between erases, as a NAND block of 16 pages under ssfnand
 #   fssimunread1, fssimunread255  SSF_FS_SIM_MAX_UNREADABLE 1 and 255, its ends; these rows run
 #                only the ssffssim test
 #
@@ -402,14 +406,15 @@ fswb1|SSF_FS_PROGRAM_UNIT=1 SSF_FS_WORK_BUF_SIZE=1
 fswb16|SSF_FS_WORK_BUF_SIZE=16
 fswb4k|SSF_FS_WORK_BUF_SIZE=4096
 fsenc0|SSF_FS_ENABLE_ENCRYPTION=0
-fssec512|SSF_FS_SECTOR_SIZE=512
-fsodd|SSF_FS_SECTOR_SIZE=4099 SSF_FS_PROGRAM_UNIT=1
+fssec512|SSF_FS_SECTOR_SIZE=512 SSF_FS_MAX_FILES=4
+fsodd|SSF_FS_SECTOR_SIZE=4100 SSF_FS_PROGRAM_UNIT=1
 fssec5000|SSF_FS_SECTOR_SIZE=5000 SSF_FS_PROGRAM_UNIT=8
 fssec32k|SSF_FS_SECTOR_SIZE=32768
 fssec64k|SSF_FS_SECTOR_SIZE=65536
 fsfiles1|SSF_FS_MAX_FILES=1
 fsfiles128|SSF_FS_MAX_FILES=128
-fsfiles2000|SSF_FS_MAX_FILES=2000
+fsfiles2000|SSF_FS_MAX_FILES=2000 SSF_FS_SECTOR_SIZE=65536
+fsprog|SSF_FS_SECTOR_PROGRAMS=14 SSF_FS_WORK_BUF_SIZE=480
 fsrp2|SSF_FSR_PROGRAM_UNIT=2
 fsrp4|SSF_FSR_PROGRAM_UNIT=4
 fsrp8|SSF_FSR_PROGRAM_UNIT=8
@@ -606,6 +611,12 @@ for name in $(echo "$VARIANTS" | cut -d'|' -f1); do
                 grep -q -- "-D$mac=$val\( \|\$\)" "$nf" || bad="$bad $mac"
                 continue ;;
         esac
+        # fsprog: the ssffs-p1 program sets its work buffer on its command line, over the header
+        if [ "$name" = fsprog ] && [ "$mac" = SSF_FS_WORK_BUF_SIZE ]; then
+            nf=$d/unittest/$ninja_file
+            sed -i.bak "s/-D$mac=[0-9]*/-D$mac=$val/" "$nf" && rm -f "$nf.bak"
+            grep -q -- "-D$mac=$val\( \|\$\)" "$nf" || bad="$bad $mac"
+        fi
         case "$val" in [0-9]*) val="(${val}u)" ;; esac
         hdr=$(_opt_header "$mac")
         if [ -z "$hdr" ] || ! grep -q "^#define $mac " "$d/$hdr"; then bad="$bad $mac"; continue; fi

@@ -1,0 +1,14 @@
+Control: A newest sector with one copy of its header takes changes (LQ20).
+Entry: LA05
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1417,7 +1417,6 @@
+         _SSFFSLoad(vol, h);
+         /* A cut can leave the newest sector with one copy of its header, and that one weak. No */
+         /* change may rest on it: the sector is closed, and the next change opens a new one     */
+-        if (_SSFFSIsSecWhole(vol, vol->head) == false) vol->pos = SSF_FS_S;
+         /* Flash that does not answer now is not damaged: nothing was seen of the volume */
+         if ((vol->readFails != 0) && (_SSFFSSecRead(vol, vol->head, h) == SSF_FS_IS_UNREAD))
+         { outcome = SSF_FS_OUTCOME_DEVICE; }

@@ -7,22 +7,30 @@
 # AddressSanitizer and UBSan) no bad access. Every call's result and outcome must also be in its
 # doc Returns row (unittest/_storage/fs_contract.h; fails as CONTRACT; ssffs and ssffsr). The
 # modules are compiled unmodified, ssffs and ssffsr in several configurations (program unit 1 to
-# 16; sectors of 512 to 4096 bytes; encryption on and off), ssfnand for 32 pages of 512 bytes and
+# 16; sectors of 512 to 4096 bytes; encryption on and off; ssffs with a limit of programs a
+# sector too), ssfnand for 32 pages of 512 bytes and
 # 64 of 2048.
 #
 # Fault modes:
-#   ssffs    (wip/ssffs_standard.txt; 2 to 8 sectors, one history in three keyed). Each mode brings
-#            one kind of fault, and the next one only once a change or Repair has answered that
-#            both halves are good (HN05, HN06), but for cuts:
-#            none; cut (a power cut in any program or erase, with bits that read either way at
-#            each read from then on); cuts (cuts at any time, without such bits); fail (a program or
-#            erase that fails, in part, in whole or not at all, a quarter of them silently); bad (a
-#            sector or unit bad for good from some step on); decay (a flipped bit or an unreadable
-#            unit); read (one wrong read, or reads that fail for a while, in Mount too).
+#   ssffs    (wip/ssffs_standard.txt; 4 to 8 sectors, one history in three keyed). Each mode brings
+#            one kind of fault, and the next one only once a Mount has shown which of the states
+#            that the last one allows the volume is in:
+#            none; cut (a power cut in any program or erase); cuts (cuts as they come); fail (a
+#            program or erase that fails, in part, in whole or not at all, a quarter of them
+#            silently); bad (a sector or unit bad for good from some step on: DEVICE, and nothing
+#            acknowledged lost); decay (a flipped bit or an unreadable unit: one file at most is
+#            lost or is an earlier version, LN01, LN02); read (one wrong read, or reads that fail
+#            for a while, in Mount too: Mount gives the right state or DEVICE).
 #            In these, every file must read as the calls so far allow, after each Mount, with exact
-#            space, counts and outcomes. Two more modes check safety only (no assert, no access out
-#            of range, no content never written, the flash rules of HA12): any (all of them at any
-#            time) and craft (directories forged, with good CRCs).
+#            space, counts and outcomes: FULL by the promise of LR12 and by nothing else. Two more
+#            modes check safety only (no assert, no access out of range, no content never written,
+#            the flash rules of LA12): any (all of them at any time, and bits of a cut op that read
+#            either way at each read from then on, LN05) and craft (sector headers, directories and
+#            record headers forged, with good CRCs).
+#            The flash model traps a program unit programmed twice, a program that is longer than
+#            the work buffer or crosses a sector, a write in a call that reads, and, in the
+#            configurations built with SSF_FS_SECTOR_PROGRAMS, a program more than that in a
+#            sector.
 #   ssffsr   (wip/ssffsr_standard.txt; 2 to 6 sectors, two histories in three keyed):
 #            1 cuts of every shape, without bits that read either way; 2 cuts, and programs and
 #            erases that fail and say so, and in one history in four a sector or unit that is bad
@@ -48,9 +56,6 @@
 #            order of calls and faults: tools/fsnandcheck
 #   ssffsr fails a history (DROPPED) in which a cut that leaves unreadable units could not mark all
 #   the units it drew, as the simulator's table was full: that cut was weaker than its shape.
-#
-#   fsmodel.py (with fs) checks the rules by which ssffs picks and writes its halves on an abstract
-#   model, every history of a few faults.
 #
 # Usage:  ./tools/fsfuzz/run.sh [-s SEED] [-n COUNT] [-j JOBS] [fs | fsr | nand]
 #
@@ -163,23 +168,26 @@ nand() {
         -lm -lpthread > "$out/log/build_ssfnand_$1.txt" 2>&1 || : > "$out/log/build_failed" &
 }
 
-fs_names="p1s512 p16s512 p1s4k p16s4k p4s1k p8s1536 p1s512ne p2f1"
+fs_names="p1s512 p16s512 p1s4k p16s4k p4s1k p8s1536 p1s512ne p2f1 p16s4knp p1s1knp"
 fsr_names="c1 c2 c3 c4 c5"
 nand_names="p512 p2k"
-# fs NAME UNIT SECTOR MAX_FILES WORK_BUF ENCRYPTION
+# fs NAME UNIT SECTOR MAX_FILES WORK_BUF ENCRYPTION SECTOR_PROGRAMS
 fs() {
     audit "$1" fsfuzz _storage/ssffs.c -DSSF_FS_PROGRAM_UNIT="${2}u" -DSSF_FS_SECTOR_SIZE="${3}u" \
-        -DSSF_FS_MAX_FILES="${4}u" -DSSF_FS_WORK_BUF_SIZE="${5}u" -DSSF_FS_ENABLE_ENCRYPTION="$6"
+        -DSSF_FS_MAX_FILES="${4}u" -DSSF_FS_WORK_BUF_SIZE="${5}u" -DSSF_FS_ENABLE_ENCRYPTION="$6" \
+        -DSSF_FS_SECTOR_PROGRAMS="${7}u"
 }
 if [ "$what" = all ] || [ "$what" = fs ]; then
-    fs p1s512 1 512 4 8 1
-    fs p16s512 16 512 5 16 1
-    fs p1s4k 1 4096 8 256 1
-    fs p16s4k 16 4096 6 256 1
-    fs p4s1k 4 1024 3 64 1
-    fs p8s1536 8 1536 5 40 1
-    fs p1s512ne 1 512 6 1 0
-    fs p2f1 2 1024 1 128 1
+    fs p1s512 1 512 4 8 1 0
+    fs p16s512 16 512 5 16 1 0
+    fs p1s4k 1 4096 8 256 1 0
+    fs p16s4k 16 4096 6 256 1 0
+    fs p4s1k 4 1024 3 64 1 0
+    fs p8s1536 8 1536 5 40 1 0
+    fs p1s512ne 1 512 6 1 0 0
+    fs p2f1 2 1024 1 128 1 0
+    fs p16s4knp 16 4096 6 240 1 24
+    fs p1s1knp 1 1024 4 64 0 10
 fi
 if [ "$what" = all ] || [ "$what" = nand ]; then
     nand p512 32 512
@@ -217,7 +225,6 @@ list() {
         done; done
     fi
     if [ "$what" = all ] || [ "$what" = fs ]; then
-        echo "fsmodel python3 -I tools/fsfuzz/fsmodel.py"
         for b in $fs_names; do for m in none cut cuts fail bad decay read any craft; do
             echo "fsfuzz_${b}_$m $out/fsfuzz_$b -m $m -S $seed -n $((10 * count))"
         done; done

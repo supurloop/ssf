@@ -1,0 +1,15 @@
+Control: A failed Mount leaves what it read in the volume object.
+Entry: LA06
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1459,7 +1459,7 @@
+                                       (fails == lastFails) && (seq == lastSeq))) break;
+     }
+     if (tries == SSF_FS_MOUNT_TRIES) outcome = SSF_FS_OUTCOME_DEVICE;
+-    if (outcome != SSF_FS_OUTCOME_OK) _SSFFSClearVol(vol);
++    if (outcome != SSF_FS_OUTCOME_OK) { }
+     else
+     {
+         vol->readFails = 0;

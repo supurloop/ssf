@@ -36,10 +36,10 @@ Cases (the name selects it on the command line):
   fsr-forged                     SSFFSRReadRecord of a record whose stored tag matches the true
                                  one up to a byte that differs per secret, its CRC rewritten as
                                  a forger would (RA25 of wip/ssffsr_standard.txt).
-  fs-forged-dir                  SSFFSMount over two halves whose directory tag is forged that
-                                 way, CRC rewritten (HA24 of wip/ssffs_standard.txt).
-  fs-forged-data                 SSFFSReadFile over stored data forged in both halves with its
-                                 CRC-32 kept, so that only the SIV check fails (HA24).
+  fs-forged-dir                  SSFFSMount over a newest sector whose header tag is forged that
+                                 way, CRC rewritten (LA25 of wip/ssffs_standard.txt).
+  fs-forged-data                 SSFFSReadFile over stored data forged with its CRC-32 kept, so
+                                 that only the SIV check fails (LA25).
   fsr-forged-head,               SSFFSRMount over a forged header of the newest sector; a
   fsr-forged-header,             reader's first read through a forged header of the oldest;
   fsr-forged-mount               SSFFSRMount over a forged cursor record, the one kind Mount
@@ -113,8 +113,9 @@ DEFS = ['-DSSF_CONFIG_ENABLE_UNIT_TESTS=0', '-DSSF_CONFIG_HAVE_OPENSSL=0',
         '-DSSF_FS_SECTOR_SIZE=4096',
         '-DSSF_FSR_ENABLE_ENCRYPTION=1']
 LIB_SRCS = ['_crypto/' + f for f in sorted(os.listdir(os.path.join(REPO, '_crypto')))
-            if f.endswith('.c')] + ['_codec/ssfasn1.c', '_edc/ssfcrc32.c', '_storage/ssffs.c',
-                                    '_storage/ssffsr.c', '_storage/ssffssim.c']
+            if f.endswith('.c')] + ['_codec/ssfasn1.c', '_codec/ssfstr.c', '_edc/ssfcrc32.c',
+                                    '_storage/ssffs.c', '_storage/ssffsr.c',
+                                    '_storage/ssffssim.c']
 
 
 def _inc():

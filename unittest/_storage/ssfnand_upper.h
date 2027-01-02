@@ -34,22 +34,38 @@
 #define SSF_NAND_UPPER_H_INCLUDE
 
 /* --------------------------------------------------------------------------------------------- */
-/* On ssfnand a sector takes one page for each program of up to a page's payload. The volumes of */
-/* the test are built to fit: ssffs programs a payload at a time, ssffsr a whole record. The     */
-/* device has pages of 512 bytes under the 4 KB sectors that the build sets, else of 2 KB.       */
+/* On ssfnand a sector takes one page for each program of up to a page's payload, and two pages  */
+/* of its block are the layer's. The volumes of the test are built to fit: ssffs programs a      */
+/* payload at a time and no more programs in a sector than its block has pages left, ssffsr a    */
+/* whole record. The device has 32 pages of 512 bytes a block under the 4 KB sectors that the    */
+/* build sets, else 64 of 2 KB.                                                                  */
 /* --------------------------------------------------------------------------------------------- */
 #if defined(SSF_FSR_SECTOR_SIZE) && (SSF_FSR_SECTOR_SIZE <= 4096u)
 #define SSF_NAND_UPPER_PAGE (512u)
+#define SSF_NAND_UPPER_PAGES (32u)
 #define SSF_NAND_UPPER_RECORD (1024u)  /* The longest record of the test, and its header and tail */
 #else
 #define SSF_NAND_UPPER_PAGE (2048u)
+#define SSF_NAND_UPPER_PAGES (64u)
 #define SSF_NAND_UPPER_RECORD (1984u)
 #endif
 #ifndef SSF_FS_WORK_BUF_SIZE
 #define SSF_FS_WORK_BUF_SIZE (SSF_NAND_UPPER_PAGE - 32u)
 #endif
+#ifndef SSF_FS_SECTOR_PROGRAMS
+#define SSF_FS_SECTOR_PROGRAMS (SSF_NAND_UPPER_PAGES - 2u)
+#endif
 #ifndef SSF_FSR_WORK_BUF_SIZE
 #define SSF_FSR_WORK_BUF_SIZE (SSF_NAND_UPPER_RECORD + 64u)
+#endif
+/* The test's volume holds 5 files and has the default file limit, whatever the build's: a      */
+/* block's pages are too few programs for the directory of thousands of files. In sectors under  */
+/* 4 KB, which only build here (the test's files need 4 KB), the directory of 5 is what fits     */
+#undef SSF_FS_MAX_FILES
+#if defined(SSF_FS_SECTOR_SIZE) && (SSF_FS_SECTOR_SIZE < 4096u)
+#define SSF_FS_MAX_FILES (5u)
+#else
+#define SSF_FS_MAX_FILES (32u)
 #endif
 
 #endif /* SSF_NAND_UPPER_H_INCLUDE */

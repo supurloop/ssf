@@ -1,0 +1,15 @@
+Control: Mount reads the data of every record after the directory.
+Entry: LA19
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1125,7 +1125,7 @@
+         {
+             /* A record with the next one's header after it was whole; the last is read whole, */
+             /* and if it is not whole the place after it is not blank: the sector is closed     */
+-            if ((is == SSF_FS_IS_GOOD) || (_SSFFSCheck(vol, at + lastPos, &last) == SSF_FS_IS_GOOD))
++            if ((_SSFFSCheck(vol, at + lastPos, &last) == SSF_FS_IS_GOOD) || (is == SSF_FS_IS_GOOD))
+             { _SSFFSApply(vol, &last, at + lastPos); }
+             else isClosed = true;
+             lastPos = 0;

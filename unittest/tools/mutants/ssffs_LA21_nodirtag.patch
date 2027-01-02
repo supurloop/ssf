@@ -1,0 +1,15 @@
+Control: A directory counts without its sector header's tag.
+Entry: LA21
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1163,7 +1163,7 @@
+     vol->seq = _SSFFSGet(&h[20], 4);
+     _SSFFSSecBytes(vol, _SSFFSGet(&h[16], 4), h[26] & SSF_FS_FLAG_FORMATTING, dir, count, want);
+     vol->seq = seq;
+-    return SSF_FS_IS_SAME(h, want, sizeof(want));
++    return true;
+ }
+ 
+ /* --------------------------------------------------------------------------------------------- */

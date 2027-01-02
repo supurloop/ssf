@@ -1,0 +1,14 @@
+Control: A record that did not take does not close its sector (LR05).
+Entry: LA12
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -933,7 +933,6 @@
+     SSF_REQUIRE(_SSFFSFits(vol, rec->length));
+ 
+     offset = ((uint32_t)vol->head * SSF_FS_S) + vol->pos;
+-    vol->pos = SSF_FS_S;
+     if (_SSFFSWrite(vol, offset, rec, dataOpt, srcOffset) == false) return false;
+     vol->pos = (offset % SSF_FS_S) + SSF_FS_REC_SIZE(rec->length);
+     vol->programs += SSF_FS_REC_PROGRAMS(rec->length);

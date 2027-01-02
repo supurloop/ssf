@@ -1,0 +1,14 @@
+Control: What a failed ReadFile put in the caller's buffer stays there.
+Entry: LA22
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1580,7 +1580,6 @@
+         { outcome = SSF_FS_OUTCOME_AUTH_FAIL; }
+     }
+ #endif
+-    if ((outcome != SSF_FS_OUTCOME_OK) && (ent->length > 0)) _SSFFSWipe(bufOut, ent->length);
+     return outcome;
+ }
+ 

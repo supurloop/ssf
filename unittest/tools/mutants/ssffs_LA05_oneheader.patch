@@ -1,0 +1,15 @@
+Control: Only the first copy of a sector header is read.
+Entry: LA05
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -655,7 +655,7 @@
+ 
+     _SSFFSBuildBytes(vol, want);
+     /* Either copy will do; both are read twice before the sector counts as without a header */
+-    for (tries = 0; (tries < (2u * SSF_FS_SEC_HDR_COPIES)) && (is != SSF_FS_IS_GOOD); tries++)
++    for (tries = 0; (tries < 1u) && (is != SSF_FS_IS_GOOD); tries++)
+     {
+         one = SSF_FS_IS_BAD;
+         if (_SSFFSRead(vol, ((uint32_t)idx * SSF_FS_S) +

@@ -1,0 +1,15 @@
+Control: Every change opens a sector.
+Entry: LA19
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -981,7 +981,7 @@
+     if (vol->isBlankKnown == false) _SSFFSBlankCheck(vol);
+     for (tries = 0; tries < (4u * (uint32_t)vol->sectorCount); tries++)
+     {
+-        if (_SSFFSFits(vol, length)) return true;
++        if ((tries != 0) && _SSFFSFits(vol, length)) return true;
+         /* What is left of this sector takes the live records that fit of the sector that the */
+         /* next open copies, so that the open leaves more room                                 */
+         victim = (uint16_t)((vol->head + 2u) % vol->sectorCount);

@@ -4,12 +4,12 @@ Expect: not in its doc row
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -1136,7 +1136,7 @@
-         (SSF_FS_PORT_READ(vol->ctx, (h * _SSFFSHalfSize(vol)) + _SSFFSFileOffset(vol, idx),
-                           bufOut, ent->length) == false)) outcome = SSF_FS_OUTCOME_DEVICE;
-     else if (SSFCRC32(bufOut, ent->length, SSF_CRC32_INITIAL) != ent->crc)
--    { outcome = SSF_FS_OUTCOME_CORRUPT; }
-+    { outcome = SSF_FS_OUTCOME_KEY; }
- #if SSF_FS_ENABLE_ENCRYPTION == 1
-     else if (vol->encrypted)
-     {
+@@ -1545,7 +1545,7 @@
+         if (_SSFFSRead(vol, ent->offset + SSF_FS_REC_HDR_SIZE, bufOut, ent->length) == false)
+         { outcome = SSF_FS_OUTCOME_DEVICE; }
+         else if (SSFCRC32(bufOut, ent->length, SSF_CRC32_INITIAL) != rec.crc)
+-        { outcome = SSF_FS_OUTCOME_CORRUPT; }
++        { outcome = SSF_FS_OUTCOME_KEY; }
+         else break;
+     }
+     if (outcome != SSF_FS_OUTCOME_OK) { }

@@ -1,0 +1,15 @@
+Control: The place in a directory entry is not checked.
+Entry: LA14
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1194,7 +1194,7 @@
+         /* Is the entry a name, a length and a place that a record can have? */
+         isGood = _SSFFSIsNameField(e) && (_SSFFSGet(&e[20], 4) <= SSF_FS_MAX_FILE_SIZE) &&
+                  ((_SSFFSGet(&e[24], 4) == SSF_FS_NO_OFFSET) ||
+-                  (_SSFFSGet(&e[24], 4) < ((uint32_t)vol->sectorCount * SSF_FS_S)));
++                  true);
+         ent = isGood ? _SSFFSEntryFor(vol, (const char *)e) : NULL;
+         if (ent == NULL) continue;
+         ent->seq = _SSFFSGet(&e[16], 4);

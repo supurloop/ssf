@@ -1,0 +1,15 @@
+Control: A work buffer is 8 KB longer.
+Entry: LA18
+Caught-by: fsresources
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -946,7 +946,7 @@
+ /* --------------------------------------------------------------------------------------------- */
+ static void _SSFFSBlankCheck(SSFFSVol_t *vol)
+ {
+-    uint8_t work[SSF_FS_WORK_BUF_SIZE];
++    uint8_t work[SSF_FS_WORK_BUF_SIZE + 8192u];
+     uint32_t at = (uint32_t)vol->head * SSF_FS_S;
+     uint32_t pos;
+     uint32_t n;

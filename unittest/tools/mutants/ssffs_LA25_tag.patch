@@ -1,0 +1,15 @@
+Control: Tags are compared with memcmp.
+Entry: LA25
+Caught-by: ctcheck
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -485,7 +485,7 @@
+ /* differ, so that it does not tell a forger how much of a tag is right.                         */
+ /* --------------------------------------------------------------------------------------------- */
+ #if SSF_FS_ENABLE_ENCRYPTION == 1
+-#define SSF_FS_IS_SAME(a, b, n) SSFCryptCTMemEq(a, b, n)
++#define SSF_FS_IS_SAME(a, b, n) (memcmp(a, b, n) == 0)
+ #else
+ #define SSF_FS_IS_SAME(a, b, n) (memcmp(a, b, n) == 0)
+ #endif

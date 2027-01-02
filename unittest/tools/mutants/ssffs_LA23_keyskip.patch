@@ -1,0 +1,15 @@
+Control: Any key mounts an encrypted volume.
+Entry: LA23
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1284,7 +1284,7 @@
+     if (vol->encrypted) _SSFFSDeriveKeys(vol, keyOpt, kcv);
+ #endif
+     /* Is it the volume's key? Without a key both are zeros, or the volume is not one of ours */
+-    return SSF_FS_IS_SAME(kcv, vol->kcv, sizeof(kcv)) ? SSF_FS_OUTCOME_OK : SSF_FS_OUTCOME_KEY;
++    return SSF_FS_OUTCOME_OK;
+ }
+ 
+ /* --------------------------------------------------------------------------------------------- */

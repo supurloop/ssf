@@ -1,0 +1,15 @@
+Control: What is left of the newest sector is not filled with records of the sector opened next (LR04).
+Entry: LA11
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -990,7 +990,7 @@
+             ent = &vol->entry[i];
+             if ((ent->name[0] == 0) || (ent->offset == SSF_FS_NO_OFFSET) ||
+                 ((ent->offset / SSF_FS_S) != victim) ||
+-                (_SSFFSFits(vol, ent->length) == false)) continue;
++                true) continue;
+             is = _SSFFSSource(vol, ent, &rec);
+             if (is == SSF_FS_IS_UNREAD) return false;
+             if ((is == SSF_FS_IS_GOOD) && _SSFFSAppend(vol, &rec, NULL, ent->offset, &offset))

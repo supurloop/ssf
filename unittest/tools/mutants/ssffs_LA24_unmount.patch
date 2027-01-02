@@ -1,0 +1,15 @@
+Control: Unmount leaves the derived keys in the volume object.
+Entry: LA24
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1480,7 +1480,7 @@
+     SSF_REQUIRE(vol->magic == SSF_FS_INIT_MAGIC);
+ 
+     SSF_FS_THREAD_SYNC_DEINIT(vol);
+-    _SSFFSClearVol(vol);
++    vol->magic = 0;
+ }
+ 
+ /* --------------------------------------------------------------------------------------------- */

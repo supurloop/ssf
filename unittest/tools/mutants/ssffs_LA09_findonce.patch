@@ -1,0 +1,16 @@
+Control: Format looks for the newest sector once, whatever reads failed (LQ10).
+Entry: LA09
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1259,8 +1259,7 @@
+         fails = vol->readFailSum;
+         seq = vol->headSeq;
+         /* The same reads failed and the same was found: damage that stays, not an outage */
+-        if ((vol->readFails == 0) || ((tries != 0) && (fails == lastFails) && (seq == lastSeq)))
+-        { return outcome; }
++        return outcome;
+     }
+     return SSF_FS_OUTCOME_DEVICE;
+ }

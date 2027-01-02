@@ -1,0 +1,15 @@
+Control: Mount takes a sector that says a Format is in progress as a volume.
+Entry: LA09
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1406,7 +1406,7 @@
+     vol->sectorCount = sectorCount;
+     outcome = _SSFFSFindNewest(vol, h);
+     /* Was a Format cut? Then there is no volume */
+-    if ((outcome == SSF_FS_OUTCOME_OK) && ((h[26] & SSF_FS_FLAG_FORMATTING) != 0))
++    if ((outcome == SSF_FS_OUTCOME_OK) && false)
+     { outcome = SSF_FS_OUTCOME_NOT_FORMATTED; }
+     /* A key of a length that no volume has is not the volume's key */
+     if ((outcome == SSF_FS_OUTCOME_OK) && (_SSFFSIsKeyValid(keyOpt, keyLen) == false))

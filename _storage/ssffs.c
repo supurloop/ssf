@@ -2,12 +2,8 @@
 /* Small System Framework                                                                        */
 /*                                                                                               */
 /* ssffs.c                                                                                       */
-/* Provides a small power-fail-safe file system for configuration files on NOR flash: two halves, */
-/* each with a copy of every file.                                                               */
-/*                                                                                               */
-/* The region is split in two. Each half is a directory, a confirm mark and the files, packed. A */
-/* change writes the half not in use, marks it, then copies it over the other. Mount takes the   */
-/* better half and writes nothing.                                                               */
+/* Provides a small power-fail-safe file system for configuration files on NOR flash: a log of   */
+/* file records in a ring of sectors.                                                            */
 /*                                                                                               */
 /* BSD-3-Clause License                                                                          */
 /* Copyright 2026 Supurloop Software LLC                                                         */
@@ -56,14 +52,25 @@
 /* Defines                                                                                       */
 /* --------------------------------------------------------------------------------------------- */
 #define SSF_FS_INIT_MAGIC (0x53534653ul)   /* 'SSFS' */
-#define SSF_FS_DIR_MAGIC (0x32534653ul)    /* "SFS2", stored little endian */
+#define SSF_FS_SEC_MAGIC (0x33534653ul)    /* "SFS3", stored little endian */
 #define SSF_FS_FLAG_ENCRYPTED (0x01u)
-#define SSF_FS_BUILD_SIZE (14u)            /* The header's first bytes, which a build fixes */
+#define SSF_FS_FLAG_FORMATTING (0x02u)
+#define SSF_FS_BUILD_SIZE (16u)            /* The header's first bytes, which a build fixes */
+#define SSF_FS_SEC_TAG_AT (56u)            /* CMAC of the bytes before it and the directory */
+#define SSF_FS_SEC_CRC_AT (76u)            /* CRC-32 of the bytes before it */
+#define SSF_FS_REC_CRC_AT (48u)            /* CRC-32 of the bytes before it */
+#define SSF_FS_AD_SIZE (21u)               /* A record's associated data: name, sequence, removal */
 #define SSF_FS_INFO_MAX_SIZE (16u)         /* Of a key derivation label, with its terminator */
-#define SSF_FS_HALVES (2u)
-#define SSF_FS_OTHER(h) ((uint8_t)((h) ^ 1u))
-#define SSF_FS_NO_HALF (0xffu)
+#define SSF_FS_NO_OFFSET (0xfffffffful)
+#define SSF_FS_MAX_SEQ (0xfffffffful)
 #define SSF_FS_MAX_REGION (0x80000000ul)   /* Flash offsets stay within 32 bits */
+#define SSF_FS_KIND_FILE (0xf1u)           /* A change: the file's new content */
+#define SSF_FS_KIND_REMOVED (0x0du)        /* A change: the file is removed */
+#define SSF_FS_KIND_COPY (0xc9u)           /* A file's record again; not a change */
+#define SSF_FS_COST_ONE (65536ul)          /* The cost of a record that fills a sector */
+#define SSF_FS_MOUNT_TRIES (3u)            /* Of a Mount whose reads fail */
+#define SSF_FS_IDLE_SECTORS (2u)           /* Not promised: the newest and the next one opened */
+#define SSF_FS_S ((uint32_t)SSF_FS_SECTOR_SIZE)
 
 #if SSF_FS_ENABLE_STORAGE_SIM == 1
 #include "ssffssim.h"
@@ -76,52 +83,26 @@
 #endif
 #endif /* SSF_FS_ENABLE_STORAGE_SIM */
 
-/* Where the bytes of a piece come from */
+/* What a read of a header or a record found */
 typedef enum
 {
-    SSF_FS_FROM_DIR,                   /* The directory in RAM, encoded */
-    SSF_FS_FROM_CALLER,                /* The caller's data, encrypted if the volume is */
-    SSF_FS_FROM_FLASH                  /* A file as stored in a half */
-} SSFFSFrom_t;
+    SSF_FS_IS_GOOD,
+    SSF_FS_IS_ERASED,                  /* Every byte 0xFF */
+    SSF_FS_IS_BAD,                     /* It does not check */
+    SSF_FS_IS_OTHER,                   /* A sector header of another build */
+    SSF_FS_IS_UNREAD                   /* The port's read returned false */
+} SSFFSIs_t;
 
-/* What to do with them */
-typedef enum
-{
-    SSF_FS_OP_CRC,
-    SSF_FS_OP_PROGRAM,
-    SSF_FS_OP_COMPARE
-} SSFFSOp_t;
-
-/* A run of bytes, produced again from its source each time it is used */
+/* A record's header */
 typedef struct
 {
-    SSFFSFrom_t from;
+    char name[SSF_FS_NAME_MAX_LEN + 1];
+    uint32_t seq;
     uint32_t length;
-    const uint8_t *data;               /* FROM_CALLER */
-    const uint8_t *tag;                /* FROM_CALLER: the SIV tag */
-    uint32_t offset;                   /* FROM_FLASH */
-} SSFFSPiece_t;
-
-/* One change of the directory: entry idx goes, comes or both; neither for a repair */
-typedef struct
-{
-    uint16_t idx;
-    bool isOld;
-    bool isNew;
-    SSFFSEntry_t oldEntry;
-    SSFFSEntry_t newEntry;
-    const uint8_t *data;
-} SSFFSChange_t;
-
-/* What a check of one half against the directory in RAM found */
-typedef struct
-{
-    bool isDir;                        /* It holds that directory */
-    bool isMarked;
-    bool isWhole;                      /* Every file passes its CRC */
-    bool isReadable;                   /* No read of a file failed */
-    uint32_t contents;                 /* CRC-32 of the CRCs its files have */
-} SSFFSCheck_t;
+    uint32_t crc;                      /* CRC-32 of the data as stored */
+    uint8_t tag[SSF_FS_TAG_SIZE];
+    uint8_t kind;
+} SSFFSRec_t;
 
 /* --------------------------------------------------------------------------------------------- */
 /* Little endian helpers.                                                                        */
@@ -138,7 +119,7 @@ static uint32_t _SSFFSGet(const uint8_t *buf, uint8_t size)
     uint32_t value = 0;
     uint8_t i;
 
-    for (i = 0; i < size; i++) value |= (uint32_t)buf[i] << (8u * i);
+    for (i = 0; i < size; i++) value |= ((uint32_t)buf[i]) << (8u * i);
     return value;
 }
 
@@ -190,6 +171,20 @@ static size_t _SSFFSStrLen(const char *str, size_t strSize)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* Returns true if the 16 bytes at field are a valid name, zero filled after it.                 */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSIsNameField(const uint8_t *field)
+{
+    char name[SSF_FS_NAME_MAX_LEN + 1];
+    size_t len;
+
+    memcpy(name, field, sizeof(name));
+    if ((name[SSF_FS_NAME_MAX_LEN] != 0) || (_SSFFSIsNameValid(name) == false)) return false;
+    len = _SSFFSStrLen(name, sizeof(name));
+    return _SSFFSIsAll(&field[len], sizeof(name) - len, 0);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Returns true if the key arguments are consistent with each other and the build.               */
 /* --------------------------------------------------------------------------------------------- */
 static bool _SSFFSIsKeyValid(const uint8_t *keyOpt, size_t keyLen)
@@ -211,8 +206,7 @@ static bool _SSFFSResult(SSFFSOutcome_t *outcomeOutOpt, SSFFSOutcome_t outcome)
     SSF_REQUIRE((outcome > SSF_FS_OUTCOME_MIN) && (outcome < SSF_FS_OUTCOME_MAX));
 
     if (outcomeOutOpt != NULL) *outcomeOutOpt = outcome;
-    return (outcome == SSF_FS_OUTCOME_OK) || (outcome == SSF_FS_OUTCOME_UNCHANGED) ||
-           (outcome == SSF_FS_OUTCOME_DEGRADED);
+    return (outcome == SSF_FS_OUTCOME_OK) || (outcome == SSF_FS_OUTCOME_UNCHANGED);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -228,7 +222,7 @@ static SSF_NOINLINE void _SSFFSWipeStack(void)
 }
 #define SSF_FS_WIPE_STACK(isKeyed) do { if (isKeyed) _SSFFSWipeStack(); } while (0)
 #else
-#define SSF_FS_WIPE_STACK(isKeyed)
+#define SSF_FS_WIPE_STACK(isKeyed) ((void)(isKeyed))
 #endif
 
 /* --------------------------------------------------------------------------------------------- */
@@ -277,194 +271,156 @@ static void _SSFFSRequireGeometry(void *ctxOpt, uint16_t sectorCount)
 #else
     (void)ctxOpt;
 #endif
-    SSF_REQUIRE((sectorCount >= SSF_FS_MIN_SECTORS) && ((sectorCount % SSF_FS_HALVES) == 0));
+    SSF_REQUIRE(sectorCount >= SSF_FS_MIN_SECTORS);
     SSF_REQUIRE(((uint32_t)sectorCount * SSF_FS_SECTOR_SIZE) <= SSF_FS_MAX_REGION);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns the bytes of one half; the flash offset of half h is h times that.                    */
+/* Reads len bytes at offset; true if the port delivered them. No bytes are always delivered.    */
+/* The volume counts the reads that failed, and sums where they were.                            */
 /* --------------------------------------------------------------------------------------------- */
-static uint32_t _SSFFSHalfSize(const SSFFSVol_t *vol)
+static bool _SSFFSRead(SSFFSVol_t *vol, uint32_t offset, uint8_t *bufOut, size_t len)
 {
-    SSF_REQUIRE(vol != NULL);
-
-    return ((uint32_t)vol->sectorCount / SSF_FS_HALVES) * SSF_FS_SECTOR_SIZE;
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Returns the offset in a half of file idx, or for idx == fileCount of the end of the files.    */
-/* --------------------------------------------------------------------------------------------- */
-static uint32_t _SSFFSFileOffset(const SSFFSVol_t *vol, uint16_t idx)
-{
-    uint32_t at;
-    uint16_t i;
-
-    SSF_REQUIRE(vol != NULL);
-    SSF_REQUIRE(idx <= vol->fileCount);
-
-    at = SSF_FS_FILES_OFFSET(vol->fileCount);
-    for (i = 0; i < idx; i++) at += SSF_FS_ROUND_UP_PU(vol->entry[i].length);
-    return at;
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Copies the n bytes at offset at of the encoded directory to bufOut.                           */
-/* --------------------------------------------------------------------------------------------- */
-static void _SSFFSDirBytes(const SSFFSVol_t *vol, uint32_t at, uint8_t *bufOut, uint32_t n)
-{
-    const SSFFSEntry_t *ent;
-    uint8_t part[SSF_FS_HEADER_SIZE];  /* The largest of the three kinds of part */
-    uint32_t partAt;
-    uint32_t partSize;
-    uint32_t k;
-
     SSF_REQUIRE((vol != NULL) && (bufOut != NULL));
-    SSF_REQUIRE((at + n) <= SSF_FS_DIR_SIZE(vol->fileCount));
 
-    while (n > 0)
+    if ((len == 0) || SSF_FS_PORT_READ(vol->ctx, offset, bufOut, len)) return true;
+    vol->readFails++;
+    vol->readFailSum = (vol->readFailSum * 31u) + offset;
+    return false;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Programs len bytes at offset, in runs of the work buffer's size at most.                      */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSProgram(SSFFSVol_t *vol, uint32_t offset, const uint8_t *data, uint32_t len)
+{
+    uint32_t done;
+    uint32_t n;
+
+    SSF_REQUIRE((vol != NULL) && (data != NULL));
+
+    for (done = 0; done < len; done += n)
     {
-        memset(part, 0, sizeof(part));
-        k = (at < SSF_FS_HEADER_SIZE) ? 0 : ((at - SSF_FS_HEADER_SIZE) / SSF_FS_ENTRY_SIZE);
-        /* Which part is at in? */
-        if (at < SSF_FS_HEADER_SIZE)
-        {
-            partAt = 0;
-            partSize = SSF_FS_HEADER_SIZE;
-            _SSFFSPut(&part[0], SSF_FS_DIR_MAGIC, 4);
-            part[4] = SSF_FS_FORMAT_VERSION;
-            part[5] = vol->encrypted ? SSF_FS_FLAG_ENCRYPTED : 0;
-            part[6] = SSF_FS_PROGRAM_UNIT;
-            part[7] = SSF_FS_NAME_MAX_LEN;
-            _SSFFSPut(&part[8], SSF_FS_SECTOR_SIZE, 4);
-            _SSFFSPut(&part[12], vol->sectorCount, 2);
-            _SSFFSPut(&part[14], vol->fileCount, 2);
-            _SSFFSPut(&part[16], vol->generation, 4);
-            memcpy(&part[20], vol->kcv, SSF_FS_KCV_SIZE);
-            memcpy(&part[28], vol->salt, SSF_FS_SALT_SIZE);
-        }
-        else if (k < vol->fileCount)
-        {
-            partAt = SSF_FS_HEADER_SIZE + (k * SSF_FS_ENTRY_SIZE);
-            partSize = SSF_FS_ENTRY_SIZE;
-            ent = &vol->entry[k];
-            memcpy(&part[0], ent->name, sizeof(ent->name));
-            _SSFFSPut(&part[16], ent->length, 4);
-            _SSFFSPut(&part[20], ent->crc, 4);
-            memcpy(&part[24], ent->tag, SSF_FS_TAG_SIZE);
-        }
-        else
-        {
-            partAt = SSF_FS_DIR_SIZE(vol->fileCount) - SSF_FS_TAIL_SIZE;
-            partSize = SSF_FS_TAIL_SIZE;
-            memcpy(&part[0], vol->dirTag, SSF_FS_TAG_SIZE);
-            _SSFFSPut(&part[SSF_FS_TAG_SIZE], vol->dirCRC, 4);
-        }
-        k = SSF_MIN(n, (partAt + partSize) - at);
-        memcpy(bufOut, &part[at - partAt], k);
-        bufOut += k;
-        at += k;
-        n -= k;
+        n = SSF_MIN((uint32_t)SSF_FS_WORK_BUF_SIZE, len - done);
+        if (SSF_FS_PORT_PROGRAM(vol->ctx, offset + done, &data[done], n) == false) return false;
     }
+    return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the n bytes at flash offset at equal data.                                    */
+/* Erases sector idx; true if every byte of it then reads erased: an erase can do nothing, or a  */
+/* part, and say it was done.                                                                    */
 /* --------------------------------------------------------------------------------------------- */
-static SSF_NOINLINE bool _SSFFSIsStored(const SSFFSVol_t *vol, uint32_t at, const uint8_t *data,
-                                        uint32_t n)
+static bool _SSFFSErase(SSFFSVol_t *vol, uint16_t idx)
 {
     uint8_t work[SSF_FS_WORK_BUF_SIZE];
+    uint32_t at = (uint32_t)idx * SSF_FS_S;
+    uint32_t pos;
+    uint32_t n;
 
-    SSF_REQUIRE((vol != NULL) && (data != NULL) && (n <= sizeof(work)));
+    SSF_REQUIRE(vol != NULL);
 
-    return SSF_FS_PORT_READ(vol->ctx, at, work, n) && (memcmp(work, data, n) == 0);
+    if (SSF_FS_PORT_ERASE(vol->ctx, at) == false) return false;
+    for (pos = 0; pos < SSF_FS_S; pos += n)
+    {
+        n = SSF_MIN((uint32_t)sizeof(work), SSF_FS_S - pos);
+        if ((_SSFFSRead(vol, at + pos, work, n) == false) ||
+            (_SSFFSIsAll(work, n, 0xffu) == false)) return false;
+    }
+    return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Runs op over the bytes of piece, at flash offset at; returns false if it failed.              */
+/* Takes a record's header from its bytes h, at pos of its sector: GOOD, ERASED or BAD.          */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSRun(const SSFFSVol_t *vol, const SSFFSPiece_t *piece, SSFFSOp_t op, uint32_t at,
-                      uint32_t *crcOutOpt)
+static SSFFSIs_t _SSFFSRecParse(const uint8_t *h, uint32_t pos, SSFFSRec_t *recOut)
+{
+    SSF_REQUIRE((h != NULL) && (recOut != NULL));
+
+    if (_SSFFSIsAll(h, SSF_FS_REC_HDR_BYTES, 0xffu)) return SSF_FS_IS_ERASED;
+    memcpy(recOut->name, h, sizeof(recOut->name));
+    recOut->seq = _SSFFSGet(&h[16], 4);
+    recOut->length = _SSFFSGet(&h[20], 4);
+    recOut->crc = _SSFFSGet(&h[24], 4);
+    memcpy(recOut->tag, &h[28], SSF_FS_TAG_SIZE);
+    recOut->kind = h[44];
+    /* Do its CRC, its name, its kind and its length all hold, and does it end in the sector? */
+    if ((_SSFFSGet(&h[SSF_FS_REC_CRC_AT], 4) != SSFCRC32(h, SSF_FS_REC_CRC_AT, SSF_CRC32_INITIAL)) ||
+        (_SSFFSIsNameField(h) == false) || (_SSFFSIsAll(&h[45], 3u, 0) == false) ||
+        (recOut->length > SSF_FS_MAX_FILE_SIZE) ||
+        ((pos + SSF_FS_REC_SIZE(recOut->length)) > SSF_FS_S)) return SSF_FS_IS_BAD;
+    if ((recOut->kind == SSF_FS_KIND_FILE) || (recOut->kind == SSF_FS_KIND_COPY) ||
+        ((recOut->kind == SSF_FS_KIND_REMOVED) && (recOut->length == 0))) return SSF_FS_IS_GOOD;
+    return SSF_FS_IS_BAD;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Reads the record header at offset: GOOD, ERASED, BAD or UNREAD. Read again before not GOOD.   */
+/* --------------------------------------------------------------------------------------------- */
+static SSFFSIs_t _SSFFSRecRead(SSFFSVol_t *vol, uint32_t offset, SSFFSRec_t *recOut)
+{
+    uint8_t h[SSF_FS_REC_HDR_BYTES];
+    SSFFSIs_t is = SSF_FS_IS_BAD;
+    uint8_t tries;
+
+    SSF_REQUIRE((vol != NULL) && (recOut != NULL));
+
+    if (((offset % SSF_FS_S) + SSF_FS_REC_HDR_SIZE) > SSF_FS_S) return SSF_FS_IS_BAD;
+    for (tries = 0; (tries < 2u) && (is != SSF_FS_IS_GOOD); tries++)
+    {
+        if (_SSFFSRead(vol, offset, h, sizeof(h)) == false) is = SSF_FS_IS_UNREAD;
+        else is = _SSFFSRecParse(h, offset % SSF_FS_S, recOut);
+    }
+    return is;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Reads the data of the record rec at offset: GOOD if it has the header's CRC, BAD or UNREAD.   */
+/* --------------------------------------------------------------------------------------------- */
+static SSFFSIs_t _SSFFSDataCheck(SSFFSVol_t *vol, uint32_t offset, const SSFFSRec_t *rec)
 {
     uint8_t work[SSF_FS_WORK_BUF_SIZE];
-#if SSF_FS_ENABLE_ENCRYPTION == 1
-    SSFAESSIVCTRContext_t ctr;
-    bool isKeyed;
-#endif
     uint32_t crc = SSF_CRC32_INITIAL;
     uint32_t done;
     uint32_t n;
-    bool isGood = true;
 
-    SSF_REQUIRE((vol != NULL) && (piece != NULL));
-    SSF_REQUIRE((crcOutOpt != NULL) || (op != SSF_FS_OP_CRC));
+    SSF_REQUIRE((vol != NULL) && (rec != NULL));
 
-#if SSF_FS_ENABLE_ENCRYPTION == 1
-    memset(&ctr, 0, sizeof(ctr));
-    isKeyed = (piece->from == SSF_FS_FROM_CALLER) && vol->encrypted;
-    if (isKeyed) SSFAESSIVCTRBegin(&ctr, vol->sivKey, SSF_FS_SIV_KEY_SIZE, piece->tag);
-#endif
-    for (done = 0; (done < piece->length) && isGood; done += n)
+    for (done = 0; done < rec->length; done += n)
     {
-        n = SSF_MIN(SSF_FS_WORK_BUF_SIZE, piece->length - done);
-        /* The bytes, and zeros up to a whole program unit */
-        memset(work, 0, sizeof(work));
-        if (piece->from == SSF_FS_FROM_DIR) _SSFFSDirBytes(vol, done, work, n);
-        else if (piece->from == SSF_FS_FROM_FLASH)
-        { isGood = SSF_FS_PORT_READ(vol->ctx, piece->offset + done, work, n); }
-#if SSF_FS_ENABLE_ENCRYPTION == 1
-        else if (isKeyed) SSFAESSIVCTRCrypt(&ctr, &piece->data[done], work, n);
-#endif
-        else memcpy(work, &piece->data[done], n);
-        if (isGood == false) break;
-
-        if (op == SSF_FS_OP_CRC) crc = SSFCRC32(work, n, crc);
-        else if (op == SSF_FS_OP_PROGRAM)
-        { isGood = SSF_FS_PORT_PROGRAM(vol->ctx, at + done, work, SSF_FS_ROUND_UP_PU(n)); }
-        else isGood = _SSFFSIsStored(vol, at + done, work, n);
+        n = SSF_MIN((uint32_t)sizeof(work), rec->length - done);
+        if (_SSFFSRead(vol, offset + SSF_FS_REC_HDR_SIZE + done, work, n) == false)
+        { return SSF_FS_IS_UNREAD; }
+        crc = SSFCRC32(work, n, crc);
     }
-#if SSF_FS_ENABLE_ENCRYPTION == 1
-    if (isKeyed) SSFAESSIVCTRDeInit(&ctr);
-#endif
-    if (crcOutOpt != NULL) *crcOutOpt = crc;
-    return isGood;
+    return (crc == rec->crc) ? SSF_FS_IS_GOOD : SSF_FS_IS_BAD;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns the encoded directory as a piece.                                                     */
+/* Reads the record at offset, header and data: GOOD if both check, BAD or UNREAD. Read again    */
+/* before not GOOD.                                                                              */
 /* --------------------------------------------------------------------------------------------- */
-static SSFFSPiece_t _SSFFSDirPiece(const SSFFSVol_t *vol)
+static SSFFSIs_t _SSFFSCheck(SSFFSVol_t *vol, uint32_t offset, SSFFSRec_t *recOut)
 {
-    SSFFSPiece_t piece;
+    SSFFSIs_t is = SSF_FS_IS_BAD;
+    uint8_t tries;
 
-    SSF_REQUIRE(vol != NULL);
+    SSF_REQUIRE((vol != NULL) && (recOut != NULL));
 
-    memset(&piece, 0, sizeof(piece));
-    piece.from = SSF_FS_FROM_DIR;
-    piece.length = SSF_FS_DIR_SIZE(vol->fileCount);
-    return piece;
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Returns the CRC-32 that the directory in RAM, its tag included, has on flash.                 */
-/* --------------------------------------------------------------------------------------------- */
-static uint32_t _SSFFSDirCRC(const SSFFSVol_t *vol)
-{
-    SSFFSPiece_t piece = _SSFFSDirPiece(vol);
-    uint32_t crc;
-
-    SSF_REQUIRE(vol != NULL);
-
-    piece.length -= 4u;
-    (void)_SSFFSRun(vol, &piece, SSF_FS_OP_CRC, 0, &crc);
-    return crc;
+    for (tries = 0; (tries < 2u) && (is != SSF_FS_IS_GOOD); tries++)
+    {
+        is = _SSFFSRecRead(vol, offset, recOut);
+        if (is == SSF_FS_IS_GOOD) is = _SSFFSDataCheck(vol, offset, recOut);
+        else if (is != SSF_FS_IS_UNREAD) return SSF_FS_IS_BAD;
+    }
+    return is;
 }
 
 #if SSF_FS_ENABLE_ENCRYPTION == 1
 /* --------------------------------------------------------------------------------------------- */
 /* Derives one key of outSize bytes by HKDF-SHA256 for the purpose infoStr names.                */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSDerive(const SSFFSVol_t *vol, const uint8_t *key, const char *infoStr,
+static void _SSFFSDerive(SSFFSVol_t *vol, const uint8_t *key, const char *infoStr,
                          uint8_t *derivedOut, size_t derivedSize)
 {
     SSF_REQUIRE((vol != NULL) && (key != NULL) && (infoStr != NULL) && (derivedOut != NULL));
@@ -481,570 +437,1038 @@ static void _SSFFSDeriveKeys(SSFFSVol_t *vol, const uint8_t *key, uint8_t *kcvOu
 {
     SSF_REQUIRE((vol != NULL) && (key != NULL) && (kcvOut != NULL));
 
-    _SSFFSDerive(vol, key, "ssffs v2 siv", vol->sivKey, SSF_FS_SIV_KEY_SIZE);
-    _SSFFSDerive(vol, key, "ssffs v2 dir", vol->dirKey, SSF_FS_DIR_KEY_SIZE);
-    _SSFFSDerive(vol, key, "ssffs v2 kcv", kcvOut, SSF_FS_KCV_SIZE);
+    _SSFFSDerive(vol, key, "ssffs v3 siv", vol->sivKey, SSF_FS_SIV_KEY_SIZE);
+    _SSFFSDerive(vol, key, "ssffs v3 dir", vol->dirKey, SSF_FS_DIR_KEY_SIZE);
+    _SSFFSDerive(vol, key, "ssffs v3 kcv", kcvOut, SSF_FS_KCV_SIZE);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Computes the AES-256-CMAC of the directory in RAM.                                            */
+/* Fills a record's associated data, and the component that names it.                            */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSDirTag(const SSFFSVol_t *vol, uint8_t *tagOut)
+static void _SSFFSRecAD(const SSFFSRec_t *rec, uint8_t *adBufOut, SSFAESSIVAD_t *adOut)
 {
-    SSFAESCMACContext_t cmac;
-    uint8_t work[SSF_FS_HEADER_SIZE];
-    uint32_t size;
-    uint32_t at;
-    uint32_t n;
+    SSF_REQUIRE((rec != NULL) && (adBufOut != NULL) && (adOut != NULL));
 
-    SSF_REQUIRE((vol != NULL) && (tagOut != NULL));
-
-    memset(&cmac, 0, sizeof(cmac));
-    size = SSF_FS_DIR_SIZE(vol->fileCount) - SSF_FS_TAIL_SIZE;
-    SSFAESCMACBegin(&cmac, vol->dirKey, SSF_FS_DIR_KEY_SIZE);
-    for (at = 0; at < size; at += n)
-    {
-        n = SSF_MIN(size - at, (uint32_t)sizeof(work));
-        _SSFFSDirBytes(vol, at, work, n);
-        SSFAESCMACUpdate(&cmac, work, n);
-    }
-    SSFAESCMACEnd(&cmac, tagOut, SSF_FS_TAG_SIZE);
+    memcpy(adBufOut, rec->name, sizeof(rec->name));
+    _SSFFSPut(&adBufOut[16], rec->seq, 4);
+    adBufOut[20] = (rec->kind == SSF_FS_KIND_REMOVED) ? 1u : 0u;
+    adOut->data = adBufOut;
+    adOut->dataLen = SSF_FS_AD_SIZE;
 }
 #endif /* SSF_FS_ENABLE_ENCRYPTION */
 
 /* --------------------------------------------------------------------------------------------- */
-/* Gives the directory in RAM its tag and CRC after its fields changed.                          */
+/* Computes the tag of a record with the plaintext data: AES-256-SIV; zeros without a key.       */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSSeal(SSFFSVol_t *vol)
+static void _SSFFSRecTag(SSFFSVol_t *vol, const SSFFSRec_t *rec, const uint8_t *data,
+                         uint8_t *tagOut)
 {
-    SSF_REQUIRE(vol != NULL);
-
-    memset(vol->dirTag, 0, sizeof(vol->dirTag));
 #if SSF_FS_ENABLE_ENCRYPTION == 1
-    if (vol->encrypted) _SSFFSDirTag(vol, vol->dirTag);
+    SSFAESSIVAD_t ad;
+    uint8_t adBuf[SSF_FS_AD_SIZE];
 #endif
-    vol->dirCRC = _SSFFSDirCRC(vol);
-}
 
-/* --------------------------------------------------------------------------------------------- */
-/* Returns true if half h has its confirm mark, for the directory in RAM.                        */
-/* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSIsMarked(const SSFFSVol_t *vol, uint8_t h)
-{
-    uint8_t unit[SSF_FS_PROGRAM_UNIT];
+    SSF_REQUIRE((vol != NULL) && (rec != NULL) && (data != NULL) && (tagOut != NULL));
 
-    SSF_REQUIRE((vol != NULL) && (h < SSF_FS_HALVES));
-
-    return SSF_FS_PORT_READ(vol->ctx, (h * _SSFFSHalfSize(vol)) +
-                            SSF_FS_MARK_OFFSET(vol->fileCount), unit, sizeof(unit)) &&
-           _SSFFSIsAll(unit, sizeof(unit), 0);
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Checks half h against the directory in RAM. File skip, if any, need not be readable.          */
-/* --------------------------------------------------------------------------------------------- */
-static void _SSFFSCheckHalf(const SSFFSVol_t *vol, uint8_t h, uint16_t skip,
-                            SSFFSCheck_t *checkOut)
-{
-    SSFFSPiece_t piece;
-    uint8_t buf[4];
-    uint32_t base;
-    uint32_t crc;
-    uint16_t i;
-    bool isRead;
-
-    SSF_REQUIRE((vol != NULL) && (h < SSF_FS_HALVES) && (checkOut != NULL));
-
-    memset(checkOut, 0, sizeof(SSFFSCheck_t));
-    base = h * _SSFFSHalfSize(vol);
-    piece = _SSFFSDirPiece(vol);
-    checkOut->isDir = _SSFFSRun(vol, &piece, SSF_FS_OP_COMPARE, base, NULL);
-    if (checkOut->isDir == false) return;
-    checkOut->isMarked = _SSFFSIsMarked(vol, h);
-    checkOut->isWhole = true;
-    checkOut->isReadable = true;
-    piece.from = SSF_FS_FROM_FLASH;
-    piece.offset = base + SSF_FS_FILES_OFFSET(vol->fileCount);
-    for (i = 0; i < vol->fileCount; i++)
+    memset(tagOut, 0, SSF_FS_TAG_SIZE);
+#if SSF_FS_ENABLE_ENCRYPTION == 1
+    if (vol->encrypted)
     {
-        piece.length = vol->entry[i].length;
-        isRead = _SSFFSRun(vol, &piece, SSF_FS_OP_CRC, 0, &crc);
-        /* A file that does not read never equals the other half's: each half adds its own number */
-        _SSFFSPut(buf, isRead ? crc : ((~vol->entry[i].crc) ^ h), sizeof(buf));
-        checkOut->contents = SSFCRC32(buf, sizeof(buf), checkOut->contents);
-        /* Is the file damaged, or not read? */
-        if ((isRead == false) || (crc != vol->entry[i].crc))
-        { checkOut->isWhole = false; }
-        /* Is it one that a change would copy, and not read? */
-        if ((isRead == false) && (i != skip)) checkOut->isReadable = false;
-        piece.offset += SSF_FS_ROUND_UP_PU(vol->entry[i].length);
+        _SSFFSRecAD(rec, adBuf, &ad);
+        SSFAESSIVTag(vol->sivKey, SSF_FS_SIV_KEY_SIZE, &ad, 1, data, rec->length, tagOut);
     }
+#endif
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if two checked halves of one generation are the same good copy twice.            */
+/* True if a value computed with a key equals one from flash: in the same time wherever they     */
+/* differ, so that it does not tell a forger how much of a tag is right.                         */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSIsMatching(const SSFFSCheck_t *a, const SSFFSCheck_t *b)
+#if SSF_FS_ENABLE_ENCRYPTION == 1
+#define SSF_FS_IS_SAME(a, b, n) SSFCryptCTMemEq(a, b, n)
+#else
+#define SSF_FS_IS_SAME(a, b, n) (memcmp(a, b, n) == 0)
+#endif
+
+/* --------------------------------------------------------------------------------------------- */
+/* Gives the stored form of the n bytes at src to dstOut: ciphertext with a key, else the same.  */
+/* --------------------------------------------------------------------------------------------- */
+#if SSF_FS_ENABLE_ENCRYPTION == 1
+#define SSF_FS_STORED(vol, ctr, src, dstOut, n) do { \
+    if ((vol)->encrypted) SSFAESSIVCTRCrypt(ctr, src, dstOut, n); \
+    else memcpy(dstOut, src, n); } while (0)
+#else
+#define SSF_FS_STORED(vol, ctr, src, dstOut, n) memcpy(dstOut, src, n)
+#endif
+
+/* --------------------------------------------------------------------------------------------- */
+/* Writes the bytes of the record's header to h, zero padded to the record boundary.             */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSRecBytes(const SSFFSRec_t *rec, uint8_t *h)
 {
-    SSF_REQUIRE((a != NULL) && (b != NULL));
+    SSF_REQUIRE((rec != NULL) && (h != NULL));
 
-    return a->isDir && b->isDir && a->isMarked && b->isMarked && (a->contents == b->contents);
+    memset(h, 0, SSF_FS_REC_HDR_SIZE);
+    memcpy(h, rec->name, sizeof(rec->name));
+    _SSFFSPut(&h[16], rec->seq, 4);
+    _SSFFSPut(&h[20], rec->length, 4);
+    _SSFFSPut(&h[24], rec->crc, 4);
+    memcpy(&h[28], rec->tag, SSF_FS_TAG_SIZE);
+    h[44] = rec->kind;
+    _SSFFSPut(&h[SSF_FS_REC_CRC_AT], SSFCRC32(h, SSF_FS_REC_CRC_AT, SSF_CRC32_INITIAL), 4);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if half 1 is the better one; newer: half 1's generation less half 0's.           */
+/* Programs a record at offset when isProgram, header and data in one run of bytes; else only    */
+/* computes the CRC of its data as stored, to rec->crc. The data: dataOpt, the caller's, or that  */
+/* of the record at srcOffset. False if a read or a program failed.                              */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSIsSecondBetter(const SSFFSCheck_t *check, uint32_t newer)
-{
-    SSF_REQUIRE(check != NULL);
-
-    /* The order: has the directory, whole, marked, newer, then half 0 */
-    if (check[0].isDir != check[1].isDir) return check[1].isDir;
-    if (check[0].isWhole != check[1].isWhole) return check[1].isWhole;
-    if (check[0].isMarked != check[1].isMarked) return check[1].isMarked;
-    return (newer != 0) && (newer < 0x80000000ul);
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Checks both halves before a change of file skip; returns true if the better one is readable.  */
-/* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSPickSource(SSFFSVol_t *vol, uint16_t skip)
-{
-    SSFFSCheck_t check[SSF_FS_HALVES];
-    uint8_t h;
-
-    SSF_REQUIRE(vol != NULL);
-
-    for (h = 0; h < SSF_FS_HALVES; h++) _SSFFSCheckHalf(vol, h, skip, &check[h]);
-    vol->isMatching = _SSFFSIsMatching(&check[0], &check[1]);
-    vol->half = _SSFFSIsSecondBetter(check, 0) ? 1u : 0u;
-    /* A half without the directory in RAM is not readable: the flash does not answer, or worse */
-    return check[vol->half].isReadable;
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Returns true if the sectors under the first size bytes of half h were erased and read blank.  */
-/* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSErase(const SSFFSVol_t *vol, uint8_t h, uint32_t size)
+static bool _SSFFSRecRun(SSFFSVol_t *vol, uint32_t offset, SSFFSRec_t *rec,
+                         const uint8_t *dataOpt, uint32_t srcOffset, bool isProgram)
 {
     uint8_t work[SSF_FS_WORK_BUF_SIZE];
-    uint32_t base;
-    uint32_t at;
-    uint32_t end;
-    uint32_t n;
+    uint8_t h[SSF_FS_REC_HDR_SIZE];
+#if SSF_FS_ENABLE_ENCRYPTION == 1
+    SSFAESSIVCTRContext_t ctr;
+#endif
+    uint32_t size = SSF_FS_REC_SIZE(rec->length);
+    uint32_t crc = SSF_CRC32_INITIAL;
+    uint32_t at;                       /* Of the run, from the record's start */
+    uint32_t n;                        /* Bytes of this piece */
+    uint32_t i;                        /* Header bytes in it */
+    uint32_t d;                        /* Data offset of the first data byte in it */
+    uint32_t m;                        /* Data bytes in it */
+    bool isGood = true;
 
-    SSF_REQUIRE((vol != NULL) && (h < SSF_FS_HALVES) && (size <= _SSFFSHalfSize(vol)));
+    SSF_REQUIRE((vol != NULL) && (rec != NULL));
 
-    base = h * _SSFFSHalfSize(vol);
-    for (at = 0; at < size; at += SSF_FS_SECTOR_SIZE)
-    { if (SSF_FS_PORT_ERASE(vol->ctx, base + at) == false) return false; }
-    end = at;
-    for (at = 0; at < end; at += n)
+#if SSF_FS_ENABLE_ENCRYPTION == 1
+    memset(&ctr, 0, sizeof(ctr));
+    if (vol->encrypted && (dataOpt != NULL))
+    { SSFAESSIVCTRBegin(&ctr, vol->sivKey, SSF_FS_SIV_KEY_SIZE, rec->tag); }
+#endif
+    _SSFFSRecBytes(rec, h);
+    for (at = 0; isGood && (at < size); at += n)
     {
-        n = SSF_MIN(end - at, (uint32_t)sizeof(work));
-        /* Does this part not read, or not read blank? */
-        if ((SSF_FS_PORT_READ(vol->ctx, base + at, work, n) == false) ||
-            (_SSFFSIsAll(work, n, 0xffu) == false)) return false;
+        n = SSF_MIN((uint32_t)sizeof(work), size - at);
+        memset(work, 0, sizeof(work));
+        i = (at < SSF_FS_REC_HDR_SIZE) ? SSF_MIN(n, SSF_FS_REC_HDR_SIZE - at) : 0;
+        if (i > 0) memcpy(work, &h[at], i);
+        d = (at + i) - SSF_FS_REC_HDR_SIZE;
+        m = (d < rec->length) ? SSF_MIN(n - i, rec->length - d) : 0;
+        if (m > 0)
+        {
+            if (dataOpt != NULL) { SSF_FS_STORED(vol, &ctr, &dataOpt[d], &work[i], m); }
+            else isGood = _SSFFSRead(vol, srcOffset + SSF_FS_REC_HDR_SIZE + d, &work[i], m);
+            crc = SSFCRC32(&work[i], m, crc);
+        }
+        if (isGood && isProgram) isGood = SSF_FS_PORT_PROGRAM(vol->ctx, offset + at, work, n);
+    }
+#if SSF_FS_ENABLE_ENCRYPTION == 1
+    if (vol->encrypted && (dataOpt != NULL)) SSFAESSIVCTRDeInit(&ctr);
+#endif
+    _SSFFSWipe(work, sizeof(work));
+    if (isProgram == false) rec->crc = crc;
+    return isGood;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Programs a record at offset and reads it back: true if it is there, whole (LR06).             */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSWrite(SSFFSVol_t *vol, uint32_t offset, SSFFSRec_t *rec,
+                        const uint8_t *dataOpt, uint32_t srcOffset)
+{
+    SSFFSRec_t got;
+
+    SSF_REQUIRE((vol != NULL) && (rec != NULL));
+
+    return _SSFFSRecRun(vol, offset, rec, dataOpt, srcOffset, true) &&
+           (_SSFFSCheck(vol, offset, &got) == SSF_FS_IS_GOOD) && (got.seq == rec->seq) &&
+           (got.crc == rec->crc) && (got.length == rec->length) && (got.kind == rec->kind) &&
+           (memcmp(got.name, rec->name, sizeof(got.name)) == 0) &&
+           (memcmp(got.tag, rec->tag, sizeof(got.tag)) == 0);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Writes to h the first bytes of a sector header, which the build and the region fix.           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSBuildBytes(SSFFSVol_t *vol, uint8_t *h)
+{
+    SSF_REQUIRE((vol != NULL) && (h != NULL));
+
+    memset(h, 0, SSF_FS_BUILD_SIZE);
+    _SSFFSPut(&h[0], SSF_FS_SEC_MAGIC, 4);
+    h[4] = SSF_FS_FORMAT_VERSION;
+    h[5] = (uint8_t)SSF_FS_PROGRAM_UNIT;
+    h[6] = SSF_FS_NAME_MAX_LEN;
+    _SSFFSPut(&h[8], SSF_FS_S, 4);
+    _SSFFSPut(&h[12], vol->sectorCount, 2);
+    _SSFFSPut(&h[14], SSF_FS_MAX_FILES, 2);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Writes a sector header to h: sequence secSeq, flags, and the count entries at dir.            */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSSecBytes(SSFFSVol_t *vol, uint32_t secSeq, uint8_t flags,
+                           const uint8_t *dir, uint16_t count, uint8_t *h)
+{
+#if SSF_FS_ENABLE_ENCRYPTION == 1
+    SSFAESCMACContext_t cmac;
+#endif
+
+    SSF_REQUIRE((vol != NULL) && (dir != NULL) && (h != NULL));
+
+    memset(h, 0, SSF_FS_SEC_HDR_SIZE);
+    _SSFFSBuildBytes(vol, h);
+    _SSFFSPut(&h[16], secSeq, 4);
+    _SSFFSPut(&h[20], vol->seq, 4);
+    _SSFFSPut(&h[24], count, 2);
+    h[26] = flags | (vol->encrypted ? SSF_FS_FLAG_ENCRYPTED : 0u);
+    memcpy(&h[28], vol->kcv, SSF_FS_KCV_SIZE);
+    memcpy(&h[36], vol->salt, SSF_FS_SALT_SIZE);
+    _SSFFSPut(&h[52], SSFCRC32(dir, (size_t)count * SSF_FS_DIR_ENTRY_SIZE, SSF_CRC32_INITIAL), 4);
+#if SSF_FS_ENABLE_ENCRYPTION == 1
+    if (vol->encrypted)
+    {
+        memset(&cmac, 0, sizeof(cmac));
+        SSFAESCMACBegin(&cmac, vol->dirKey, SSF_FS_DIR_KEY_SIZE);
+        SSFAESCMACUpdate(&cmac, h, SSF_FS_SEC_TAG_AT);
+        SSFAESCMACUpdate(&cmac, dir, (size_t)count * SSF_FS_DIR_ENTRY_SIZE);
+        SSFAESCMACEnd(&cmac, &h[SSF_FS_SEC_TAG_AT], SSF_FS_TAG_SIZE);
+    }
+#endif
+    _SSFFSPut(&h[SSF_FS_SEC_CRC_AT], SSFCRC32(h, SSF_FS_SEC_CRC_AT, SSF_CRC32_INITIAL), 4);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Reads the header of sector idx to h, from either of its copies: GOOD if it is a sector of     */
+/* this build's volumes, OTHER if of another build's, BAD or UNREAD.                             */
+/* --------------------------------------------------------------------------------------------- */
+static SSFFSIs_t _SSFFSSecRead(SSFFSVol_t *vol, uint16_t idx, uint8_t *h)
+{
+    uint8_t want[SSF_FS_BUILD_SIZE];
+    SSFFSIs_t is = SSF_FS_IS_BAD;
+    SSFFSIs_t one;
+    uint8_t tries;
+
+    SSF_REQUIRE((vol != NULL) && (h != NULL));
+
+    _SSFFSBuildBytes(vol, want);
+    /* Either copy will do; both are read twice before the sector counts as without a header */
+    for (tries = 0; (tries < (2u * SSF_FS_SEC_HDR_COPIES)) && (is != SSF_FS_IS_GOOD); tries++)
+    {
+        one = SSF_FS_IS_BAD;
+        if (_SSFFSRead(vol, ((uint32_t)idx * SSF_FS_S) +
+                       ((tries % SSF_FS_SEC_HDR_COPIES) * SSF_FS_SEC_HDR_SIZE), h,
+                       SSF_FS_SEC_HDR_SIZE) == false)
+        { one = SSF_FS_IS_UNREAD; }
+        else if ((_SSFFSGet(&h[0], 4) != SSF_FS_SEC_MAGIC) ||
+                 (_SSFFSGet(&h[SSF_FS_SEC_CRC_AT], 4) !=
+                  SSFCRC32(h, SSF_FS_SEC_CRC_AT, SSF_CRC32_INITIAL))) { }
+        /* Is it of this build's format and geometry? */
+        else if (memcmp(h, want, SSF_FS_BUILD_SIZE) != 0) one = SSF_FS_IS_OTHER;
+        else if ((_SSFFSGet(&h[24], 2) <= SSF_FS_MAX_FILES) && (_SSFFSGet(&h[16], 4) != 0))
+        { one = SSF_FS_IS_GOOD; }
+        /* Of the copies the best counts: good, of another build, bad; unread only if none read */
+        if ((one == SSF_FS_IS_GOOD) || (one == SSF_FS_IS_OTHER) || (tries == 0) ||
+            ((one == SSF_FS_IS_BAD) && (is == SSF_FS_IS_UNREAD))) is = one;
+    }
+    return is;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the entry of the name, or NULL.                                                       */
+/* --------------------------------------------------------------------------------------------- */
+static SSFFSEntry_t *_SSFFSFind(SSFFSVol_t *vol, const char *nameStr)
+{
+    uint16_t i;
+
+    SSF_REQUIRE((vol != NULL) && (nameStr != NULL));
+
+    for (i = 0; i < SSF_FS_MAX_FILES; i++)
+    {
+        if ((vol->entry[i].name[0] != 0) &&
+            (strncmp(vol->entry[i].name, nameStr, sizeof(vol->entry[i].name)) == 0))
+        { return &vol->entry[i]; }
+    }
+    return NULL;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the entry of the name, a new one if it has none, or NULL if none is free.             */
+/* --------------------------------------------------------------------------------------------- */
+static SSFFSEntry_t *_SSFFSEntryFor(SSFFSVol_t *vol, const char *nameStr)
+{
+    SSFFSEntry_t *ent;
+    uint16_t i;
+
+    SSF_REQUIRE((vol != NULL) && (nameStr != NULL));
+
+    ent = _SSFFSFind(vol, nameStr);
+    for (i = 0; (ent == NULL) && (i < SSF_FS_MAX_FILES); i++)
+    {
+        if (vol->entry[i].name[0] != 0) continue;
+        ent = &vol->entry[i];
+        memset(ent, 0, sizeof(SSFFSEntry_t));
+        memcpy(ent->name, nameStr, _SSFFSStrLen(nameStr, sizeof(ent->name)));
+        ent->offset = SSF_FS_NO_OFFSET;
+        vol->fileCount++;
+    }
+    return ent;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Frees the entry.                                                                              */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSEntryFree(SSFFSVol_t *vol, SSFFSEntry_t *ent)
+{
+    SSF_REQUIRE((vol != NULL) && (ent != NULL));
+    SSF_REQUIRE(vol->fileCount > 0);
+
+    memset(ent, 0, sizeof(SSFFSEntry_t));
+    vol->fileCount--;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the cost of a file of length bytes, in SSF_FS_COST_ONE for a whole sector (LR12).     */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFFSCost(uint32_t length)
+{
+    uint64_t cost;
+
+    cost = ((((uint64_t)SSF_FS_REC_SIZE(length)) * SSF_FS_COST_ONE) + SSF_FS_ROOM - 1u) /
+           SSF_FS_ROOM;
+#if SSF_FS_SECTOR_PROGRAMS != 0u
+    cost = SSF_MAX(cost, ((((uint64_t)SSF_FS_REC_PROGRAMS(length)) * SSF_FS_COST_ONE) +
+                          SSF_FS_ROOM_PROGRAMS - 1u) / SSF_FS_ROOM_PROGRAMS);
+#endif
+    return (uint32_t)cost;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the cost that is left of the promise, without the file at skipOpt.                    */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFFSCostLeft(SSFFSVol_t *vol, const SSFFSEntry_t *skipOpt)
+{
+    uint32_t promise;
+    uint32_t used = 0;
+    uint16_t i;
+
+    SSF_REQUIRE(vol != NULL);
+
+    promise = (((uint32_t)vol->sectorCount - SSF_FS_IDLE_SECTORS) / 2u) * SSF_FS_COST_ONE;
+    for (i = 0; i < SSF_FS_MAX_FILES; i++)
+    {
+        if ((vol->entry[i].name[0] != 0) && (&vol->entry[i] != skipOpt))
+        { used += _SSFFSCost(vol->entry[i].length); }
+    }
+    return (used < promise) ? (promise - used) : 0;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if a record of a file of length bytes fits the newest sector now.                */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSFits(SSFFSVol_t *vol, uint32_t length)
+{
+    SSF_REQUIRE(vol != NULL);
+
+#if SSF_FS_SECTOR_PROGRAMS != 0u
+    if ((vol->programs + SSF_FS_REC_PROGRAMS(length)) > SSF_FS_SECTOR_PROGRAMS) return false;
+#endif
+    return (vol->pos + SSF_FS_REC_SIZE(length)) <= SSF_FS_S;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Checks the entry's record before a copy: GOOD with its header in *recOut as a copy's, BAD and */
+/* the record is lost from here on, or UNREAD when the flash does not answer.                    */
+/* --------------------------------------------------------------------------------------------- */
+static SSFFSIs_t _SSFFSSource(SSFFSVol_t *vol, SSFFSEntry_t *ent, SSFFSRec_t *recOut)
+{
+    uint8_t h[SSF_FS_SEC_HDR_SIZE];
+    SSFFSIs_t is;
+
+    SSF_REQUIRE((vol != NULL) && (ent != NULL) && (recOut != NULL));
+
+    is = _SSFFSCheck(vol, ent->offset, recOut);
+    if (is == SSF_FS_IS_UNREAD)
+    {
+        /* Flash that does not answer is not damaged: the record is lost only if the newest */
+        /* sector's header reads and the record then still does not                          */
+        if (_SSFFSSecRead(vol, vol->head, h) == SSF_FS_IS_UNREAD) return is;
+        is = _SSFFSCheck(vol, ent->offset, recOut);
+    }
+    if ((is == SSF_FS_IS_GOOD) && (recOut->seq == ent->seq) && (recOut->length == ent->length) &&
+        (recOut->kind != SSF_FS_KIND_REMOVED) &&
+        (memcmp(recOut->name, ent->name, sizeof(ent->name)) == 0))
+    {
+        recOut->kind = SSF_FS_KIND_COPY;
+        return SSF_FS_IS_GOOD;
+    }
+    ent->offset = SSF_FS_NO_OFFSET;
+    return SSF_FS_IS_BAD;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Writes the directory to dir, with the places in offsets; returns the number of entries.       */
+/* --------------------------------------------------------------------------------------------- */
+static uint16_t _SSFFSDirBytes(SSFFSVol_t *vol, const uint32_t *offsets, uint8_t *dir)
+{
+    uint8_t *e;
+    uint16_t count = 0;
+    uint16_t i;
+
+    SSF_REQUIRE((vol != NULL) && (offsets != NULL) && (dir != NULL));
+
+    memset(dir, 0, SSF_FS_DIR_SIZE);
+    for (i = 0; i < SSF_FS_MAX_FILES; i++)
+    {
+        if (vol->entry[i].name[0] == 0) continue;
+        e = &dir[(size_t)count * SSF_FS_DIR_ENTRY_SIZE];
+        memcpy(e, vol->entry[i].name, sizeof(vol->entry[i].name));
+        _SSFFSPut(&e[16], vol->entry[i].seq, 4);
+        _SSFFSPut(&e[20], vol->entry[i].length, 4);
+        _SSFFSPut(&e[24], offsets[i], 4);
+        count++;
+    }
+    return count;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Programs the directory of count entries and then the header h of sector idx, and reads both   */
+/* back: true if they are there.                                                                 */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSCommit(SSFFSVol_t *vol, uint16_t idx, const uint8_t *h, uint8_t *dir,
+                         uint16_t count)
+{
+    uint8_t back[SSF_FS_SEC_HDR_SIZE];
+    uint32_t at = (uint32_t)idx * SSF_FS_S;
+    uint32_t size = (uint32_t)count * SSF_FS_DIR_ENTRY_SIZE;
+    uint32_t crc;
+    uint8_t i;
+
+    SSF_REQUIRE((vol != NULL) && (h != NULL) && (dir != NULL));
+
+    crc = SSFCRC32(dir, size, SSF_CRC32_INITIAL);
+    /* The directory: its whole room, so that a sector always takes the same programs */
+    if ((_SSFFSProgram(vol, at + SSF_FS_SEC_HDRS_SIZE, dir, SSF_FS_DIR_SIZE) == false) ||
+        (_SSFFSRead(vol, at + SSF_FS_SEC_HDRS_SIZE, dir, size) == false) ||
+        (SSFCRC32(dir, size, SSF_CRC32_INITIAL) != crc)) return false;
+    /* The header last, in its copies: with one of them the sector is the newest. Each is a    */
+    /* program of its own, so that where a program is a page (NAND) no page holds both          */
+    for (i = 0; i < SSF_FS_SEC_HDR_COPIES; i++)
+    {
+        if ((_SSFFSProgram(vol, at + (i * SSF_FS_SEC_HDR_SIZE), h, SSF_FS_SEC_HDR_SIZE) == false) ||
+            (_SSFFSRead(vol, at + (i * SSF_FS_SEC_HDR_SIZE), back, sizeof(back)) == false) ||
+            (memcmp(h, back, sizeof(back)) != 0)) return false;
     }
     return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if piece was programmed at flash offset at and reads back as its source does.    */
+/* Opens the next sector (LR07): erases it, copies to it the live records of the sector after    */
+/* it, programs its directory and last its header. False, and nothing has changed but that the   */
+/* newest sector is closed, if any of it failed.                                                 */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSStore(const SSFFSVol_t *vol, const SSFFSPiece_t *piece, uint32_t at)
+static bool _SSFFSOpen(SSFFSVol_t *vol)
 {
-    SSF_REQUIRE((vol != NULL) && (piece != NULL));
-
-    /* The compare produces the bytes again: one bad read of a source must not be stored */
-    return _SSFFSRun(vol, piece, SSF_FS_OP_PROGRAM, at, NULL) &&
-           _SSFFSRun(vol, piece, SSF_FS_OP_COMPARE, at, NULL);
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Returns true if half h now holds the directory in RAM and its files, and has its mark.        */
-/* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSWriteHalf(const SSFFSVol_t *vol, uint8_t h, const SSFFSChange_t *chgOpt)
-{
-    /* The files come from the other half, which has the directory from before chgOpt */
-    SSFFSPiece_t piece;
-    SSFFSPiece_t dir;
-    uint8_t unit[SSF_FS_PROGRAM_UNIT];
-    uint32_t base;
-    uint32_t to;
-    uint16_t oldCount;
-    uint16_t i;
-
-    SSF_REQUIRE((vol != NULL) && (h < SSF_FS_HALVES));
-
-    if (_SSFFSErase(vol, h, _SSFFSFileOffset(vol, vol->fileCount)) == false) return false;
-    base = h * _SSFFSHalfSize(vol);
-    to = base + SSF_FS_FILES_OFFSET(vol->fileCount);
-    oldCount = vol->fileCount;
-    if (chgOpt != NULL)
-    { oldCount = (uint16_t)((oldCount + (chgOpt->isOld ? 1u : 0u)) - (chgOpt->isNew ? 1u : 0u)); }
-    memset(&piece, 0, sizeof(piece));
-    piece.offset = (SSF_FS_OTHER(h) * _SSFFSHalfSize(vol)) + SSF_FS_FILES_OFFSET(oldCount);
-    for (i = 0; i < vol->fileCount; i++)
-    {
-        /* Is this where the change was made? Then the old file there is passed over */
-        if ((chgOpt != NULL) && (i == chgOpt->idx) && chgOpt->isOld)
-        { piece.offset += SSF_FS_ROUND_UP_PU(chgOpt->oldEntry.length); }
-        piece.length = vol->entry[i].length;
-        /* Is this file the new one, or one to copy? */
-        if ((chgOpt != NULL) && (i == chgOpt->idx) && chgOpt->isNew)
-        {
-            piece.from = SSF_FS_FROM_CALLER;
-            piece.data = chgOpt->data;
-            piece.tag = chgOpt->newEntry.tag;
-            if (_SSFFSStore(vol, &piece, to) == false) return false;
-        }
-        else
-        {
-            piece.from = SSF_FS_FROM_FLASH;
-            if (_SSFFSStore(vol, &piece, to) == false) return false;
-            piece.offset += SSF_FS_ROUND_UP_PU(piece.length);
-        }
-        to += SSF_FS_ROUND_UP_PU(piece.length);
-    }
-    dir = _SSFFSDirPiece(vol);
-    if (_SSFFSStore(vol, &dir, base) == false) return false;
-    /* The mark makes the half count, so only how it reads says if it was made */
-    memset(unit, 0, sizeof(unit));
-    (void)SSF_FS_PORT_PROGRAM(vol->ctx, base + SSF_FS_MARK_OFFSET(vol->fileCount), unit,
-                              sizeof(unit));
-    return _SSFFSIsMarked(vol, h);
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Puts entNewOpt in the directory in RAM at idx, in place of the entry there if isOld.          */
-/* --------------------------------------------------------------------------------------------- */
-static void _SSFFSSwapEntry(SSFFSVol_t *vol, uint16_t idx, bool isOld,
-                            const SSFFSEntry_t *entNewOpt)
-{
-    size_t after;
-
-    SSF_REQUIRE(vol != NULL);
-    SSF_REQUIRE((idx + (isOld ? 1u : 0u)) <= vol->fileCount);
-
-    after = (size_t)vol->fileCount - idx;
-    /* Does an entry go, or come? */
-    if (isOld && (entNewOpt == NULL))
-    {
-        memmove(&vol->entry[idx], &vol->entry[idx + 1u], (after - 1u) * sizeof(SSFFSEntry_t));
-        vol->fileCount--;
-        memset(&vol->entry[vol->fileCount], 0, sizeof(SSFFSEntry_t));
-    }
-    else if ((isOld == false) && (entNewOpt != NULL))
-    {
-        SSF_REQUIRE(vol->fileCount < SSF_FS_MAX_FILES);
-        memmove(&vol->entry[idx + 1u], &vol->entry[idx], after * sizeof(SSFFSEntry_t));
-        vol->fileCount++;
-    }
-    if (entNewOpt != NULL) vol->entry[idx] = *entNewOpt;
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Makes the change on both halves, vol->half as source: OK, DEGRADED (one half) or DEVICE.      */
-/* --------------------------------------------------------------------------------------------- */
-static SSFFSOutcome_t _SSFFSMakeChange(SSFFSVol_t *vol, const SSFFSChange_t *chg)
-{
-    uint8_t from;
-
-    SSF_REQUIRE((vol != NULL) && (chg != NULL));
-
-    from = vol->half;
-    vol->isMatching = false;
-    _SSFFSSwapEntry(vol, chg->idx, chg->isOld, chg->isNew ? &chg->newEntry : NULL);
-    vol->generation++;
-    _SSFFSSeal(vol);
-    /* Did the first half fail? Then nothing was changed, and RAM goes back */
-    if (_SSFFSWriteHalf(vol, SSF_FS_OTHER(from), chg) == false)
-    {
-        _SSFFSSwapEntry(vol, chg->idx, chg->isNew, chg->isOld ? &chg->oldEntry : NULL);
-        vol->generation--;
-        _SSFFSSeal(vol);
-        return SSF_FS_OUTCOME_DEVICE;
-    }
-    vol->half = SSF_FS_OTHER(from);
-    /* The change is made; the source becomes the second copy */
-    if (_SSFFSWriteHalf(vol, from, NULL) == false) return SSF_FS_OUTCOME_DEGRADED;
-    vol->half = 0;
-    vol->isMatching = true;
-    return SSF_FS_OUTCOME_OK;
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Checks both halves and writes both again if they do not match.                                */
-/* --------------------------------------------------------------------------------------------- */
-static SSFFSOutcome_t _SSFFSRepairBody(SSFFSVol_t *vol)
-{
-    SSFFSChange_t chg;
-    bool isReadable;
-
-    SSF_REQUIRE(vol != NULL);
-
-    isReadable = _SSFFSPickSource(vol, SSF_FS_MAX_FILES);
-    if (vol->isMatching) return SSF_FS_OUTCOME_UNCHANGED;
-    if (isReadable == false) return SSF_FS_OUTCOME_DEVICE;
-    memset(&chg, 0, sizeof(chg));
-    return _SSFFSMakeChange(vol, &chg);
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Returns true if the entry at *idxOut has the name, else false with the place it would take.   */
-/* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSFind(const SSFFSVol_t *vol, const char *nameStr, uint16_t *idxOut)
-{
-    uint16_t i = 0;
-
-    SSF_REQUIRE((vol != NULL) && (nameStr != NULL) && (idxOut != NULL));
-
-    while ((i < vol->fileCount) && (strcmp(vol->entry[i].name, nameStr) < 0)) i++;
-    *idxOut = i;
-    return (i < vol->fileCount) && (strcmp(vol->entry[i].name, nameStr) == 0);
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Reads the directory of half h to RAM: OK, NOT_FORMATTED, MISMATCH, TOO_MANY_FILES or DEVICE.  */
-/* --------------------------------------------------------------------------------------------- */
-static SSFFSOutcome_t _SSFFSReadDir(SSFFSVol_t *vol, uint8_t h)
-{
-    uint8_t buf[SSF_FS_HEADER_SIZE];
-    uint8_t own[SSF_FS_BUILD_SIZE];
-    SSFFSOutcome_t outcome = SSF_FS_OUTCOME_OK;
-    SSFFSEntry_t *ent;
+    SSFFSRec_t rec;
+    uint32_t offsets[SSF_FS_MAX_FILES];
+    uint8_t dir[SSF_FS_DIR_SIZE];
+    uint8_t h[SSF_FS_SEC_HDR_SIZE];
+    SSFFSIs_t is;
+    uint16_t idx;
+    uint16_t victim;
     uint32_t at;
-    uint32_t crc;
-    uint32_t room;
+    uint32_t pos = SSF_FS_FIRST;
+    uint32_t programs = SSF_FS_SEC_PROGRAMS;
     uint16_t count;
     uint16_t i;
 
-    SSF_REQUIRE((vol != NULL) && (h < SSF_FS_HALVES));
+    SSF_REQUIRE(vol != NULL);
 
-    at = h * _SSFFSHalfSize(vol);
-    vol->fileCount = 0;
-    memset(vol->entry, 0, sizeof(vol->entry));
-    if (SSF_FS_PORT_READ(vol->ctx, at, buf, SSF_FS_HEADER_SIZE) == false)
-    { return SSF_FS_OUTCOME_DEVICE; }
-    if (_SSFFSGet(&buf[0], 4) != SSF_FS_DIR_MAGIC) return SSF_FS_OUTCOME_NOT_FORMATTED;
-    count = (uint16_t)_SSFFSGet(&buf[14], 2);
-    if (SSF_FS_FILES_OFFSET(count) > _SSFFSHalfSize(vol)) return SSF_FS_OUTCOME_NOT_FORMATTED;
-    crc = SSFCRC32(buf, SSF_FS_HEADER_SIZE, SSF_CRC32_INITIAL);
-    vol->encrypted = (buf[5] == SSF_FS_FLAG_ENCRYPTED);
-    vol->generation = _SSFFSGet(&buf[16], 4);
-    memcpy(vol->kcv, &buf[20], SSF_FS_KCV_SIZE);
-    memcpy(vol->salt, &buf[28], SSF_FS_SALT_SIZE);
-    /* Is it of another build, or too long for this one? Told at the end, if the CRC holds */
-    _SSFFSDirBytes(vol, 0, own, sizeof(own));
-    if (memcmp(buf, own, sizeof(own)) != 0) outcome = SSF_FS_OUTCOME_MISMATCH;
-    else if (count > SSF_FS_MAX_FILES) outcome = SSF_FS_OUTCOME_TOO_MANY_FILES;
-    room = _SSFFSHalfSize(vol) - SSF_FS_FILES_OFFSET(count);
-    at += SSF_FS_HEADER_SIZE;
-    for (i = 0; i < count; i++)
+    idx = (uint16_t)((vol->head + 1u) % vol->sectorCount);
+    victim = (uint16_t)((idx + 1u) % vol->sectorCount);
+    at = (uint32_t)idx * SSF_FS_S;
+    vol->pos = SSF_FS_S;
+    if ((vol->headSeq == SSF_FS_MAX_SEQ) || (_SSFFSErase(vol, idx) == false)) return false;
+    for (i = 0; i < SSF_FS_MAX_FILES; i++)
     {
-        if (SSF_FS_PORT_READ(vol->ctx, at, buf, SSF_FS_ENTRY_SIZE) == false)
-        { return SSF_FS_OUTCOME_DEVICE; }
-        crc = SSFCRC32(buf, SSF_FS_ENTRY_SIZE, crc);
-        at += SSF_FS_ENTRY_SIZE;
-        /* Is the directory one to keep so far? No, then the rest only goes into the CRC */
-        if (outcome != SSF_FS_OUTCOME_OK) continue;
-        ent = &vol->entry[i];
-        memcpy(ent->name, &buf[0], sizeof(ent->name));
-        ent->length = _SSFFSGet(&buf[16], 4);
-        ent->crc = _SSFFSGet(&buf[20], 4);
-        memcpy(ent->tag, &buf[24], SSF_FS_TAG_SIZE);
-        /* A good CRC is no proof of good fields: is the name valid and next, the file in? */
-        if ((_SSFFSIsNameValid(ent->name) == false) ||
-            ((i > 0) && (strcmp(vol->entry[i - 1u].name, ent->name) >= 0)) ||
-            (ent->length > room)) outcome = SSF_FS_OUTCOME_NOT_FORMATTED;
-        else room -= SSF_FS_ROUND_UP_PU(ent->length);
+        offsets[i] = vol->entry[i].offset;
+        if ((vol->entry[i].name[0] == 0) || (offsets[i] == SSF_FS_NO_OFFSET)) continue;
+        /* Is its record in the sector now erased? That takes flash that was altered: it is lost */
+        if ((offsets[i] / SSF_FS_S) == idx) offsets[i] = SSF_FS_NO_OFFSET;
+        if ((offsets[i] / SSF_FS_S) != victim) continue;
+        /* A live record of the sector opened after this one: it fits, that sector had no more */
+        offsets[i] = SSF_FS_NO_OFFSET;
+        is = _SSFFSSource(vol, &vol->entry[i], &rec);
+        if (is == SSF_FS_IS_UNREAD) return false;
+        if (is != SSF_FS_IS_GOOD) continue;
+        if (_SSFFSWrite(vol, at + pos, &rec, NULL, vol->entry[i].offset) == false) return false;
+        offsets[i] = at + pos;
+        pos += SSF_FS_REC_SIZE(rec.length);
+        programs += SSF_FS_REC_PROGRAMS(rec.length);
     }
-    if (SSF_FS_PORT_READ(vol->ctx, at, buf, SSF_FS_TAIL_SIZE) == false)
-    { return SSF_FS_OUTCOME_DEVICE; }
-    /* A cut Format can leave any part of a directory: without its CRC it says nothing */
-    crc = SSFCRC32(buf, SSF_FS_TAG_SIZE, crc);
-    if (crc != _SSFFSGet(&buf[SSF_FS_TAG_SIZE], 4)) return SSF_FS_OUTCOME_NOT_FORMATTED;
-    if (outcome != SSF_FS_OUTCOME_OK) return outcome;
-    memcpy(vol->dirTag, &buf[0], SSF_FS_TAG_SIZE);
-    vol->dirCRC = crc;
-    vol->fileCount = count;
-    return SSF_FS_OUTCOME_OK;
+    count = _SSFFSDirBytes(vol, offsets, dir);
+    _SSFFSSecBytes(vol, vol->headSeq + 1u, 0, dir, count, h);
+    if (_SSFFSCommit(vol, idx, h, dir, count) == false) return false;
+    for (i = 0; i < SSF_FS_MAX_FILES; i++) vol->entry[i].offset = offsets[i];
+    vol->head = idx;
+    vol->headSeq++;
+    vol->pos = pos;
+    vol->programs = programs;
+    vol->isBlankKnown = true;
+    return true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns OK if the directory in RAM is of this key or of none, KEY if not, AUTH_FAIL if forged. */
+/* Appends a record that fits to the newest sector, its place to *offsetOut. If it did not take  */
+/* the sector is closed (LR05).                                                                  */
 /* --------------------------------------------------------------------------------------------- */
-static SSFFSOutcome_t _SSFFSCheckKey(SSFFSVol_t *vol, const uint8_t *keyOpt)
+static bool _SSFFSAppend(SSFFSVol_t *vol, SSFFSRec_t *rec, const uint8_t *dataOpt,
+                         uint32_t srcOffset, uint32_t *offsetOut)
 {
-#if SSF_FS_ENABLE_ENCRYPTION == 1
-    uint8_t kcv[SSF_FS_KCV_SIZE];
-    uint8_t tag[SSF_FS_TAG_SIZE];
-    bool isGood;
-#endif
+    uint32_t offset;
+
+    SSF_REQUIRE((vol != NULL) && (rec != NULL) && (offsetOut != NULL));
+    SSF_REQUIRE(_SSFFSFits(vol, rec->length));
+
+    offset = ((uint32_t)vol->head * SSF_FS_S) + vol->pos;
+    vol->pos = SSF_FS_S;
+    if (_SSFFSWrite(vol, offset, rec, dataOpt, srcOffset) == false) return false;
+    vol->pos = (offset % SSF_FS_S) + SSF_FS_REC_SIZE(rec->length);
+    vol->programs += SSF_FS_REC_PROGRAMS(rec->length);
+    *offsetOut = offset;
+    return true;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Closes the newest sector unless every byte after its records reads erased.                    */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSBlankCheck(SSFFSVol_t *vol)
+{
+    uint8_t work[SSF_FS_WORK_BUF_SIZE];
+    uint32_t at = (uint32_t)vol->head * SSF_FS_S;
+    uint32_t pos;
+    uint32_t n;
 
     SSF_REQUIRE(vol != NULL);
 
-    if (vol->encrypted != (keyOpt != NULL)) return SSF_FS_OUTCOME_KEY;
-#if SSF_FS_ENABLE_ENCRYPTION == 1
-    if (keyOpt != NULL)
+    for (pos = vol->pos; pos < SSF_FS_S; pos += n)
     {
-        _SSFFSDeriveKeys(vol, keyOpt, kcv);
-        if (SSFCryptCTMemEq(kcv, vol->kcv, sizeof(kcv)) == false) return SSF_FS_OUTCOME_KEY;
-        _SSFFSDirTag(vol, tag);
-        isGood = SSFCryptCTMemEq(tag, vol->dirTag, sizeof(tag));
-        SSFCryptSecureZero(tag, sizeof(tag));
-        if (isGood == false) return SSF_FS_OUTCOME_AUTH_FAIL;
+        n = SSF_MIN((uint32_t)sizeof(work), SSF_FS_S - pos);
+        /* What does not read is not known to be blank */
+        if ((_SSFFSRead(vol, at + pos, work, n) == false) ||
+            (_SSFFSIsAll(work, n, 0xffu) == false)) vol->pos = SSF_FS_S;
     }
-#endif
-    return SSF_FS_OUTCOME_OK;
+    vol->isBlankKnown = true;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns why no volume was found, from what the two halves gave.                               */
+/* Makes room in the newest sector for a record of a file of length bytes (LR04); false: DEVICE. */
 /* --------------------------------------------------------------------------------------------- */
-static SSFFSOutcome_t _SSFFSWhyNone(const SSFFSOutcome_t *result)
+static bool _SSFFSMakeRoom(SSFFSVol_t *vol, uint32_t length)
 {
-    /* NOT_FORMATTED invites a Format, so anything else that either half says comes first */
-    static const SSFFSOutcome_t order[] =
-    { SSF_FS_OUTCOME_AUTH_FAIL, SSF_FS_OUTCOME_MISMATCH, SSF_FS_OUTCOME_TOO_MANY_FILES };
-    size_t i;
-
-    SSF_REQUIRE(result != NULL);
-
-    for (i = 0; i < (sizeof(order) / sizeof(order[0])); i++)
-    {
-        /* Does either half give this reason? */
-        if ((result[0] == order[i]) || (result[1] == order[i]))
-        { return (order[i] == SSF_FS_OUTCOME_AUTH_FAIL) ? SSF_FS_OUTCOME_KEY : order[i]; }
-    }
-    /* Does neither half read? One that does not is only what a cut can leave */
-    if ((result[0] == SSF_FS_OUTCOME_DEVICE) && (result[1] == SSF_FS_OUTCOME_DEVICE))
-    { return SSF_FS_OUTCOME_DEVICE; }
-    return SSF_FS_OUTCOME_NOT_FORMATTED;
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Takes the better half, its directory in RAM: OK, KEY if it is of another key, or why none.    */
-/* --------------------------------------------------------------------------------------------- */
-static SSFFSOutcome_t _SSFFSChooseHalf(SSFFSVol_t *vol, const uint8_t *keyOpt)
-{
-    SSFFSCheck_t check[SSF_FS_HALVES];
-    SSFFSOutcome_t result[SSF_FS_HALVES];
-    uint32_t generation[SSF_FS_HALVES];
-    uint32_t crc[SSF_FS_HALVES];
-    uint8_t h;
+    SSFFSRec_t rec;
+    SSFFSEntry_t *ent;
+    SSFFSIs_t is;
+    uint32_t tries;
+    uint32_t offset;
+    uint16_t victim;
+    uint16_t i;
 
     SSF_REQUIRE(vol != NULL);
 
-    memset(check, 0, sizeof(check));
-    /* Half 0 last: it is the one taken as a rule, and its directory then stays in RAM */
-    for (h = SSF_FS_HALVES; h-- > 0; )
+    if (vol->isBlankKnown == false) _SSFFSBlankCheck(vol);
+    for (tries = 0; tries < (4u * (uint32_t)vol->sectorCount); tries++)
     {
-        result[h] = _SSFFSReadDir(vol, h);
-        if (result[h] == SSF_FS_OUTCOME_OK) result[h] = _SSFFSCheckKey(vol, keyOpt);
-        generation[h] = vol->generation;
-        crc[h] = vol->dirCRC;
-        /* Is there a directory, of this key or another? One of another key may be the newest */
-        if ((result[h] == SSF_FS_OUTCOME_OK) || (result[h] == SSF_FS_OUTCOME_KEY))
+        if (_SSFFSFits(vol, length)) return true;
+        /* What is left of this sector takes the live records that fit of the sector that the */
+        /* next open copies, so that the open leaves more room                                 */
+        victim = (uint16_t)((vol->head + 2u) % vol->sectorCount);
+        for (i = 0; i < SSF_FS_MAX_FILES; i++)
         {
-            _SSFFSCheckHalf(vol, h, SSF_FS_MAX_FILES, &check[h]);
-            if (check[h].isDir == false) result[h] = SSF_FS_OUTCOME_DEVICE;
+            ent = &vol->entry[i];
+            if ((ent->name[0] == 0) || (ent->offset == SSF_FS_NO_OFFSET) ||
+                ((ent->offset / SSF_FS_S) != victim) ||
+                (_SSFFSFits(vol, ent->length) == false)) continue;
+            is = _SSFFSSource(vol, ent, &rec);
+            if (is == SSF_FS_IS_UNREAD) return false;
+            if ((is == SSF_FS_IS_GOOD) && _SSFFSAppend(vol, &rec, NULL, ent->offset, &offset))
+            { ent->offset = offset; }
         }
+        if (_SSFFSOpen(vol) == false) return false;
     }
-    /* Does neither half hold a volume? */
-    if ((check[0].isDir == false) && (check[1].isDir == false))
-    { return _SSFFSWhyNone(result); }
-    vol->half = _SSFFSIsSecondBetter(check, generation[1] - generation[0]) ? 1u : 0u;
-    vol->isMatching = (crc[0] == crc[1]) && _SSFFSIsMatching(&check[0], &check[1]);
-    /* Is it half 1? Then read its directory again, and it must be the one that was checked */
-    if (vol->half == 1u)
-    {
-        /* Is it now another directory, or none? */
-        if ((_SSFFSReadDir(vol, 1u) != SSF_FS_OUTCOME_OK) || (vol->dirCRC != crc[1]) ||
-            (_SSFFSCheckKey(vol, keyOpt) != result[1])) return SSF_FS_OUTCOME_DEVICE;
-    }
-    return result[vol->half];
+    return false;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the region now holds an empty volume, else false with the reason.             */
+/* Makes a change (LR03): appends its record, in a new sector if the first did not take.         */
+/* --------------------------------------------------------------------------------------------- */
+static SSFFSOutcome_t _SSFFSChange(SSFFSVol_t *vol, const char *nameStr, uint8_t kind,
+                                   const uint8_t *data, uint32_t dataLen)
+{
+    SSFFSEntry_t *ent;
+    SSFFSRec_t rec;
+    uint32_t offset;
+    uint8_t tries;
+
+    SSF_REQUIRE((vol != NULL) && (nameStr != NULL) && (data != NULL));
+
+    if (vol->seq == SSF_FS_MAX_SEQ) return SSF_FS_OUTCOME_FULL;
+    memset(&rec, 0, sizeof(rec));
+    memcpy(rec.name, nameStr, _SSFFSStrLen(nameStr, sizeof(rec.name)));
+    rec.seq = vol->seq + 1u;
+    rec.length = dataLen;
+    rec.kind = kind;
+    _SSFFSRecTag(vol, &rec, data, rec.tag);
+    (void)_SSFFSRecRun(vol, 0, &rec, data, 0, false);
+    for (tries = 0; tries < 2u; tries++)
+    {
+        if (_SSFFSMakeRoom(vol, dataLen) == false) break;
+        if (_SSFFSAppend(vol, &rec, data, 0, &offset) == false) continue;
+        /* The record is there: the change is made */
+        vol->seq = rec.seq;
+        ent = _SSFFSEntryFor(vol, nameStr);
+        SSF_ASSERT(ent != NULL);
+        if (kind == SSF_FS_KIND_REMOVED) _SSFFSEntryFree(vol, ent);
+        else
+        {
+            ent->seq = rec.seq;
+            ent->length = dataLen;
+            ent->offset = offset;
+        }
+        return SSF_FS_OUTCOME_OK;
+    }
+    return SSF_FS_OUTCOME_DEVICE;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Takes a record at offset into the directory (LR08, LR09).                                     */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSApply(SSFFSVol_t *vol, const SSFFSRec_t *rec, uint32_t offset)
+{
+    SSFFSEntry_t *ent;
+    uint8_t tag[SSF_FS_TAG_SIZE];
+
+    SSF_REQUIRE((vol != NULL) && (rec != NULL));
+
+    ent = _SSFFSFind(vol, rec->name);
+    if (rec->kind == SSF_FS_KIND_REMOVED)
+    {
+        /* A removal counts only under its tag, and only if it is later than the file */
+        _SSFFSRecTag(vol, rec, (const uint8_t *)"", tag);
+        if ((SSF_FS_IS_SAME(tag, rec->tag, sizeof(tag)) == false) ||
+            ((ent != NULL) && (rec->seq < ent->seq))) return;
+        if (ent != NULL) _SSFFSEntryFree(vol, ent);
+    }
+    else
+    {
+        if (ent == NULL) ent = _SSFFSEntryFor(vol, rec->name);
+        if ((ent == NULL) || (rec->seq < ent->seq)) return;
+        ent->seq = rec->seq;
+        ent->length = rec->length;
+        ent->offset = offset;
+    }
+    if (rec->seq > vol->seq) vol->seq = rec->seq;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Looks in sector idx, from pos on, for the next record header (LR09): returns its place, or    */
+/* the sector size if there is none. The sector's bytes are read once, a record boundary a time. */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _SSFFSNextRecord(SSFFSVol_t *vol, uint16_t idx, uint32_t pos)
+{
+    SSFFSRec_t rec;
+    uint8_t h[SSF_FS_REC_HDR_SIZE];
+    uint32_t at = (uint32_t)idx * SSF_FS_S;
+    bool isHeld = false;               /* h holds the bytes before pos + the header size */
+
+    SSF_REQUIRE(vol != NULL);
+
+    for (; (pos + SSF_FS_REC_HDR_SIZE) <= SSF_FS_S; pos += SSF_FS_ALIGN)
+    {
+        if (isHeld)
+        {
+            memmove(h, &h[SSF_FS_ALIGN], sizeof(h) - SSF_FS_ALIGN);
+            isHeld = _SSFFSRead(vol, ((at + pos) + sizeof(h)) - SSF_FS_ALIGN,
+                                &h[sizeof(h) - SSF_FS_ALIGN], SSF_FS_ALIGN);
+        }
+        else isHeld = _SSFFSRead(vol, at + pos, h, sizeof(h));
+        if (isHeld && (_SSFFSRecParse(h, pos, &rec) == SSF_FS_IS_GOOD)) return pos;
+    }
+    return SSF_FS_S;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Takes the records of sector idx into the directory, and leaves the place after them in the    */
+/* volume (LR08.3). What does not read counts as what does not check.                            */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSReplay(SSFFSVol_t *vol, uint16_t idx)
+{
+    SSFFSRec_t rec;
+    SSFFSRec_t last;
+    SSFFSIs_t is;
+    uint32_t at = (uint32_t)idx * SSF_FS_S;
+    uint32_t pos = SSF_FS_FIRST;
+    uint32_t next;
+    uint32_t lastPos = 0;
+    bool isClosed = false;
+
+    SSF_REQUIRE(vol != NULL);
+
+    vol->programs = SSF_FS_SEC_PROGRAMS;
+    for (;;)
+    {
+        is = ((pos + SSF_FS_REC_HDR_SIZE) <= SSF_FS_S) ? _SSFFSRecRead(vol, at + pos, &rec) :
+             SSF_FS_IS_ERASED;
+        if (lastPos != 0)
+        {
+            /* A record with the next one's header after it was whole; the last is read whole, */
+            /* and if it is not whole the place after it is not blank: the sector is closed     */
+            if ((is == SSF_FS_IS_GOOD) || (_SSFFSCheck(vol, at + lastPos, &last) == SSF_FS_IS_GOOD))
+            { _SSFFSApply(vol, &last, at + lastPos); }
+            else isClosed = true;
+            lastPos = 0;
+        }
+        if (is == SSF_FS_IS_ERASED) break;
+        if (is != SSF_FS_IS_GOOD)
+        {
+            /* A header that does not check: the next record after it, if there is one */
+            next = _SSFFSNextRecord(vol, idx, pos + SSF_FS_ALIGN);
+            vol->programs += SSF_FS_PROGRAMS(next - pos);
+            pos = next;
+            isClosed = isClosed || (pos == SSF_FS_S);
+            continue;
+        }
+        last = rec;
+        lastPos = pos;
+        pos += SSF_FS_REC_SIZE(rec.length);
+        vol->programs += SSF_FS_REC_PROGRAMS(rec.length);
+    }
+    vol->pos = isClosed ? SSF_FS_S : pos;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the sector header h and the count entries at dir carry the volume's tag.      */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSIsSecGenuine(SSFFSVol_t *vol, const uint8_t *h, const uint8_t *dir,
+                               uint16_t count)
+{
+    uint8_t want[SSF_FS_SEC_HDR_SIZE];
+    uint32_t seq = vol->seq;
+
+    SSF_REQUIRE((vol != NULL) && (h != NULL) && (dir != NULL));
+
+    /* The header as this volume would write it, with the change sequence that h has */
+    vol->seq = _SSFFSGet(&h[20], 4);
+    _SSFFSSecBytes(vol, _SSFFSGet(&h[16], 4), h[26] & SSF_FS_FLAG_FORMATTING, dir, count, want);
+    vol->seq = seq;
+    return SSF_FS_IS_SAME(h, want, sizeof(want));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Reads the directory of the newest sector, whose header is h, into the volume: true if it is   */
+/* there and genuine. Read again before false.                                                   */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSDirRead(SSFFSVol_t *vol, const uint8_t *h)
+{
+    uint8_t dir[SSF_FS_DIR_SIZE];
+    SSFFSEntry_t *ent;
+    const uint8_t *e;
+    uint16_t count = (uint16_t)_SSFFSGet(&h[24], 2);
+    uint16_t i;
+    uint8_t tries;
+    bool isGood = false;
+
+    SSF_REQUIRE((vol != NULL) && (h != NULL));
+
+    for (tries = 0; (tries < 2u) && (isGood == false); tries++)
+    {
+        isGood = _SSFFSRead(vol, ((uint32_t)vol->head * SSF_FS_S) + SSF_FS_SEC_HDRS_SIZE, dir,
+                            (size_t)count * SSF_FS_DIR_ENTRY_SIZE) &&
+                 _SSFFSIsSecGenuine(vol, h, dir, count);
+    }
+    for (i = 0; isGood && (i < count); i++)
+    {
+        e = &dir[(size_t)i * SSF_FS_DIR_ENTRY_SIZE];
+        /* Is the entry a name, a length and a place that a record can have? */
+        isGood = _SSFFSIsNameField(e) && (_SSFFSGet(&e[20], 4) <= SSF_FS_MAX_FILE_SIZE) &&
+                 ((_SSFFSGet(&e[24], 4) == SSF_FS_NO_OFFSET) ||
+                  (_SSFFSGet(&e[24], 4) < ((uint32_t)vol->sectorCount * SSF_FS_S)));
+        ent = isGood ? _SSFFSEntryFor(vol, (const char *)e) : NULL;
+        if (ent == NULL) continue;
+        ent->seq = _SSFFSGet(&e[16], 4);
+        ent->length = _SSFFSGet(&e[20], 4);
+        ent->offset = _SSFFSGet(&e[24], 4);
+    }
+    return isGood;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Finds the newest sector (LR08.1), its header to h: OK, NOT_FORMATTED, MISMATCH or DEVICE.     */
+/* --------------------------------------------------------------------------------------------- */
+static SSFFSOutcome_t _SSFFSFindNewest(SSFFSVol_t *vol, uint8_t *h)
+{
+    uint8_t one[SSF_FS_SEC_HDR_SIZE];
+    SSFFSIs_t is;
+    uint16_t i;
+    uint16_t unread = 0;
+    bool isOther = false;
+
+    SSF_REQUIRE((vol != NULL) && (h != NULL));
+
+    vol->headSeq = 0;
+    for (i = 0; i < vol->sectorCount; i++)
+    {
+        is = _SSFFSSecRead(vol, i, one);
+        if (is == SSF_FS_IS_UNREAD) unread++;
+        if (is == SSF_FS_IS_OTHER) isOther = true;
+        if ((is != SSF_FS_IS_GOOD) || (_SSFFSGet(&one[16], 4) <= vol->headSeq)) continue;
+        vol->head = i;
+        vol->headSeq = _SSFFSGet(&one[16], 4);
+        memcpy(h, one, sizeof(one));
+    }
+    if (vol->headSeq != 0) return SSF_FS_OUTCOME_OK;
+    /* Flash that does not answer is not blank */
+    if (unread == vol->sectorCount) return SSF_FS_OUTCOME_DEVICE;
+    return isOther ? SSF_FS_OUTCOME_MISMATCH : SSF_FS_OUTCOME_NOT_FORMATTED;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Finds the newest sector for Format, which erases by it: as _SSFFSFindNewest, but if a read    */
+/* failed it looks again, until two rounds in a row had the same failures and found the same.    */
+/* --------------------------------------------------------------------------------------------- */
+static SSFFSOutcome_t _SSFFSFindNewestSure(SSFFSVol_t *vol, uint8_t *h)
+{
+    SSFFSOutcome_t outcome = SSF_FS_OUTCOME_DEVICE;
+    uint32_t fails = 0;
+    uint32_t lastFails;
+    uint32_t seq = 0;
+    uint32_t lastSeq;
+    uint8_t tries;
+
+    SSF_REQUIRE((vol != NULL) && (h != NULL));
+
+    for (tries = 0; tries < SSF_FS_MOUNT_TRIES; tries++)
+    {
+        lastFails = fails;
+        lastSeq = seq;
+        vol->readFails = 0;
+        vol->readFailSum = 0;
+        outcome = _SSFFSFindNewest(vol, h);
+        fails = vol->readFailSum;
+        seq = vol->headSeq;
+        /* The same reads failed and the same was found: damage that stays, not an outage */
+        if ((vol->readFails == 0) || ((tries != 0) && (fails == lastFails) && (seq == lastSeq)))
+        { return outcome; }
+    }
+    return SSF_FS_OUTCOME_DEVICE;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Takes the volume's key state from the newest header h and the key given: OK or KEY.           */
+/* --------------------------------------------------------------------------------------------- */
+static SSFFSOutcome_t _SSFFSCheckKey(SSFFSVol_t *vol, const uint8_t *h, const uint8_t *keyOpt)
+{
+    uint8_t kcv[SSF_FS_KCV_SIZE];
+
+    SSF_REQUIRE((vol != NULL) && (h != NULL));
+
+    memset(kcv, 0, sizeof(kcv));
+    vol->encrypted = ((h[26] & SSF_FS_FLAG_ENCRYPTED) != 0);
+    /* Is a key given for a volume without one, or none for a volume with one? */
+    if (vol->encrypted != (keyOpt != NULL)) return SSF_FS_OUTCOME_KEY;
+    memcpy(vol->salt, &h[36], SSF_FS_SALT_SIZE);
+    memcpy(vol->kcv, &h[28], SSF_FS_KCV_SIZE);
+#if SSF_FS_ENABLE_ENCRYPTION == 1
+    if (vol->encrypted) _SSFFSDeriveKeys(vol, keyOpt, kcv);
+#endif
+    /* Is it the volume's key? Without a key both are zeros, or the volume is not one of ours */
+    return SSF_FS_IS_SAME(kcv, vol->kcv, sizeof(kcv)) ? SSF_FS_OUTCOME_OK : SSF_FS_OUTCOME_KEY;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Builds the directory in RAM from the newest sector, whose header is h (LR08, LR09).           */
+/* --------------------------------------------------------------------------------------------- */
+static void _SSFFSLoad(SSFFSVol_t *vol, uint8_t *h)
+{
+    uint16_t i;
+    uint16_t idx;
+
+    SSF_REQUIRE((vol != NULL) && (h != NULL));
+
+    vol->seq = _SSFFSGet(&h[20], 4);
+    if (_SSFFSDirRead(vol, h))
+    {
+        _SSFFSReplay(vol, vol->head);
+        return;
+    }
+    /* The directory is bad: the records of every sector, from the oldest to the newest */
+    memset(vol->entry, 0, sizeof(vol->entry));
+    vol->fileCount = 0;
+    for (i = 1u; i <= vol->sectorCount; i++)
+    {
+        idx = (uint16_t)((vol->head + i) % vol->sectorCount);
+        if ((_SSFFSSecRead(vol, idx, h) == SSF_FS_IS_GOOD) &&
+            ((h[26] & SSF_FS_FLAG_FORMATTING) == 0)) _SSFFSReplay(vol, idx);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Erases sector idx and programs there a header with no directory: sequence secSeq, flags.      */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSFormatSector(SSFFSVol_t *vol, uint16_t idx, uint32_t secSeq, uint8_t flags)
+{
+    uint8_t dir[SSF_FS_DIR_SIZE];
+    uint8_t h[SSF_FS_SEC_HDR_SIZE];
+
+    SSF_REQUIRE(vol != NULL);
+
+    memset(dir, 0, sizeof(dir));
+    _SSFFSSecBytes(vol, secSeq, flags, dir, 0, h);
+    return _SSFFSErase(vol, idx) && _SSFFSCommit(vol, idx, h, dir, 0);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the region now holds an empty volume, else false with the reason (LR11).      */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFFSFormat(void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt, size_t keyLen,
                  const uint8_t *saltOpt, SSFFSOutcome_t *outcomeOutOpt)
 {
     SSFFSVol_t vol;
     SSFFSOutcome_t outcome;
-    uint32_t generation = 0;
+    uint8_t h[SSF_FS_SEC_HDR_SIZE];
+    uint16_t first;
+    uint16_t i;
+    bool isGood;
 
+    _SSFFSRequireGeometry(ctxOpt, sectorCount);
     SSF_REQUIRE(_SSFFSIsKeyValid(keyOpt, keyLen));
     SSF_REQUIRE((keyOpt == NULL) == (saltOpt == NULL));
-    _SSFFSRequireGeometry(ctxOpt, sectorCount);
 
     memset(&vol, 0, sizeof(vol));
     vol.ctx = ctxOpt;
     vol.sectorCount = sectorCount;
-    outcome = _SSFFSChooseHalf(&vol, keyOpt);
-    /* Is there a volume, of any key? The new one goes on from it and overwrites it last */
-    if ((outcome == SSF_FS_OUTCOME_OK) || (outcome == SSF_FS_OUTCOME_KEY))
-    { generation = vol.generation; }
-    else vol.half = 0;
-    if (outcome != SSF_FS_OUTCOME_DEVICE)
-    {
-        vol.generation = generation + 1u;
-        vol.fileCount = 0;
-        vol.encrypted = (keyOpt != NULL);
-        memset(vol.entry, 0, sizeof(vol.entry));
-        memset(vol.kcv, 0, sizeof(vol.kcv));
-        memset(vol.salt, 0, sizeof(vol.salt));
+    /* Where the old volume's ring is, if there is one of this geometry */
+    outcome = _SSFFSFindNewestSure(&vol, h);
+    if (vol.headSeq == 0) vol.head = (uint16_t)(sectorCount - 1u);
+    if (vol.headSeq == SSF_FS_MAX_SEQ) vol.headSeq = 0;
+    first = (uint16_t)((vol.head + 1u) % sectorCount);
 #if SSF_FS_ENABLE_ENCRYPTION == 1
-        if (keyOpt != NULL)
-        {
-            memcpy(vol.salt, saltOpt, sizeof(vol.salt));
-            _SSFFSDeriveKeys(&vol, keyOpt, vol.kcv);
-        }
-#endif
-        _SSFFSSeal(&vol);
-        outcome = SSF_FS_OUTCOME_OK;
-        if (_SSFFSWriteHalf(&vol, SSF_FS_OTHER(vol.half), NULL) == false)
-        { outcome = SSF_FS_OUTCOME_DEVICE; }
-        else if (_SSFFSWriteHalf(&vol, vol.half, NULL) == false)
-        { outcome = SSF_FS_OUTCOME_DEGRADED; }
+    if (keyOpt != NULL)
+    {
+        vol.encrypted = true;
+        memcpy(vol.salt, saltOpt, SSF_FS_SALT_SIZE);
+        _SSFFSDeriveKeys(&vol, keyOpt, vol.kcv);
     }
+#endif
+    /* The mark first: from here on the region is no volume until the last step */
+    isGood = (outcome != SSF_FS_OUTCOME_DEVICE) &&
+             _SSFFSFormatSector(&vol, first, vol.headSeq + 1u, SSF_FS_FLAG_FORMATTING);
+    for (i = 1u; isGood && (i < sectorCount); i++)
+    {
+        isGood = _SSFFSErase(&vol, (uint16_t)((first + i) % sectorCount));
+    }
+    isGood = isGood && _SSFFSFormatSector(&vol, first, 1u, 0);
     _SSFFSClearVol(&vol);
     SSF_FS_WIPE_STACK(keyOpt != NULL);
-    return _SSFFSResult(outcomeOutOpt, outcome);
+    return _SSFFSResult(outcomeOutOpt, isGood ? SSF_FS_OUTCOME_OK : SSF_FS_OUTCOME_DEVICE);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if the volume was mounted, else false with the reason in *outcomeOutOpt.         */
+/* Returns true if both copies of sector idx's header read, and read the same (LQ20).            */
+/* --------------------------------------------------------------------------------------------- */
+static bool _SSFFSIsSecWhole(SSFFSVol_t *vol, uint16_t idx)
+{
+    uint8_t h[SSF_FS_SEC_HDRS_SIZE];
+
+    SSF_REQUIRE(vol != NULL);
+
+    return _SSFFSRead(vol, (uint32_t)idx * SSF_FS_S, h, SSF_FS_SEC_HDR_SIZE) &&
+           _SSFFSRead(vol, ((uint32_t)idx * SSF_FS_S) + SSF_FS_SEC_HDR_SIZE,
+                      &h[SSF_FS_SEC_HDR_SIZE], SSF_FS_SEC_HDR_SIZE) &&
+           (memcmp(h, &h[SSF_FS_SEC_HDR_SIZE], SSF_FS_SEC_HDR_SIZE) == 0);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Reads the volume into *vol once (LR08): OK, or why it is none that this key mounts.           */
+/* --------------------------------------------------------------------------------------------- */
+static SSFFSOutcome_t _SSFFSMountOnce(SSFFSVol_t *vol, void *ctxOpt, uint16_t sectorCount,
+                                      const uint8_t *keyOpt, size_t keyLen)
+{
+    SSFFSOutcome_t outcome;
+    uint8_t h[SSF_FS_SEC_HDR_SIZE];
+
+    SSF_REQUIRE(vol != NULL);
+
+    _SSFFSClearVol(vol);
+    vol->ctx = ctxOpt;
+    vol->sectorCount = sectorCount;
+    outcome = _SSFFSFindNewest(vol, h);
+    /* Was a Format cut? Then there is no volume */
+    if ((outcome == SSF_FS_OUTCOME_OK) && ((h[26] & SSF_FS_FLAG_FORMATTING) != 0))
+    { outcome = SSF_FS_OUTCOME_NOT_FORMATTED; }
+    /* A key of a length that no volume has is not the volume's key */
+    if ((outcome == SSF_FS_OUTCOME_OK) && (_SSFFSIsKeyValid(keyOpt, keyLen) == false))
+    { outcome = SSF_FS_OUTCOME_KEY; }
+    if (outcome == SSF_FS_OUTCOME_OK) outcome = _SSFFSCheckKey(vol, h, keyOpt);
+    if (outcome == SSF_FS_OUTCOME_OK)
+    {
+        _SSFFSLoad(vol, h);
+        /* A cut can leave the newest sector with one copy of its header, and that one weak. No */
+        /* change may rest on it: the sector is closed, and the next change opens a new one     */
+        if (_SSFFSIsSecWhole(vol, vol->head) == false) vol->pos = SSF_FS_S;
+        /* Flash that does not answer now is not damaged: nothing was seen of the volume */
+        if ((vol->readFails != 0) && (_SSFFSSecRead(vol, vol->head, h) == SSF_FS_IS_UNREAD))
+        { outcome = SSF_FS_OUTCOME_DEVICE; }
+    }
+    return outcome;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if the volume was mounted, else false with the reason in *outcomeOutOpt (LR08).  */
 /* --------------------------------------------------------------------------------------------- */
 bool SSFFSMount(SSFFSVol_t *vol, void *ctxOpt, uint16_t sectorCount, const uint8_t *keyOpt,
                 size_t keyLen, SSFFSOutcome_t *outcomeOutOpt)
 {
-    SSFFSOutcome_t outcome;
+    SSFFSOutcome_t outcome = SSF_FS_OUTCOME_DEVICE;
+    SSFFSOutcome_t lastOutcome;
+    uint32_t fails = 0;
+    uint32_t lastFails;
+    uint32_t seq = 0;
+    uint32_t lastSeq;
+    uint8_t tries;
 
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(vol->magic != SSF_FS_INIT_MAGIC);
-    SSF_REQUIRE(_SSFFSIsKeyValid(keyOpt, keyLen));
     _SSFFSRequireGeometry(ctxOpt, sectorCount);
+    SSF_REQUIRE((keyOpt != NULL) || (keyLen == 0));
 
-    /* Mount reads only */
-    memset(vol, 0, sizeof(SSFFSVol_t));
-    vol->ctx = ctxOpt;
-    vol->sectorCount = sectorCount;
-    outcome = _SSFFSChooseHalf(vol, keyOpt);
-    SSF_FS_WIPE_STACK(keyOpt != NULL);
-    /* Did Mount fail? Then no key material is left behind */
-    if (outcome != SSF_FS_OUTCOME_OK)
+    /* Reads that fail may be damage, which stays, or an outage, which hides what is there. So a */
+    /* Mount that had one is done again, until two in a row had the same reads fail and found    */
+    /* the same                                                                                   */
+    for (tries = 0; tries < SSF_FS_MOUNT_TRIES; tries++)
     {
-        _SSFFSClearVol(vol);
-        return _SSFFSResult(outcomeOutOpt, outcome);
+        lastOutcome = outcome;
+        lastFails = fails;
+        lastSeq = seq;
+        outcome = _SSFFSMountOnce(vol, ctxOpt, sectorCount, keyOpt, keyLen);
+        fails = vol->readFailSum;
+        seq = vol->headSeq + vol->seq;
+        if ((vol->readFails == 0) || ((tries != 0) && (outcome == lastOutcome) &&
+                                      (fails == lastFails) && (seq == lastSeq))) break;
     }
-    SSF_FS_THREAD_SYNC_INIT(vol);
-    vol->magic = SSF_FS_INIT_MAGIC;
-    return _SSFFSResult(outcomeOutOpt,
-                        vol->isMatching ? SSF_FS_OUTCOME_OK : SSF_FS_OUTCOME_DEGRADED);
+    if (tries == SSF_FS_MOUNT_TRIES) outcome = SSF_FS_OUTCOME_DEVICE;
+    if (outcome != SSF_FS_OUTCOME_OK) _SSFFSClearVol(vol);
+    else
+    {
+        vol->readFails = 0;
+        vol->readFailSum = 0;
+        SSF_FS_THREAD_SYNC_INIT(vol);
+        vol->magic = SSF_FS_INIT_MAGIC;
+    }
+    SSF_FS_WIPE_STACK(keyOpt != NULL);
+    return _SSFFSResult(outcomeOutOpt, outcome);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1055,31 +1479,25 @@ void SSFFSUnmount(SSFFSVol_t *vol)
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(vol->magic == SSF_FS_INIT_MAGIC);
 
-    /* No other call may overlap Unmount: the lock is not held here */
     SSF_FS_THREAD_SYNC_DEINIT(vol);
     _SSFFSClearVol(vol);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns true if file idx fits, new or in place of the old one; its most bytes go to *roomOut. */
+/* Returns the largest new file that fits a promise of which left is left.                       */
 /* --------------------------------------------------------------------------------------------- */
-static bool _SSFFSRoom(const SSFFSVol_t *vol, uint16_t idx, bool isOld, uint32_t *roomOut)
+static uint32_t _SSFFSMaxWrite(uint32_t left)
 {
-    uint32_t used;
-    uint32_t size;
+    uint32_t size = (uint32_t)(((uint64_t)left * SSF_FS_ROOM) / SSF_FS_COST_ONE);
+    uint32_t length;
 
-    SSF_REQUIRE((vol != NULL) && (roomOut != NULL));
-
-    used = _SSFFSFileOffset(vol, vol->fileCount);
-    if (isOld) used -= SSF_FS_ROUND_UP_PU(vol->entry[idx].length);
-    else
-    {
-        /* A new file also makes the directory longer */
-        used += SSF_FS_FILES_OFFSET(vol->fileCount + 1u) - SSF_FS_FILES_OFFSET(vol->fileCount);
-    }
-    size = _SSFFSHalfSize(vol);
-    *roomOut = (used <= size) ? (size - used) : 0;
-    return (used <= size);
+#if SSF_FS_SECTOR_PROGRAMS != 0u
+    size = SSF_MIN(size, (uint32_t)(((uint64_t)left * SSF_FS_ROOM_PROGRAMS) / SSF_FS_COST_ONE) *
+                         SSF_FS_WORK_BUF_SIZE);
+#endif
+    if (size < SSF_FS_REC_HDR_SIZE) return 0;
+    length = ((size - SSF_FS_REC_HDR_SIZE) / SSF_FS_ALIGN) * SSF_FS_ALIGN;
+    return SSF_MIN(length, (uint32_t)SSF_FS_MAX_FILE_SIZE);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1087,89 +1505,83 @@ static bool _SSFFSRoom(const SSFFSVol_t *vol, uint16_t idx, bool isOld, uint32_t
 /* --------------------------------------------------------------------------------------------- */
 void SSFFSStat(SSFFSVol_t *vol, SSFFSStat_t *statOut)
 {
-    uint32_t room;
-
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(vol->magic == SSF_FS_INIT_MAGIC);
     SSF_REQUIRE(statOut != NULL);
 
     SSF_FS_THREAD_SYNC_ACQUIRE(vol);
-    (void)_SSFFSRoom(vol, 0, false, &room);
     memset(statOut, 0, sizeof(SSFFSStat_t));
-    statOut->totalBytes = _SSFFSHalfSize(vol);
-    if (vol->fileCount < SSF_FS_MAX_FILES) statOut->maxWriteBytes = room;
+    statOut->totalBytes = (((size_t)vol->sectorCount - SSF_FS_IDLE_SECTORS) / 2u) * SSF_FS_ROOM;
+    if ((vol->fileCount < SSF_FS_MAX_FILES) && (vol->seq != SSF_FS_MAX_SEQ))
+    { statOut->maxWriteBytes = _SSFFSMaxWrite(_SSFFSCostLeft(vol, NULL)); }
     statOut->fileCount = vol->fileCount;
     statOut->maxFiles = SSF_FS_MAX_FILES;
-    statOut->generation = vol->generation;
+    statOut->generation = vol->seq;
     statOut->encrypted = vol->encrypted;
-    statOut->isMatching = vol->isMatching;
     SSF_FS_THREAD_SYNC_RELEASE(vol);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns OK if file idx of half h is in bufOut, else CORRUPT, AUTH_FAIL or DEVICE, and zeros.  */
+/* Reads the header of the entry's record to *recOut: OK, CORRUPT or DEVICE.                     */
 /* --------------------------------------------------------------------------------------------- */
-static SSFFSOutcome_t _SSFFSReadCopy(const SSFFSVol_t *vol, uint16_t idx, uint8_t h,
-                                     uint8_t *bufOut, size_t bufSize)
+static SSFFSOutcome_t _SSFFSEntryRec(SSFFSVol_t *vol, const SSFFSEntry_t *ent,
+                                     SSFFSRec_t *recOut)
 {
-    const SSFFSEntry_t *ent;
-    SSFFSOutcome_t outcome = SSF_FS_OUTCOME_OK;
-#if SSF_FS_ENABLE_ENCRYPTION == 1
-    SSFAESSIVAD_t ad;
-#endif
+    SSFFSIs_t is;
 
-    SSF_REQUIRE((vol != NULL) && (h < SSF_FS_HALVES) && (bufOut != NULL));
-    SSF_REQUIRE(idx < vol->fileCount);
+    SSF_REQUIRE((vol != NULL) && (ent != NULL) && (recOut != NULL));
 
-    ent = &vol->entry[idx];
-    SSF_REQUIRE(ent->length <= bufSize);
-    /* Does the file not read, or not pass its CRC? */
-    if ((ent->length > 0) &&
-        (SSF_FS_PORT_READ(vol->ctx, (h * _SSFFSHalfSize(vol)) + _SSFFSFileOffset(vol, idx),
-                          bufOut, ent->length) == false)) outcome = SSF_FS_OUTCOME_DEVICE;
-    else if (SSFCRC32(bufOut, ent->length, SSF_CRC32_INITIAL) != ent->crc)
-    { outcome = SSF_FS_OUTCOME_CORRUPT; }
-#if SSF_FS_ENABLE_ENCRYPTION == 1
-    else if (vol->encrypted)
-    {
-        /* Authenticate with the name as associated data and decrypt in place */
-        ad.data = (const uint8_t *)ent->name;
-        ad.dataLen = _SSFFSStrLen(ent->name, sizeof(ent->name));
-        if (SSFAESSIVDecrypt(vol->sivKey, SSF_FS_SIV_KEY_SIZE, &ad, 1, bufOut, ent->length,
-                             ent->tag, bufOut, ent->length) == false)
-        { outcome = SSF_FS_OUTCOME_AUTH_FAIL; }
-    }
-#endif
-    if (outcome != SSF_FS_OUTCOME_OK) _SSFFSWipe(bufOut, ent->length);
-    return outcome;
+    if (ent->offset == SSF_FS_NO_OFFSET) return SSF_FS_OUTCOME_CORRUPT;
+    is = _SSFFSRecRead(vol, ent->offset, recOut);
+    if (is == SSF_FS_IS_UNREAD) return SSF_FS_OUTCOME_DEVICE;
+    /* Is it the record the directory names? */
+    if ((is != SSF_FS_IS_GOOD) || (recOut->seq != ent->seq) || (recOut->length != ent->length) ||
+        (recOut->kind == SSF_FS_KIND_REMOVED) ||
+        (memcmp(recOut->name, ent->name, sizeof(ent->name)) != 0)) return SSF_FS_OUTCOME_CORRUPT;
+    return SSF_FS_OUTCOME_OK;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Reads file idx from the half in use, or from the other if it fails there.                     */
+/* Returns OK if the entry's file is in bufOut, else CORRUPT, AUTH_FAIL or DEVICE, and zeros.    */
 /* --------------------------------------------------------------------------------------------- */
-static SSFFSOutcome_t _SSFFSReadEither(SSFFSVol_t *vol, uint16_t idx, uint8_t *bufOut,
-                                       size_t bufSize)
+static SSFFSOutcome_t _SSFFSReadBody(SSFFSVol_t *vol, const SSFFSEntry_t *ent,
+                                     uint8_t *bufOut)
 {
-    SSFFSOutcome_t first;
-    SSFFSOutcome_t second = SSF_FS_OUTCOME_CORRUPT;
-    SSFFSPiece_t dir;
-    uint8_t h;
+    SSFFSRec_t rec;
+    SSFFSOutcome_t outcome = SSF_FS_OUTCOME_CORRUPT;
+#if SSF_FS_ENABLE_ENCRYPTION == 1
+    SSFAESSIVAD_t ad;
+    uint8_t adBuf[SSF_FS_AD_SIZE];
+#endif
+    uint8_t tries;
 
-    SSF_REQUIRE((vol != NULL) && (bufOut != NULL));
+    SSF_REQUIRE((vol != NULL) && (ent != NULL) && (bufOut != NULL));
 
-    first = _SSFFSReadCopy(vol, idx, vol->half, bufOut, bufSize);
-    if (first == SSF_FS_OUTCOME_OK) return first;
-    vol->isMatching = false;
-    h = SSF_FS_OTHER(vol->half);
-    dir = _SSFFSDirPiece(vol);
-    /* Does the other half have the same directory? Then the file is at the same place in it */
-    if (_SSFFSRun(vol, &dir, SSF_FS_OP_COMPARE, h * _SSFFSHalfSize(vol), NULL))
-    { second = _SSFFSReadCopy(vol, idx, h, bufOut, bufSize); }
-    if (second == SSF_FS_OUTCOME_OK) return SSF_FS_OUTCOME_DEGRADED;
-    /* Did a read fail in either copy? It may be good later, so that is told first */
-    if ((first == SSF_FS_OUTCOME_DEVICE) || (second == SSF_FS_OUTCOME_DEVICE))
-    { return SSF_FS_OUTCOME_DEVICE; }
-    return (second == SSF_FS_OUTCOME_AUTH_FAIL) ? second : first;
+    /* Read again before the file counts as lost: one bad read loses nothing */
+    for (tries = 0; tries < 2u; tries++)
+    {
+        outcome = _SSFFSEntryRec(vol, ent, &rec);
+        if (outcome != SSF_FS_OUTCOME_OK) continue;
+        /* Does the data not read, or not pass its CRC? */
+        if (_SSFFSRead(vol, ent->offset + SSF_FS_REC_HDR_SIZE, bufOut, ent->length) == false)
+        { outcome = SSF_FS_OUTCOME_DEVICE; }
+        else if (SSFCRC32(bufOut, ent->length, SSF_CRC32_INITIAL) != rec.crc)
+        { outcome = SSF_FS_OUTCOME_CORRUPT; }
+        else break;
+    }
+    if (outcome != SSF_FS_OUTCOME_OK) { }
+#if SSF_FS_ENABLE_ENCRYPTION == 1
+    else if (vol->encrypted)
+    {
+        /* Authenticate with the name and the sequence as associated data, decrypt in place */
+        _SSFFSRecAD(&rec, adBuf, &ad);
+        if (SSFAESSIVDecrypt(vol->sivKey, SSF_FS_SIV_KEY_SIZE, &ad, 1, bufOut, ent->length,
+                             rec.tag, bufOut, ent->length) == false)
+        { outcome = SSF_FS_OUTCOME_AUTH_FAIL; }
+    }
+#endif
+    if ((outcome != SSF_FS_OUTCOME_OK) && (ent->length > 0)) _SSFFSWipe(bufOut, ent->length);
+    return outcome;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1179,7 +1591,8 @@ bool SSFFSReadFile(SSFFSVol_t *vol, const char *nameStr, uint8_t *bufOut, size_t
                    size_t *readLenOut, SSFFSOutcome_t *outcomeOutOpt)
 {
     SSFFSOutcome_t outcome;
-    uint16_t idx;
+    const SSFFSEntry_t *ent;
+    bool isKeyed;
 
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(vol->magic == SSF_FS_INIT_MAGIC);
@@ -1189,95 +1602,86 @@ bool SSFFSReadFile(SSFFSVol_t *vol, const char *nameStr, uint8_t *bufOut, size_t
 
     SSF_FS_THREAD_SYNC_ACQUIRE(vol);
     *readLenOut = 0;
-    if (_SSFFSFind(vol, nameStr, &idx) == false) outcome = SSF_FS_OUTCOME_NOT_FOUND;
-    else if (vol->entry[idx].length > bufSize)
+    isKeyed = vol->encrypted;
+    ent = _SSFFSFind(vol, nameStr);
+    if (ent == NULL) outcome = SSF_FS_OUTCOME_NOT_FOUND;
+    else if (ent->length > bufSize)
     {
-        *readLenOut = vol->entry[idx].length;
+        *readLenOut = ent->length;
         outcome = SSF_FS_OUTCOME_BUF_TOO_SMALL;
     }
     else
     {
-        outcome = _SSFFSReadEither(vol, idx, bufOut, bufSize);
-        /* Was the file read, from either half? */
-        if ((outcome == SSF_FS_OUTCOME_OK) || (outcome == SSF_FS_OUTCOME_DEGRADED))
-        { *readLenOut = vol->entry[idx].length; }
+        outcome = _SSFFSReadBody(vol, ent, bufOut);
+        if (outcome == SSF_FS_OUTCOME_OK) *readLenOut = ent->length;
     }
-    SSF_FS_WIPE_STACK(vol->encrypted);
     SSF_FS_THREAD_SYNC_RELEASE(vol);
+    SSF_FS_WIPE_STACK(isKeyed);
     return _SSFFSResult(outcomeOutOpt, outcome);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Fills chg for a write of data to the name: its place, and its entry with length, tag and CRC. */
+/* Returns true if the entry's record holds data (LA10): the bytes on flash are those that data  */
+/* is stored as. What is compared is on flash, and so is public.                                 */
 /* --------------------------------------------------------------------------------------------- */
-static void _SSFFSNewEntry(const SSFFSVol_t *vol, const char *nameStr, const uint8_t *data,
-                           uint32_t dataLen, SSFFSChange_t *chg, SSFFSPiece_t *pieceOut)
+static bool _SSFFSIsStored(SSFFSVol_t *vol, const SSFFSEntry_t *ent, const uint8_t *data,
+                           uint32_t dataLen)
 {
-    SSFFSEntry_t *ent;
+    uint8_t work[SSF_FS_WORK_BUF_SIZE];
+    uint8_t stored[SSF_FS_WORK_BUF_SIZE];
 #if SSF_FS_ENABLE_ENCRYPTION == 1
-    SSFAESSIVAD_t ad;
+    SSFAESSIVCTRContext_t ctr;
 #endif
+    SSFFSRec_t rec;
+    uint8_t tag[SSF_FS_TAG_SIZE];
+    uint32_t done;
+    uint32_t n;
+    bool isSame;
 
-    SSF_REQUIRE((vol != NULL) && (nameStr != NULL) && (data != NULL));
-    SSF_REQUIRE((chg != NULL) && (pieceOut != NULL));
+    SSF_REQUIRE((vol != NULL) && (ent != NULL) && (data != NULL));
 
-    ent = &chg->newEntry;
-    memcpy(ent->name, nameStr, _SSFFSStrLen(nameStr, sizeof(ent->name)));
-    ent->length = dataLen;
+    if ((ent->length != dataLen) || (_SSFFSEntryRec(vol, ent, &rec) != SSF_FS_OUTCOME_OK))
+    { return false; }
+    /* The same data under the same name and sequence has the same tag */
+    _SSFFSRecTag(vol, &rec, data, tag);
+    isSame = SSF_FS_IS_SAME(tag, rec.tag, sizeof(tag));
 #if SSF_FS_ENABLE_ENCRYPTION == 1
-    if (vol->encrypted)
+    memset(&ctr, 0, sizeof(ctr));
+    if (vol->encrypted) SSFAESSIVCTRBegin(&ctr, vol->sivKey, SSF_FS_SIV_KEY_SIZE, tag);
+#endif
+    for (done = 0; isSame && (done < dataLen); done += n)
     {
-        ad.data = (const uint8_t *)nameStr;
-        ad.dataLen = _SSFFSStrLen(nameStr, sizeof(ent->name));
-        SSFAESSIVTag(vol->sivKey, SSF_FS_SIV_KEY_SIZE, &ad, 1, data, dataLen, ent->tag);
+        n = SSF_MIN((uint32_t)sizeof(work), dataLen - done);
+        SSF_FS_STORED(vol, &ctr, &data[done], work, n);
+        isSame = _SSFFSRead(vol, ent->offset + SSF_FS_REC_HDR_SIZE + done, stored, n) &&
+                 (memcmp(work, stored, n) == 0);
     }
+#if SSF_FS_ENABLE_ENCRYPTION == 1
+    if (vol->encrypted) SSFAESSIVCTRDeInit(&ctr);
 #endif
-    chg->isNew = true;
-    chg->data = data;
-    memset(pieceOut, 0, sizeof(SSFFSPiece_t));
-    pieceOut->from = SSF_FS_FROM_CALLER;
-    pieceOut->length = dataLen;
-    pieceOut->data = data;
-    pieceOut->tag = ent->tag;
-    (void)_SSFFSRun(vol, pieceOut, SSF_FS_OP_CRC, 0, &ent->crc);
+    _SSFFSWipe(work, sizeof(work));
+    return isSame;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Writes the file: OK, UNCHANGED, DEGRADED, or why not.                                         */
+/* Writes the file: OK, UNCHANGED, or why not.                                                   */
 /* --------------------------------------------------------------------------------------------- */
 static SSFFSOutcome_t _SSFFSWriteBody(SSFFSVol_t *vol, const char *nameStr, const uint8_t *data,
                                       size_t dataLen)
 {
-    SSFFSChange_t chg;
-    SSFFSPiece_t piece;
     const SSFFSEntry_t *ent;
-    uint32_t room;
-    bool isReadable;
 
     SSF_REQUIRE((vol != NULL) && (nameStr != NULL) && (data != NULL));
 
-    memset(&chg, 0, sizeof(chg));
-    chg.isOld = _SSFFSFind(vol, nameStr, &chg.idx);
-    /* Is it a new file with no entry left for it, or does the content not fit? */
-    if ((chg.isOld == false) && (vol->fileCount >= SSF_FS_MAX_FILES))
-    { return SSF_FS_OUTCOME_TOO_MANY_FILES; }
-    if ((_SSFFSRoom(vol, chg.idx, chg.isOld, &room) == false) || (dataLen > room))
-    { return SSF_FS_OUTCOME_FULL; }
-    _SSFFSNewEntry(vol, nameStr, data, (uint32_t)dataLen, &chg, &piece);
-    isReadable = _SSFFSPickSource(vol, chg.isOld ? chg.idx : SSF_FS_MAX_FILES);
-    /* Is there a file of the name? */
-    if (chg.isOld)
-    {
-        /* Yes, do both halves hold just this content? Then there is nothing to do */
-        ent = &vol->entry[chg.idx];
-        chg.oldEntry = *ent;
-        if (vol->isMatching && (memcmp(ent, &chg.newEntry, sizeof(SSFFSEntry_t)) == 0) &&
-            _SSFFSRun(vol, &piece, SSF_FS_OP_COMPARE, (vol->half * _SSFFSHalfSize(vol)) +
-                      _SSFFSFileOffset(vol, chg.idx), NULL)) return SSF_FS_OUTCOME_UNCHANGED;
-    }
-    /* Does another file not read? It could not be copied */
-    if (isReadable == false) return SSF_FS_OUTCOME_DEVICE;
-    return _SSFFSMakeChange(vol, &chg);
+    ent = _SSFFSFind(vol, nameStr);
+    if ((ent == NULL) && (vol->fileCount >= SSF_FS_MAX_FILES)) return SSF_FS_OUTCOME_TOO_MANY_FILES;
+    /* Is it more than a sector holds, or would the files pass the promise? */
+    if ((dataLen > SSF_FS_MAX_FILE_SIZE) ||
+        (_SSFFSCost((uint32_t)dataLen) > _SSFFSCostLeft(vol, ent))) return SSF_FS_OUTCOME_FULL;
+    /* Is this content stored? Then there is nothing to do */
+    if ((ent != NULL) && _SSFFSIsStored(vol, ent, data, (uint32_t)dataLen))
+    { return SSF_FS_OUTCOME_UNCHANGED; }
+    return _SSFFSChange(vol, nameStr, SSF_FS_KIND_FILE, data, (uint32_t)dataLen);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1287,6 +1691,7 @@ bool SSFFSWriteFile(SSFFSVol_t *vol, const char *nameStr, const uint8_t *data, s
                     SSFFSOutcome_t *outcomeOutOpt)
 {
     SSFFSOutcome_t outcome;
+    bool isKeyed;
 
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(vol->magic == SSF_FS_INIT_MAGIC);
@@ -1294,9 +1699,10 @@ bool SSFFSWriteFile(SSFFSVol_t *vol, const char *nameStr, const uint8_t *data, s
     SSF_REQUIRE(data != NULL);
 
     SSF_FS_THREAD_SYNC_ACQUIRE(vol);
+    isKeyed = vol->encrypted;
     outcome = _SSFFSWriteBody(vol, nameStr, data, dataLen);
-    SSF_FS_WIPE_STACK(vol->encrypted);
     SSF_FS_THREAD_SYNC_RELEASE(vol);
+    SSF_FS_WIPE_STACK(isKeyed);
     return _SSFFSResult(outcomeOutOpt, outcome);
 }
 
@@ -1306,8 +1712,7 @@ bool SSFFSWriteFile(SSFFSVol_t *vol, const char *nameStr, const uint8_t *data, s
 bool SSFFSSize(SSFFSVol_t *vol, const char *nameStr, size_t *fileLenOut,
                SSFFSOutcome_t *outcomeOutOpt)
 {
-    uint16_t idx;
-    bool isFound;
+    const SSFFSEntry_t *ent;
 
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(vol->magic == SSF_FS_INIT_MAGIC);
@@ -1315,34 +1720,11 @@ bool SSFFSSize(SSFFSVol_t *vol, const char *nameStr, size_t *fileLenOut,
     SSF_REQUIRE(fileLenOut != NULL);
 
     SSF_FS_THREAD_SYNC_ACQUIRE(vol);
-    isFound = _SSFFSFind(vol, nameStr, &idx);
-    *fileLenOut = isFound ? vol->entry[idx].length : 0;
+    ent = _SSFFSFind(vol, nameStr);
+    *fileLenOut = (ent != NULL) ? ent->length : 0;
     SSF_FS_THREAD_SYNC_RELEASE(vol);
-    return _SSFFSResult(outcomeOutOpt, isFound ? SSF_FS_OUTCOME_OK : SSF_FS_OUTCOME_NOT_FOUND);
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Removes the file: OK, NOT_FOUND, DEGRADED or DEVICE.                                          */
-/* --------------------------------------------------------------------------------------------- */
-static SSFFSOutcome_t _SSFFSRemoveBody(SSFFSVol_t *vol, const char *nameStr)
-{
-    SSFFSOutcome_t outcome;
-    SSFFSChange_t chg;
-
-    SSF_REQUIRE((vol != NULL) && (nameStr != NULL));
-
-    memset(&chg, 0, sizeof(chg));
-    chg.isOld = _SSFFSFind(vol, nameStr, &chg.idx);
-    /* Is there no such file? Said only once both halves agree */
-    if (chg.isOld == false)
-    {
-        outcome = _SSFFSRepairBody(vol);
-        return ((outcome == SSF_FS_OUTCOME_OK) || (outcome == SSF_FS_OUTCOME_UNCHANGED)) ?
-               SSF_FS_OUTCOME_NOT_FOUND : outcome;
-    }
-    chg.oldEntry = vol->entry[chg.idx];
-    if (_SSFFSPickSource(vol, chg.idx) == false) return SSF_FS_OUTCOME_DEVICE;
-    return _SSFFSMakeChange(vol, &chg);
+    return _SSFFSResult(outcomeOutOpt, (ent != NULL) ? SSF_FS_OUTCOME_OK :
+                        SSF_FS_OUTCOME_NOT_FOUND);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1350,19 +1732,20 @@ static SSFFSOutcome_t _SSFFSRemoveBody(SSFFSVol_t *vol, const char *nameStr)
 /* --------------------------------------------------------------------------------------------- */
 bool SSFFSRemove(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_t *outcomeOutOpt)
 {
-    SSFFSOutcome_t outcome;
-    bool isGone;
+    SSFFSOutcome_t outcome = SSF_FS_OUTCOME_NOT_FOUND;
+    bool isKeyed;
 
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(vol->magic == SSF_FS_INIT_MAGIC);
     SSF_REQUIRE(_SSFFSIsNameValid(nameStr));
 
     SSF_FS_THREAD_SYNC_ACQUIRE(vol);
-    outcome = _SSFFSRemoveBody(vol, nameStr);
-    SSF_FS_WIPE_STACK(vol->encrypted);
+    isKeyed = vol->encrypted;
+    if (_SSFFSFind(vol, nameStr) != NULL)
+    { outcome = _SSFFSChange(vol, nameStr, SSF_FS_KIND_REMOVED, (const uint8_t *)"", 0); }
     SSF_FS_THREAD_SYNC_RELEASE(vol);
-    isGone = _SSFFSResult(outcomeOutOpt, outcome);
-    return isGone || (outcome == SSF_FS_OUTCOME_NOT_FOUND);
+    SSF_FS_WIPE_STACK(isKeyed);
+    return _SSFFSResult(outcomeOutOpt, outcome) || (outcome == SSF_FS_OUTCOME_NOT_FOUND);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1371,8 +1754,9 @@ bool SSFFSRemove(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_t *outcomeOu
 bool SSFFSListNext(SSFFSVol_t *vol, char *nameStrInOut, size_t nameStrSize, size_t *fileLenOutOpt,
                    SSFFSOutcome_t *outcomeOutOpt)
 {
-    uint16_t idx;
-    bool isFound;
+    const SSFFSEntry_t *ent;
+    const SSFFSEntry_t *next = NULL;
+    uint16_t i;
 
     SSF_REQUIRE(vol != NULL);
     SSF_REQUIRE(vol->magic == SSF_FS_INIT_MAGIC);
@@ -1381,31 +1765,21 @@ bool SSFFSListNext(SSFFSVol_t *vol, char *nameStrInOut, size_t nameStrSize, size
     SSF_REQUIRE((nameStrInOut[0] == 0) || _SSFFSIsNameValid(nameStrInOut));
 
     SSF_FS_THREAD_SYNC_ACQUIRE(vol);
-    /* The entry of the name, or where it would be, and past it if it is there */
-    if (_SSFFSFind(vol, nameStrInOut, &idx)) idx++;
-    isFound = (idx < vol->fileCount);
-    if (isFound)
+    for (i = 0; i < SSF_FS_MAX_FILES; i++)
     {
-        memcpy(nameStrInOut, vol->entry[idx].name, SSF_FS_NAME_MAX_LEN + 1u);
-        if (fileLenOutOpt != NULL) *fileLenOutOpt = vol->entry[idx].length;
+        ent = &vol->entry[i];
+        /* Is it a file after the name, and before the best so far? */
+        if ((ent->name[0] != 0) &&
+            (strncmp(ent->name, nameStrInOut, sizeof(ent->name)) > 0) &&
+            ((next == NULL) || (strncmp(ent->name, next->name, sizeof(ent->name)) < 0)))
+        { next = ent; }
+    }
+    if (next != NULL)
+    {
+        memcpy(nameStrInOut, next->name, sizeof(next->name));
+        if (fileLenOutOpt != NULL) *fileLenOutOpt = next->length;
     }
     SSF_FS_THREAD_SYNC_RELEASE(vol);
-    return _SSFFSResult(outcomeOutOpt, isFound ? SSF_FS_OUTCOME_OK : SSF_FS_OUTCOME_NOT_FOUND);
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* Returns true if both halves now hold the same good copy, or as DEGRADED one does.             */
-/* --------------------------------------------------------------------------------------------- */
-bool SSFFSRepair(SSFFSVol_t *vol, SSFFSOutcome_t *outcomeOutOpt)
-{
-    SSFFSOutcome_t outcome;
-
-    SSF_REQUIRE(vol != NULL);
-    SSF_REQUIRE(vol->magic == SSF_FS_INIT_MAGIC);
-
-    SSF_FS_THREAD_SYNC_ACQUIRE(vol);
-    outcome = _SSFFSRepairBody(vol);
-    SSF_FS_WIPE_STACK(vol->encrypted);
-    SSF_FS_THREAD_SYNC_RELEASE(vol);
-    return _SSFFSResult(outcomeOutOpt, outcome);
+    return _SSFFSResult(outcomeOutOpt, (next != NULL) ? SSF_FS_OUTCOME_OK :
+                        SSF_FS_OUTCOME_NOT_FOUND);
 }

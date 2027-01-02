@@ -1,0 +1,14 @@
+Control: The first change after Mount does not look at the bytes after the records (LR05).
+Entry: LA12
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -978,7 +978,6 @@
+ 
+     SSF_REQUIRE(vol != NULL);
+ 
+-    if (vol->isBlankKnown == false) _SSFFSBlankCheck(vol);
+     for (tries = 0; tries < (4u * (uint32_t)vol->sectorCount); tries++)
+     {
+         if (_SSFFSFits(vol, length)) return true;

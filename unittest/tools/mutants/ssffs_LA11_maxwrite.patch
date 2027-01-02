@@ -1,0 +1,15 @@
+Control: Stat reports room for a file a record boundary longer than fits.
+Entry: LA11
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1513,7 +1513,7 @@
+     memset(statOut, 0, sizeof(SSFFSStat_t));
+     statOut->totalBytes = (((size_t)vol->sectorCount - SSF_FS_IDLE_SECTORS) / 2u) * SSF_FS_ROOM;
+     if ((vol->fileCount < SSF_FS_MAX_FILES) && (vol->seq != SSF_FS_MAX_SEQ))
+-    { statOut->maxWriteBytes = _SSFFSMaxWrite(_SSFFSCostLeft(vol, NULL)); }
++    { statOut->maxWriteBytes = SSF_FS_ALIGN + _SSFFSMaxWrite(_SSFFSCostLeft(vol, NULL)); }
+     statOut->fileCount = vol->fileCount;
+     statOut->maxFiles = SSF_FS_MAX_FILES;
+     statOut->generation = vol->seq;

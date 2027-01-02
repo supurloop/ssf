@@ -55,9 +55,10 @@ it costs on NOR flash. No heap.
   Unmount write nothing, so a reboot loop wears nothing.
 - **After a cut, erase before programming**, as on NOR: a cut page can read blank now and
   not later, and a later program of that sector then lands on it. Its bytes, though acknowledged,
-  may then read `false` or old. The same holds for a sector whose erase was cut. `ssffs` erases
-  a sector before it programs it. `ssffsr` appends to the sector a cut left; its own limits say
-  what that costs ([`ssffsr`](ssffsr.md)).
+  may then read `false` or old. The same holds for a sector whose erase was cut. `ssffs` and
+  `ssffsr` erase a sector whose erase was cut, but both append to the sector a cut program
+  left; their own limits say what that costs ([`ssffs`](ssffs.md#on-nand),
+  [`ssffsr`](ssffsr.md)).
 - **Other faults, one at a time:** what these notes promise holds for any number of power cuts,
   or for one other fault: a program or erase that reports failure, a read that fails, a port
   outage, or a page that decays. With two together a read may return `false`, bytes that were
@@ -71,8 +72,8 @@ it costs on NOR flash. No heap.
   its turn comes. With no good free block an erase returns `false`; data still reads.
 - **Unreadable data:** a page that does not correct, or whose CRC fails, holds nothing. Its
   sector's other pages and every other sector read as before. Nothing patrols: a page that decays
-  is found when it is read. `ssffs` has its second half for that; `ssffsr` loses that sector's
-  records.
+  is found when it is read. `ssffs` loses the file whose record the page held, or its last
+  change; `ssffsr` loses that sector's records.
 - **Port outages:** while the port's reads fail, every read of the layer returns `false`.
   Nothing is given up or recorded because of it: afterwards everything reads as before.
 - **A program that fails without a report** is not found by the layer. `ssffs` reads back what it
@@ -194,7 +195,8 @@ they spread over every good block that comes free.
 |--------|---------|
 | `SSF_FS_SECTOR_SIZE`, `SSF_FSR_SECTOR_SIZE` | Any size up to `(P - 2) x Pp`; it need not match the NAND block. The 64 KB default of both fits 2 KB x 64 pages. |
 | `SSF_FS_PROGRAM_UNIT`, `SSF_FSR_PROGRAM_UNIT` | Any; the layer accepts every program unit. |
-| `SSF_FS_WORK_BUF_SIZE` | `Pp`, or the largest multiple of the program unit below it: ssffs then writes a sector in `ceil(V / Pp)` pages and a few more (33 and a few of 62 for 64 KB on 2 KB pages). The default of 256 bytes uses the budget up. |
+| `SSF_FS_WORK_BUF_SIZE` | `Pp`, or the largest multiple of the program unit below it: each program of ssffs is then one page. |
+| `SSF_FS_SECTOR_PROGRAMS` | `P - 2`: ssffs then counts a sector full when its pages run out, and never asks for one more. Each record takes at least one page: with 32 files a sector holds at most `P - 5` records ([`ssffs`](ssffs.md#on-nand)). |
 | `SSF_FSR_WORK_BUF_SIZE` | At least the longest record with its header and tail, so that a record is one program: `ceil(record / Pp)` pages. |
 | `SSF_FSR_SECTOR_SIZE` and record sizes | A sector header takes one page and each record at least one, so a sector holds at most `P - 3` records. If the pages run out before the sector's bytes, the append that finds none returns `DEVICE`; the next one opens the next sector. To avoid that, keep `V` below `(P - 3)` times the shortest record. |
 | Volume `sectorCount` | Each sector is one block; give the partition the same count. |

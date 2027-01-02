@@ -1,7 +1,7 @@
 # ssffs, ssffsr and ssfnand mutants
 
 Each patch here breaks one promise in a copy of `_storage/ssffs.c` (its standard is
-`wip/ssffs_standard.txt`, entry HT11) or `_storage/ssffsr.c` (`wip/ssffsr_standard.txt`, entry
+`wip/ssffs_standard.txt`, entry LT10) or `_storage/ssffsr.c` (`wip/ssffsr_standard.txt`, entry
 RT11). The module's own unit test is the judge: a
 mutant is caught when the test fails or runs past the time limit in any of the module's builds.
 This shows that each promise is checked by a test, not only stated. The modules themselves
@@ -39,7 +39,8 @@ unittest/tools/mutants/trace.py /var/tmp/trace.txt
 
 Builds: ssffs at program unit 1 in 4 KB sectors, ssffsr there with its default geometry, both at
 program unit 16 (4 KB sectors), and with 512-byte sectors; ssffsr also with 1-byte records. At 512
-bytes the ssffs unit test runs only the cases that fit such small halves, and with 1-byte records
+bytes the ssffs unit test runs only the cases that fit such small sectors, which catch 12 of its
+mutants, and with 1-byte records
 the ssffsr unit test runs only its case of the shortest records, which catches 10 of the mutants.
 Each of the other three ssffsr builds catches every ssffsr mutant that is caught, but
 `ssffsr_RA12_pad`, which needs a program unit above 1.
@@ -50,7 +51,7 @@ catches every ssfnand mutant that is caught ([ssfnand](#ssfnand)).
 
 ```
 Control: A failed Mount leaves its state in the volume object.
-Entry: HA07
+Entry: LA06
 Caught-by: unit
 
 --- a/_storage/ssffs.c
@@ -80,43 +81,38 @@ survives is a missing test: write the test, show it failing on the mutant, then 
 
 ## By entry
 
-107 mutants of ssffs and ssffsr cover the 66 entries below: HA, HR and HN are those of ssffs,
-RA and RR those of ssffsr. The unit tests catch 91; the tools catch 15 more; 1 is argued. The last
+113 mutants of ssffs and ssffsr cover the 61 entries below: LA and LR are those of ssffs,
+RA and RR those of ssffsr. The unit tests catch 97; the tools catch 15 more; 1 is argued. The last
 column names the mutants that survive the unit tests; the sections after the table say why.
 
 | Entry | Promise | Mutants | Caught | Survive |
 |---|---|---|---|---|
-| HA01 | Durable | 1 | 1 |  |
-| HA02 | All or nothing | 1 | 1 |  |
-| HA03 | A failed change is not made | 1 | 1 |  |
-| HA04 | One decay event loses nothing | 2 | 2 |  |
-| HA05 | Files are independent | 1 | 1 |  |
-| HA06 | Damaged content is never returned as good | 1 | 1 |  |
-| HA07 | Mount writes nothing, and a failed Mount leaves the volume object all zero | 1 | 1 |  |
-| HA08 | Flash that does not answer is not blank | 1 | 1 |  |
-| HA09 | Format is all or nothing over a volume of the same geometry | 1 | 1 |  |
-| HA10 | Unchanged costs nothing | 1 | 1 |  |
-| HA11 | Space is exact | 2 | 2 |  |
-| HA12 | Flash rules | 1 | 1 |  |
-| HA13 | Verified | 2 | 2 |  |
-| HA14 | No trap, hang or reset from HF02 to HF06 | 3 | 3 |  |
-| HA15 | Compatibility | 1 | 1 |  |
-| HA16 | Misuse traps through SSF_REQUIRE before any output or flash change (HF10) | 2 | 2 |  |
-| HA17 | Threads | 2 | 0 | `ssffs_HA17_shared`, `ssffs_HA17_size` |
-| HA18 | No heap, no static RAM, bounded stack | 2 | 0 | `ssffs_HA18_stack`, `ssffs_HA18_static` |
-| HA19 | File content reaches flash only as AES-256-SIV ciphertext, with the name as associated data | 1 | 1 |  |
-| HA20 | Content, names, lengths and deletions count only under the directory's tag | 1 | 1 |  |
-| HA21 | On AUTH_FAIL no unauthenticated plaintext is left in the caller's buffer | 1 | 1 |  |
-| HA22 | A missing or wrong key, or a key for an unencrypted volume, gives KEY and writes nothing | 1 | 1 |  |
-| HA23 | No key, derived key or decrypted data is left on the stack after any call | 3 | 1 | `ssffs_HA23_ctr`, `ssffs_HA23_wipe` |
-| HA24 | No branch or early exit depends on key or content, and writing needs no random numbers | 1 | 0 | `ssffs_HA24_tag` |
-| HR03 | Choosing a half | 5 | 5 |  |
-| HR04 | Order of a change, always the same | 1 | 1 |  |
-| HR05 | Not matching | 2 | 2 |  |
-| HR06 | Copy and check | 2 | 2 |  |
-| HR08 | Generation | 1 | 1 |  |
-| HN04 | A sector that is bad for good makes the volume read-only | 1 | 1 |  |
-| HN07 | Unreadable file (flash with ECC) | 1 | 1 |  |
+| LA01 | Durable | 2 | 2 |  |
+| LA02 | All or nothing | 1 | 1 |  |
+| LA04 | Damaged content is never returned as good | 1 | 1 |  |
+| LA05 | One decay event costs at most one change, and never stops Mount or another file | 4 | 4 |  |
+| LA06 | Mount writes nothing, and a failed Mount leaves the volume object all zero | 2 | 2 |  |
+| LA07 | Flash that does not answer is not blank | 2 | 2 |  |
+| LA08 | A bad read loses nothing | 3 | 3 |  |
+| LA09 | Format is all or nothing over a volume of this geometry | 3 | 3 |  |
+| LA10 | Unchanged costs no program and no erase | 1 | 1 |  |
+| LA11 | The promise | 4 | 4 |  |
+| LA12 | Flash rules | 3 | 3 |  |
+| LA13 | Verified | 3 | 3 |  |
+| LA14 | No trap, hang or reset from LF02 to LF06 | 3 | 3 |  |
+| LA15 | Compatibility | 1 | 1 |  |
+| LA16 | Misuse traps through SSF_REQUIRE before any output or flash change (LF10) | 2 | 2 |  |
+| LA17 | Threads | 2 | 0 | `ssffs_LA17_nolock`, `ssffs_LA17_stat` |
+| LA18 | No heap, no static RAM, bounded stack | 2 | 0 | `ssffs_LA18_stack`, `ssffs_LA18_static` |
+| LA19 | Cost | 2 | 2 |  |
+| LA20 | File content reaches flash only as AES-256-SIV ciphertext, bound to the file's name and the sequence of its change | 1 | 1 |  |
+| LA21 | Content counts only under its record's tag | 2 | 2 |  |
+| LA22 | On AUTH_FAIL no unauthenticated plaintext is left in the caller's buffer | 1 | 1 |  |
+| LA23 | A missing or wrong key, or a key for an unencrypted volume, gives KEY and writes nothing | 1 | 1 |  |
+| LA24 | No key, derived key or decrypted data is left on the stack after any call | 3 | 1 | `ssffs_LA24_ctr`, `ssffs_LA24_wipe` |
+| LA25 | No branch or early exit depends on key or content, and writing needs no random numbers | 1 | 0 | `ssffs_LA25_tag` |
+| LR09 | Search | 1 | 1 |  |
+| LR10 | Sequence | 1 | 1 |  |
 | RA01 | Durable | 1 | 1 |  |
 | RA02 | What a cut costs | 2 | 2 |  |
 | RA03 | What decay costs | 2 | 2 |  |
@@ -195,25 +191,23 @@ no fault of the standard can reach.
 
 Caught by a tool:
 
-- `ssffs_HA23_ctr`, `ssffsr_RA24_ctr`: the key schedule of a write left on the stack. Results
+- `ssffs_LA24_ctr`, `ssffsr_RA24_ctr`: the key schedule of a write left on the stack. Results
   are the same; `tools/deadstack` finds it after WriteFile and Append, on x86-64 and Cortex-M.
-- `ssffs_HA23_wipe`, `ssffsr_RA24_wipe`: ReadFile or Append without the end-of-call stack wipe.
+- `ssffs_LA24_wipe`, `ssffsr_RA24_wipe`: any call of ssffs, or Append, without the end-of-call stack wipe.
   `tools/deadstack` finds what the compiler spilled in many of its builds with the wipe on; the
   others spill nothing in that call.
 - `ssffsr_RA24_tag`: the tag that Mount works out for a sector header, left on the stack. For a
   header changed without the key it is the tag that would make the header count.
   `tools/deadstack` mounts such a header and finds the tag in the builds that keep it in
   Mount's own frame.
-- `ssffs_HA24_tag`, `ssffsr_RA25_tag`: memcmp in place of a constant-time compare (the
-  directory tag; the tag of a sector header). Results are the same; the `tools/ctcheck` case
-  that forges that data (fs-forged-dir; fsr-forged-header, fsr-forged-head) sees the trace
+- `ssffs_LA25_tag`, `ssffsr_RA25_tag`: memcmp in place of a constant-time compare (every tag
+  and the key check value of ssffs; the tag of a sector header). Results are the same; the
+  `tools/ctcheck` case that forges that data (fs-forged-dir; fsr-forged-header, fsr-forged-head) sees the trace
   change with the position of the first difference, on Cortex-M4 and M0+.
-- `ssffs_HA17_size`, `ssffsr_RA18_stat`, `ssffsr_RA18_append`: a call without the lock. The unit
+- `ssffs_LA17_nolock`, `ssffs_LA17_stat`, `ssffsr_RA18_stat`, `ssffsr_RA18_append`: a call without the lock. The unit
   tests' threads see no wrong result; `tools/fsrace`, built with ThreadSanitizer, reports the
   race at both program units.
-- `ssffs_HA17_shared`: a static that every volume counts in, outside the lock. No result changes;
-  `tools/fsrace`, whose volumes run on their own threads, reports the race at both program units.
-- `ssffs_HA18_static`, `ssffs_HA18_stack`, `ssffsr_RA19_static`, `ssffsr_RA19_stack`: static RAM
+- `ssffs_LA18_static`, `ssffs_LA18_stack`, `ssffsr_RA19_static`, `ssffsr_RA19_stack`: static RAM
   and a frame some KB larger change no result. These are promises about the build, not
   behaviour: `tools/fsresources` compiles each module for Cortex-M4 -Os at its doc's low and high
   configurations and fails on an allocator reference, a .data or .bss section, a VLA or alloca,
@@ -221,9 +215,11 @@ Caught by a tool:
 
 ## Entries with no mutant
 
-- The rules HR01, HR02, HR07, HR09 and HR10 and most HN entries of ssffs have no mutant of their
-  own: HA04, HA05 and HA09 break the first ones, and a limit is no promise. The same holds for
-  the RR and RN entries of ssffsr that the table does not list.
+- LA03 of ssffs (files are independent) has no mutant of its own: the mutants of LA05, LA08 and
+  LA21 each lose or change a file that the change or the damage was not about, and the checks
+  that catch them are LA03's. The rules LR01 to LR08 and LR11 to LR13 have none either: the LA
+  mutants break them; and a limit (LN) is no promise. The same holds for the RR and RN entries of
+  ssffsr that the table does not list.
 - RA13 (ssffsr) is withdrawn: nothing is read back.
 - A changed construction (another key derivation label, another input to a tag) changes every
   tag or ciphertext. The unit tests check the flash bytes against volumes made outside SSF

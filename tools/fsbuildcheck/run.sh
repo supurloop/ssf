@@ -37,24 +37,31 @@ case_() {
     bad=$((bad + 1))
 }
 
-# ssffs: program unit, sector size, files, buffer, flags, port
+# ssffs: program unit, sector size, files, buffer, programs a sector, flags, port
 case_ ssffs ok -DSSF_FS_PROGRAM_UNIT=16
 case_ ssffs "SSF_FS_PROGRAM_UNIT must be" -DSSF_FS_PROGRAM_UNIT=3
 case_ ssffs "SSF_FS_PROGRAM_UNIT must be" -DSSF_FS_PROGRAM_UNIT=32
-case_ ssffs ok -DSSF_FS_SECTOR_SIZE=512
+case_ ssffs ok -DSSF_FS_SECTOR_SIZE=512 -DSSF_FS_MAX_FILES=4
+case_ ssffs "SSF_FS_SECTOR_SIZE is too small for the directory" -DSSF_FS_SECTOR_SIZE=512
+case_ ssffs "SSF_FS_SECTOR_SIZE must be" -DSSF_FS_SECTOR_SIZE=4098
 case_ ssffs "SSF_FS_SECTOR_SIZE must be" -DSSF_FS_SECTOR_SIZE=256
 case_ ssffs ok -DSSF_FS_SECTOR_SIZE=65536
 case_ ssffs "SSF_FS_SECTOR_SIZE must be" -DSSF_FS_SECTOR_SIZE=131072
 case_ ssffs "SSF_FS_SECTOR_SIZE must be" -DSSF_FS_SECTOR_SIZE=4100 -DSSF_FS_PROGRAM_UNIT=8
 case_ ssffs ok -DSSF_FS_MAX_FILES=1
 case_ ssffs "SSF_FS_MAX_FILES must be" -DSSF_FS_MAX_FILES=0
-case_ ssffs ok -DSSF_FS_MAX_FILES=32767
+case_ ssffs ok -DSSF_FS_MAX_FILES=2000
+case_ ssffs "SSF_FS_SECTOR_SIZE is too small for the directory" -DSSF_FS_MAX_FILES=32767
 case_ ssffs "SSF_FS_MAX_FILES must be" -DSSF_FS_MAX_FILES=32768
 case_ ssffs ok -DSSF_FS_WORK_BUF_SIZE=1
 case_ ssffs ok -DSSF_FS_WORK_BUF_SIZE=16 -DSSF_FS_PROGRAM_UNIT=16
 case_ ssffs "SSF_FS_WORK_BUF_SIZE must be" -DSSF_FS_WORK_BUF_SIZE=0
 case_ ssffs "SSF_FS_WORK_BUF_SIZE must be" -DSSF_FS_WORK_BUF_SIZE=8 -DSSF_FS_PROGRAM_UNIT=16
 case_ ssffs "SSF_FS_WORK_BUF_SIZE must be" -DSSF_FS_WORK_BUF_SIZE=24 -DSSF_FS_PROGRAM_UNIT=16
+case_ ssffs ok -DSSF_FS_SECTOR_PROGRAMS=65535
+case_ ssffs "SSF_FS_SECTOR_PROGRAMS must be" -DSSF_FS_SECTOR_PROGRAMS=65536
+case_ ssffs ok -DSSF_FS_SECTOR_PROGRAMS=8
+case_ ssffs "SSF_FS_SECTOR_PROGRAMS is too small" -DSSF_FS_SECTOR_PROGRAMS=7
 case_ ssffs ok -DSSF_FS_SIM_MAX_UNREADABLE=255
 case_ ssffs "SSF_FS_SIM_MAX_UNREADABLE must be" -DSSF_FS_SIM_MAX_UNREADABLE=0
 case_ ssffs "SSF_FS_SIM_MAX_UNREADABLE must be" -DSSF_FS_SIM_MAX_UNREADABLE=256

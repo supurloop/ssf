@@ -321,7 +321,7 @@ Reliable non-volatile storage with versioning and integrity checking for configu
 | Module | Description | Flash | Static RAM | Peak Stack | Heap | Reentrant |
 |--------|-------------|-------|------------|------------|------|-----------|
 | [Storage](docs/_storage/ssfcfg.md) | Versioned, CRC-checked configuration blocks in NV storage, one sector and one copy each; a power cut during a write can lose the block | 550–590 B | 4.0–12 KB | 140 B | — | Yes⁷⁴ |
-| [Flash File System](docs/_storage/ssffs.md) | Power-fail-safe file system for configuration files that rarely change, on NOR flash: two mirrored halves, atomic replace, optional AES-SIV encryption | 5.2–6.0 KB | — | 2.0–4.5 KB⁶⁸ | — | Yes⁶⁶ |
+| [Flash File System](docs/_storage/ssffs.md) | Power-fail-safe file system for configuration files on NOR flash: one log of file versions in a ring of sectors, atomic replace, optional AES-SIV encryption | 6.4–7.3 KB | — | 1.8–4.2 KB⁶⁸ | — | Yes⁶⁶ |
 | [Flash Record Log](docs/_storage/ssffsr.md) | Power-fail-safe record log for event and data logging on NOR flash: a strict ring of sectors with even wear, service cursors for up to 4 uploaders kept in the log, optional AES-SIV encryption | 4.2–5.2 KB | — | 1.1–2.9 KB⁷⁰ | — | Yes⁶⁹ |
 | [NAND-to-NOR Layer](docs/_storage/ssfnand.md) | Runs the file system and record log unchanged on raw SLC NAND: one block per sector, whole-page writes in order, no map or background task, bad blocks passed over, erases spread over the free blocks | 3.5 KB | — | 480 B⁷¹ | — | Yes⁷² |
 | [NOR Flash Simulator](docs/_storage/ssffssim.md) | Strict NOR flash simulator with power-cut and fault injection, for host builds and tests of the file system and record log | 5.7 KB | — | 700–720 B | — | No⁶⁷ |
@@ -331,7 +331,7 @@ Reliable non-volatile storage with versioning and integrity checking for configu
 
 ⁶⁷ An instance has no lock; one `ssffs` or `ssffsr` volume per instance is safe because the volume lock covers it. An `ssfnandsim` instance has no lock either: serialize its calls.
 
-⁶⁸ With [`ssffssim`](docs/_storage/ssffssim.md) as the port, for up to 32 files; add the program call of your own port. The peak is `SSFFSFormat()`'s. See [ssffs Resources](docs/_storage/ssffs.md#resources).
+⁶⁸ With [`ssffssim`](docs/_storage/ssffssim.md) as the port, for up to 32 files; add the program call of your own port. The peak is `SSFFSFormat()`'s with encryption and `SSFFSWriteFile()`'s without. See [ssffs Resources](docs/_storage/ssffs.md#resources).
 
 ⁶⁹ Each mounted volume has its own lock with `SSF_CONFIG_ENABLE_THREAD_SUPPORT` enabled; a reader is used by one thread at a time; `SSFFSRFormat()` takes no lock, and two volumes on one device need the port to lock the bus. See [ssffsr Threads](docs/_storage/ssffsr.md#notes).
 

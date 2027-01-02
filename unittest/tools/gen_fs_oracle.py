@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 """Generate a C header of an encrypted ssffs volume from an independent implementation.
 
-Standard HA19, HA20 and HT07 (wip/ssffs_standard.txt): the flash bytes of ssffs can be produced
+Standard LA20, LA21 and LT07 (wip/ssffs_standard.txt): the flash bytes of ssffs can be produced
 outside the module. This script is that implementation, written from the format in the standard;
-ssffs_ut.c checks that ssffs writes these bytes, at any program unit, as the padding is not in them.
+ssffs_ut.c checks that ssffs writes these bytes.
 
 Expected bytes come from Python cryptography (HKDF, AES-SIV, CMAC), used only as a black-box
 oracle, and zlib's CRC-32. Inputs are fixed, so re-running the script writes the same header.
 
-The volume: key 01 00 .., salt 51 52 53 00 .., 2 sectors, generation 3, two files:
-"a.cfg", 5 bytes "hello", and "b", empty. The sector size and the program unit are the build's, so
-the directory is given for 64 KB or 4 KB sectors and program unit 1 or 16.
+The volume: key 01 00 .., salt 51 52 53 00 .., 4 sectors, formatted, then three changes: "b" is
+written with no bytes, "a.cfg" with the 5 bytes "hello", and "b" is removed. Given are the header
+of the first sector, which names the build (sector size 64 KB or 4 KB, program unit 1 or 16, 32
+files), and the three records without their padding, which no build changes.
 
 Writes _storage/fs_oracle.h.  Usage (from unittest/):  python3 tools/gen_fs_oracle.py
 """
@@ -27,18 +28,21 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 UT_DIR = Path(__file__).resolve().parent.parent
 KEY = bytes([1]) + bytes(31)
 SALT = bytes([0x51, 0x52, 0x53]) + bytes(13)
-FILES = [(b'a.cfg', b'hello'), (b'b', b'')]
+SECTORS = 4
+MAX_FILES = 32
+KIND_FILE = 0xf1
+KIND_REMOVED = 0x0d
 
 
 def derive(info, size):
     return HKDF(hashes.SHA256(), size, SALT, info).derive(KEY)
 
 
-def siv(name, data):
+def siv(ad, data):
     """(tag, ciphertext) by RFC 5297; the library refuses empty data, for which it is S2V alone."""
-    key = derive(b'ssffs v2 siv', 64)
+    key = derive(b'ssffs v3 siv', 64)
     if data:
-        out = AESSIV(key).encrypt(data, [name])
+        out = AESSIV(key).encrypt(data, [ad])
         return out[:16], out[16:]
 
     def cmac(msg):
@@ -50,20 +54,28 @@ def siv(name, data):
         n = int.from_bytes(block, 'big') << 1
         return ((n ^ 0x87 if n >> 128 else n) & ((1 << 128) - 1)).to_bytes(16, 'big')
 
-    d = bytes(a ^ b for a, b in zip(dbl(cmac(bytes(16))), cmac(name)))
+    d = bytes(a ^ b for a, b in zip(dbl(cmac(bytes(16))), cmac(ad)))
     return cmac(bytes(a ^ b for a, b in zip(dbl(d), b'\x80' + bytes(15)))), b''
 
 
-def directory(sector, unit):
-    stored = [(n, siv(n, d)) for n, d in FILES]
-    out = b'SFS2' + bytes([1, 1, unit, 15]) + struct.pack('<IHHI', sector, 2, len(FILES), 3)
-    out += derive(b'ssffs v2 kcv', 8) + SALT
-    for name, (tag, text) in stored:
-        out += name.ljust(16, b'\0') + struct.pack('<II', len(text), zlib.crc32(text)) + tag
-    mac = CMAC(algorithms.AES(derive(b'ssffs v2 dir', 32)))
+def record(name, seq, kind, data):
+    """A record: its 52 byte header, then the data as stored."""
+    field = name.ljust(16, b'\0')
+    ad = field + struct.pack('<I', seq) + bytes([1 if kind == KIND_REMOVED else 0])
+    tag, text = siv(ad, data)
+    out = field + struct.pack('<III', seq, len(text), zlib.crc32(text)) + tag + bytes([kind, 0, 0, 0])
+    return out + struct.pack('<I', zlib.crc32(out)) + text
+
+
+def header(sector, unit):
+    """The header of the first sector of an empty volume: sector sequence 1, no entries."""
+    out = b'SFS3' + bytes([1, unit, 15, 0]) + struct.pack('<IHH', sector, SECTORS, MAX_FILES)
+    out += struct.pack('<IIH', 1, 0, 0) + bytes([1, 0]) + derive(b'ssffs v3 kcv', 8) + SALT
+    out += struct.pack('<I', zlib.crc32(b''))
+    mac = CMAC(algorithms.AES(derive(b'ssffs v3 dir', 32)))
     mac.update(out)
-    out += mac.finalize()
-    return out + struct.pack('<I', zlib.crc32(out)), stored[0][1][1]
+    out += mac.finalize() + bytes(4)
+    return out + struct.pack('<I', zlib.crc32(out))
 
 
 def array(name, data):
@@ -78,12 +90,15 @@ def main():
     first = True
     for sector in (65536, 4096):
         for unit in (1, 16):
-            text += '#%sif (SSF_FS_SECTOR_SIZE == %uu) && (SSF_FS_PROGRAM_UNIT == %uu)\n' % (
-                '' if first else 'el', sector, unit)
+            text += ('#%sif (SSF_FS_SECTOR_SIZE == %uu) && (SSF_FS_PROGRAM_UNIT == %uu) && \\\n'
+                     '    (SSF_FS_MAX_FILES == %uu)\n' % ('' if first else 'el', sector, unit, MAX_FILES))
             first = False
-            text += '#define FS_ORACLE_HAS (1u)\n' + array('_fsOracleDir', directory(sector, unit)[0])
+            text += '#define FS_ORACLE_HAS (1u)\n' + array('_fsOracleHeader', header(sector, unit))
     text += '#else\n#define FS_ORACLE_HAS (0u)\n#endif\n\n#if FS_ORACLE_HAS == 1u\n'
-    text += array('_fsOracleFile', directory(4096, 1)[1]) + '#endif\n\n#endif /* FS_ORACLE_H_INCLUDE */\n'
+    text += array('_fsOracleFileB', record(b'b', 1, KIND_FILE, b''))
+    text += array('_fsOracleFileA', record(b'a.cfg', 2, KIND_FILE, b'hello'))
+    text += array('_fsOracleRemoveB', record(b'b', 3, KIND_REMOVED, b''))
+    text += '#endif\n\n#endif /* FS_ORACLE_H_INCLUDE */\n'
     (UT_DIR / '_storage' / 'fs_oracle.h').write_text(text)
 
 

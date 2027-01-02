@@ -1,0 +1,15 @@
+Control: Content that is stored is written again.
+Entry: LA10
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1679,7 +1679,7 @@
+     if ((dataLen > SSF_FS_MAX_FILE_SIZE) ||
+         (_SSFFSCost((uint32_t)dataLen) > _SSFFSCostLeft(vol, ent))) return SSF_FS_OUTCOME_FULL;
+     /* Is this content stored? Then there is nothing to do */
+-    if ((ent != NULL) && _SSFFSIsStored(vol, ent, data, (uint32_t)dataLen))
++    if (false)
+     { return SSF_FS_OUTCOME_UNCHANGED; }
+     return _SSFFSChange(vol, nameStr, SSF_FS_KIND_FILE, data, (uint32_t)dataLen);
+ }

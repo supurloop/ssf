@@ -1,0 +1,15 @@
+Control: ReadFile reads a file once before it says CORRUPT or DEVICE.
+Entry: LA08
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1558,7 +1558,7 @@
+     SSF_REQUIRE((vol != NULL) && (ent != NULL) && (bufOut != NULL));
+ 
+     /* Read again before the file counts as lost: one bad read loses nothing */
+-    for (tries = 0; tries < 2u; tries++)
++    for (tries = 0; tries < 1u; tries++)
+     {
+         outcome = _SSFFSEntryRec(vol, ent, &rec);
+         if (outcome != SSF_FS_OUTCOME_OK) continue;

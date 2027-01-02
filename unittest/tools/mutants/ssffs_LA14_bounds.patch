@@ -1,0 +1,16 @@
+Control: The length in a record header is not checked.
+Entry: LA14
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -347,8 +347,7 @@
+     /* Do its CRC, its name, its kind and its length all hold, and does it end in the sector? */
+     if ((_SSFFSGet(&h[SSF_FS_REC_CRC_AT], 4) != SSFCRC32(h, SSF_FS_REC_CRC_AT, SSF_CRC32_INITIAL)) ||
+         (_SSFFSIsNameField(h) == false) || (_SSFFSIsAll(&h[45], 3u, 0) == false) ||
+-        (recOut->length > SSF_FS_MAX_FILE_SIZE) ||
+-        ((pos + SSF_FS_REC_SIZE(recOut->length)) > SSF_FS_S)) return SSF_FS_IS_BAD;
++        false) return SSF_FS_IS_BAD;
+     if ((recOut->kind == SSF_FS_KIND_FILE) || (recOut->kind == SSF_FS_KIND_COPY) ||
+         ((recOut->kind == SSF_FS_KIND_REMOVED) && (recOut->length == 0))) return SSF_FS_IS_GOOD;
+     return SSF_FS_IS_BAD;

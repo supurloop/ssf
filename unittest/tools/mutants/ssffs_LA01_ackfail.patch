@@ -1,0 +1,15 @@
+Control: A change whose record did not take is acknowledged.
+Entry: LA01
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1025,7 +1025,7 @@
+     for (tries = 0; tries < 2u; tries++)
+     {
+         if (_SSFFSMakeRoom(vol, dataLen) == false) break;
+-        if (_SSFFSAppend(vol, &rec, data, 0, &offset) == false) continue;
++        if (_SSFFSAppend(vol, &rec, data, 0, &offset) == false) offset = SSF_FS_NO_OFFSET;
+         /* The record is there: the change is made */
+         vol->seq = rec.seq;
+         ent = _SSFFSEntryFor(vol, nameStr);

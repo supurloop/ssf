@@ -63,7 +63,8 @@ done
 
 To build and run only the ssffs unit test, at `SSF_FS_PROGRAM_UNIT` 16 and 1
 (`ssf-<arch>-ssffs16`, `ssf-<arch>-ssffs1`), add `--ssffs` before the arch.
-It checks no real time, so `all` is reliable here and takes about a minute:
+It checks no real time, so `all` is reliable here and takes a few minutes. Both have 4 KB
+sectors; the program at unit 1 has an 8-byte work buffer, as `ssffs-p1` of `build-linux.ninja`:
 
 ```sh
 unittest/tools/cross-test/run.sh --docker --ssffs all

@@ -1,0 +1,15 @@
+Control: ReadFile does not check the CRC of the data.
+Entry: LA04
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1565,7 +1565,7 @@
+         /* Does the data not read, or not pass its CRC? */
+         if (_SSFFSRead(vol, ent->offset + SSF_FS_REC_HDR_SIZE, bufOut, ent->length) == false)
+         { outcome = SSF_FS_OUTCOME_DEVICE; }
+-        else if (SSFCRC32(bufOut, ent->length, SSF_CRC32_INITIAL) != rec.crc)
++        else if (false)
+         { outcome = SSF_FS_OUTCOME_CORRUPT; }
+         else break;
+     }

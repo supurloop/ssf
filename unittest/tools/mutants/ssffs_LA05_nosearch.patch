@@ -1,0 +1,15 @@
+Control: With a bad directory only the newest sector's records are taken.
+Entry: LA05
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1306,7 +1306,7 @@
+     /* The directory is bad: the records of every sector, from the oldest to the newest */
+     memset(vol->entry, 0, sizeof(vol->entry));
+     vol->fileCount = 0;
+-    for (i = 1u; i <= vol->sectorCount; i++)
++    for (i = vol->sectorCount; i <= vol->sectorCount; i++)
+     {
+         idx = (uint16_t)((vol->head + i) % vol->sectorCount);
+         if ((_SSFFSSecRead(vol, idx, h) == SSF_FS_IS_GOOD) &&

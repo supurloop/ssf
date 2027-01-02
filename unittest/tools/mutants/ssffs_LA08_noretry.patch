@@ -1,0 +1,15 @@
+Control: A record header that does not check is not read again.
+Entry: LA08
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -366,7 +366,7 @@
+     SSF_REQUIRE((vol != NULL) && (recOut != NULL));
+ 
+     if (((offset % SSF_FS_S) + SSF_FS_REC_HDR_SIZE) > SSF_FS_S) return SSF_FS_IS_BAD;
+-    for (tries = 0; (tries < 2u) && (is != SSF_FS_IS_GOOD); tries++)
++    for (tries = 0; (tries < 1u) && (is != SSF_FS_IS_GOOD); tries++)
+     {
+         if (_SSFFSRead(vol, offset, h, sizeof(h)) == false) is = SSF_FS_IS_UNREAD;
+         else is = _SSFFSRecParse(h, offset % SSF_FS_S, recOut);

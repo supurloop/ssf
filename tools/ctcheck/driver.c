@@ -159,54 +159,49 @@ static SSFFSVol_t _ctFs;
 static uint8_t _ctData[CT_FS_LEN];
 static uint8_t _ctBuf[CT_FS_LEN + 16u];
 static size_t _ctLen;
-static const SSFAESSIVAD_t _ctAD = { (const uint8_t *)"f", 1u };
+/* A record's associated data: the name's 16 bytes, the sequence (the volume's first change) and */
+/* a byte that is 0 for a file                                                                   */
+static const uint8_t _ctADBytes[21] = { 'f', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 };
+static const SSFAESSIVAD_t _ctAD = { _ctADBytes, sizeof(_ctADBytes) };
+static uint16_t _ctHead;               /* The newest sector, as the setup left it */
 #if CTCHECK_CASE == CT_FS_FORGED_DATA
 static SSFFSOutcome_t _ctOutcome;
 #endif
 
 #if CTCHECK_CASE == CT_FS_FORGED_DIR
-/* Forges the tag of both halves' directory (one file) at byte at; CRCs redone as a forger would */
+/* Forges the tag of the newest sector's header, in both copies, at byte at; the header's CRC is */
+/* redone as a forger would                                                                      */
 static void _CTForgeDirs(uint8_t at)
 {
-    const uint32_t size = SSF_FS_DIR_SIZE(1u);
-    uint8_t *dir;
-    uint8_t h;
+    uint8_t *h = &_ctFsMem[(uint32_t)_ctHead * SSF_FS_SECTOR_SIZE];
 
-    for (h = 0; h < 2u; h++)
-    {
-        dir = &_ctFsMem[h * (sizeof(_ctFsMem) / 2u)];
-        dir[(size - SSF_FS_TAIL_SIZE) + at] ^= 0x01u;
-        SSF_PUTU32LE(&dir[size - 4u], SSFCRC32(dir, size - 4u, SSF_CRC32_INITIAL));
-    }
+    h[56u + at] ^= 0x01u;
+    SSF_PUTU32LE(&h[76], SSFCRC32(h, 76u, SSF_CRC32_INITIAL));
+    memcpy(&h[SSF_FS_SEC_HDR_SIZE], h, SSF_FS_SEC_HDR_SIZE);
 }
 #endif
 
 #if CTCHECK_CASE == CT_FS_FORGED_DATA
-/* Forges both stored copies of the file near byte at with their CRC-32 kept: the directory binds */
-/* the data by its CRC, which is linear, and its SIV tag, so ReadFile's SIV check runs on a        */
-/* forger's bytes. Its path must not depend on where they differ (A7-02). One bit is flipped; the  */
-/* next four bytes take the difference of the two CRC states back out. False if the CRC changed.   */
+/* Forges the stored data of the file near byte at with its CRC-32 kept: the record header binds */
+/* the data by its CRC, which is linear, and its SIV tag, so ReadFile's SIV check runs on a      */
+/* forger's bytes. Its path must not depend on where they differ (A7-02). One bit is flipped;    */
+/* the next four bytes take the difference of the two CRC states back out. False if the CRC      */
+/* changed.                                                                                      */
 static bool _CTForgeData(size_t at)
 {
-    uint8_t *data;
+    uint8_t *data = &_ctFsMem[_ctFs.entry[0].offset + SSF_FS_REC_HDR_SIZE];
     uint32_t crc;
     uint32_t d;
     uint8_t was;
-    uint8_t h;
     size_t j;
 
     if (at > (CT_FS_LEN - 5u)) at = CT_FS_LEN - 5u;
-    for (h = 0; h < 2u; h++)
-    {
-        data = &_ctFsMem[(h * (sizeof(_ctFsMem) / 2u)) + SSF_FS_FILES_OFFSET(1u)];
-        crc = SSFCRC32(data, CT_FS_LEN, SSF_CRC32_INITIAL);
-        was = data[at];
-        data[at] ^= 0x01u;
-        d = SSFCRC32(&was, 1, SSF_CRC32_INITIAL) ^ SSFCRC32(&data[at], 1, SSF_CRC32_INITIAL);
-        for (j = 0; j < 4u; j++) data[at + 1u + j] ^= (uint8_t)(d >> (8u * j));
-        if (SSFCRC32(data, CT_FS_LEN, SSF_CRC32_INITIAL) != crc) return false;
-    }
-    return true;
+    crc = SSFCRC32(data, CT_FS_LEN, SSF_CRC32_INITIAL);
+    was = data[at];
+    data[at] ^= 0x01u;
+    d = SSFCRC32(&was, 1, SSF_CRC32_INITIAL) ^ SSFCRC32(&data[at], 1, SSF_CRC32_INITIAL);
+    for (j = 0; j < 4u; j++) data[at + 1u + j] ^= (uint8_t)(d >> (8u * j));
+    return SSFCRC32(data, CT_FS_LEN, SSF_CRC32_INITIAL) == crc;
 }
 #endif
 
@@ -235,6 +230,7 @@ static bool _CTFsSetup(int c, int n)
     if (!SSFFSWriteFile(&_ctFs, "f", _ctData, sizeof(_ctData), NULL))
     { printf("setup failed\n"); return false; }
 #endif
+    _ctHead = _ctFs.head;
 #if (CTCHECK_CASE == CT_FS_MOUNT) || (CTCHECK_CASE == CT_FS_FORGED_DIR)
     SSFFSUnmount(&_ctFs);
     _ctIsMounted = false;

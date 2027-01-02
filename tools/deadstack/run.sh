@@ -1,6 +1,6 @@
 #!/bin/sh
-# Dead-stack scan of ssffs and ssffsr (HA23 of wip/ssffs_standard.txt; spec LS08, T09): builds deadstack.c and runs it for
-# every combination of
+# Dead-stack scan of ssffs and ssffsr (LA24 of wip/ssffs_standard.txt; spec LS08, T09): builds
+# deadstack.c and runs it for every combination of
 #   compiler      gcc and clang for this host; arm-none-eabi-gcc and clang for Cortex-M0+, M3,
 #                 M4F and M33 under qemu-arm
 #   level         -O0, -O1, -O2, -O3 and -Os

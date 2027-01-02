@@ -1,0 +1,15 @@
+Control: A sector is opened without an erase.
+Entry: LA12
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -890,7 +890,7 @@
+     victim = (uint16_t)((idx + 1u) % vol->sectorCount);
+     at = (uint32_t)idx * SSF_FS_S;
+     vol->pos = SSF_FS_S;
+-    if ((vol->headSeq == SSF_FS_MAX_SEQ) || (_SSFFSErase(vol, idx) == false)) return false;
++    if (vol->headSeq == SSF_FS_MAX_SEQ) return false;
+     for (i = 0; i < SSF_FS_MAX_FILES; i++)
+     {
+         offsets[i] = vol->entry[i].offset;

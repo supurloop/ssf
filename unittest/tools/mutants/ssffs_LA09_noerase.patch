@@ -1,0 +1,15 @@
+Control: Format does not erase the other sectors.
+Entry: LA09
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1367,7 +1367,7 @@
+              _SSFFSFormatSector(&vol, first, vol.headSeq + 1u, SSF_FS_FLAG_FORMATTING);
+     for (i = 1u; isGood && (i < sectorCount); i++)
+     {
+-        isGood = _SSFFSErase(&vol, (uint16_t)((first + i) % sectorCount));
++        isGood = true;
+     }
+     isGood = isGood && _SSFFSFormatSector(&vol, first, 1u, 0);
+     _SSFFSClearVol(&vol);

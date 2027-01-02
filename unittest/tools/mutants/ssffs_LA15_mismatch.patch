@@ -1,0 +1,15 @@
+Control: A sector of another build is taken as none.
+Entry: LA15
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -666,7 +666,7 @@
+                  (_SSFFSGet(&h[SSF_FS_SEC_CRC_AT], 4) !=
+                   SSFCRC32(h, SSF_FS_SEC_CRC_AT, SSF_CRC32_INITIAL))) { }
+         /* Is it of this build's format and geometry? */
+-        else if (memcmp(h, want, SSF_FS_BUILD_SIZE) != 0) one = SSF_FS_IS_OTHER;
++        else if (memcmp(h, want, SSF_FS_BUILD_SIZE) != 0) one = SSF_FS_IS_BAD;
+         else if ((_SSFFSGet(&h[24], 2) <= SSF_FS_MAX_FILES) && (_SSFFSGet(&h[16], 4) != 0))
+         { one = SSF_FS_IS_GOOD; }
+         /* Of the copies the best counts: good, of another build, bad; unread only if none read */

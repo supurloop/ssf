@@ -1,0 +1,14 @@
+Control: Mount opens a sector.
+Entry: LA06
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1464,6 +1464,7 @@
+     {
+         vol->readFails = 0;
+         vol->readFailSum = 0;
++        (void)_SSFFSOpen(vol);
+         SSF_FS_THREAD_SYNC_INIT(vol);
+         vol->magic = SSF_FS_INIT_MAGIC;
+     }

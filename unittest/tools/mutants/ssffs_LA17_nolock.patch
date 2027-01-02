@@ -1,0 +1,17 @@
+Control: WriteFile does not take the volume's lock.
+Entry: LA17
+Caught-by: fsrace
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1698,10 +1698,8 @@
+     SSF_REQUIRE(_SSFFSIsNameValid(nameStr));
+     SSF_REQUIRE(data != NULL);
+ 
+-    SSF_FS_THREAD_SYNC_ACQUIRE(vol);
+     isKeyed = vol->encrypted;
+     outcome = _SSFFSWriteBody(vol, nameStr, data, dataLen);
+-    SSF_FS_THREAD_SYNC_RELEASE(vol);
+     SSF_FS_WIPE_STACK(isKeyed);
+     return _SSFFSResult(outcomeOutOpt, outcome);
+ }

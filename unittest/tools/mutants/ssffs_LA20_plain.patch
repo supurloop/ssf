@@ -1,0 +1,16 @@
+Control: File content is stored as it is given.
+Entry: LA20
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -495,8 +495,7 @@
+ /* --------------------------------------------------------------------------------------------- */
+ #if SSF_FS_ENABLE_ENCRYPTION == 1
+ #define SSF_FS_STORED(vol, ctr, src, dstOut, n) do { \
+-    if ((vol)->encrypted) SSFAESSIVCTRCrypt(ctr, src, dstOut, n); \
+-    else memcpy(dstOut, src, n); } while (0)
++    memcpy(dstOut, src, n); } while (0)
+ #else
+ #define SSF_FS_STORED(vol, ctr, src, dstOut, n) memcpy(dstOut, src, n)
+ #endif

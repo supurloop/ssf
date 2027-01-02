@@ -1,0 +1,15 @@
+Control: After a record header that does not check, the rest of the sector is not looked at.
+Entry: LA05
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1134,7 +1134,7 @@
+         if (is != SSF_FS_IS_GOOD)
+         {
+             /* A header that does not check: the next record after it, if there is one */
+-            next = _SSFFSNextRecord(vol, idx, pos + SSF_FS_ALIGN);
++            next = SSF_FS_S;
+             vol->programs += SSF_FS_PROGRAMS(next - pos);
+             pos = next;
+             isClosed = isClosed || (pos == SSF_FS_S);

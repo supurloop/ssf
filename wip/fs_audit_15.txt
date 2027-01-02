@@ -1,0 +1,224 @@
+AUDIT 15, STORAGE WITHOUT ssfcfg: SECURITY, CORRECTNESS, PERFORMANCE, STANDARDS, 2027-01-01
+====================================================================================================
+Code      bd471144, branch mqtt. ssffs (two halves), ssffsr (strict ring), ssfnand (one block a sector),
+          all three written new since audit 12. ssfcfg is left out at the owner's word.
+Against   wip/ssffs_standard.txt, wip/ssffsr_standard.txt, wip/ssfnand_standard.txt, claude.ssf.
+Method    One reviewer, no earlier audit used as a source. Read whole: the three standards, ssffs.c/.h,
+          ssffsr.c/.h, ssfnand.c/.h and their option headers. Each HA, RA and NA entry held against the
+          code. The docs compared where a finding touched them. The two simulators (ssffssim,
+          ssfnandsim) read at the level of their port calls and argument checks only, not line by line.
+          Four small programs on the unchanged code, kept in /var/tmp/ssf-audit15:
+            fsr_lost.c        C-02       fs_budget.c        C-01
+            perf.c            P-01, P-03 fsr_nand_mount.c   P-02
+          Repo checks run: namecheck (5 modules), linkcheck, optcheck, doccheck (ssffs.md, ssffsr.md,
+          ssfnand.md): all pass.
+Not run   The unit suites, fsfuzz, fsnandcheck, the mutants, the cross targets: no code was changed.
+          Real hardware.
+COUNTS    High 0   Medium 1   Low 6   Info 10.
+VERDICT   NO DEFECT THAT LOSES OR CHANGES DATA. Nothing found breaks a release rule of the three
+          standards on NOR. One Medium: ssffs on ssfnand can refuse, for good, files that fit (C-01);
+          the standard declares the budget a limit, but its numbers and the docs' are too low.
+STATUS    REPORT ONLY. No code, doc or standard changed. Every entry is for the owner to decide.
+
+Severity  Medium: a documented use fails, no data lost. Low: wrong outcome or wrong number, no data
+          effect. Info: wording, style, or an option.
+
+C   CORRECTNESS
+----------------------------------------------------------------------------------------------------
+C-01  Medium  ssffs on ssfnand. Files that fit the half are refused for good: the page budget.
+      What:   On NAND every program of ssffs costs one page in each sector it touches. ssffs programs
+              each file by itself, so a file costs ceil(length / payload) pages and never less than
+              one, in each sector it lies in. NP10 and ssfnand.md (NAND profile) count "ceil(V / Pp)
+              pages and a few more (33 and a few of 62 for 64 KB on 2 KB pages)". The true most for
+              one sector is about ceil(V / Pp) + files in the sector + 2 (directory, mark) + 1.
+              At 64 KB, 2 KB pages, 32 files: 33 + 32 + 3 = 68, and the block has 62.
+      Seen:   fs_budget.c. 2 KB pages, 64 pages a block, 64 KB sectors, work buffer 2016, files of
+              2,017 bytes (two pages each). File 30 returns false, DEVICE; maxWriteBytes said 69,257.
+              The same call again: DEVICE. Repair then returns OK. Files of 2,000, 100 and 4,033 bytes:
+              all 32 are written.
+      Effect: WriteFile returns DEVICE each time for that set of files. No file is lost: the first
+              half's write fails, RAM goes back. Each try erases and rewrites the target half (wear),
+              and leaves one copy until a Repair. The application cannot tell it from a bad device.
+      Standard: HA11 (FULL only for what does not fit) does not hold over ssfnand. NA14 names "the
+              budget of NP10" as a limit, so it is declared; the number in NP10 is wrong.
+      Options:
+        1  Words only (recommended). NP10, ssfnand.md and ssffs.md give the rule
+           ceil(V / Pp) + SSF_FS_MAX_FILES + 3 <= P - 2, and a sector size that meets it: at 2 KB
+           pages, 64 pages and 32 files V <= 54 KB, so SSF_FS_SECTOR_SIZE 32768.
+        2  Code: ssffs writes a half as one stream, so a sector costs ceil(V / Pp) + 1 whatever the
+           files are. It changes _SSFFSWriteHalf and its compare; against "least complexity".
+
+C-02  Low  ssffsr.c:1019 _SSFFSRRead. LOST with no record lost, after an open that failed.
+      What:   While the newest sector n is open and exactly full, the end of the log is (n + 1) x sector
+              size, and a reader that has read everything stands there. An open that then fails closes
+              sector n (AM3), and the end becomes the first record of sector n + 1, 112 bytes higher.
+              The reader is now below the end, in a sector that is not in the log: its header check
+              fails and the reader gets LOST, then END.
+      Needs:  One reported failure (RF04), or a sector bad for good (RN08), and a sector filled to its
+              last byte: usual with records of one length (83 records of 36 bytes at 4 KB, program
+              unit 16).
+      Seen:   fsr_lost.c: "append with failing erase: DEVICE", "read after: LOST", "read again: END".
+      Effect: One false LOST for each reader that stood at the end. No record is lost or passed; the
+              reader's offset moves by 112. An application that counts LOST as lost data counts one.
+      Fix:    One line in _SSFFSRRead: a reader whose sector is above the newest is at the end.
+              Not a release blocker (no record, no cursor).
+
+C-03  Info  ssffs.c:620 _SSFFSPickSource. After an outage vol->half can name a half without the
+      directory in RAM.
+      What:   When neither half compares with the directory in RAM (every read fails), the pick is
+              half 0, also where half 1 was the only one with that directory. ReadFile then reads half
+              0 first, fails the file's CRC or tag there, and reads half 1 (DEGRADED). The next change
+              picks again. Nothing wrong is returned: the CRC and the fallback cover it.
+      Fix:    None needed. If wanted: leave vol->half as it was when neither half has the directory.
+
+C-04  Info  ssfnand.c:739 _SSFNANDProgramRun against NR04. A program after a failed erase is taken.
+      What:   NR04: after an erase that found no block "it takes no program until an erase of it
+              returns true". For a sector that has no block yet, the code takes a block at the next
+              program and programs it. That is safe: the take has a higher sequence than any block
+              passed over. A sector that has a block does refuse.
+      Fix:    A clause in NR04, or nothing.
+
+Held, each against the code (no finding):
+  ssffs   the order of a change and the fixed first half; the confirm mark read back; RAM restored
+          after a first half that failed; the compare that reads the source again; the ranks of a
+          half; Format's generation; every directory field checked before use, with the entry array
+          never written past SSF_FS_MAX_FILES; space exact on NOR; offsets within 32 bits; 8, 16, 32
+          and 64 bit integer widths.
+  ssffsr  the two rounds of Mount; the walk; open and closed; cursors never above their place; the
+          sequence limit and 64 bit offsets; a reader from a cursor that is not at a record; nothing
+          left in the caller's buffer on CORRUPT or AUTH_FAIL; alignment of every program.
+  ssfnand the take and its two start pages; the rule for a sector's block at Mount; the last good page
+          counts; a page read again before its bytes are given; every header field bounded before it
+          indexes RAM; the lock; no loop without a bound.
+
+S   SECURITY
+----------------------------------------------------------------------------------------------------
+S-01  Low, wording  ssffsr.c:588 to 619 _SSFFSRFind. One forged header stops Mount with the log whole.
+      What:   The header with the highest sequence and a good CRC decides the build, the flag, the
+              salt and the key check value, before anything is authenticated (RR03.2). One 112 byte
+              header written without the key, with a higher sequence and another salt or geometry,
+              makes Mount return KEY or MISMATCH while every genuine sector is untouched. RA04 lists
+              RF08, and holds only because no sector is then "of the volume". RN12 says records can
+              always be destroyed; this destroys none, and the docs tell the application not to format
+              on KEY. ssffs is built the same way and says so (HA22).
+      Options:
+        1  Words (recommended): one sentence in RN12 and in ssffsr.md's "On KEY".
+        2  Code: with a key, let the highest header that passes the key check and its tag decide.
+           More code in Mount, for an attacker who could erase the flash anyway.
+
+S-02  Info  ssffsr.c:371 _SSFFSRIsOfVolume. Without encryption built in, the tag field is not checked.
+      What:   The compare of the 16 tag bytes is inside #if SSF_FSR_ENABLE_ENCRYPTION. A build without
+              it takes a header of an unencrypted volume whose tag bytes are not 0; a build with it
+              does not. Crafted flash only (the CRC must be good). The format says "0 without a key".
+      Fix:    Compare the field in both builds (move one line out of the #if), or nothing.
+
+S-03  Info  ssfnand.c:428. A crafted start page can put the sequence at its end.
+      What:   Mount takes the highest sequence of any good start page. At 2^64 - 1 the next take wraps
+              to 0, and later blocks lose to older ones at the next Mount. The layer has no key, and
+              NA13 claims only memory safety for crafted flash; NR03 says "never wraps".
+      Fix:    A clause in NR03 ("but for crafted flash"), or nothing.
+
+Held (no finding): keys by HKDF-SHA256 with the salt and one label for each use; AES-256-SIV with the
+  name (ssffs) or the offset and header (ssffsr) as associated data; AES-256-CMAC over directory and
+  sector headers; key check value and tags compared in constant time; derived keys wiped at Unmount
+  and after a failed Mount, the dead stack after each keyed call; a tag that fails leaves zeros in
+  the caller's buffer; untrusted lengths and counts checked before they index or size anything.
+
+P   PERFORMANCE
+----------------------------------------------------------------------------------------------------
+Measured on the simulators (perf.c, fsr_nand_mount.c); 64 KB sectors, 16 sectors, program unit 1.
+
+  ssffs, 8 files, 400,000 bytes in use       reads            programs         erases
+    WriteFile, replace 50,000 bytes          15,748  4.02 MB  3,142  0.80 MB   14
+    WriteFile, UNCHANGED                      3,338  0.85 MB      0            0
+    Repair, UNCHANGED                         3,142  0.80 MB      0            0
+    Mount                                     3,162  0.80 MB      0            0
+    ReadFile, 50,000 bytes                        1  0.05 MB      0            0
+  ssffsr, 12,000 records of 100 bytes
+    Append                                        0               2  112 B     0
+    Mount                                     1,778  0.07 MB      0            0
+    read of every record                     27,274  1.02 MB      0            0
+  ssffsr on ssfnand, 16 sectors, 2 KB pages, 64 pages a block
+    ssfnand Mount                                36 page reads
+    ssffsr Mount                              2,198 page reads
+
+P-01  Low  ssffs. A change reads ten times what is in use; the doc says twice and counts no time.
+      What:   For each half: the blank check after the erase, the source read to program, the source
+              read again and the target read to compare. With the two checks before: ten passes,
+              4.02 MB for 400 KB in use. ssffs.md and HN03 say a change "also reads all that is in
+              use, in both halves", and their times count erases only. At 1 to 2.5 MB/s that is 1.6
+              to 4 s more for this volume, as much as its 14 erases.
+      Fix:    The numbers in ssffs.md and HN03. If time matters, the blank check can go (two of the
+              ten passes): what it finds, the compare finds too. Not recommended without a need.
+
+P-02  Low  ssffsr on ssfnand. Mount reads every page of every sector's block, twice.
+      What:   ssfnand reads a whole block when a sector is first used and keeps the places of two
+              sectors. ssffsr's Mount reads every sector's header in two rounds, so each block is
+              read through twice: 2 x sectors x (pages - 2) page reads. 16 sectors: 2,198. 256
+              sectors: about 32,000. NL11 and ssfnand.md give the cost of a first use, not this sum.
+      Options:
+        1  Words (recommended): the sum in ssfnand.md and ssffsr.md, with the advice that
+           SSF_NAND_LOADED_SECTORS as large as the log's sector count halves it (390 bytes of RAM a
+           sector at 64 pages).
+        2  Code: none that is small. The places of a sector's runs are only known from its pages.
+
+P-03  Info  ssffsr. Mount reads each header twice, and a reader's sector header once or twice.
+      What:   RR03 says two rounds; RA19, RN03 and ssffsr.md say "112 bytes of each sector" and "one
+              header for each sector". With a key, round 3 works out one CMAC a header. A reader that
+              starts at a cursor checks its sector's header twice (before and after it is placed).
+      Fix:    The words of RA19, RN03 and the doc's Time table.
+
+P-04  Info  ssfnand. A page is read again for each upper read, also when it is the one in the buffer.
+      What:   ssffsr reads a record in three reads (header, payload, tail): three reads of one page.
+              NR06 asks for it ("a page again when its bytes are read").
+      Fix:    None, unless NAND read time shows on hardware.
+
+T   STANDARDS (claude.ssf, and the three standards as texts)
+----------------------------------------------------------------------------------------------------
+T-01  Low  ssffsr.c:272. strlen, where ssfstr has SSFStrLen.
+      What:   The owner decided this for ssffs (audit 14, R3): SSFStrLen. ssffsr was left with strlen
+              in _SSFFSRDerive. ssffsr would then need ssfstr.c, as ssffs does.
+
+T-02  Low  ssffsr.c, ssffsr.h. Comments name entries of the standard and a file in wip/.
+      What:   16 comments in ssffsr.c end in "(RR01)" to "(RR11)", and ssffsr.h:53 names
+              wip/ssffsr_standard.txt. claude.ssf: comments give intent, not design decisions or
+              audits. The same was removed from ssffs in audit 14 (P7). ssfnand.c has none.
+
+T-03  Info  Style, no behaviour.
+        ssffsr.c:378, 608, 725   inline comments of two lines (one line is the rule)
+        ssfnand.c:169            a for loop whose body is a lone ";"
+        ssfnand.c:302, 329       a comment on an assertion
+        ssffs.c:453              vol is used in an initializer before its SSF_REQUIRE
+
+T-04  Info  wip/ssfnand_standard.txt, its head. "No code is written yet ... the old standard binds the
+      code in the repository." The code is 017a0860. The Status and Replaces lines want one sentence.
+
+T-05  Info  wip/ssffs_standard.txt HN10 and AM6. They name "the block with ssfnand's map" as a limit
+      and "NF07 of its standard" for decay. The new ssfnand has no map (its own standard says so under
+      WHAT GOES), and decay is NF05 there.
+
+T-06  Info  wip/ssffsr_standard.txt AM10. "To be rechecked by NT07 of the ssfnand rewrite." The rewrite
+      is tested; no line says the recheck was made or what it showed.
+
+T-07  Info  ssffssim. SSFFSSimEraseStart, SSFFSSimIsBusy, SSFFSSimSetEraseBusy and the busy counters
+      are what is left of the start-and-poll port that HQ5 and RQ5 removed. Both modules map their
+      blocking SSF_FS_PORT_ERASE and SSF_FSR_PORT_ERASE to a function named EraseStart. Only the
+      simulator's own test and fsportcheck's test call the busy functions.
+      Fix:    Rename to SSFFSSimErase and drop the polls, or leave the simulator as it is.
+
+Meets the rules: design by contract in every function but the listed helpers (ssffs.md and ssffsr.md
+  list them); magic of a mounted object; public calls return bool with the outcome as an output; no
+  heap, no static RAM; little endian by shifts; no tabs, no unprintable characters; one line function
+  headers; namecheck, linkcheck, optcheck and doccheck pass.
+Decided before and not raised again: outcome returns of static functions (R1), blocking calls (R4).
+
+SUMMARY FOR DECISIONS
+----------------------------------------------------------------------------------------------------
+  C-01  Medium  ssffs on NAND refuses files that fit        words (rule and a sector size), or code
+  C-02  Low     ssffsr false LOST after a failed open       one line of code, one test
+  S-01  Low     ssffsr, one forged header stops Mount       words, or code
+  P-01  Low     ssffs change reads ten times, doc says two  words
+  P-02  Low     ssffsr Mount on NAND reads blocks twice     words
+  T-01  Low     strlen in ssffsr                            code, as decided for ssffs
+  T-02  Low     standard entries named in ssffsr comments   comments
+  Info          C-03, C-04, S-02, S-03, P-03, P-04, T-03 to T-07

@@ -1,2 +1,12 @@
 # Dead-stack hits: <compiler> [<core>] <level> PU <unit>[ no wipe]	<call>	<kind>. Each must still occur.
-# None is known.
+# Only in the builds without the end-of-call wipe: SSFFSRemove computes a tag (AES-SIV over no
+# data) and then goes less deep than the AES calls did, so what the compiler spilled inside ssfaes
+# stays. No wipe in the source can name it; SSF_FS_STACK_WIPE_SIZE is for this, and the builds
+# with it have no hit. Other calls go deeper after their AES calls and write over the same place.
+gcc -Os PU 1 no wipe	ssffs Remove, power off	derived key
+clang m0plus -O1 PU 1 no wipe	ssffs Remove	round key
+clang m0plus -O1 PU 1 no wipe	ssffs Remove, power off	round key
+clang m0plus -O1 PU 1 no wipe	ssffs Remove last	round key
+clang m0plus -O1 PU 16 no wipe	ssffs Remove	round key
+clang m0plus -O1 PU 16 no wipe	ssffs Remove, power off	round key
+clang m0plus -O1 PU 16 no wipe	ssffs Remove last	round key

@@ -297,11 +297,11 @@ behavior either side hits on adversarial input also surfaces as an abort.
   `SSFINIGObjPrint` writes must be read back and print the same.
 - `fuzz_ssffs` and `fuzz_ssffsr` — the [`ssffs`](../../../docs/_storage/ssffs.md) file system
   and the [`ssffsr`](../../../docs/_storage/ssffsr.md) record log on hostile and damaged flash
-  images (HA14 in `wip/ssffs_standard.txt`, RA15 in `wip/ssffsr_standard.txt`). Byte 0 modulo 3 picks the
+  images (LA14 in `wip/ssffs_standard.txt`, RA15 in `wip/ssffsr_standard.txt`). Byte 0 modulo 3 picks the
   mode, byte 1 one of four genuine images (encrypted or not, lightly or heavily used). 0: the
   data repeated over the volume. 1: a genuine image with 3-byte xor records, and, if byte 2
-  bit 0 is set, every directory CRC (ssffs) or header and record CRC recomputed, so forged fields
-  pass. 2: a
+  bit 0 is set, every sector header, directory and record header CRC recomputed, so forged
+  fields pass (for ssffs bit 1 also makes each sector's two header copies the same). 2: a
   short history on a genuine image with one power cut or device failure, then decay, a bad
   read or a read outage; after a cut, 1 to 8 bits of the cut op may also read either way at
   random on every read. For ssffsr the failure is one that the device reports: the module does
@@ -344,17 +344,19 @@ touched) and names its harness and the abort it must cause (`Expect:`, an extend
 log). One container builds each library once, then each patched copy, and fuzzes it from the
 seeds; a control not caught within the time, or whose patch no longer applies with no fuzz, is
 reported as `MISSED` and the run goes on, then exits 1. Logs are in
-`build/fuzz/controls/<name>/log`. The nine controls: the bound on a directory's file lengths
-removed (`ssffs_length`: an access outside the region), the ssffsr service-record check removed (ASan), an assertion on a bad directory
-CRC or on a bad ssffsr record-header CRC (must abort as accidental damage), a loop on a bad
-directory CRC (must be stopped by the 2 s limit, not by libFuzzer's 30 s timeout), a ReadFile
+`build/fuzz/controls/<name>/log`. The nine controls: the bound on a record's length
+removed (`ssffs_length`: an access outside the region), the ssffsr service-record check removed (ASan), an assertion on a bad sector-header
+CRC of ssffs or on a bad ssffsr record-header CRC (must abort as accidental damage), a loop on a bad
+sector-header CRC (must be stopped by the 2 s limit, not by libFuzzer's 30 s timeout), a ReadFile
 or ReadRecord outcome outside its doc row (`ssffs_contract`, `ssffsr_contract`), and an
 assertion on repeated reads that disagree (`ssffs_marginal`, `ssffsr_marginal`). On 2026-12-20
 the first four were caught within 55,000 inputs in each of three runs; with the torn-slot seed
 all five were caught in 50 s, the three CRC controls on the seeds. On 2026-12-22 all seven
 were caught, the two contract controls within 11,763 inputs and on the seeds; then, built
 natively with clang, all nine, the two marginal ones within 39 inputs. The ssffs ones were written
-again for its new layout: on 2026-12-31 all nine were caught in 100 s each, built natively.
+again for its new layout: on 2026-12-31 all nine were caught in 100 s each, built natively; and
+once more for the ssffs of one ring: on 2027-01-01 all nine in 120 s each (`ssffs_length` after
+9,091 inputs, the others within 107).
 
 `FUZZ_NATIVE=1 unittest/tools/fuzz/run.sh ssffs 60` builds and runs on the host with its own
 clang and OpenSSL headers: no container and no network. An abort makes the run exit 1. Set
@@ -480,8 +482,9 @@ With the HelloRetryRequest (Step 5): a second change_cipher_spec after the retry
 aborts at once on seed s9. A clean 600 s run: 1,579,569 inputs, 2,628 exec/s, 0 aborts (peak
 RSS 454 MB).
 
-`fuzz_ssffs` on the ssffs of two mirrored halves (2026-12-31; native clang): 28,409 inputs in 60 s,
-0 aborts, 0 time-outs.
+`fuzz_ssffs` on the ssffs of one ring (2027-01-01; native clang): 166,281 inputs in 60 s, and
+170,168 at program unit 16 with `SSF_FS_SECTOR_PROGRAMS` 24 (`FUZZ_FS_DEFS`); 0 aborts, 0
+time-outs.
 
 `fuzz_ssffsr` on the ssffsr of a strict ring (2027-01-01; native clang): 53,430 inputs in 60 s, 0
 aborts, no allowed stop. Its four controls are caught in 60 s each: `ssffsr_contract` on the

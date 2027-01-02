@@ -1,0 +1,14 @@
+Control: A record that does not read when its sector is given up is lost at once (LQ12).
+Entry: LA08
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -794,7 +794,6 @@
+     {
+         /* Flash that does not answer is not damaged: the record is lost only if the newest */
+         /* sector's header reads and the record then still does not                          */
+-        if (_SSFFSSecRead(vol, vol->head, h) == SSF_FS_IS_UNREAD) return is;
+         is = _SSFFSCheck(vol, ent->offset, recOut);
+     }
+     if ((is == SSF_FS_IS_GOOD) && (recOut->seq == ent->seq) && (recOut->length == ent->length) &&

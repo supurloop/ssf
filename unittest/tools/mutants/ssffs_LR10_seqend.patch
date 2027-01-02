@@ -1,0 +1,14 @@
+Control: The change after the last sequence is made.
+Entry: LR10
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1014,7 +1014,6 @@
+ 
+     SSF_REQUIRE((vol != NULL) && (nameStr != NULL) && (data != NULL));
+ 
+-    if (vol->seq == SSF_FS_MAX_SEQ) return SSF_FS_OUTCOME_FULL;
+     memset(&rec, 0, sizeof(rec));
+     memcpy(rec.name, nameStr, _SSFFSStrLen(nameStr, sizeof(rec.name)));
+     rec.seq = vol->seq + 1u;

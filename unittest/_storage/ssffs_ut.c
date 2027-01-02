@@ -2,7 +2,7 @@
 /* Small System Framework                                                                        */
 /*                                                                                               */
 /* ssffs_ut.c                                                                                    */
-/* Unit test of ssffs; HAnn, HRnn, HNnn and HTnn are entries of wip/ssffs_standard.txt.          */
+/* Unit test of ssffs; LAnn, LRnn, LNnn and LTnn are entries of wip/ssffs_standard.txt.          */
 /*                                                                                               */
 /* BSD-3-Clause License                                                                          */
 /* Copyright 2026 Supurloop Software LLC                                                         */
@@ -49,7 +49,7 @@
 #if SSF_FS_ENABLE_STORAGE_SIM == 1
 
 /* --------------------------------------------------------------------------------------------- */
-/* Outcome contract (HA16): every call with an outcome is checked against its doc Returns row    */
+/* Outcome contract (LA16): every call with an outcome is checked against its doc Returns row    */
 /* --------------------------------------------------------------------------------------------- */
 #define FSC_WRAP_FS
 #include "fs_contract.h"
@@ -65,15 +65,21 @@ static void FSContractFail(const char *call, bool result, int outcome)
 /* --------------------------------------------------------------------------------------------- */
 /* Defines                                                                                       */
 /* --------------------------------------------------------------------------------------------- */
-#define UT_SECTORS (4u)
+#define UT_SECTORS (6u)
 #define UT_MEM_SIZE (UT_SECTORS * SSF_FS_SECTOR_SIZE)
-#define UT_FILES (4u)
+#define UT_FILES (5u)
+#define UT_PAD (3u)                    /* The model's large file: changes of it turn the ring */
+#define UT_SHAPES (2u)                 /* Images: a new volume, and one whose ring has turned */
+#define UT_VERSIONS (10u)              /* Versions of a file are below this */
 #define UT_NEVER (0xfffffffful)        /* An op or read index nothing reaches */
-#define UT_HALF(count) (((uint32_t)(count) / 2u) * SSF_FS_SECTOR_SIZE)
-/* Most files of the model at once; two at a time are all an index of one file cannot hold */
-#define UT_ROOMY (SSF_FS_MAX_FILES >= UT_FILES)
+#define UT_S ((uint32_t)SSF_FS_SECTOR_SIZE)
+#define UT_DATA_SIZE (SSF_FS_MAX_FILE_SIZE + 64u)
+/* The rest of the tests need room for the model's files */
+#define UT_ROOMY ((SSF_FS_MAX_FILES >= UT_FILES) && (SSF_FS_MAX_FILE_SIZE >= 1024u))
 /* Ops or reads from one fault to the next: a tiny work buffer takes one for every few bytes */
-#define UT_STEP ((SSF_FS_WORK_BUF_SIZE < 8u) ? 13u : 1u)
+#define UT_STEP ((SSF_FS_WORK_BUF_SIZE < 16u) ? 13u : 1u)
+/* Bytes from one sampled place to the next, where every place is too many: more in large sectors */
+#define UT_SPARSE(n) ((uint32_t)(n) * (1u + (UT_S / 8192u)))
 
 #define UT_CHECK(x) do { if (!(x)) _UTFail(#x, __LINE__); } while (0)
 
@@ -88,34 +94,52 @@ typedef enum
     UT_OP_REPLACE,
     UT_OP_NEW,
     UT_OP_REMOVE,
+    UT_OP_BIG,                         /* Replaces the large file: opens a sector in image 1 */
     UT_OP_FORMAT,
-    UT_OP_REPAIR,                      /* After damage of one half, which the sweep does first */
     UT_OP_MAX
 } UTOp_t;
+
+/* What a Mount found */
+typedef enum
+{
+    UT_IS_OLD,
+    UT_IS_NEW,
+    UT_IS_NONE                         /* NOT_FORMATTED */
+} UTIs_t;
 
 /* --------------------------------------------------------------------------------------------- */
 /* Test data                                                                                     */
 /* --------------------------------------------------------------------------------------------- */
-static const char *const _utName[UT_FILES] = { "a.cfg", "b", "net.cfg", "z_last-15.chars" };
+static const char *const _utName[UT_FILES] =
+{ "a.cfg", "b", "net.cfg", "pad", "z_last-15.chars" };
 static const uint8_t _utKey[SSF_FS_KEY_SIZE] = { 0x01u };
+#if SSF_FS_ENABLE_ENCRYPTION == 1
 static const uint8_t _utKey2[SSF_FS_KEY_SIZE] = { 0x02u };
+#endif
 static const uint8_t _utSalt[SSF_FS_SALT_SIZE] = { 0x51u, 0x52u, 0x53u };
-static const UTState_t _utOld = { { 1u, 2u, 0, 1u } };
+static const UTState_t _utBase = { { 1u, 2u, 0, 1u, 1u } };
+static UTState_t _utOld[UT_SHAPES];    /* The files of each image */
+static uint16_t _utHead[UT_SHAPES];    /* The newest sector of each image */
+static uint32_t _utPos[UT_SHAPES];     /* Where its records end */
 static uint8_t _utMem[UT_MEM_SIZE];
-static uint8_t _utImage[UT_MEM_SIZE];
+static uint8_t _utImage[UT_SHAPES][UT_MEM_SIZE];
 static uint8_t _utBefore[UT_MEM_SIZE];
 static uint8_t _utUnits[((UT_MEM_SIZE / SSF_FS_PROGRAM_UNIT) + 7u) / 8u];
-static uint8_t _utBuf[UT_MEM_SIZE];
+static uint8_t _utBuf[UT_DATA_SIZE];
+static uint8_t _utWant[UT_DATA_SIZE];
+static uint8_t _utData[UT_DATA_SIZE];
 static SSFFSSim_t _utSim;
 static SSFFSVol_t _utVol;
 static bool _utIsKeyed;
 static uint16_t _utSectors;            /* Of the volume under test */
+static uint8_t _utShape;               /* The image under test */
 static uint32_t _utRandom;
 static char _utWhere[160];             /* Names the case a failed check belongs to */
 
 static void _UTFail(const char *what, int line)
 {
-    printf("ssffs_ut.c:%d: %s\n  case: %s, keyed %d\n", line, what, _utWhere, (int)_utIsKeyed);
+    printf("ssffs_ut.c:%d: %s\n  case: %s, image %u, keyed %d\n", line, what, _utWhere,
+           (unsigned int)_utShape, (int)_utIsKeyed);
     SSF_ASSERT(false);
 }
 
@@ -134,6 +158,7 @@ static size_t _UTData(uint32_t f, uint32_t ver, uint8_t *dataOut)
     size_t i;
 
     if (((f + ver) % 5u) == 0) len = 0;
+    if (f == UT_PAD) len = (SSF_FS_MAX_FILE_SIZE / 3u) - (ver % 7u);
     for (i = 0; i < len; i++) dataOut[i] = (uint8_t)((i * 7u) + (ver * 31u) + (f * 101u));
     return len;
 }
@@ -164,17 +189,17 @@ static bool _UTFormat(SSFFSOutcome_t *outcomeOut)
                        _utIsKeyed ? sizeof(_utKey) : 0, _utIsKeyed ? _utSalt : NULL, outcomeOut);
 }
 
-static bool _UTMount(SSFFSOutcome_t *outcomeOut)
+static bool _UTMountKey(const uint8_t *keyOpt, SSFFSOutcome_t *outcomeOut)
 {
     SSFFSSimCounters_t before;
     SSFFSSimCounters_t after;
     bool isMounted;
 
     SSFFSSimGetCounters(&_utSim, &before);
-    isMounted = SSFFSMount(&_utVol, &_utSim, _utSectors, _utIsKeyed ? _utKey : NULL,
-                           _utIsKeyed ? sizeof(_utKey) : 0, outcomeOut);
+    isMounted = SSFFSMount(&_utVol, &_utSim, _utSectors, keyOpt,
+                           (keyOpt != NULL) ? SSF_FS_KEY_SIZE : 0, outcomeOut);
     SSFFSSimGetCounters(&_utSim, &after);
-    /* HA07: Mount writes nothing, and leaves a volume it did not mount all zero */
+    /* LA06: Mount writes nothing, and leaves a volume it did not mount all zero */
     UT_CHECK((before.programs == after.programs) && (before.erases == after.erases));
     if (isMounted == false)
     {
@@ -185,12 +210,22 @@ static bool _UTMount(SSFFSOutcome_t *outcomeOut)
     return isMounted;
 }
 
-static void _UTRemount(SSFFSOutcome_t expected)
+static bool _UTMount(SSFFSOutcome_t *outcomeOut)
+{
+    return _UTMountKey(_utIsKeyed ? _utKey : NULL, outcomeOut);
+}
+
+static void _UTRemount(void)
 {
     SSFFSOutcome_t outcome;
 
     SSFFSUnmount(&_utVol);
-    UT_CHECK(_UTMount(&outcome) && (outcome == expected));
+    UT_CHECK(_UTMount(&outcome) && (outcome == SSF_FS_OUTCOME_OK));
+}
+
+static void _UTUnmount(void)
+{
+    if (_utVol.magic != 0) SSFFSUnmount(&_utVol);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -198,7 +233,6 @@ static void _UTRemount(SSFFSOutcome_t expected)
 /* --------------------------------------------------------------------------------------------- */
 static bool _UTHas(const UTState_t *st)
 {
-    static uint8_t want[512];
     char name[SSF_FS_NAME_MAX_LEN + 1u];
     SSFFSOutcome_t outcome;
     size_t len;
@@ -218,22 +252,30 @@ static bool _UTHas(const UTState_t *st)
         }
         /* _utName is in byte order, and so is the list */
         if (SSFFSListNext(&_utVol, name, sizeof(name), &got, &outcome) == false) return false;
-        len = _UTData(f, st->ver[f], want);
+        len = _UTData(f, st->ver[f], _utWant);
         if ((strcmp(name, _utName[f]) != 0) || (got != len)) return false;
         if ((SSFFSSize(&_utVol, _utName[f], &got, NULL) == false) || (got != len)) return false;
         if (SSFFSReadFile(&_utVol, _utName[f], _utBuf, sizeof(_utBuf), &got, &outcome) == false)
         { return false; }
-        if ((got != len) || (memcmp(_utBuf, want, len) != 0)) return false;
+        if ((got != len) || (memcmp(_utBuf, _utWant, len) != 0)) return false;
     }
     return (SSFFSListNext(&_utVol, name, sizeof(name), NULL, &outcome) == false);
 }
 
 static bool _UTWrite(uint32_t f, uint32_t ver, SSFFSOutcome_t *outcomeOut)
 {
-    static uint8_t data[512];
-    size_t len = _UTData(f, ver, data);
+    size_t len = _UTData(f, ver, _utData);
 
-    return SSFFSWriteFile(&_utVol, _utName[f], data, len, outcomeOut);
+    return SSFFSWriteFile(&_utVol, _utName[f], _utData, len, outcomeOut);
+}
+
+/* Returns true if a record of a file of len bytes fits the newest sector of the mounted volume */
+static bool _UTFits(size_t len)
+{
+#if SSF_FS_SECTOR_PROGRAMS != 0u
+    if ((_utVol.programs + SSF_FS_REC_PROGRAMS(len)) > SSF_FS_SECTOR_PROGRAMS) return false;
+#endif
+    return (_utVol.pos + SSF_FS_REC_SIZE(len)) <= UT_S;
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -256,34 +298,73 @@ static void _UTBuild(uint16_t count, const UTState_t *st)
 }
 
 /* --------------------------------------------------------------------------------------------- */
+/* The images: 0 a new volume with the base files; 1 the same after the ring has turned, with a  */
+/* newest sector that the large file no longer fits.                                             */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTMakeImages(void)
+{
+    UTState_t st = _utBase;
+    SSFFSOutcome_t outcome;
+    uint32_t i;
+    uint8_t shape;
+
+    snprintf(_utWhere, sizeof(_utWhere), "images");
+    _UTBuild(UT_SECTORS, &st);
+    for (shape = 0; shape < UT_SHAPES; shape++)
+    {
+        for (i = 0; (shape != 0) && (i < 400u); i++)
+        {
+            st.ver[UT_PAD] = (uint8_t)(2u + (i % 3u));
+            UT_CHECK(_UTWrite(UT_PAD, st.ver[UT_PAD], &outcome) &&
+                     (outcome == SSF_FS_OUTCOME_OK));
+            if ((_utVol.headSeq >= (UT_SECTORS + 2u)) &&
+                (_UTFits(_UTData(UT_PAD, 6u, _utData)) == false)) break;
+        }
+        UT_CHECK(i < 400u);
+        UT_CHECK(_UTHas(&st));
+        _utOld[shape] = st;
+        _utHead[shape] = _utVol.head;
+        _utPos[shape] = _utVol.pos;
+        memcpy(_utImage[shape], _utMem, UT_MEM_SIZE);
+    }
+    SSFFSUnmount(&_utVol);
+}
+
+/* --------------------------------------------------------------------------------------------- */
 /* Runs op on the mounted volume; *st becomes the files it then holds if it returned true.       */
 /* --------------------------------------------------------------------------------------------- */
+static UTState_t _UTAfter(UTOp_t op, UTState_t st)
+{
+    if (op == UT_OP_REPLACE) st.ver[1] = 7u;
+    if (op == UT_OP_NEW) st.ver[2] = 5u;
+    if (op == UT_OP_REMOVE) st.ver[0] = 0;
+    if (op == UT_OP_BIG) st.ver[UT_PAD] = 6u;
+    if (op == UT_OP_FORMAT) memset(&st, 0, sizeof(st));
+    return st;
+}
+
 static bool _UTRun(UTOp_t op, UTState_t *st, SSFFSOutcome_t *outcomeOut)
 {
-    UTState_t after = *st;
+    UTState_t after = _UTAfter(op, *st);
     bool isDone = false;
 
     switch (op)
     {
     case UT_OP_REPLACE:
-        after.ver[1] = 7u;
         isDone = _UTWrite(1u, after.ver[1], outcomeOut);
         break;
     case UT_OP_NEW:
-        after.ver[2] = 5u;
         isDone = _UTWrite(2u, after.ver[2], outcomeOut);
         break;
     case UT_OP_REMOVE:
-        after.ver[0] = 0;
         isDone = SSFFSRemove(&_utVol, _utName[0], outcomeOut);
         break;
+    case UT_OP_BIG:
+        isDone = _UTWrite(UT_PAD, after.ver[UT_PAD], outcomeOut);
+        break;
     case UT_OP_FORMAT:
-        memset(&after, 0, sizeof(after));
         SSFFSUnmount(&_utVol);
         isDone = _UTFormat(outcomeOut);
-        break;
-    case UT_OP_REPAIR:
-        isDone = SSFFSRepair(&_utVol, outcomeOut);
         break;
     default:
         SSF_ERROR();
@@ -292,77 +373,135 @@ static bool _UTRun(UTOp_t op, UTState_t *st, SSFFSOutcome_t *outcomeOut)
     return isDone;
 }
 
-/* The files op would leave, without running it */
-static UTState_t _UTAfter(UTOp_t op, UTState_t st)
-{
-    if (op == UT_OP_REPLACE) st.ver[1] = 7u;
-    if (op == UT_OP_NEW) st.ver[2] = 5u;
-    if (op == UT_OP_REMOVE) st.ver[0] = 0;
-    if (op == UT_OP_FORMAT) memset(&st, 0, sizeof(st));
-    return st;
-}
-
 /* --------------------------------------------------------------------------------------------- */
-/* One more change, which must succeed in full, then Mounts that must all give its result.       */
+/* More changes, which must succeed in full, then Mounts that must all give their result.        */
 /* --------------------------------------------------------------------------------------------- */
 static void _UTGoOn(UTState_t st)
 {
     SSFFSOutcome_t outcome;
     uint8_t i;
 
-    st.ver[3] = 9u;
-    UT_CHECK(_UTWrite(3u, st.ver[3], &outcome) && (outcome == SSF_FS_OUTCOME_OK));
+    st.ver[4] = 9u;
+    UT_CHECK(_UTWrite(4u, st.ver[4], &outcome) && (outcome == SSF_FS_OUTCOME_OK));
+    /* And one that needs a sector of its own before long */
+    st.ver[UT_PAD] = 8u;
+    UT_CHECK(_UTWrite(UT_PAD, st.ver[UT_PAD], &outcome) && (outcome == SSF_FS_OUTCOME_OK));
     for (i = 0; i < 2u; i++)
     {
         UT_CHECK(_UTHas(&st));
-        _UTRemount(SSF_FS_OUTCOME_OK);
+        _UTRemount();
     }
     UT_CHECK(_UTHas(&st));
     SSFFSUnmount(&_utVol);
 }
 
-/* --------------------------------------------------------------------------------------------- */
-/* A device with the image in _utImage, mounted, and for a repair with one half damaged.         */
-/* --------------------------------------------------------------------------------------------- */
-static void _UTStart(UTOp_t op, uint32_t seed)
+/* A device with the image under test, mounted */
+static void _UTStart(uint32_t seed)
 {
     SSFFSOutcome_t outcome;
 
-    _UTDevice(2u, _utImage, seed);
-    if (op == UT_OP_REPAIR)
-    { SSFFSSimFlipBit(&_utSim, ((seed & 1u) * UT_HALF(2u)) + 50u, 3u); }
-    UT_CHECK(_UTMount(&outcome));
+    _UTDevice(UT_SECTORS, _utImage[_utShape], seed);
+    UT_CHECK(_UTMount(&outcome) && (outcome == SSF_FS_OUTCOME_OK));
 }
 
-/* --------------------------------------------------------------------------------------------- */
-/* After a cut: every Mount gives the old files or the new, and a change then settles it.        */
-/* --------------------------------------------------------------------------------------------- */
-static void _UTAfterCut(UTOp_t op, bool isWeak, bool isMade)
+/* Returns the flash offset of the record of the file of the mounted volume */
+static uint32_t _UTRecordOf(const char *nameStr)
 {
-    UTState_t old = _utOld;
-    UTState_t new = _UTAfter(op, _utOld);
-    SSFFSOutcome_t outcome;
-    uint8_t i;
-    bool isOld = false;
-    bool isNew = false;
+    uint32_t i;
 
-    for (i = 0; i < 4u; i++)
+    for (i = 0; i < SSF_FS_MAX_FILES; i++)
     {
-        /* Weak bits may read either way at each Mount, and the other way after it */
-        if (isWeak) (void)SSFFSSimSetWeakErased(&_utSim, (_UTRand(2u) == 0));
-        UT_CHECK(_UTMount(&outcome));
-        if (isWeak) (void)SSFFSSimSetWeakErased(&_utSim, (_UTRand(2u) == 0));
-        isOld = _UTHas(&old);
-        isNew = _UTHas(&new);
-        /* HA01: made once the first half has its mark, which the call would have reported */
-        UT_CHECK(isNew || (isOld && (isMade == false)));
-        if (i < 3u) SSFFSUnmount(&_utVol);
+        if (strcmp(_utVol.entry[i].name, nameStr) == 0) return _utVol.entry[i].offset;
     }
-    _UTGoOn(isNew ? new : old);
+    UT_CHECK(false);
+    return 0;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* HT01: each op of each change cut in each shape, with marginal bits where the op was at work.  */
+/* Returns the number of sectors of the device that do not read all erased.                      */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _UTUsedSectors(void)
+{
+    uint32_t used = 0;
+    uint32_t s;
+    uint32_t i;
+
+    for (s = 0; s < _utSectors; s++)
+    {
+        for (i = 0; (i < UT_S) && (_utMem[(s * UT_S) + i] == 0xffu); i++) { }
+        if (i < UT_S) used++;
+    }
+    return used;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns true if both copies of the newest sector's header are the same (LA13).                */
+/* --------------------------------------------------------------------------------------------- */
+static bool _UTIsHeadWhole(void)
+{
+    const uint8_t *h = &_utMem[(uint32_t)_utVol.head * UT_S];
+
+    return memcmp(h, &h[SSF_FS_SEC_HDR_SIZE], SSF_FS_SEC_HDR_SIZE) == 0;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Mounts: the files before op, those after it, or for a Format no volume. Ends mounted, or with */
+/* no volume.                                                                                    */
+/* --------------------------------------------------------------------------------------------- */
+static UTIs_t _UTMountIs(UTOp_t op)
+{
+    UTState_t old = _utOld[_utShape];
+    UTState_t new = _UTAfter(op, old);
+    SSFFSOutcome_t outcome;
+
+    if (_UTMount(&outcome) == false)
+    {
+        /* LA09: a Format that did not end may leave no volume, and nothing else does */
+        UT_CHECK((op == UT_OP_FORMAT) && (outcome == SSF_FS_OUTCOME_NOT_FORMATTED));
+        return UT_IS_NONE;
+    }
+    UT_CHECK(outcome == SSF_FS_OUTCOME_OK);
+    if (_UTHas(&new))
+    {
+        /* LA09: the new volume counts only when nothing of the old one is left beside it */
+        UT_CHECK((op != UT_OP_FORMAT) || (_UTUsedSectors() == 1u));
+        return UT_IS_NEW;
+    }
+    UT_CHECK(_UTHas(&old));
+    return UT_IS_OLD;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* After a cut or a failure: every Mount gives the same, and changes then go on from it.         */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTSettle(UTOp_t op, bool isMade)
+{
+    UTState_t st = _utOld[_utShape];
+    SSFFSOutcome_t outcome;
+    UTIs_t is = UT_IS_NONE;
+    UTIs_t was;
+    uint8_t i;
+
+    for (i = 0; i < 3u; i++)
+    {
+        was = is;
+        is = _UTMountIs(op);
+        /* LA01, LA02: the same at every Mount, and the new one if the call said so */
+        UT_CHECK((i == 0) || (is == was));
+        UT_CHECK((isMade == false) || (is == UT_IS_NEW));
+        if (i < 2u) _UTUnmount();
+    }
+    if (is == UT_IS_NONE)
+    {
+        UT_CHECK(_UTFormat(&outcome) && (outcome == SSF_FS_OUTCOME_OK));
+        UT_CHECK(_UTMount(&outcome) && (outcome == SSF_FS_OUTCOME_OK));
+    }
+    if (is != UT_IS_OLD) st = _UTAfter(op, st);
+    _UTGoOn(st);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* LT01: each op of each change cut in each shape.                                               */
 /* --------------------------------------------------------------------------------------------- */
 static void _UTCuts(UTOp_t op)
 {
@@ -370,208 +509,111 @@ static void _UTCuts(UTOp_t op)
     SSFFSOutcome_t outcome;
     uint32_t cut;
     uint32_t seed;
-    uint32_t at;
-    uint32_t i;
-    uint32_t second;
     int kind;
     bool isDone = false;
-    bool isMade;
 
     for (cut = 0; isDone == false; cut += UT_STEP)
     {
         for (kind = SSF_FS_SIM_CUT_MIN + 1; (kind < SSF_FS_SIM_CUT_MAX) && (isDone == false); kind++)
         {
-            for (seed = 0; (seed < 4u) && (isDone == false); seed++)
+            for (seed = 0; (seed < 2u) && (isDone == false); seed++)
             {
                 snprintf(_utWhere, sizeof(_utWhere), "cut op %d at %u kind %d seed %u", (int)op,
                          (unsigned int)cut, kind, (unsigned int)seed);
-                _utRandom = (cut * 977u) + (seed * 31u) + (uint32_t)kind;
-                _UTStart(op, seed);
-                memcpy(_utBefore, _utMem, UT_MEM_SIZE / 2u);
-                st = _utOld;
+                _UTStart((cut * 16u) + seed);
+                st = _utOld[_utShape];
                 SSFFSSimCutAt(&_utSim, cut, (SSFFSSimCut_t)kind);
-                /* Half 0 is written second, or for a repair the one that was not damaged */
-                second = (op == UT_OP_REPAIR) ? (1u - (seed & 1u)) : 0;
-                isMade = _UTRun(op, &st, &outcome);
-                isDone = isMade && (outcome == SSF_FS_OUTCOME_OK);
+                isDone = _UTRun(op, &st, &outcome) && (outcome == SSF_FS_OUTCOME_OK);
                 SSFFSSimPowerOn(&_utSim);
                 SSFFSSimDisarm(&_utSim);
-                if (_utVol.sectorCount != 0) SSFFSUnmount(&_utVol);
-                if (isDone) continue;
-                /* Bits near what the call changed last read either way from now on */
-                for (i = 0; (seed != 0) && (i < 4000u); i++)
-                {
-                    at = _UTRand(UT_HALF(2u) * 2u);
-                    if ((i & 1u) != 0) at = ((at / UT_HALF(2u)) * UT_HALF(2u)) + (at % 700u);
-                    /* A half that was finished is good: then only the other was at work */
-                    if (isMade && ((at / UT_HALF(2u)) != second)) continue;
-                    if (_utBefore[at] != _utMem[at])
-                    { if (SSFFSSimSetMarginal(&_utSim, at, (uint8_t)_UTRand(8u)) == false) break; }
-                }
-                _UTAfterCut(op, false, isMade);
+                _UTUnmount();
+                if (isDone == false) _UTSettle(op, false);
             }
         }
     }
-    UT_CHECK(cut > 6u);               /* An erase, a directory and a mark in each half */
+    UT_CHECK(cut > 0);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* HT01: a cut at the very end of a program, or the very start of an erase: up to 64 bytes of it  */
-/* read erased at one time and programmed at another, all together.                              */
-/* --------------------------------------------------------------------------------------------- */
-static void _UTWeakCuts(UTOp_t op)
-{
-    UTState_t st;
-    SSFFSOutcome_t outcome;
-    uint32_t cut;
-    uint32_t seed;
-    uint32_t at;
-    uint32_t n;
-    bool isDone = false;
-    bool isErase;
-
-    for (cut = 0; isDone == false; cut += UT_STEP)
-    {
-        for (seed = 0; (seed < 16u) && (isDone == false); seed++)
-        {
-            snprintf(_utWhere, sizeof(_utWhere), "weak cut op %d at %u seed %u", (int)op,
-                     (unsigned int)cut, (unsigned int)seed);
-            _utRandom = (cut * 977u) + seed;
-            /* The flash before op number cut, then after it */
-            _UTStart(op, seed);
-            st = _utOld;
-            SSFFSSimCutAt(&_utSim, cut, SSF_FS_SIM_CUT_CLEAN);
-            isDone = _UTRun(op, &st, &outcome) && (outcome == SSF_FS_OUTCOME_OK);
-            if (_utVol.sectorCount != 0) SSFFSUnmount(&_utVol);
-            if (isDone) break;
-            memcpy(_utBefore, _utMem, UT_MEM_SIZE / 2u);
-            _UTStart(op, seed);
-            st = _utOld;
-            SSFFSSimCutAt(&_utSim, cut + 1u, SSF_FS_SIM_CUT_CLEAN);
-            (void)_UTRun(op, &st, &outcome);
-            if (_utVol.sectorCount != 0) SSFFSUnmount(&_utVol);
-            SSFFSSimPowerOn(&_utSim);
-            SSFFSSimDisarm(&_utSim);
-            for (at = 0; (at < (UT_HALF(2u) * 2u)) && (_utBefore[at] == _utMem[at]); at++) {}
-            if (at == (UT_HALF(2u) * 2u)) continue;
-            isErase = ((_utMem[at] & ~_utBefore[at]) != 0);
-            if (isErase)
-            {
-                memcpy(_utMem, _utBefore, UT_MEM_SIZE / 2u);
-                at = (at / UT_HALF(2u)) * UT_HALF(2u);
-            }
-            /* Of a program, only what it wrote; of an erase, the start of the directory */
-            n = SSF_MIN(64u, SSF_FS_SECTOR_SIZE - (at % SSF_FS_SECTOR_SIZE));
-            while ((isErase == false) && (n > 1u) &&
-                   (_utBefore[at + (n - 1u)] == _utMem[at + (n - 1u)])) n--;
-            /* Or one bit of the directory reads anew each time: HR04, half 1 goes first */
-            if (isErase && (seed >= 4u))
-            {
-                at += _UTRand(SSF_FS_DIR_SIZE(3u));
-                while (_utMem[at] == 0xffu) at++;
-                for (n = 0; (_utMem[at] & (1u << n)) != 0; n++) {}
-                UT_CHECK(SSFFSSimSetMarginal(&_utSim, at, (uint8_t)n));
-                _UTAfterCut(op, false, false);
-                continue;
-            }
-            SSFFSSimSetWeak(&_utSim, at, n);
-            _UTAfterCut(op, true, false);
-        }
-    }
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* HT02: each op of each change fails in each way. False leaves the old files, true the new.     */
+/* LT02: each op of each change fails in each way. True is the new files, for good; false loses  */
+/* nothing, and the same call then succeeds.                                                     */
 /* --------------------------------------------------------------------------------------------- */
 static void _UTFails(UTOp_t op)
 {
     UTState_t st;
     SSFFSOutcome_t outcome;
-    SSFFSOutcome_t mounted;
-    SSFFSStat_t stat;
-    size_t len;
+    SSFFSSimCounters_t c;
     uint32_t at;
-    uint32_t seed;
-    uint32_t ops = 0;
-    uint32_t f;
+    uint32_t ops;
     int kind;
     bool isDone;
 
-    for (at = 0; (at == 0) || (at < ops); at += UT_STEP)
+    /* Count the ops of a good run first */
+    _UTStart(0);
+    st = _utOld[_utShape];
+    SSFFSSimResetCounters(&_utSim);
+    UT_CHECK(_UTRun(op, &st, &outcome) && (outcome == SSF_FS_OUTCOME_OK));
+    SSFFSSimGetCounters(&_utSim, &c);
+    ops = (uint32_t)(c.programs + c.erases);
+    _UTUnmount();
+    for (at = 0; at < ops; at += UT_STEP)
     {
         for (kind = SSF_FS_SIM_FAIL_MIN + 1; kind < SSF_FS_SIM_FAIL_MAX; kind++)
         {
-            for (seed = 0; seed < 2u; seed++)
+            snprintf(_utWhere, sizeof(_utWhere), "fail op %d at %u kind %d", (int)op,
+                     (unsigned int)at, kind);
+            _UTStart(at);
+            st = _utOld[_utShape];
+            SSFFSSimFailKindAt(&_utSim, at, (SSFFSSimFail_t)kind);
+            isDone = _UTRun(op, &st, &outcome);
+            SSFFSSimDisarm(&_utSim);
+            UT_CHECK(isDone ? (outcome == SSF_FS_OUTCOME_OK) : (outcome == SSF_FS_OUTCOME_DEVICE));
+            if (op != UT_OP_FORMAT)
             {
-                snprintf(_utWhere, sizeof(_utWhere), "fail op %d at %u kind %d", (int)op,
-                         (unsigned int)at, kind);
-                _UTStart(op, seed);
-                st = _utOld;
-                /* Count the ops of a good run first */
-                if (ops == 0)
-                {
-                    SSFFSSimCounters_t c;
-
-                    SSFFSSimResetCounters(&_utSim);
-                    UT_CHECK(_UTRun(op, &st, &outcome) && (outcome == SSF_FS_OUTCOME_OK));
-                    SSFFSSimGetCounters(&_utSim, &c);
-                    ops = (uint32_t)(c.programs + c.erases);
-                    continue;
-                }
-                SSFFSSimFailKindAt(&_utSim, at, (SSFFSSimFail_t)kind);
-                isDone = _UTRun(op, &st, &outcome);
-                SSFFSSimDisarm(&_utSim);
-                UT_CHECK(isDone || (outcome == SSF_FS_OUTCOME_DEVICE));
-                if (op != UT_OP_FORMAT)
-                {
-                    /* Stat tells a change made in one half only, and reads use that half */
-                    SSFFSStat(&_utVol, &stat);
-                    if (isDone) UT_CHECK(stat.isMatching == (outcome != SSF_FS_OUTCOME_DEGRADED));
-                    for (f = 0; (f < UT_FILES) && (outcome == SSF_FS_OUTCOME_DEGRADED); f++)
-                    {
-                        if (st.ver[f] == 0) continue;
-                        UT_CHECK(SSFFSReadFile(&_utVol, _utName[f], _utBuf, sizeof(_utBuf), &len,
-                                               &mounted) && (mounted == SSF_FS_OUTCOME_OK));
-                    }
-                    UT_CHECK(_UTHas(&st));
-                    SSFFSUnmount(&_utVol);
-                }
-                UT_CHECK(_UTMount(&mounted) && _UTHas(&st));
-                UT_CHECK((outcome != SSF_FS_OUTCOME_OK) || (mounted == SSF_FS_OUTCOME_OK));
-                _UTGoOn(st);
+                /* LA03: what the volume says now is what the call said */
+                UT_CHECK(_UTHas(&st));
+                /* One failure is no reason to fail twice */
+                if (isDone == false)
+                { isDone = _UTRun(op, &st, &outcome) && (outcome == SSF_FS_OUTCOME_OK); }
+                UT_CHECK(isDone && _UTHas(&st));
+                /* LA13: the newest sector's header was read back, each copy */
+                UT_CHECK(_UTIsHeadWhole());
+                SSFFSUnmount(&_utVol);
             }
+            _UTSettle(op, isDone);
         }
     }
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* HT04: reads that fail, once, for a while or for good, from each read on. Nothing is lost.     */
+/* LT04: reads that fail, once, for a while or for good, from each read on. Nothing is lost.     */
 /* --------------------------------------------------------------------------------------------- */
 static void _UTOutages(UTOp_t op)
 {
-    static const uint32_t counts[] = { 1u, 2u, 5u, 40u, UT_NEVER };
+    static const uint32_t counts[] = { 1u, 2u, 3u, 5u, 40u, UT_NEVER };
     UTState_t st;
     SSFFSOutcome_t outcome;
     SSFFSSimCounters_t c;
-    uint32_t reads = 0;
+    uint32_t reads;
     uint32_t at;
     uint32_t n;
     bool isDone;
 
-    _UTStart(op, 0);
+    _UTStart(0);
     SSFFSSimResetCounters(&_utSim);
-    st = _utOld;
+    st = _utOld[_utShape];
     UT_CHECK(_UTRun(op, &st, &outcome));
     SSFFSSimGetCounters(&_utSim, &c);
     reads = (uint32_t)c.reads;
-    for (at = 0; at < reads; at += UT_STEP * (((at > 60u) && (at < (reads - 60u))) ? 7u : 1u))
+    _UTUnmount();
+    for (at = 0; at < reads; at += UT_STEP * (((at > 60u) && ((at + 60u) < reads)) ? 7u : 1u))
     {
         for (n = 0; n < (sizeof(counts) / sizeof(counts[0])); n++)
         {
             snprintf(_utWhere, sizeof(_utWhere), "outage op %d at read %u for %u", (int)op,
                      (unsigned int)at, (unsigned int)counts[n]);
-            _UTStart(op, 0);
-            st = _utOld;
+            _UTStart(at);
+            st = _utOld[_utShape];
             SSFFSSimReadOutageAt(&_utSim, at, counts[n]);
             isDone = _UTRun(op, &st, &outcome);
             SSFFSSimDisarm(&_utSim);
@@ -581,25 +623,26 @@ static void _UTOutages(UTOp_t op)
                 UT_CHECK(_UTHas(&st));
                 SSFFSUnmount(&_utVol);
             }
-            UT_CHECK(_UTMount(&outcome));
-            /* HA03: the mark may have landed though its check did not read */
-            if ((isDone == false) && _UTHas(&st) == false) st = _UTAfter(op, _utOld);
-            UT_CHECK(_UTHas(&st));
-            _UTGoOn(st);
+            /* LN06: a record may have landed though its check did not read */
+            _UTSettle(op, isDone);
         }
     }
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* LT04, LA07: Mount with reads that fail. One bad read changes nothing; flash that does not     */
+/* answer at the end of Mount is DEVICE, never NOT_FORMATTED; the next Mount has it all.         */
+/* --------------------------------------------------------------------------------------------- */
 static void _UTMountOutages(void)
 {
-    static const uint32_t counts[] = { 1u, 3u, 20u, UT_NEVER };
+    static const uint32_t counts[] = { 1u, 2u, 3u, 20u, UT_NEVER };
     SSFFSOutcome_t outcome;
     SSFFSSimCounters_t c;
     uint32_t reads;
     uint32_t at;
     uint32_t n;
 
-    _UTStart(UT_OP_NEW, 0);
+    _UTStart(0);
     SSFFSUnmount(&_utVol);
     SSFFSSimResetCounters(&_utSim);
     UT_CHECK(_UTMount(&outcome));
@@ -613,15 +656,24 @@ static void _UTMountOutages(void)
                      (unsigned int)at, (unsigned int)counts[n]);
             SSFFSUnmount(&_utVol);
             SSFFSSimReadOutageAt(&_utSim, at, counts[n]);
-            /* HA08: never NOT_FORMATTED, after which an application formats */
             if (_UTMount(&outcome) == false)
             {
-                UT_CHECK(outcome == SSF_FS_OUTCOME_DEVICE);
+                UT_CHECK((outcome == SSF_FS_OUTCOME_DEVICE) && (counts[n] > 1u));
                 SSFFSSimDisarm(&_utSim);
                 UT_CHECK(_UTMount(&outcome));
             }
+            else
+            {
+                UT_CHECK(counts[n] != UT_NEVER);
+                /* LN14: an outage that began and ended inside Mount may have hidden changes */
+                if (counts[n] > 1u)
+                {
+                    SSFFSSimDisarm(&_utSim);
+                    _UTRemount();
+                }
+            }
             SSFFSSimDisarm(&_utSim);
-            UT_CHECK(_UTHas(&_utOld));
+            UT_CHECK(_UTHas(&_utOld[_utShape]));
         }
     }
     SSFFSUnmount(&_utVol);
@@ -634,65 +686,280 @@ static void _UTMountOutages(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* HA08: with one half left, a read that fails or is wrong never makes Mount say NOT_FORMATTED.  */
+/* LT04, LA08: one wrong bit in one read of Mount, anywhere in what the newest sector holds,     */
+/* changes nothing of what Mount finds.                                                          */
 /* --------------------------------------------------------------------------------------------- */
-static void _UTOneHalfMounts(void)
+static void _UTMountWrongReads(void)
 {
     SSFFSOutcome_t outcome;
-    uint32_t left;
+    uint32_t newest = (uint32_t)_utHead[_utShape] * UT_S;
     uint32_t at;
-    uint32_t n;
+    uint32_t nth;
 
-    for (left = 0; left < 2u; left++)
+    _UTDevice(UT_SECTORS, _utImage[_utShape], 0);
+    for (at = 0; at < _utPos[_utShape]; at += UT_STEP * ((at < (SSF_FS_FIRST + 256u)) ? 1u :
+                                                         UT_SPARSE(7u)))
     {
-        _UTDevice(2u, _utImage, 0);
-        memset(&_utMem[(1u - left) * UT_HALF(2u)], 0xff, UT_HALF(2u));
-        for (at = 0; at < 900u; at++)
+        for (nth = 0; nth < 2u; nth++)
         {
-            for (n = 1u; n < 5u; n++)
-            {
-                snprintf(_utWhere, sizeof(_utWhere), "half %u left, fault at %u, %u",
-                         (unsigned int)left, (unsigned int)at, (unsigned int)n);
-                if (at < 300u) SSFFSSimReadOutageAt(&_utSim, at, n);
-                else SSFFSSimReadFaultAt(&_utSim, (left * UT_HALF(2u)) + (at - 300u), n - 1u,
-                                         SSF_FS_SIM_READ_FAULT_FLIP);
-                if (_UTMount(&outcome)) UT_CHECK(outcome == SSF_FS_OUTCOME_DEGRADED);
-                else
-                {
-                    /* HN06: any reason is possible, NOT_FORMATTED too; the next Mount is good */
-                    SSFFSSimDisarm(&_utSim);
-                    UT_CHECK(_UTMount(&outcome));
-                }
-                SSFFSSimDisarm(&_utSim);
-                UT_CHECK(_UTHas(&_utOld));
-                SSFFSUnmount(&_utVol);
-            }
+            snprintf(_utWhere, sizeof(_utWhere), "Mount wrong read at %u nth %u",
+                     (unsigned int)at, (unsigned int)nth);
+            SSFFSSimReadFaultAt(&_utSim, newest + at, nth, SSF_FS_SIM_READ_FAULT_FLIP);
+            UT_CHECK(_UTMount(&outcome) && (outcome == SSF_FS_OUTCOME_OK));
+            SSFFSSimDisarm(&_utSim);
+            UT_CHECK(_UTHas(&_utOld[_utShape]));
+            SSFFSUnmount(&_utVol);
         }
     }
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* HT04: one wrong bit in one read of a file, in either half, is never stored.                   */
+/* LA08, LQ12: reads that fail of a record that is copied when its sector is given up do not     */
+/* lose the file while the newest sector's header still reads.                                   */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTCopyReads(void)
+{
+    UTState_t st;
+    UTState_t had;
+    SSFFSOutcome_t outcome;
+    SSFFSSimCounters_t c;
+    uint32_t record;
+    uint32_t at;
+    uint32_t i;
+    uint32_t n;
+    uint32_t part;
+    uint32_t reads = 0;
+    bool isDone;
+
+    memset(&st, 0, sizeof(st));
+    st.ver[0] = 1u;
+    st.ver[4] = 1u;
+    snprintf(_utWhere, sizeof(_utWhere), "copy with failed reads");
+    _UTBuild(UT_SECTORS, &st);
+    /* The large file, until the sector with file 0 is the next one given up and the newest has */
+    /* no room for the large file                                                                */
+    for (i = 0; i < 400u; i++)
+    {
+        record = _UTRecordOf(_utName[0]);
+        if (((record / UT_S) == (((uint32_t)_utVol.head + 2u) % UT_SECTORS)) &&
+            (_UTFits(_UTData(UT_PAD, 6u, _utData)) == false)) break;
+        st.ver[UT_PAD] = (uint8_t)(2u + (i % 3u));
+        UT_CHECK(_UTWrite(UT_PAD, st.ver[UT_PAD], &outcome) && (outcome == SSF_FS_OUTCOME_OK));
+    }
+    UT_CHECK(i < 400u);
+    SSFFSUnmount(&_utVol);
+    memcpy(_utBefore, _utMem, UT_MEM_SIZE);
+    had = st;
+    n = (uint32_t)_UTData(0, 1u, _utData);
+    UT_CHECK(n > 8u);
+    /* Parts 0 to 3: the record's header once, then its header, the start and the end of its    */
+    /* data twice in a row (a record is read again before it counts as not read). Then every    */
+    /* read of the change, from which on the flash does not answer                               */
+    for (part = 0; part < (4u + reads); part += (part < 4u) ? 1u : UT_STEP)
+    {
+        snprintf(_utWhere, sizeof(_utWhere), "copy with failed reads, part %u", (unsigned int)part);
+        st = had;
+        _UTDevice(UT_SECTORS, _utBefore, part);
+        UT_CHECK(_UTMount(&outcome) && (outcome == SSF_FS_OUTCOME_OK));
+        at = record + ((part < 2u) ? 0 : (SSF_FS_REC_HDR_SIZE + ((part == 2u) ? 0 : (n - 1u))));
+        if (part < 4u)
+        {
+            UT_CHECK(SSFFSSimReadFaultAdd(&_utSim, at, 0, SSF_FS_SIM_READ_FAULT_FAIL, 0));
+            if (part != 0)
+            { UT_CHECK(SSFFSSimReadFaultAdd(&_utSim, at, 1u, SSF_FS_SIM_READ_FAULT_FAIL, 0)); }
+        }
+        else SSFFSSimReadOutageAt(&_utSim, part - 4u, UT_NEVER);
+        SSFFSSimResetCounters(&_utSim);
+        isDone = _UTWrite(UT_PAD, 6u, &outcome);
+        SSFFSSimGetCounters(&_utSim, &c);
+        SSFFSSimDisarm(&_utSim);
+        UT_CHECK(isDone ? (outcome == SSF_FS_OUTCOME_OK) : (outcome == SSF_FS_OUTCOME_DEVICE));
+        if (part == 0) reads = (uint32_t)c.reads;
+        /* Nothing is lost, in RAM or on flash, and the change is then made */
+        if (isDone) st.ver[UT_PAD] = 6u;
+        UT_CHECK(_UTHas(&st));
+        UT_CHECK(_UTWrite(UT_PAD, 6u, &outcome));
+        st.ver[UT_PAD] = 6u;
+        UT_CHECK(_UTHas(&st));
+        _UTRemount();
+        UT_CHECK(_UTHas(&st));
+        SSFFSUnmount(&_utVol);
+    }
+    UT_CHECK(reads > 4u);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* LA22: a ReadFile that fails leaves none of the file in the caller's buffer.                   */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTReadWipe(void)
+{
+    SSFFSOutcome_t outcome;
+    size_t len;
+    size_t got;
+    size_t i;
+
+    snprintf(_utWhere, sizeof(_utWhere), "failed read wipes");
+    _utShape = 0;
+    _UTStart(0);
+    len = _UTData(1u, _utOld[0].ver[1], _utWant);
+    UT_CHECK(len > 16u);
+    SSFFSSimFlipBit(&_utSim, _UTRecordOf(_utName[1]) + SSF_FS_REC_HDR_SIZE + (uint32_t)len - 1u, 3u);
+    memset(_utBuf, 0xa5, sizeof(_utBuf));
+    UT_CHECK(SSFFSReadFile(&_utVol, _utName[1], _utBuf, sizeof(_utBuf), &got, &outcome) == false);
+    UT_CHECK((outcome == SSF_FS_OUTCOME_CORRUPT) || (outcome == SSF_FS_OUTCOME_AUTH_FAIL));
+    for (i = 0; i < len; i++) UT_CHECK(_utBuf[i] == 0);
+    UT_CHECK(_utBuf[len] == 0xa5u);
+    SSFFSUnmount(&_utVol);
+}
+
+/* The content of version ver of the space test's file i, of len bytes */
+static void _UTFill(uint32_t i, uint32_t ver, uint8_t *dataOut, size_t len)
+{
+    size_t j;
+
+    for (j = 0; j < len; j++) dataOut[j] = (uint8_t)((j * 13u) ^ (j >> 8) ^ (i * 59u) ^ (ver * 7u));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* LA11, LR04: a large file and four small ones, each small one alone in its sector. The large   */
+/* one then fits no sector that is opened, unless what is left of the newest sector first takes  */
+/* the small file of the sector that is given up next.                                           */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTPack(void)
+{
+#if SSF_FS_SECTOR_PROGRAMS == 0u
+    static const uint8_t order[] = { 4u, 0, 1u, 2u, 3u, 3u, 1u, 3u, 4u, 0, 4u };
+    SSFFSOutcome_t outcome;
+    size_t len;
+    size_t got;
+    uint32_t ver[UT_FILES];
+    uint32_t i;
+    uint32_t f;
+
+    snprintf(_utWhere, sizeof(_utWhere), "pack");
+    _UTDevice(6u, NULL, 0);
+    UT_CHECK(_UTFormat(&outcome) && _UTMount(&outcome));
+    memset(ver, 0, sizeof(ver));
+    for (i = 0; i < sizeof(order); i++)
+    {
+        f = order[i];
+        /* File 4 is 80 % of what a sector holds, the others 29 %: 196 % in all, 200 % promised */
+        len = ((((size_t)SSF_FS_ROOM * ((f == 4u) ? 80u : 29u)) / 100u) / SSF_FS_ALIGN) *
+              SSF_FS_ALIGN;
+        len -= SSF_FS_REC_HDR_SIZE;
+        ver[f]++;
+        _UTFill(f, ver[f], _utData, len);
+        UT_CHECK(SSFFSWriteFile(&_utVol, _utName[f], _utData, len, &outcome) &&
+                 (outcome == SSF_FS_OUTCOME_OK));
+    }
+    for (f = 0; f < 5u; f++)
+    {
+        len = ((((size_t)SSF_FS_ROOM * ((f == 4u) ? 80u : 29u)) / 100u) / SSF_FS_ALIGN) *
+              SSF_FS_ALIGN;
+        len -= SSF_FS_REC_HDR_SIZE;
+        _UTFill(f, ver[f], _utWant, len);
+        UT_CHECK(SSFFSReadFile(&_utVol, _utName[f], _utBuf, sizeof(_utBuf), &got, &outcome) &&
+                 (got == len) && (memcmp(_utBuf, _utWant, len) == 0));
+    }
+    SSFFSUnmount(&_utVol);
+#endif
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* LA05, LQ20: a cut in the first copy of a new sector's header can leave that copy whole and    */
+/* the second one blank. Changes made after the next Mount must not rest on that one copy: they  */
+/* are there when it no longer reads.                                                            */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTOneHeader(void)
+{
+    UTState_t st = _utOld[1];
+    SSFFSOutcome_t outcome;
+    uint32_t sector;
+    uint8_t part;
+
+    for (part = 0; part < 2u; part++)
+    {
+        snprintf(_utWhere, sizeof(_utWhere), "one header copy, part %u", (unsigned int)part);
+        _utShape = 1u;
+        st = _utOld[1];
+        _UTStart(0);
+        /* The large file opens a sector */
+        UT_CHECK(_UTRun(UT_OP_BIG, &st, &outcome) && (outcome == SSF_FS_OUTCOME_OK));
+        UT_CHECK(_utVol.head != _utHead[1]);
+        sector = (uint32_t)_utVol.head * UT_S;
+        SSFFSUnmount(&_utVol);
+        /* As the cut leaves it: no second copy */
+        memset(&_utMem[sector + SSF_FS_SEC_HDR_SIZE], 0xff, SSF_FS_SEC_HDR_SIZE);
+        UT_CHECK(_UTMount(&outcome) && (outcome == SSF_FS_OUTCOME_OK) && _UTHas(&st));
+        st.ver[0] = 3u;
+        UT_CHECK(_UTWrite(0, 3u, &outcome) && (outcome == SSF_FS_OUTCOME_OK));
+        st.ver[1] = 0;
+        UT_CHECK(SSFFSRemove(&_utVol, _utName[1], &outcome) && (outcome == SSF_FS_OUTCOME_OK));
+        UT_CHECK(_UTHas(&st));
+        SSFFSUnmount(&_utVol);
+        /* The first copy decays: a bit, or a unit that no longer reads */
+        if (part == 0) SSFFSSimFlipBit(&_utSim, sector + 17u, 2u);
+        else UT_CHECK(SSFFSSimSetUnreadable(&_utSim, sector));
+        UT_CHECK(_UTMount(&outcome) && (outcome == SSF_FS_OUTCOME_OK) && _UTHas(&st));
+        _UTGoOn(st);
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* LR09: of two records of a file the one with the higher sequence counts, wherever it is.       */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTOutOfOrder(void)
+{
+    UTState_t st = _utOld[0];
+    SSFFSOutcome_t outcome;
+    uint32_t at;
+    uint32_t first;
+    uint32_t second;
+
+    snprintf(_utWhere, sizeof(_utWhere), "records out of order");
+    _utShape = 0;
+    _UTStart(0);
+    at = ((uint32_t)_utVol.head * UT_S) + _utVol.pos;
+    first = SSF_FS_REC_SIZE((uint32_t)_UTData(0, 2u, _utData));
+    second = SSF_FS_REC_SIZE((uint32_t)_UTData(0, 3u, _utData));
+    UT_CHECK(_UTWrite(0, 2u, &outcome) && _UTWrite(0, 3u, &outcome));
+    UT_CHECK(_UTRecordOf(_utName[0]) == (at + first));
+    SSFFSUnmount(&_utVol);
+    /* The later record first, the earlier one after it */
+    memcpy(_utBuf, &_utMem[at], first);
+    memmove(&_utMem[at], &_utMem[at + first], second);
+    memcpy(&_utMem[at + second], _utBuf, first);
+    st.ver[0] = 3u;
+    UT_CHECK(_UTMount(&outcome) && (outcome == SSF_FS_OUTCOME_OK) && _UTHas(&st));
+    SSFFSUnmount(&_utVol);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* LT04: one wrong bit in one read, anywhere, is never stored and loses nothing.                 */
 /* --------------------------------------------------------------------------------------------- */
 static void _UTWrongReads(UTOp_t op)
 {
     UTState_t st;
     SSFFSOutcome_t outcome;
-    uint32_t used = SSF_FS_FILES_OFFSET(4u) + 700u;
+    uint32_t newest = (uint32_t)_utHead[_utShape] * UT_S;
     uint32_t at;
     uint32_t nth;
     bool isDone;
 
-    for (at = 0; at < used; at += 5u)
+    for (at = 0; at < UT_MEM_SIZE; at += UT_STEP * (((at >= newest) && (at < (newest + UT_S))) ?
+                                                    UT_SPARSE(11u) : UT_SPARSE(97u)))
     {
-        for (nth = 0; nth < 7u; nth++)
+        /* Past the end of what a sector holds nothing is read twice */
+        if (((at % UT_S) > 64u) && (_utImage[_utShape][at] == 0xffu) &&
+            (_utImage[_utShape][at - 1u] == 0xffu) && (_utImage[_utShape][at - 64u] == 0xffu))
+        { continue; }
+        for (nth = 0; nth < ((op == UT_OP_FORMAT) ? 1u : 3u); nth++)
         {
             snprintf(_utWhere, sizeof(_utWhere), "wrong read op %d at %u nth %u", (int)op,
                      (unsigned int)at, (unsigned int)nth);
-            _UTStart(op, 1u);
-            st = _utOld;
-            SSFFSSimReadFaultAt(&_utSim, at + (((at / 5u) & 1u) * UT_HALF(2u)), nth,
-                                SSF_FS_SIM_READ_FAULT_FLIP);
+            _UTStart(at);
+            st = _utOld[_utShape];
+            SSFFSSimReadFaultAt(&_utSim, at, nth, SSF_FS_SIM_READ_FAULT_FLIP);
             isDone = _UTRun(op, &st, &outcome);
             SSFFSSimDisarm(&_utSim);
             UT_CHECK(isDone || (outcome == SSF_FS_OUTCOME_DEVICE));
@@ -701,441 +968,157 @@ static void _UTWrongReads(UTOp_t op)
                 UT_CHECK(_UTHas(&st));
                 SSFFSUnmount(&_utVol);
             }
-            UT_CHECK(_UTMount(&outcome));
-            if ((isDone == false) && _UTHas(&st) == false) st = _UTAfter(op, _utOld);
-            _UTGoOn(st);
+            _UTSettle(op, isDone);
         }
     }
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* HT03: one decayed bit or one unreadable unit anywhere loses nothing, found at Mount or later. */
+/* LA08: one read of a file that fails or is wrong does not lose it: ReadFile gives the file.    */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTReads(void)
+{
+    SSFFSOutcome_t outcome;
+    size_t len;
+    size_t got;
+    uint32_t f;
+    uint32_t at;
+    uint32_t i;
+
+    _UTStart(0);
+    for (f = 0; f < UT_FILES; f++)
+    {
+        if (_utOld[_utShape].ver[f] == 0) continue;
+        len = _UTData(f, _utOld[_utShape].ver[f], _utWant);
+        at = _utVol.entry[0].offset;
+        for (i = 0; i < SSF_FS_MAX_FILES; i++)
+        { if (strcmp(_utVol.entry[i].name, _utName[f]) == 0) at = _utVol.entry[i].offset; }
+        for (i = 0; i < SSF_FS_REC_SIZE(len); i += (i < 80u) ? 1u : UT_SPARSE(5u))
+        {
+            snprintf(_utWhere, sizeof(_utWhere), "bad read of file %u at %u", (unsigned int)f,
+                     (unsigned int)i);
+            SSFFSSimReadFaultAt(&_utSim, at + i, 0,
+                                ((i & 1u) == 0) ? SSF_FS_SIM_READ_FAULT_FLIP :
+                                SSF_FS_SIM_READ_FAULT_FAIL);
+            UT_CHECK(SSFFSReadFile(&_utVol, _utName[f], _utBuf, sizeof(_utBuf), &got, &outcome) &&
+                     (outcome == SSF_FS_OUTCOME_OK) && (got == len) &&
+                     (memcmp(_utBuf, _utWant, len) == 0));
+            SSFFSSimDisarm(&_utSim);
+        }
+    }
+    SSFFSUnmount(&_utVol);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Returns the number of files of the mounted volume that are not as in st, the last of them in  */
+/* *lostOut. Each is lost as LA05 allows: gone, not readable, or an earlier version.             */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _UTCountLost(const UTState_t *st, uint32_t *lostOut)
+{
+    SSFFSOutcome_t outcome;
+    size_t len;
+    size_t got;
+    uint32_t lost = 0;
+    uint32_t f;
+    uint32_t v;
+    bool isFound;
+
+    for (f = 0; f < UT_FILES; f++)
+    {
+        isFound = SSFFSSize(&_utVol, _utName[f], &got, &outcome);
+        if ((st->ver[f] == 0) && (isFound == false)) continue;
+        if (isFound && (st->ver[f] != 0))
+        {
+            len = _UTData(f, st->ver[f], _utWant);
+            if ((got == len) &&
+                SSFFSReadFile(&_utVol, _utName[f], _utBuf, sizeof(_utBuf), &got, &outcome) &&
+                (got == len) && (memcmp(_utBuf, _utWant, len) == 0)) continue;
+        }
+        lost++;
+        *lostOut = f;
+        if (isFound == false) continue;
+        if (SSFFSReadFile(&_utVol, _utName[f], _utBuf, sizeof(_utBuf), &got, &outcome) == false)
+        {
+            UT_CHECK((outcome == SSF_FS_OUTCOME_CORRUPT) || (outcome == SSF_FS_OUTCOME_DEVICE));
+            continue;
+        }
+        /* LA04: what is returned as good was written once */
+        for (v = 1u; v < UT_VERSIONS; v++)
+        {
+            if ((got == _UTData(f, v, _utWant)) && (memcmp(_utBuf, _utWant, got) == 0)) break;
+        }
+        UT_CHECK(v < UT_VERSIONS);
+    }
+    return lost;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* LT03: one decayed bit or one unreadable unit anywhere costs one file at most, found at Mount  */
+/* or later, and never stops Mount or a change.                                                  */
 /* --------------------------------------------------------------------------------------------- */
 static void _UTDecay(void)
 {
     SSFFSOutcome_t outcome;
-    UTState_t st = _utOld;
+    UTState_t st;
     uint32_t used;
-    uint32_t h;
+    uint32_t s;
     uint32_t at;
+    uint32_t lost;
+    uint32_t f = 0;
+    uint32_t cases = 0;
+    uint32_t hurt = 0;
     uint8_t bit;                       /* 8: the whole unit does not read */
-    uint8_t late;
+    bool isLate;
+    bool isDense;
 
-    /* Past the end too: free space may decay as well */
-    for (used = UT_HALF(2u); (used > 0) && (_utImage[used - 1u] == 0xffu); used--) {}
-    used = SSF_MIN(used + 20u, UT_HALF(2u));
-    for (h = 0; h < 2u; h++)
+    for (s = 0; s < UT_SECTORS; s++)
     {
+        /* Past the end too: free space may decay as well */
+        for (used = UT_S; (used > 0) && (_utImage[_utShape][(s * UT_S) + (used - 1u)] == 0xffu);
+             used--) {}
+        used = SSF_MIN(used + 20u, UT_S);
         for (at = 0; at < used; at++)
         {
+            /* Every bit of the newest sector's headers and of what is near them; the rest thinner */
+            isDense = (s == _utHead[_utShape]) && ((at < (SSF_FS_SEC_HDRS_SIZE + 64u)) ||
+                      ((at >= SSF_FS_FIRST) && (at < (SSF_FS_FIRST + 160u))));
+            if ((isDense == false) && ((at % UT_SPARSE(3u)) != 0)) continue;
             for (bit = 0; bit < 9u; bit++)
             {
-                late = (uint8_t)((at + bit) % 3u);
-                snprintf(_utWhere, sizeof(_utWhere), "decay half %u at %u bit %u late %u",
-                         (unsigned int)h, (unsigned int)at, (unsigned int)bit, (unsigned int)late);
-                _UTDevice(2u, _utImage, 0);
-                if (late != 0) UT_CHECK(_UTMount(&outcome));
-                if (bit < 8u) SSFFSSimFlipBit(&_utSim, (h * UT_HALF(2u)) + at, bit);
-                else UT_CHECK(SSFFSSimSetUnreadable(&_utSim, ((h * UT_HALF(2u)) + at) -
+                if ((isDense == false) && (bit != (uint8_t)((at / UT_SPARSE(3u)) % 9u))) continue;
+                isLate = (((at + bit) % 3u) == 0);
+                snprintf(_utWhere, sizeof(_utWhere), "decay sector %u at %u bit %u late %d",
+                         (unsigned int)s, (unsigned int)at, (unsigned int)bit, (int)isLate);
+                _UTDevice(UT_SECTORS, _utImage[_utShape], at);
+                if (isLate) UT_CHECK(_UTMount(&outcome));
+                if (bit < 8u) SSFFSSimFlipBit(&_utSim, (s * UT_S) + at, bit);
+                else UT_CHECK(SSFFSSimSetUnreadable(&_utSim, ((s * UT_S) + at) -
                                                     (at % SSF_FS_PROGRAM_UNIT)));
-                if (late == 0) UT_CHECK(_UTMount(&outcome));
-                if (late != 2u) UT_CHECK(_UTHas(&st));
+                if (isLate == false)
+                { UT_CHECK(_UTMount(&outcome) && (outcome == SSF_FS_OUTCOME_OK)); }
+                st = _utOld[_utShape];
+                lost = _UTCountLost(&st, &f);
+                UT_CHECK(lost <= 1u);
+                cases++;
+                hurt += lost;
+                /* The lost file is written again, or removed again: then all is as it was */
+                if (lost != 0)
+                {
+                    if (st.ver[f] == 0) UT_CHECK(SSFFSRemove(&_utVol, _utName[f], &outcome));
+                    else UT_CHECK(_UTWrite(f, st.ver[f], &outcome));
+                    UT_CHECK(outcome == SSF_FS_OUTCOME_OK);
+                }
+                UT_CHECK(_UTHas(&st));
                 _UTGoOn(st);
             }
         }
     }
+    /* Most of a volume is not a live record's data or header */
+    UT_CHECK((hurt != 0) && (hurt < cases));
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Returns the flash offset of file f of st in half h.                                           */
-/* --------------------------------------------------------------------------------------------- */
-static uint32_t _UTFileAt(const UTState_t *st, uint32_t f, uint32_t h)
-{
-    static uint8_t data[512];
-    uint32_t count = 0;
-    uint32_t at = 0;
-    uint32_t i;
-
-    for (i = 0; i < UT_FILES; i++)
-    {
-        if (st->ver[i] == 0) continue;
-        count++;
-        if (i < f) at += SSF_FS_ROUND_UP_PU((uint32_t)_UTData(i, st->ver[i], data));
-    }
-    return (h * UT_HALF(_utSectors)) + SSF_FS_FILES_OFFSET(count) + at;
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* HR06, HN06, HN07: files damaged in both halves.                                               */
-/* --------------------------------------------------------------------------------------------- */
-static void _UTDamaged(void)
-{
-    UTState_t st = _utOld;
-    SSFFSOutcome_t outcome;
-    SSFFSSimCounters_t c;
-    size_t len;
-    uint32_t n;
-    bool isFirst;
-    bool isSecond;
-
-    /* The same file in both: it reads CORRUPT, and nothing else is held up */
-    snprintf(_utWhere, sizeof(_utWhere), "damaged");
-    _UTDevice(2u, _utImage, 0);
-    UT_CHECK(_UTMount(&outcome));
-    SSFFSSimFlipBit(&_utSim, _UTFileAt(&st, 0, 0) + 3u, 1u);
-    SSFFSSimFlipBit(&_utSim, _UTFileAt(&st, 0, 1u) + 9u, 2u);
-    for (n = 0; n < 2u; n++)
-    {
-        memset(_utBuf, 0x55, 600u);
-        UT_CHECK((SSFFSReadFile(&_utVol, _utName[0], _utBuf, 600u, &len, &outcome) == false) &&
-                 (outcome == SSF_FS_OUTCOME_CORRUPT) && (len == 0) && (_utBuf[0] == 0));
-        st.ver[2] = (uint8_t)(3u + n);
-        UT_CHECK(_UTWrite(2u, st.ver[2], &outcome) && (outcome == SSF_FS_OUTCOME_OK));
-        UT_CHECK(SSFFSReadFile(&_utVol, _utName[1], _utBuf, 600u, &len, &outcome));
-        _UTRemount(SSF_FS_OUTCOME_OK);
-        /* Both halves have the same damage now: an unchanged write must cost nothing */
-        SSFFSSimResetCounters(&_utSim);
-        UT_CHECK(_UTWrite(2u, st.ver[2], &outcome) && (outcome == SSF_FS_OUTCOME_UNCHANGED));
-        UT_CHECK(SSFFSRepair(&_utVol, &outcome) && (outcome == SSF_FS_OUTCOME_UNCHANGED));
-        SSFFSSimGetCounters(&_utSim, &c);
-        UT_CHECK((c.programs == 0) && (c.erases == 0));
-    }
-    /* Writing it again heals it, even with the content its entry still names */
-    UT_CHECK(_UTWrite(0, st.ver[0], &outcome) && (outcome == SSF_FS_OUTCOME_OK) && _UTHas(&st));
-    SSFFSUnmount(&_utVol);
-
-    /* A different file in each half: both read, and a change loses one at most */
-    st = _utOld;
-    _UTDevice(2u, _utImage, 0);
-    SSFFSSimFlipBit(&_utSim, _UTFileAt(&st, 0, 0) + 3u, 1u);
-    SSFFSSimFlipBit(&_utSim, _UTFileAt(&st, 1u, 1u) + 9u, 2u);
-    UT_CHECK(_UTMount(&outcome) && (outcome == SSF_FS_OUTCOME_DEGRADED) && _UTHas(&st));
-    UT_CHECK(_UTWrite(3u, 4u, &outcome) && (outcome == SSF_FS_OUTCOME_OK));
-    isFirst = SSFFSReadFile(&_utVol, _utName[0], _utBuf, 600u, &len, &outcome);
-    isSecond = SSFFSReadFile(&_utVol, _utName[1], _utBuf, 600u, &len, &outcome);
-    UT_CHECK(isFirst != isSecond);
-    SSFFSUnmount(&_utVol);
-
-    /* A write of either of the two stores it, and loses the other one at most */
-    for (n = 0; n < 2u; n++)
-    {
-        st = _utOld;
-        _UTDevice(2u, _utImage, 0);
-        SSFFSSimFlipBit(&_utSim, _UTFileAt(&st, 0, 0) + 3u, 1u);
-        SSFFSSimFlipBit(&_utSim, _UTFileAt(&st, 1u, 1u) + 9u, 2u);
-        UT_CHECK(_UTMount(&outcome));
-        st.ver[n] = 6u;
-        UT_CHECK(_UTWrite(n, 6u, &outcome) && (outcome == SSF_FS_OUTCOME_OK));
-        UT_CHECK(SSFFSReadFile(&_utVol, _utName[n], _utBuf, 600u, &len, &outcome));
-        if (SSFFSReadFile(&_utVol, _utName[1u - n], _utBuf, 600u, &len, &outcome) == false)
-        {
-            UT_CHECK(outcome == SSF_FS_OUTCOME_CORRUPT);
-            /* Written again, it is good */
-            UT_CHECK(_UTWrite(1u - n, st.ver[1u - n], &outcome) &&
-                     (outcome == SSF_FS_OUTCOME_OK));
-        }
-        UT_CHECK(_UTHas(&st));
-        _UTGoOn(st);
-    }
-
-    /* The same file unreadable in both: others are not changed until it is written or removed */
-    for (n = 0; n < 2u; n++)
-    {
-        st = _utOld;
-        _UTDevice(2u, _utImage, 0);
-        for (len = 0; len < 2u; len++)
-        {
-            UT_CHECK(SSFFSSimSetUnreadable(&_utSim, _UTFileAt(&st, 0, (uint32_t)len) -
-                                           (_UTFileAt(&st, 0, (uint32_t)len) % SSF_FS_PROGRAM_UNIT)));
-        }
-        UT_CHECK(_UTMount(&outcome) && (outcome == SSF_FS_OUTCOME_DEGRADED));
-        SSFFSSimResetCounters(&_utSim);
-        UT_CHECK((_UTWrite(3u, 4u, &outcome) == false) && (outcome == SSF_FS_OUTCOME_DEVICE));
-        UT_CHECK((SSFFSRemove(&_utVol, _utName[1], &outcome) == false) &&
-                 (outcome == SSF_FS_OUTCOME_DEVICE));
-        UT_CHECK((SSFFSRepair(&_utVol, &outcome) == false) && (outcome == SSF_FS_OUTCOME_DEVICE));
-        SSFFSSimGetCounters(&_utSim, &c);
-        UT_CHECK((c.programs == 0) && (c.erases == 0));
-        if (n == 0) UT_CHECK(_UTWrite(0, st.ver[0], &outcome));
-        else
-        {
-            UT_CHECK(SSFFSRemove(&_utVol, _utName[0], &outcome));
-            st.ver[0] = 0;
-        }
-        UT_CHECK((outcome == SSF_FS_OUTCOME_OK) && _UTHas(&st));
-        _UTGoOn(st);
-    }
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* HR03: a half with a damaged file is never the source if the other is good, also when that     */
-/* file is the one written or removed: a cut then still leaves the old file or the new.          */
-/* --------------------------------------------------------------------------------------------- */
-static void _UTDamagedThenCut(UTOp_t op)
-{
-    UTState_t st;
-    UTState_t after;
-    SSFFSOutcome_t outcome;
-    uint32_t f = (op == UT_OP_REPLACE) ? 1u : 0;
-    uint32_t h;
-    uint32_t cut;
-    bool isDone;
-
-    for (h = 0; h < 2u; h++)
-    {
-        for (cut = 0, isDone = false; isDone == false; cut += UT_STEP)
-        {
-            snprintf(_utWhere, sizeof(_utWhere), "damaged half %u, op %d cut at %u",
-                     (unsigned int)h, (int)op, (unsigned int)cut);
-            _UTDevice(2u, _utImage, cut);
-            SSFFSSimFlipBit(&_utSim, _UTFileAt(&_utOld, f, h) + 5u, 4u);
-            UT_CHECK(_UTMount(&outcome) && (outcome == SSF_FS_OUTCOME_DEGRADED));
-            st = _utOld;
-            after = _UTAfter(op, st);
-            SSFFSSimCutAt(&_utSim, cut, SSF_FS_SIM_CUT_CLEAN);
-            isDone = _UTRun(op, &st, &outcome) && (outcome == SSF_FS_OUTCOME_OK);
-            SSFFSSimPowerOn(&_utSim);
-            SSFFSSimDisarm(&_utSim);
-            SSFFSUnmount(&_utVol);
-            UT_CHECK(_UTMount(&outcome));
-            if (_UTHas(&st) == false) st = after;
-            _UTGoOn(st);
-        }
-    }
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* HR05, HT03: damage to either half of a mounted volume is found and mended by the next call.   */
-/* --------------------------------------------------------------------------------------------- */
-static void _UTLateDamage(void)
-{
-    SSFFSOutcome_t outcome;
-    SSFFSStat_t stat;
-    SSFFSSimCounters_t c;
-    size_t len;
-    uint32_t at;
-    uint32_t h;
-    uint32_t place;
-    uint32_t op;
-    bool isInUse;
-
-    for (h = 0; h < 2u; h++)
-    {
-        for (place = 0; place < 3u; place++)
-        {
-            for (op = 0; op < 4u; op++)
-            {
-                snprintf(_utWhere, sizeof(_utWhere), "late damage half %u place %u op %u",
-                         (unsigned int)h, (unsigned int)place, (unsigned int)op);
-                _UTDevice(2u, _utImage, 0);
-                UT_CHECK(_UTMount(&outcome) && (outcome == SSF_FS_OUTCOME_OK));
-                /* The directory, the mark or a file */
-                at = (place == 0) ? 50u : SSF_FS_MARK_OFFSET(3u);
-                if (place == 2u) at = _UTFileAt(&_utOld, 1u, 0) + 9u;
-                SSFFSSimFlipBit(&_utSim, (h * UT_HALF(2u)) + at, 2u);
-                isInUse = (h == 0) && (place == 2u);
-                if (op == 1u) UT_CHECK(_UTWrite(0, _utOld.ver[0], &outcome));
-                else if (op == 2u)
-                {
-                    UT_CHECK(SSFFSRemove(&_utVol, "none", &outcome) &&
-                             (outcome == SSF_FS_OUTCOME_NOT_FOUND));
-                    outcome = SSF_FS_OUTCOME_OK;
-                }
-                else if (op == 3u)
-                {
-                    /* A read tells it only if it met the damage, and Stat then does too */
-                    UT_CHECK(SSFFSReadFile(&_utVol, _utName[1], _utBuf, sizeof(_utBuf), &len,
-                                           &outcome));
-                    UT_CHECK(outcome == (isInUse ? SSF_FS_OUTCOME_DEGRADED : SSF_FS_OUTCOME_OK));
-                    SSFFSStat(&_utVol, &stat);
-                    UT_CHECK(stat.isMatching != isInUse);
-                }
-                if ((op == 0) || (op == 3u)) UT_CHECK(SSFFSRepair(&_utVol, &outcome));
-                UT_CHECK(outcome == SSF_FS_OUTCOME_OK);
-                SSFFSStat(&_utVol, &stat);
-                UT_CHECK(stat.isMatching);
-                UT_CHECK(memcmp(_utMem, &_utMem[UT_HALF(2u)], UT_HALF(2u)) == 0);
-                UT_CHECK(SSFFSRepair(&_utVol, &outcome) && (outcome == SSF_FS_OUTCOME_UNCHANGED));
-                UT_CHECK(_UTHas(&_utOld));
-                SSFFSUnmount(&_utVol);
-            }
-        }
-    }
-    /* A copy that is damaged and one that does not read now: DEVICE, which may pass */
-    snprintf(_utWhere, sizeof(_utWhere), "late damage, then a failed read");
-    _UTDevice(2u, _utImage, 0);
-    UT_CHECK(_UTMount(&outcome));
-    at = _UTFileAt(&_utOld, 1u, 0) + 9u;
-    SSFFSSimFlipBit(&_utSim, at, 2u);
-    SSFFSSimReadFaultAt(&_utSim, UT_HALF(2u) + at, 0, SSF_FS_SIM_READ_FAULT_FAIL);
-    UT_CHECK((SSFFSReadFile(&_utVol, _utName[1], _utBuf, sizeof(_utBuf), &len, &outcome) ==
-              false) && (outcome == SSF_FS_OUTCOME_DEVICE) && (len == 0));
-    SSFFSSimDisarm(&_utSim);
-    UT_CHECK(SSFFSReadFile(&_utVol, _utName[1], _utBuf, sizeof(_utBuf), &len, &outcome) &&
-             (outcome == SSF_FS_OUTCOME_DEGRADED));
-    SSFFSUnmount(&_utVol);
-    /* A Repair cut after its first half: the same files under two directories do not match */
-    snprintf(_utWhere, sizeof(_utWhere), "Repair, first half only");
-    for (op = 0; op < 2u; op++)
-    {
-        _UTDevice(2u, _utImage, 0);
-        SSFFSSimFlipBit(&_utSim, UT_HALF(2u) + at, 2u);
-        UT_CHECK(_UTMount(&outcome) && (outcome == SSF_FS_OUTCOME_DEGRADED));
-        /* Both halves take the same ops: the cut is at the first op of the second */
-        if (op != 0) SSFFSSimCutAt(&_utSim, (uint32_t)(c.programs + c.erases) / 2u,
-                                   SSF_FS_SIM_CUT_CLEAN);
-        SSFFSSimResetCounters(&_utSim);
-        (void)SSFFSRepair(&_utVol, &outcome);
-        SSFFSSimGetCounters(&_utSim, &c);
-        SSFFSSimPowerOn(&_utSim);
-        SSFFSSimDisarm(&_utSim);
-        _UTRemount((op == 0) ? SSF_FS_OUTCOME_OK : SSF_FS_OUTCOME_DEGRADED);
-        UT_CHECK(_UTHas(&_utOld));
-        UT_CHECK(SSFFSRepair(&_utVol, &outcome) &&
-                 (outcome == ((op == 0) ? SSF_FS_OUTCOME_UNCHANGED : SSF_FS_OUTCOME_OK)));
-        SSFFSUnmount(&_utVol);
-    }
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* HT04: Mount takes half 1 and reads its directory twice; one bad read is never believed.      */
-/* --------------------------------------------------------------------------------------------- */
-static void _UTSecondHalfMounts(void)
-{
-    SSFFSOutcome_t outcome;
-    uint32_t used;
-    uint32_t at;
-    uint32_t nth;
-
-    for (used = UT_HALF(2u); (used > 0) && (_utImage[used - 1u] == 0xffu); used--) {}
-    for (at = 0; at < used; at += 3u * UT_STEP)
-    {
-        for (nth = 0; nth < 8u; nth++)
-        {
-            snprintf(_utWhere, sizeof(_utWhere), "half 1 Mount, bad read at %u nth %u",
-                     (unsigned int)at, (unsigned int)nth);
-            _UTDevice(2u, _utImage, 0);
-            /* A damaged file makes half 0 the worse one */
-            _utMem[_UTFileAt(&_utOld, 0, 0) + 7u] ^= 0x10u;
-            SSFFSSimReadFaultAt(&_utSim, UT_HALF(2u) + at, nth, (((at + nth) & 1u) != 0) ?
-                                SSF_FS_SIM_READ_FAULT_FLIP : SSF_FS_SIM_READ_FAULT_FAIL);
-            if (_UTMount(&outcome) == false)
-            {
-                UT_CHECK(outcome == SSF_FS_OUTCOME_DEVICE);
-                SSFFSSimDisarm(&_utSim);
-                UT_CHECK(_UTMount(&outcome));
-            }
-            SSFFSSimDisarm(&_utSim);
-            UT_CHECK(_UTHas(&_utOld));
-            _UTGoOn(_utOld);
-        }
-    }
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* HR03: the one half with a directory is taken, without its mark and with a damaged file.       */
-/* --------------------------------------------------------------------------------------------- */
-static void _UTLoneHalf(void)
-{
-    SSFFSOutcome_t outcome;
-    size_t len;
-
-    snprintf(_utWhere, sizeof(_utWhere), "lone half");
-    _UTDevice(2u, _utImage, 0);
-    _utMem[20] ^= 1u;
-    memset(&_utMem[UT_HALF(2u) + SSF_FS_MARK_OFFSET(3u)], 0xff, SSF_FS_PROGRAM_UNIT);
-    _utMem[_UTFileAt(&_utOld, 0, 1u) + 3u] ^= 4u;
-    UT_CHECK(_UTMount(&outcome) && (outcome == SSF_FS_OUTCOME_DEGRADED));
-    UT_CHECK((SSFFSReadFile(&_utVol, _utName[0], _utBuf, sizeof(_utBuf), &len, &outcome) ==
-              false) && (outcome == SSF_FS_OUTCOME_CORRUPT));
-    UT_CHECK(SSFFSReadFile(&_utVol, _utName[1], _utBuf, sizeof(_utBuf), &len, &outcome));
-    UT_CHECK(_UTWrite(0, _utOld.ver[0], &outcome) && (outcome == SSF_FS_OUTCOME_OK));
-    _UTRemount(SSF_FS_OUTCOME_OK);
-    UT_CHECK(_UTHas(&_utOld));
-    SSFFSUnmount(&_utVol);
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* HR05: with halves that do not match, a call with nothing to do repairs first, or says DEVICE. */
-/* --------------------------------------------------------------------------------------------- */
-static void _UTUnmatched(void)
-{
-    SSFFSOutcome_t outcome;
-    uint32_t h;
-    uint32_t op;
-    uint32_t isFail;
-    bool r;
-
-    for (h = 0; h < 2u; h++)
-    {
-        for (op = 0; op < 3u; op++)
-        {
-            for (isFail = 0; isFail < 2u; isFail++)
-            {
-                snprintf(_utWhere, sizeof(_utWhere), "unmatched half %u op %u fail %u",
-                         (unsigned int)h, (unsigned int)op, (unsigned int)isFail);
-                _UTDevice(2u, _utImage, 0);
-                SSFFSSimFlipBit(&_utSim, (h * UT_HALF(2u)) + 50u, 1u);
-                UT_CHECK(_UTMount(&outcome) && (outcome == SSF_FS_OUTCOME_DEGRADED));
-                if (isFail != 0) SSFFSSimFailKindAt(&_utSim, 0, SSF_FS_SIM_FAIL_CLEAN);
-                if (op == 0) r = _UTWrite(0, _utOld.ver[0], &outcome);
-                else if (op == 1u) r = SSFFSRemove(&_utVol, "none", &outcome);
-                else r = SSFFSRepair(&_utVol, &outcome);
-                SSFFSSimDisarm(&_utSim);
-                UT_CHECK(r == (isFail == 0));
-                if (isFail != 0) UT_CHECK(outcome == SSF_FS_OUTCOME_DEVICE);
-                else UT_CHECK(outcome == ((op == 1u) ? SSF_FS_OUTCOME_NOT_FOUND :
-                                                       SSF_FS_OUTCOME_OK));
-                UT_CHECK(_UTHas(&_utOld));
-                _UTRemount((isFail == 0) ? SSF_FS_OUTCOME_OK : SSF_FS_OUTCOME_DEGRADED);
-                _UTGoOn(_utOld);
-            }
-        }
-    }
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* HN04: a sector that never erases, or a unit that never programs, leaves every file readable.  */
-/* --------------------------------------------------------------------------------------------- */
-static void _UTBadForGood(void)
-{
-    UTState_t st;
-    SSFFSOutcome_t outcome;
-    uint32_t h;
-    uint32_t n;
-    uint32_t isUnit;
-
-    for (h = 0; h < 2u; h++)
-    {
-        for (isUnit = 0; isUnit < 2u; isUnit++)
-        {
-            snprintf(_utWhere, sizeof(_utWhere), "bad for good half %u unit %u", (unsigned int)h,
-                     (unsigned int)isUnit);
-            _UTDevice(2u, _utImage, 0);
-            st = _utOld;
-            if (isUnit != 0) UT_CHECK(SSFFSSimSetBadProgram(&_utSim, h * UT_HALF(2u)));
-            else UT_CHECK(SSFFSSimSetBadErase(&_utSim, h * UT_HALF(2u)));
-            UT_CHECK(_UTMount(&outcome) && (outcome == SSF_FS_OUTCOME_OK));
-            for (n = 0; n < 3u; n++)
-            {
-                /* Half 1 is written first, so only a fault in half 0 lets one change through */
-                if (_UTWrite(1u, 4u + n, &outcome))
-                {
-                    UT_CHECK((h == 0) && (n == 0) && (outcome == SSF_FS_OUTCOME_DEGRADED));
-                    st.ver[1] = (uint8_t)(4u + n);
-                }
-                else UT_CHECK(((h == 1u) || (n > 0)) && (outcome == SSF_FS_OUTCOME_DEVICE));
-                UT_CHECK(_UTHas(&st));
-                SSFFSUnmount(&_utVol);
-                UT_CHECK(_UTMount(&outcome) && _UTHas(&st));
-            }
-            SSFFSUnmount(&_utVol);
-        }
-    }
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* The first Format of a blank device cut anywhere: Mount says so or gives it, and never more.   */
+/* LA09: the first Format of a blank region, cut at each op: no volume, or the empty one.        */
 /* --------------------------------------------------------------------------------------------- */
 static void _UTFirstFormat(void)
 {
@@ -1152,7 +1135,7 @@ static void _UTFirstFormat(void)
         {
             snprintf(_utWhere, sizeof(_utWhere), "first Format cut at %u kind %d",
                      (unsigned int)cut, kind);
-            _UTDevice(2u, NULL, cut);
+            _UTDevice(SSF_FS_MIN_SECTORS, NULL, cut);
             SSFFSSimCutAt(&_utSim, cut, (SSFFSSimCut_t)kind);
             isDone = _UTFormat(&outcome) && (outcome == SSF_FS_OUTCOME_OK);
             SSFFSSimPowerOn(&_utSim);
@@ -1171,7 +1154,94 @@ static void _UTFirstFormat(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* HA10, HA11, HA15, HA16, HA22: outcomes, space to the byte, misuse, other builds, keys.        */
+/* LA11: the promise at its limits. A volume filled to what Stat says, with files of a sector    */
+/* and with files of every size, takes every change that does not grow it, and never FULL.       */
+/* --------------------------------------------------------------------------------------------- */
+#define UT_SPACE_FILES (SSF_MIN((uint32_t)SSF_FS_MAX_FILES, 12u))
+static void _UTPromise(uint16_t count, bool isMixed)
+{
+    static size_t lens[12];
+    static uint32_t vers[12];
+    char name[SSF_FS_NAME_MAX_LEN + 1u];
+    SSFFSOutcome_t outcome;
+    SSFFSStat_t stat;
+    size_t len;
+    uint32_t files;
+    uint32_t i;
+    uint32_t r;
+
+    snprintf(_utWhere, sizeof(_utWhere), "promise, %u sectors, mixed %d", (unsigned int)count,
+             (int)isMixed);
+    _utRandom = count + (uint32_t)isMixed;
+    _UTDevice(count, NULL, 0);
+    UT_CHECK(_UTFormat(&outcome) && _UTMount(&outcome));
+    /* New files of what Stat says fits, until nothing does */
+    for (files = 0; files < UT_SPACE_FILES; files++)
+    {
+        SSFFSStat(&_utVol, &stat);
+        if (stat.maxWriteBytes == 0) break;
+        lens[files] = stat.maxWriteBytes;
+        if (isMixed && ((files + 1u) < UT_SPACE_FILES))
+        { lens[files] = _UTRand((uint32_t)stat.maxWriteBytes + 1u) >> _UTRand(4u); }
+        vers[files] = 1u;
+        snprintf(name, sizeof(name), "f%u", (unsigned int)files);
+        _UTFill(files, 1u, _utData, lens[files]);
+        UT_CHECK(SSFFSWriteFile(&_utVol, name, _utData, lens[files], &outcome) &&
+                 (outcome == SSF_FS_OUTCOME_OK));
+    }
+    SSFFSStat(&_utVol, &stat);
+    UT_CHECK(stat.fileCount == files);
+    if (stat.maxWriteBytes == 0)
+    {
+        /* No room for a record header more is no room for that much more of a file; with a    */
+        /* limit of programs, for a program's share of a sector more                            */
+        len = lens[0] + SSF_FS_REC_HDR_SIZE + SSF_FS_ALIGN;
+#if SSF_FS_SECTOR_PROGRAMS != 0u
+        len += (SSF_FS_ROOM / SSF_FS_ROOM_PROGRAMS) + SSF_FS_WORK_BUF_SIZE;
+#endif
+        len = SSF_MIN(len, (size_t)UT_DATA_SIZE);
+        UT_CHECK((SSFFSWriteFile(&_utVol, "f0", _utData, len, &outcome) == false) &&
+                 (outcome == SSF_FS_OUTCOME_FULL));
+    }
+    /* Changes that do not grow a file: every one is made, whatever the order */
+    for (r = 0; r < (40u * (uint32_t)count); r++)
+    {
+        i = _UTRand(files);
+        snprintf(name, sizeof(name), "f%u", (unsigned int)i);
+        if (isMixed && (_UTRand(4u) == 0)) lens[i] -= _UTRand((uint32_t)lens[i] + 1u) / 4u;
+        vers[i]++;
+        _UTFill(i, vers[i], _utData, lens[i]);
+        /* A file of no bytes is what it was */
+        UT_CHECK(SSFFSWriteFile(&_utVol, name, _utData, lens[i], &outcome) &&
+                 (outcome == ((lens[i] == 0) ? SSF_FS_OUTCOME_UNCHANGED : SSF_FS_OUTCOME_OK)));
+        if ((r % 16u) == 0) _UTRemount();
+        /* And a new file of just what Stat says then fits, and goes again */
+        SSFFSStat(&_utVol, &stat);
+        if ((stat.maxWriteBytes != 0) && ((r % 8u) == 0))
+        {
+            _UTFill(99u, r, _utData, stat.maxWriteBytes);
+            UT_CHECK(SSFFSWriteFile(&_utVol, "new", _utData, stat.maxWriteBytes, &outcome) &&
+                     (outcome == SSF_FS_OUTCOME_OK));
+            UT_CHECK(SSFFSRemove(&_utVol, "new", &outcome) && (outcome == SSF_FS_OUTCOME_OK));
+        }
+    }
+    _UTRemount();
+    for (i = 0; i < files; i++)
+    {
+        snprintf(name, sizeof(name), "f%u", (unsigned int)i);
+        _UTFill(i, vers[i], _utData, lens[i]);
+        UT_CHECK(SSFFSReadFile(&_utVol, name, _utBuf, sizeof(_utBuf), &len, &outcome) &&
+                 (len == lens[i]) && (memcmp(_utBuf, _utData, len) == 0));
+        /* Remove works on a full volume */
+        UT_CHECK(SSFFSRemove(&_utVol, name, &outcome) && (outcome == SSF_FS_OUTCOME_OK));
+    }
+    SSFFSStat(&_utVol, &stat);
+    UT_CHECK((stat.fileCount == 0) && (stat.maxWriteBytes == SSF_FS_MAX_FILE_SIZE));
+    SSFFSUnmount(&_utVol);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* LT05: space to the byte, what FULL and TOO_MANY_FILES write, a file of one byte.              */
 /* --------------------------------------------------------------------------------------------- */
 static void _UTSpace(void)
 {
@@ -1183,107 +1253,86 @@ static void _UTSpace(void)
     size_t most;
     uint32_t i;
     uint32_t j;
+    uint32_t at;
     uint32_t differ;
     uint16_t count;
     uint8_t b;
 
-    for (count = 2u; count <= UT_SECTORS; count += 2u)
+    for (count = SSF_FS_MIN_SECTORS; count <= UT_SECTORS; count++)
     {
         snprintf(_utWhere, sizeof(_utWhere), "space, %u sectors", (unsigned int)count);
         _UTDevice(count, NULL, 0);
         UT_CHECK(_UTFormat(&outcome) && _UTMount(&outcome));
         SSFFSStat(&_utVol, &stat);
-        UT_CHECK((stat.totalBytes == UT_HALF(count)) && (stat.fileCount == 0) &&
-                 (stat.maxFiles == SSF_FS_MAX_FILES) && (stat.encrypted == _utIsKeyed) &&
-                 stat.isMatching && (stat.generation == 1u));
+        UT_CHECK((stat.totalBytes == ((((size_t)count - 2u) / 2u) * SSF_FS_ROOM)) &&
+                 (stat.fileCount == 0) && (stat.maxFiles == SSF_FS_MAX_FILES) &&
+                 (stat.encrypted == _utIsKeyed) && (stat.generation == 0));
         most = stat.maxWriteBytes;
-        UT_CHECK(most == (UT_HALF(count) - SSF_FS_FILES_OFFSET(1u)));
-        for (i = 0; i < UT_MEM_SIZE; i++) _utImage[i] = (uint8_t)((i * 13u) ^ (i >> 8));
+        UT_CHECK(most == SSF_FS_MAX_FILE_SIZE);
+        _UTFill(0, 0, _utData, sizeof(_utData));
         SSFFSSimResetCounters(&_utSim);
-        UT_CHECK((SSFFSWriteFile(&_utVol, "big", _utImage, most + 1u, &outcome) == false) &&
+        UT_CHECK((SSFFSWriteFile(&_utVol, "big", _utData, most + 1u, &outcome) == false) &&
                  (outcome == SSF_FS_OUTCOME_FULL));
-        UT_CHECK((SSFFSWriteFile(&_utVol, "big", _utImage, SIZE_MAX, &outcome) == false) &&
+        UT_CHECK((SSFFSWriteFile(&_utVol, "big", _utData, SIZE_MAX, &outcome) == false) &&
                  (outcome == SSF_FS_OUTCOME_FULL));
         SSFFSSimGetCounters(&_utSim, &c);
         UT_CHECK((c.programs == 0) && (c.erases == 0));
-        /* A file over several sectors, and a replace of it with no room to spare */
-        UT_CHECK(SSFFSWriteFile(&_utVol, "big", _utImage, most, &outcome));
-        /* Filled to its last byte it mounts */
-        _UTRemount(SSF_FS_OUTCOME_OK);
-        UT_CHECK(SSFFSReadFile(&_utVol, "big", _utBuf, sizeof(_utBuf), &len, &outcome) &&
-                 (len == most) && (memcmp(_utBuf, _utImage, len) == 0));
-        UT_CHECK(SSFFSWriteFile(&_utVol, "big", &_utImage[1], most - 1u, &outcome) &&
-                 (outcome == SSF_FS_OUTCOME_OK));
-        _UTRemount(SSF_FS_OUTCOME_OK);
-        UT_CHECK(SSFFSReadFile(&_utVol, "big", _utBuf, sizeof(_utBuf), &len, &outcome) &&
-                 (len == (most - 1u)) && (memcmp(_utBuf, &_utImage[1], len) == 0));
+        /* A file of a whole sector, and a replace of it */
+        UT_CHECK(SSFFSWriteFile(&_utVol, "big", _utData, most, &outcome));
         SSFFSStat(&_utVol, &stat);
-        UT_CHECK(stat.maxWriteBytes == 0);
-#if SSF_FS_MAX_FILES > 1u
-        UT_CHECK((SSFFSWriteFile(&_utVol, "x", _utImage, 0, &outcome) == false) &&
-                 (outcome == SSF_FS_OUTCOME_FULL));
-#endif
-        /* Remove works on a full volume */
+        UT_CHECK((stat.generation == 1u) && (stat.fileCount == 1u));
+        _UTRemount();
+        UT_CHECK(SSFFSReadFile(&_utVol, "big", _utBuf, sizeof(_utBuf), &len, &outcome) &&
+                 (len == most) && (memcmp(_utBuf, _utData, len) == 0));
+        UT_CHECK(SSFFSWriteFile(&_utVol, "big", &_utData[1], most - 1u, &outcome) &&
+                 (outcome == SSF_FS_OUTCOME_OK));
+        _UTRemount();
+        UT_CHECK(SSFFSReadFile(&_utVol, "big", _utBuf, sizeof(_utBuf), &len, &outcome) &&
+                 (len == (most - 1u)) && (memcmp(_utBuf, &_utData[1], len) == 0));
         UT_CHECK(SSFFSRemove(&_utVol, "big", &outcome) && (outcome == SSF_FS_OUTCOME_OK));
         UT_CHECK(SSFFSRemove(&_utVol, "big", &outcome) && (outcome == SSF_FS_OUTCOME_NOT_FOUND));
-        /* A file of one byte: zeros up to the program unit, and with a key not stored as it is */
+        /* A file of one byte: zeros up to the record boundary, and with a key not stored as is */
         differ = 0;
         for (i = 0; i < 4u; i++)
         {
             b = (uint8_t)(0x30u + i);
             UT_CHECK(SSFFSWriteFile(&_utVol, "o", &b, 1u, &outcome) &&
                      (outcome == SSF_FS_OUTCOME_OK));
-            if (_utMem[SSF_FS_FILES_OFFSET(1u)] != b) differ++;
-            for (j = 1u; j < SSF_FS_PROGRAM_UNIT; j++)
-            { UT_CHECK(_utMem[SSF_FS_FILES_OFFSET(1u) + j] == 0); }
-            _UTRemount(SSF_FS_OUTCOME_OK);
+            at = _UTRecordOf("o") + SSF_FS_REC_HDR_SIZE;
+            if (_utMem[at] != b) differ++;
+            for (j = 1u; j < SSF_FS_ALIGN; j++) UT_CHECK(_utMem[at + j] == 0);
+            _UTRemount();
             _utBuf[0] = 0;
             UT_CHECK(SSFFSReadFile(&_utVol, "o", _utBuf, 1u, &len, &outcome) && (len == 1u) &&
                      (_utBuf[0] == b));
         }
         UT_CHECK((differ != 0) == _utIsKeyed);
         UT_CHECK(SSFFSRemove(&_utVol, "o", &outcome) && (outcome == SSF_FS_OUTCOME_OK));
-        /* A second file of just what Stat says */
-#if SSF_FS_MAX_FILES > 1u
-        UT_CHECK(SSFFSWriteFile(&_utVol, "one", _utImage, 101u, &outcome));
-        SSFFSStat(&_utVol, &stat);
-        most = stat.maxWriteBytes;
-        UT_CHECK((SSFFSWriteFile(&_utVol, "two", _utImage, most + 1u, &outcome) == false) &&
-                 (outcome == SSF_FS_OUTCOME_FULL));
-        UT_CHECK(SSFFSWriteFile(&_utVol, "two", _utImage, most, &outcome));
-        UT_CHECK(SSFFSRemove(&_utVol, "two", NULL) && SSFFSRemove(&_utVol, "one", NULL));
-        /* Full to the byte beside a file of no bytes, which has room to be written again */
-        UT_CHECK(SSFFSWriteFile(&_utVol, "one", _utImage, 0, &outcome));
-        SSFFSStat(&_utVol, &stat);
-        UT_CHECK(SSFFSWriteFile(&_utVol, "two", _utImage, stat.maxWriteBytes, &outcome));
-        UT_CHECK(SSFFSWriteFile(&_utVol, "one", _utImage, 0, &outcome) &&
-                 (outcome == SSF_FS_OUTCOME_UNCHANGED));
-        _UTRemount(SSF_FS_OUTCOME_OK);
-        UT_CHECK(SSFFSRemove(&_utVol, "two", NULL) && SSFFSRemove(&_utVol, "one", NULL));
-#endif
-        /* As many files as the index holds */
+        /* As many files as the directory holds */
         for (i = 0; i < SSF_FS_MAX_FILES; i++)
         {
-            if (((i + 1u) * 64u) > (UT_HALF(count) / 2u)) break;
             snprintf(name, sizeof(name), "f%u", (unsigned int)i);
-            UT_CHECK(SSFFSWriteFile(&_utVol, name, _utImage, i % 9u, &outcome));
+            if (SSFFSWriteFile(&_utVol, name, _utData, i % 9u, &outcome) == false) break;
         }
         if (i == SSF_FS_MAX_FILES)
         {
-            UT_CHECK((SSFFSWriteFile(&_utVol, "more", _utImage, 1u, &outcome) == false) &&
+            SSFFSSimResetCounters(&_utSim);
+            UT_CHECK((SSFFSWriteFile(&_utVol, "more", _utData, 1u, &outcome) == false) &&
                      (outcome == SSF_FS_OUTCOME_TOO_MANY_FILES));
+            SSFFSSimGetCounters(&_utSim, &c);
+            UT_CHECK((c.programs == 0) && (c.erases == 0));
             SSFFSStat(&_utVol, &stat);
             UT_CHECK((stat.maxWriteBytes == 0) && (stat.fileCount == SSF_FS_MAX_FILES));
-            UT_CHECK(SSFFSWriteFile(&_utVol, "f0", _utImage, 20u, &outcome));
-            /* HA14: a full directory mounts, and gives up its first entry */
-            _UTRemount(SSF_FS_OUTCOME_OK);
+            UT_CHECK(SSFFSWriteFile(&_utVol, "f0", _utData, 20u, &outcome));
+            /* A full directory mounts, and gives up an entry */
+            _UTRemount();
             UT_CHECK(SSFFSRemove(&_utVol, "f0", &outcome) && (outcome == SSF_FS_OUTCOME_OK));
             if (SSF_FS_MAX_FILES > 1u)
             {
                 UT_CHECK(SSFFSReadFile(&_utVol, "f1", _utBuf, 1u, &len, &outcome) && (len == 1u) &&
-                         (_utBuf[0] == _utImage[0]));
+                         (_utBuf[0] == _utData[0]));
             }
-            _UTRemount(SSF_FS_OUTCOME_OK);
+            _UTRemount();
             SSFFSStat(&_utVol, &stat);
             UT_CHECK(stat.fileCount == (SSF_FS_MAX_FILES - 1u));
             for (i = 1u; i < SSF_FS_MAX_FILES; i++)
@@ -1292,13 +1341,19 @@ static void _UTSpace(void)
                 UT_CHECK(SSFFSSize(&_utVol, name, &len, NULL) && (len == (i % 9u)));
             }
         }
+        else UT_CHECK(outcome == SSF_FS_OUTCOME_FULL);
         SSFFSUnmount(&_utVol);
+        _UTPromise(count, false);
+        _UTPromise(count, true);
     }
 }
 
+/* --------------------------------------------------------------------------------------------- */
+/* LA10, LA19: what costs nothing, what a change costs, and the smaller outcomes.                */
+/* --------------------------------------------------------------------------------------------- */
 static void _UTCalls(void)
 {
-    UTState_t st = _utOld;
+    UTState_t st = _utOld[0];
     SSFFSOutcome_t outcome;
     SSFFSSimCounters_t c;
     char name[SSF_FS_NAME_MAX_LEN + 1u];
@@ -1306,9 +1361,10 @@ static void _UTCalls(void)
     uint32_t i;
 
     snprintf(_utWhere, sizeof(_utWhere), "calls");
-    _UTDevice(2u, _utImage, 0);
-    UT_CHECK(_UTMount(&outcome) && (outcome == SSF_FS_OUTCOME_OK) && _UTHas(&st));
-    /* HA10: no flash activity without a change, and none in Unmount */
+    _utShape = 0;
+    _UTStart(0);
+    UT_CHECK(_UTHas(&st));
+    /* LA10: no flash activity without a change, and none in Unmount */
     SSFFSSimResetCounters(&_utSim);
     for (i = 0; i < UT_FILES; i++)
     {
@@ -1316,26 +1372,49 @@ static void _UTCalls(void)
         { UT_CHECK(_UTWrite(i, st.ver[i], &outcome) && (outcome == SSF_FS_OUTCOME_UNCHANGED)); }
     }
     UT_CHECK(SSFFSRemove(&_utVol, "none", &outcome) && (outcome == SSF_FS_OUTCOME_NOT_FOUND));
-    UT_CHECK(SSFFSRepair(&_utVol, &outcome) && (outcome == SSF_FS_OUTCOME_UNCHANGED));
-    UT_CHECK(SSFFSRepair(&_utVol, NULL));
+    UT_CHECK(SSFFSRemove(&_utVol, "none", NULL));
     SSFFSSimGetCounters(&_utSim, &c);
     UT_CHECK((c.programs == 0) && (c.erases == 0));
-    /* Same length, one bit changed: not unchanged */
+    /* Same length, one bit changed: not unchanged. LA19: it costs its record */
     len = _UTData(0, 1u, _utBuf);
     _utBuf[len - 1u] ^= 1u;
     UT_CHECK(SSFFSWriteFile(&_utVol, _utName[0], _utBuf, len, &outcome) &&
              (outcome == SSF_FS_OUTCOME_OK));
-    UT_CHECK(_UTWrite(0, 1u, &outcome) && _UTHas(&st));
+    SSFFSSimGetCounters(&_utSim, &c);
+    UT_CHECK((c.programs == SSF_FS_REC_PROGRAMS(len)) && (c.erases == 0) &&
+             (c.bytesProgrammed == SSF_FS_REC_SIZE(len)));
+    UT_CHECK(_UTWrite(0, 1u, &outcome) && (outcome == SSF_FS_OUTCOME_OK) && _UTHas(&st));
+    UT_CHECK(SSFFSRemove(&_utVol, _utName[0], &outcome) && (outcome == SSF_FS_OUTCOME_OK));
+    UT_CHECK(_UTWrite(0, 1u, &outcome) && (outcome == SSF_FS_OUTCOME_OK) && _UTHas(&st));
+    /* LA19: Mount reads the data of the last record only: a read of the large file's data, */
+    /* which is not the last, would fail here, and none does                                  */
+    i = _UTRecordOf(_utName[UT_PAD]) + SSF_FS_REC_HDR_SIZE +
+        ((uint32_t)_UTData(UT_PAD, st.ver[UT_PAD], _utBuf) / 2u);
+    SSFFSUnmount(&_utVol);
+    SSFFSSimResetCounters(&_utSim);
+    SSFFSSimReadFaultAt(&_utSim, i, 0, SSF_FS_SIM_READ_FAULT_FAIL);
+    UT_CHECK(_UTMount(&outcome) && (outcome == SSF_FS_OUTCOME_OK));
+    SSFFSSimGetCounters(&_utSim, &c);
+    SSFFSSimDisarm(&_utSim);
+    UT_CHECK((c.readFaults == 0) && (c.bytesRead < UT_S));
+    UT_CHECK(_UTHas(&st));
     /* Buffer too small, by one and by all, and just right */
     memset(_utBuf, 0x55, 600u);
     UT_CHECK((SSFFSReadFile(&_utVol, _utName[0], _utBuf, 96u, &len, &outcome) == false) &&
              (outcome == SSF_FS_OUTCOME_BUF_TOO_SMALL) && (len == 97u) && (_utBuf[0] == 0x55u));
+    UT_CHECK((SSFFSReadFile(&_utVol, _utName[0], _utBuf, 0, &len, &outcome) == false) &&
+             (outcome == SSF_FS_OUTCOME_BUF_TOO_SMALL) && (len == 97u) && (_utBuf[0] == 0x55u));
     UT_CHECK(SSFFSReadFile(&_utVol, _utName[0], _utBuf, 97u, &len, &outcome) && (len == 97u) &&
              (_utBuf[97] == 0x55u));
-    /* ListNext from a name that is not there */
+    /* ListNext from a name that is not there, and past the last */
     strcpy(name, "a.zzz");
     UT_CHECK(SSFFSListNext(&_utVol, name, sizeof(name), NULL, NULL) &&
              (strcmp(name, _utName[1]) == 0));
+    strcpy(name, "zzz");
+    UT_CHECK((SSFFSListNext(&_utVol, name, sizeof(name), &len, &outcome) == false) &&
+             (outcome == SSF_FS_OUTCOME_NOT_FOUND) && (strcmp(name, "zzz") == 0));
+    UT_CHECK((SSFFSSize(&_utVol, "zzz", &len, &outcome) == false) && (len == 0) &&
+             (outcome == SSF_FS_OUTCOME_NOT_FOUND));
     SSFFSUnmount(&_utVol);
     for (i = 0; i < sizeof(_utVol); i++) UT_CHECK(((const uint8_t *)&_utVol)[i] == 0);
 }
@@ -1349,20 +1428,20 @@ static void _UTMisuse(void)
     size_t len;
 
     snprintf(_utWhere, sizeof(_utWhere), "misuse");
-    _UTDevice(4u, NULL, 0);
-    SSF_ASSERT_TEST(SSFFSFormat(NULL, 2u, NULL, 0, NULL, &outcome));
+    _UTDevice(UT_SECTORS, NULL, 0);
+    SSF_ASSERT_TEST(SSFFSFormat(NULL, 4u, NULL, 0, NULL, &outcome));
     SSF_ASSERT_TEST(SSFFSFormat(&_utSim, 0, NULL, 0, NULL, &outcome));
-    SSF_ASSERT_TEST(SSFFSFormat(&_utSim, 1u, NULL, 0, NULL, &outcome));
     SSF_ASSERT_TEST(SSFFSFormat(&_utSim, 3u, NULL, 0, NULL, &outcome));
-    SSF_ASSERT_TEST(SSFFSFormat(&_utSim, 6u, NULL, 0, NULL, &outcome));
-    SSF_ASSERT_TEST(SSFFSFormat(&_utSim, 2u, NULL, 1u, NULL, &outcome));
-    SSF_ASSERT_TEST(SSFFSFormat(&_utSim, 2u, _utKey, 31u, _utSalt, &outcome));
-    SSF_ASSERT_TEST(SSFFSFormat(&_utSim, 2u, _utKey, sizeof(_utKey), NULL, &outcome));
-    SSF_ASSERT_TEST(SSFFSFormat(&_utSim, 2u, NULL, 0, _utSalt, &outcome));
-    SSF_ASSERT_TEST(SSFFSMount(NULL, &_utSim, 2u, NULL, 0, &outcome));
-    SSF_ASSERT_TEST(SSFFSMount(&_utVol, NULL, 2u, NULL, 0, &outcome));
+    SSF_ASSERT_TEST(SSFFSFormat(&_utSim, UT_SECTORS + 1u, NULL, 0, NULL, &outcome));
+    SSF_ASSERT_TEST(SSFFSFormat(&_utSim, 4u, NULL, 1u, NULL, &outcome));
+    SSF_ASSERT_TEST(SSFFSFormat(&_utSim, 4u, _utKey, 31u, _utSalt, &outcome));
+    SSF_ASSERT_TEST(SSFFSFormat(&_utSim, 4u, _utKey, sizeof(_utKey), NULL, &outcome));
+    SSF_ASSERT_TEST(SSFFSFormat(&_utSim, 4u, NULL, 0, _utSalt, &outcome));
+    SSF_ASSERT_TEST(SSFFSMount(NULL, &_utSim, 4u, NULL, 0, &outcome));
+    SSF_ASSERT_TEST(SSFFSMount(&_utVol, NULL, 4u, NULL, 0, &outcome));
     SSF_ASSERT_TEST(SSFFSMount(&_utVol, &_utSim, 3u, NULL, 0, &outcome));
-    SSF_ASSERT_TEST(SSFFSMount(&_utVol, &_utSim, 2u, _utKey, 16u, &outcome));
+    SSF_ASSERT_TEST(SSFFSMount(&_utVol, &_utSim, UT_SECTORS + 1u, NULL, 0, &outcome));
+    SSF_ASSERT_TEST(SSFFSMount(&_utVol, &_utSim, 4u, NULL, 32u, &outcome));
     /* Not mounted */
     SSF_ASSERT_TEST(SSFFSUnmount(&_utVol));
     SSF_ASSERT_TEST(SSFFSStat(&_utVol, &stat));
@@ -1371,10 +1450,11 @@ static void _UTMisuse(void)
     SSF_ASSERT_TEST(SSFFSSize(&_utVol, "a", &len, &outcome));
     SSF_ASSERT_TEST(SSFFSRemove(&_utVol, "a", &outcome));
     SSF_ASSERT_TEST(SSFFSListNext(&_utVol, name, sizeof(name), &len, &outcome));
-    SSF_ASSERT_TEST(SSFFSRepair(&_utVol, &outcome));
-    _utSectors = 2u;
+    /* A region of an odd number of sectors is one as well */
+    _utSectors = 5u;
+    _utIsKeyed = false;
     UT_CHECK(_UTFormat(&outcome) && _UTMount(&outcome));
-    SSF_ASSERT_TEST(SSFFSMount(&_utVol, &_utSim, 2u, NULL, 0, &outcome));
+    SSF_ASSERT_TEST(SSFFSMount(&_utVol, &_utSim, 5u, NULL, 0, &outcome));
     SSF_ASSERT_TEST(SSFFSUnmount(NULL));
     SSF_ASSERT_TEST(SSFFSStat(NULL, &stat));
     SSF_ASSERT_TEST(SSFFSStat(&_utVol, NULL));
@@ -1389,7 +1469,7 @@ static void _UTMisuse(void)
     SSF_ASSERT_TEST(SSFFSWriteFile(&_utVol, "a", NULL, 1u, &outcome));
     SSF_ASSERT_TEST(SSFFSSize(NULL, "a", &len, &outcome));
     SSF_ASSERT_TEST(SSFFSSize(&_utVol, "a b", &len, &outcome));
-    /* HA16: the characters beside each range of a name's are not in it, and its ends are */
+    /* LA16: the characters beside each range of a name's are not in it, and its ends are */
     SSF_ASSERT_TEST(SSFFSSize(&_utVol, "@", &len, &outcome));
     SSF_ASSERT_TEST(SSFFSSize(&_utVol, "[", &len, &outcome));
     SSF_ASSERT_TEST(SSFFSSize(&_utVol, "`", &len, &outcome));
@@ -1398,352 +1478,145 @@ static void _UTMisuse(void)
     SSF_ASSERT_TEST(SSFFSSize(&_utVol, ":", &len, &outcome));
     UT_CHECK((SSFFSSize(&_utVol, "AZaz09._-", &len, &outcome) == false) &&
              (outcome == SSF_FS_OUTCOME_NOT_FOUND));
+    UT_CHECK((SSFFSSize(&_utVol, "0123456789abcde", &len, &outcome) == false) &&
+             (outcome == SSF_FS_OUTCOME_NOT_FOUND));
     SSF_ASSERT_TEST(SSFFSSize(&_utVol, "a", NULL, &outcome));
     SSF_ASSERT_TEST(SSFFSRemove(NULL, "a", &outcome));
     SSF_ASSERT_TEST(SSFFSRemove(&_utVol, "", &outcome));
     SSF_ASSERT_TEST(SSFFSListNext(NULL, name, sizeof(name), &len, &outcome));
     SSF_ASSERT_TEST(SSFFSListNext(&_utVol, NULL, sizeof(name), &len, &outcome));
     SSF_ASSERT_TEST(SSFFSListNext(&_utVol, name, sizeof(name) - 1u, &len, &outcome));
-    SSF_ASSERT_TEST(SSFFSRepair(NULL, &outcome));
+    strcpy(name, "a b");
+    SSF_ASSERT_TEST(SSFFSListNext(&_utVol, name, sizeof(name), &len, &outcome));
     SSFFSUnmount(&_utVol);
 }
 
-/* --------------------------------------------------------------------------------------------- */
-/* Gives the directory at offset at of _utMem the CRC its bytes have now.                        */
-/* --------------------------------------------------------------------------------------------- */
-static void _UTFixCRC(uint32_t at)
+static void _UTPut32(uint8_t *bufOut, uint32_t value)
 {
-    uint32_t size = SSF_FS_DIR_SIZE((uint32_t)_utMem[at + 14u] + ((uint32_t)_utMem[at + 15u] << 8));
-    uint32_t crc;
     uint8_t i;
 
-    if (size > SSF_FS_SECTOR_SIZE) return;
-    crc = SSFCRC32(&_utMem[at], size - 4u, SSF_CRC32_INITIAL);
-    for (i = 0; i < 4u; i++) _utMem[at + (size - 4u) + i] = (uint8_t)(crc >> (8u * i));
+    for (i = 0; i < 4u; i++) bufOut[i] = (uint8_t)(value >> (8u * i));
 }
 
+static uint32_t _UTGet32(const uint8_t *buf)
+{
+    return (uint32_t)buf[0] | ((uint32_t)buf[1] << 8) | ((uint32_t)buf[2] << 16) |
+           ((uint32_t)buf[3] << 24);
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Gives the header of sector s of _utMem the CRCs that it and its directory have now, in both   */
+/* copies. Not its CMAC: that takes the key.                                                     */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTFixSec(uint32_t s)
+{
+    uint8_t *h = &_utMem[s * UT_S];
+    uint32_t count = (uint32_t)h[24] | ((uint32_t)h[25] << 8);
+
+    if (count <= SSF_FS_MAX_FILES)
+    {
+        _UTPut32(&h[52], SSFCRC32(&h[SSF_FS_SEC_HDRS_SIZE], count * SSF_FS_DIR_ENTRY_SIZE,
+                                  SSF_CRC32_INITIAL));
+    }
+    _UTPut32(&h[76], SSFCRC32(h, 76u, SSF_CRC32_INITIAL));
+    memcpy(&h[SSF_FS_SEC_HDR_SIZE], h, SSF_FS_SEC_HDR_SIZE);
+}
+
+/* Gives the record header at at of _utMem the CRC its bytes have now */
+static void _UTFixRec(uint32_t at)
+{
+    _UTPut32(&_utMem[at + 48u], SSFCRC32(&_utMem[at], 48u, SSF_CRC32_INITIAL));
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* LA15: a volume of another build is MISMATCH, and nothing is written.                          */
+/* --------------------------------------------------------------------------------------------- */
 static void _UTOtherBuilds(void)
 {
-    /* Header byte, bit, and what Mount says when both halves have it changed */
+    /* Header byte, bit, and what Mount says when both copies have it changed */
     static const struct { uint8_t at; uint8_t bit; SSFFSOutcome_t outcome; } row[] =
     {
         { 0, 0x01u, SSF_FS_OUTCOME_NOT_FORMATTED }, { 4u, 0x02u, SSF_FS_OUTCOME_MISMATCH },
-        { 5u, 0x02u, SSF_FS_OUTCOME_MISMATCH },        /* A flag this version does not know */
-        { 6u, 0x40u, SSF_FS_OUTCOME_MISMATCH }, { 7u, 0x10u, SSF_FS_OUTCOME_MISMATCH },
-        { 10u, 0x04u, SSF_FS_OUTCOME_MISMATCH }, { 12u, 0x04u, SSF_FS_OUTCOME_MISMATCH },
-#if (SSF_FS_MAX_FILES < 64u) && (SSF_FS_SECTOR_SIZE >= 4096u)
-        { 14u, 0x40u, SSF_FS_OUTCOME_TOO_MANY_FILES },
-#endif
-        { 15u, 0x80u, SSF_FS_OUTCOME_NOT_FORMATTED }   /* More than fit a half: no directory */
+        { 5u, 0x20u, SSF_FS_OUTCOME_MISMATCH }, { 6u, 0x10u, SSF_FS_OUTCOME_MISMATCH },
+        { 7u, 0x01u, SSF_FS_OUTCOME_MISMATCH }, { 9u, 0x04u, SSF_FS_OUTCOME_MISMATCH },
+        { 12u, 0x01u, SSF_FS_OUTCOME_MISMATCH }, { 14u, 0x40u, SSF_FS_OUTCOME_MISMATCH }
     };
     SSFFSOutcome_t outcome;
     uint32_t i;
-    uint32_t h;
+    uint32_t both;
 
+    _utShape = 0;
+    UT_CHECK(_utHead[0] == 0);
     for (i = 0; i < (sizeof(row) / sizeof(row[0])); i++)
     {
         snprintf(_utWhere, sizeof(_utWhere), "other build, row %u", (unsigned int)i);
-        for (h = 0; h < 3u; h++)
+        for (both = 0; both < 2u; both++)
         {
-            _UTDevice(2u, _utImage, 0);
-            if (h != 1u) { _utMem[row[i].at] ^= row[i].bit; _UTFixCRC(0); }
-            if (h != 0)
+            _UTDevice(UT_SECTORS, _utImage[0], 0);
+            memcpy(_utBefore, _utMem, SSF_FS_SEC_HDRS_SIZE);
+            _utMem[row[i].at] ^= row[i].bit;
+            _UTFixSec(0);
+            /* In one copy only it is damage, and the other serves */
+            if (both == 0)
             {
-                _utMem[UT_HALF(2u) + row[i].at] ^= row[i].bit;
-                _UTFixCRC(UT_HALF(2u));
-            }
-            /* In one half only it is damage, and the other serves */
-            if (h != 2u)
-            {
-                UT_CHECK(_UTMount(&outcome) && (outcome == SSF_FS_OUTCOME_DEGRADED) &&
-                         _UTHas(&_utOld));
+                memcpy(&_utMem[SSF_FS_SEC_HDR_SIZE], _utBefore, SSF_FS_SEC_HDR_SIZE);
+                UT_CHECK(_UTMount(&outcome) && (outcome == SSF_FS_OUTCOME_OK) &&
+                         _UTHas(&_utOld[0]));
                 SSFFSUnmount(&_utVol);
             }
             else UT_CHECK((_UTMount(&outcome) == false) && (outcome == row[i].outcome));
         }
     }
-    _UTDevice(2u, NULL, 0);
+    _UTDevice(UT_SECTORS, NULL, 0);
     UT_CHECK((_UTMount(&outcome) == false) && (outcome == SSF_FS_OUTCOME_NOT_FORMATTED));
-    /* Without its CRC a directory says nothing of the build: a cut first Format leaves that */
-    _UTDevice(2u, _utImage, 0);
+    /* Without its CRC a header says nothing of the build */
+    _UTDevice(UT_SECTORS, _utImage[0], 0);
     _utMem[4] ^= 0x02u;
-    _utMem[UT_HALF(2u) + 4u] ^= 0x02u;
+    _utMem[SSF_FS_SEC_HDR_SIZE + 4u] ^= 0x02u;
     UT_CHECK((_UTMount(&outcome) == false) && (outcome == SSF_FS_OUTCOME_NOT_FORMATTED));
     /* A Mount of fewer sectors than Format had */
-    _UTDevice(4u, NULL, 0);
-    UT_CHECK(_UTFormat(&outcome));
-    _utSectors = 2u;
+    _UTDevice(UT_SECTORS, _utImage[0], 0);
+    _utSectors = UT_SECTORS - 1u;
     UT_CHECK((_UTMount(&outcome) == false) && (outcome == SSF_FS_OUTCOME_MISMATCH));
+    /* A key for a volume that has none, and none for one that has */
+    _UTDevice(UT_SECTORS, _utImage[0], 0);
+    UT_CHECK((_UTMountKey(_utIsKeyed ? NULL : _utKey, &outcome) == false) &&
+             (outcome == (SSF_FS_ENABLE_ENCRYPTION ? SSF_FS_OUTCOME_KEY : SSF_FS_OUTCOME_KEY)));
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* HA14, HA15: directories no Format or change makes, with good CRCs; what one half says.       */
+/* LR10, LN09: the sequence ends. The last changes are made, then FULL; what is there stays.      */
 /* --------------------------------------------------------------------------------------------- */
-static void _UTForged(void)
+static void _UTSequenceEnd(void)
 {
+    /* Image 0 is an unencrypted volume */
+    UTState_t st = _utOld[0];
     SSFFSOutcome_t outcome;
     SSFFSStat_t stat;
-    char name[SSF_FS_NAME_MAX_LEN + 1u];
-    uint32_t count;
-    uint32_t h;
-    uint32_t i;
-    uint32_t at;
 
-    snprintf(_utWhere, sizeof(_utWhere), "forged");
-    /* The most entries whose directory fits a half, when the files would start past its end */
-    for (count = 0; SSF_FS_DIR_SIZE(count + 1u) <= UT_HALF(2u); count++) {}
-    if ((count <= SSF_FS_MAX_FILES) && (SSF_FS_FILES_OFFSET(count) > UT_HALF(2u)))
-    {
-        _UTDevice(2u, NULL, 0);
-        UT_CHECK(_UTFormat(&outcome));
-        for (h = 0; h < 2u; h++)
-        {
-            at = h * UT_HALF(2u);
-            _utMem[at + 14u] = (uint8_t)count;
-            _utMem[at + 15u] = (uint8_t)(count >> 8);
-            memset(&_utMem[at + SSF_FS_HEADER_SIZE], 0,
-                   SSF_FS_DIR_SIZE(count) - SSF_FS_HEADER_SIZE);
-            for (i = 0; i < count; i++)
-            {
-                snprintf((char *)&_utMem[at + SSF_FS_HEADER_SIZE + (i * SSF_FS_ENTRY_SIZE)],
-                         SSF_FS_NAME_MAX_LEN, "n%05u", (unsigned int)i);
-            }
-            _UTFixCRC(at);
-        }
-        UT_CHECK((_UTMount(&outcome) == false) && (outcome == SSF_FS_OUTCOME_NOT_FORMATTED));
-    }
-#if SSF_FS_MAX_FILES > 1u
-    /* The same name twice */
-    _UTDevice(2u, NULL, 0);
-    UT_CHECK(_UTFormat(&outcome) && _UTMount(&outcome));
-    UT_CHECK(SSFFSWriteFile(&_utVol, "a", _utBuf, 0, &outcome));
-    UT_CHECK(SSFFSWriteFile(&_utVol, "b", _utBuf, 0, &outcome));
+    snprintf(_utWhere, sizeof(_utWhere), "sequence end");
+    _UTDevice(UT_SECTORS, _utImage[0], 0);
+    _UTPut32(&_utMem[20], 0xfffffffdul);
+    _UTFixSec(0);
+    UT_CHECK(_UTMount(&outcome) && _UTHas(&st));
+    st.ver[1] = 7u;
+    UT_CHECK(_UTWrite(1u, 7u, &outcome) && (outcome == SSF_FS_OUTCOME_OK));
+    st.ver[0] = 0;
+    UT_CHECK(SSFFSRemove(&_utVol, _utName[0], &outcome) && (outcome == SSF_FS_OUTCOME_OK));
+    SSFFSStat(&_utVol, &stat);
+    UT_CHECK((stat.generation == 0xfffffffful) && (stat.maxWriteBytes == 0));
+    UT_CHECK((_UTWrite(1u, 8u, &outcome) == false) && (outcome == SSF_FS_OUTCOME_FULL));
+    UT_CHECK((SSFFSRemove(&_utVol, _utName[1], &outcome) == false) &&
+             (outcome == SSF_FS_OUTCOME_FULL));
+    UT_CHECK(_UTWrite(1u, 7u, &outcome) && (outcome == SSF_FS_OUTCOME_UNCHANGED));
+    UT_CHECK(_UTHas(&st));
+    _UTRemount();
+    UT_CHECK(_UTHas(&st));
     SSFFSUnmount(&_utVol);
-    for (h = 0; h < 2u; h++)
-    {
-        at = h * UT_HALF(2u);
-        UT_CHECK(_utMem[at + SSF_FS_HEADER_SIZE + SSF_FS_ENTRY_SIZE] == (uint8_t)'b');
-        _utMem[at + SSF_FS_HEADER_SIZE + SSF_FS_ENTRY_SIZE] = (uint8_t)'a';
-        _UTFixCRC(at);
-    }
-    UT_CHECK((_UTMount(&outcome) == false) && (outcome == SSF_FS_OUTCOME_NOT_FORMATTED));
-#endif
-    /* Half 1 alone has a reason that is not NOT_FORMATTED: it is the one told */
-    _UTDevice(2u, NULL, 0);
-    UT_CHECK(_UTFormat(&outcome));
-    memset(_utMem, 0xff, UT_HALF(2u));
-    _utMem[UT_HALF(2u) + 4u] ^= 0x02u;
-    _UTFixCRC(UT_HALF(2u));
-    UT_CHECK((_UTMount(&outcome) == false) && (outcome == SSF_FS_OUTCOME_MISMATCH));
-    /* One half that does not read beside a blank one: a cut first Format leaves that */
-    _UTDevice(2u, NULL, 0);
-    SSFFSSimReadFaultAt(&_utSim, 0, 0, SSF_FS_SIM_READ_FAULT_FAIL);
-    UT_CHECK((_UTMount(&outcome) == false) && (outcome == SSF_FS_OUTCOME_NOT_FORMATTED));
-    SSFFSSimDisarm(&_utSim);
-    /* Files of no bytes until no more fit: where that fills the half to the byte, it mounts */
-    if (SSF_FS_SECTOR_SIZE <= 4096u)
-    {
-        _UTDevice(2u, NULL, 0);
-        UT_CHECK(_UTFormat(&outcome) && _UTMount(&outcome));
-        for (i = 0; i <= SSF_FS_MAX_FILES; i++)
-        {
-            snprintf(name, sizeof(name), "n%05u", (unsigned int)i);
-            if (SSFFSWriteFile(&_utVol, name, _utBuf, 0, &outcome) == false) break;
-        }
-        UT_CHECK((outcome == SSF_FS_OUTCOME_FULL) || (outcome == SSF_FS_OUTCOME_TOO_MANY_FILES));
-        _UTRemount(SSF_FS_OUTCOME_OK);
-        SSFFSStat(&_utVol, &stat);
-        UT_CHECK(stat.fileCount == i);
-        SSFFSUnmount(&_utVol);
-    }
-}
-
-#if SSF_FS_ENABLE_ENCRYPTION == 1
-static bool _UTMountKey(const uint8_t *keyOpt, SSFFSOutcome_t *outcomeOut)
-{
-    return SSFFSMount(&_utVol, &_utSim, _utSectors, keyOpt, (keyOpt != NULL) ? 32u : 0,
-                      outcomeOut);
-}
-
-static void _UTKeys(void)
-{
-    /* _utImage is a keyed volume */
-    static uint8_t plain[512];
-    SSFFSOutcome_t outcome;
-    uint32_t cut;
-    uint32_t at;
-    size_t len;
-    bool isDone = false;
-
-    snprintf(_utWhere, sizeof(_utWhere), "keys");
-    _UTDevice(2u, _utImage, 0);
-    UT_CHECK((_UTMountKey(NULL, &outcome) == false) && (outcome == SSF_FS_OUTCOME_KEY));
-    UT_CHECK((_UTMountKey(_utKey2, &outcome) == false) && (outcome == SSF_FS_OUTCOME_KEY));
-    /* HA19: no run of a file's plain bytes is on flash */
-    len = _UTData(0, 1u, plain);
-    for (at = 0; (at + 16u) < (UT_HALF(2u) * 2u); at++)
-    { UT_CHECK(memcmp(&_utMem[at], plain, 16u) != 0); }
-
-    /* HA20: a directory changed by someone without the key, in one half and in both */
-    _utMem[44u + 16u] ^= 1u;
-    _UTFixCRC(0);
-    UT_CHECK(_UTMountKey(_utKey, &outcome) && (outcome == SSF_FS_OUTCOME_DEGRADED) &&
-             _UTHas(&_utOld));
-    SSFFSUnmount(&_utVol);
-    _utMem[UT_HALF(2u) + 44u + 16u] ^= 1u;
-    _UTFixCRC(UT_HALF(2u));
-    UT_CHECK((_UTMountKey(_utKey, &outcome) == false) && (outcome == SSF_FS_OUTCOME_KEY));
-
-    /* HA21: content changed so that its CRC still holds: bits spread as the CRC's polynomial */
-    _UTDevice(2u, _utImage, 0);
-    for (at = 0; at < 2u; at++)
-    {
-        uint32_t i;
-        uint32_t to = _UTFileAt(&_utOld, 0, at) + 8u;
-        uint64_t v = ((uint64_t)0xedb88320ull << 1) | 1u;
-
-        for (i = 0; i < 5u; i++) _utMem[to + i] ^= (uint8_t)(v >> (8u * i));
-    }
-    UT_CHECK(_UTMountKey(_utKey, &outcome) && (outcome == SSF_FS_OUTCOME_OK));
-    memset(_utBuf, 0x55, 600u);
-    UT_CHECK((SSFFSReadFile(&_utVol, _utName[0], _utBuf, 600u, &len, &outcome) == false) &&
-             (outcome == SSF_FS_OUTCOME_AUTH_FAIL) && (len == 0));
-    for (at = 0; at < 97u; at++) UT_CHECK(_utBuf[at] == 0);
-    SSFFSUnmount(&_utVol);
-    /* One copy forged that way and the other damaged: the forgery is what is told */
-    _UTDevice(2u, _utImage, 0);
-    _utMem[_UTFileAt(&_utOld, 0, 0) + 8u] ^= 1u;
-    for (at = 0; at < 5u; at++)
-    {
-        _utMem[_UTFileAt(&_utOld, 0, 1u) + 8u + at] ^=
-            (uint8_t)((((uint64_t)0xedb88320ull << 1) | 1u) >> (8u * at));
-    }
-    UT_CHECK(_UTMountKey(_utKey, &outcome) && (outcome == SSF_FS_OUTCOME_DEGRADED));
-    UT_CHECK((SSFFSReadFile(&_utVol, _utName[0], _utBuf, 600u, &len, &outcome) == false) &&
-             (outcome == SSF_FS_OUTCOME_AUTH_FAIL));
-    SSFFSUnmount(&_utVol);
-
-    /* HA09, HA22: Format to another key, or to none, cut at every op: one volume or the other, */
-    /* each with its own key, and the old key says KEY once the new one is made                 */
-    for (at = 0; at < 2u; at++)
-    {
-        isDone = false;
-        for (cut = 0; isDone == false; cut += UT_STEP)
-        {
-            const uint8_t *key = (at == 0) ? _utKey2 : NULL;
-            bool isOld;
-            bool isNew;
-
-            snprintf(_utWhere, sizeof(_utWhere), "Format to key %u cut at %u", (unsigned int)at,
-                     (unsigned int)cut);
-            _UTDevice(2u, _utImage, cut);
-            SSFFSSimCutAt(&_utSim, cut, SSF_FS_SIM_CUT_TORN);
-            isDone = SSFFSFormat(&_utSim, 2u, key, (key != NULL) ? 32u : 0,
-                                 (key != NULL) ? _utSalt : NULL, &outcome) &&
-                     (outcome == SSF_FS_OUTCOME_OK);
-            SSFFSSimPowerOn(&_utSim);
-            SSFFSSimDisarm(&_utSim);
-            isOld = _UTMountKey(_utKey, &outcome);
-            if (isOld) { UT_CHECK(_UTHas(&_utOld)); SSFFSUnmount(&_utVol); }
-            else UT_CHECK(outcome == SSF_FS_OUTCOME_KEY);
-            isNew = _UTMountKey(key, &outcome);
-            if (isNew) SSFFSUnmount(&_utVol);
-            else UT_CHECK(outcome == SSF_FS_OUTCOME_KEY);
-            UT_CHECK((isOld != isNew) && ((isDone == false) || isNew));
-        }
-    }
-    /* HR09: the new volume is the one from its first half on, whatever key the old one has */
-    for (at = 0; at < 2u; at++)
-    {
-        const uint8_t *key = (at == 0) ? _utKey2 : NULL;
-        SSFFSSimCounters_t c;
-        SSFFSStat_t stat;
-
-        snprintf(_utWhere, sizeof(_utWhere), "Format to key %u, first half only",
-                 (unsigned int)at);
-        _UTDevice(2u, _utImage, 0);
-        UT_CHECK(SSFFSFormat(&_utSim, 2u, key, (key != NULL) ? 32u : 0,
-                             (key != NULL) ? _utSalt : NULL, &outcome));
-        SSFFSSimGetCounters(&_utSim, &c);
-        _UTDevice(2u, _utImage, 0);
-        /* Both halves take the same ops: the cut is at the first op of the second */
-        SSFFSSimCutAt(&_utSim, (uint32_t)(c.programs + c.erases) / 2u, SSF_FS_SIM_CUT_CLEAN);
-        (void)SSFFSFormat(&_utSim, 2u, key, (key != NULL) ? 32u : 0,
-                          (key != NULL) ? _utSalt : NULL, &outcome);
-        SSFFSSimPowerOn(&_utSim);
-        SSFFSSimDisarm(&_utSim);
-        UT_CHECK((_UTMountKey(_utKey, &outcome) == false) && (outcome == SSF_FS_OUTCOME_KEY));
-        UT_CHECK(_UTMountKey(key, &outcome) && (outcome == SSF_FS_OUTCOME_DEGRADED));
-        SSFFSStat(&_utVol, &stat);
-        UT_CHECK(stat.fileCount == 0);
-        SSFFSUnmount(&_utVol);
-    }
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* HT07: the bytes of an encrypted volume are those an independent implementation gives.          */
-/* --------------------------------------------------------------------------------------------- */
-static void _UTOracle(void)
-{
-#if (FS_ORACLE_HAS == 1u) && (SSF_FS_MAX_FILES >= 2u)
-    SSFFSOutcome_t outcome;
-    uint32_t h;
-
-    snprintf(_utWhere, sizeof(_utWhere), "oracle");
-    _UTDevice(2u, NULL, 0);
-    UT_CHECK(_UTFormat(&outcome) && _UTMount(&outcome));
-    UT_CHECK(SSFFSWriteFile(&_utVol, "b", _utBuf, 0, NULL));
-    UT_CHECK(SSFFSWriteFile(&_utVol, "a.cfg", (const uint8_t *)"hello", 5u, NULL));
-    SSFFSUnmount(&_utVol);
-    for (h = 0; h < 2u; h++)
-    {
-        const uint8_t *half = &_utMem[h * UT_HALF(2u)];
-
-        UT_CHECK(memcmp(half, _fsOracleDir, sizeof(_fsOracleDir)) == 0);
-        UT_CHECK(half[SSF_FS_MARK_OFFSET(2u)] == 0);
-        UT_CHECK(memcmp(&half[SSF_FS_FILES_OFFSET(2u)], _fsOracleFile,
-                        sizeof(_fsOracleFile)) == 0);
-    }
-#endif
-}
-#endif /* SSF_FS_ENABLE_ENCRYPTION */
-
-/* --------------------------------------------------------------------------------------------- */
-/* HR08: the generation wraps, and a cut change over the wrap still gives the newer half.        */
-/* --------------------------------------------------------------------------------------------- */
-static void _UTWrap(void)
-{
-    /* _utImage is an unencrypted volume */
-    UTState_t st;
-    SSFFSOutcome_t outcome;
-    uint32_t cut;
-    uint32_t h;
-    bool isDone = false;
-
-    for (cut = 0; isDone == false; cut += UT_STEP)
-    {
-        snprintf(_utWhere, sizeof(_utWhere), "wrap, cut at %u", (unsigned int)cut);
-        _UTDevice(2u, _utImage, cut);
-        for (h = 0; h < 2u; h++)
-        {
-            memset(&_utMem[(h * UT_HALF(2u)) + 16u], 0xff, 4u);
-            _UTFixCRC(h * UT_HALF(2u));
-        }
-        UT_CHECK(_UTMount(&outcome) && (outcome == SSF_FS_OUTCOME_OK));
-        st = _utOld;
-        SSFFSSimCutAt(&_utSim, cut, SSF_FS_SIM_CUT_CLEAN);
-        isDone = _UTRun(UT_OP_REPLACE, &st, &outcome) && (outcome == SSF_FS_OUTCOME_OK);
-        if (isDone) UT_CHECK(_utVol.generation == 0);
-        SSFFSSimPowerOn(&_utSim);
-        SSFFSSimDisarm(&_utSim);
-        SSFFSUnmount(&_utVol);
-        UT_CHECK(_UTMount(&outcome) && _UTHas(&st));
-        _UTGoOn(st);
-    }
-}
-
-/* --------------------------------------------------------------------------------------------- */
-/* HT06: crafted and random images. Any outcome will do; what is read must fit the volume.       */
+/* LT06: crafted and random images. Any outcome will do; what is read must fit the volume.       */
 /* --------------------------------------------------------------------------------------------- */
 static void _UTCrafted(uint32_t rounds)
 {
@@ -1756,44 +1629,281 @@ static void _UTCrafted(uint32_t rounds)
     uint32_t i;
     uint32_t n;
     uint32_t at;
+    uint32_t s;
+    uint32_t sector;
     uint32_t mounted = 0;
 
     for (r = 0; r < rounds; r++)
     {
         snprintf(_utWhere, sizeof(_utWhere), "crafted round %u", (unsigned int)r);
         _utRandom = r;
-        _UTDevice(2u, _utImage, r);
+        _utShape = (uint8_t)(r % UT_SHAPES);
+        _UTDevice(UT_SECTORS, _utImage[_utShape], r);
+        s = _utHead[_utShape];
+        sector = s * UT_S;
         n = 1u + _UTRand(4u);
         for (i = 0; i < n; i++)
         {
-            at = _UTRand(SSF_FS_DIR_SIZE(4u) + 8u);
+            switch (_UTRand(5u))
+            {
+            case 0:
+                /* The sector's header, past what names the build */
+                at = sector + 16u + _UTRand(60u);
+                break;
+            case 1:
+                /* Its directory */
+                at = sector + SSF_FS_SEC_HDRS_SIZE + _UTRand((UT_FILES + 1u) * SSF_FS_DIR_ENTRY_SIZE);
+                break;
+            case 2:
+                /* A record header: the first, or one found from the lengths before it */
+                at = sector + SSF_FS_FIRST;
+                while ((_UTRand(3u) != 0) &&
+                       ((at + SSF_FS_REC_SIZE(_UTGet32(&_utMem[at + 20u]) % UT_S)) <
+                        (sector + _utPos[_utShape])))
+                { at += SSF_FS_REC_SIZE(_UTGet32(&_utMem[at + 20u]) % UT_S); }
+                _utMem[at + _UTRand(48u)] = (_UTRand(2u) == 0) ? odd[_UTRand(sizeof(odd))] :
+                                            (uint8_t)_UTRand(256u);
+                if (_UTRand(8u) != 0) _UTFixRec(at);
+                continue;
+            case 3:
+                /* Anything of the newest sector */
+                at = sector + _UTRand(UT_S);
+                break;
+            default:
+                /* Another sector's header */
+                at = (_UTRand(UT_SECTORS) * UT_S) + 16u + _UTRand(60u);
+                if (_UTRand(8u) != 0)
+                {
+                    _utMem[at] = (uint8_t)_UTRand(256u);
+                    _UTFixSec(at / UT_S);
+                    continue;
+                }
+                break;
+            }
             _utMem[at] = (_UTRand(2u) == 0) ? odd[_UTRand(sizeof(odd))] : (uint8_t)_UTRand(256u);
         }
-        if (_UTRand(8u) != 0) _UTFixCRC(0);
-        /* The same in both halves, or the crafted one alone */
-        if (_UTRand(4u) != 0) memcpy(&_utMem[UT_HALF(2u)], _utMem, UT_HALF(2u));
-        else memset(&_utMem[UT_HALF(2u)], 0xff, UT_HALF(2u));
+        if (_UTRand(8u) != 0) _UTFixSec(s);
         if (_UTMount(&outcome) == false) continue;
         mounted++;
         SSFFSStat(&_utVol, &stat);
         name[0] = 0;
         for (i = 0; SSFFSListNext(&_utVol, name, sizeof(name), &len, NULL); i++)
         {
-            UT_CHECK(len < stat.totalBytes);
+            UT_CHECK(len <= SSF_FS_MAX_FILE_SIZE);
             (void)SSFFSReadFile(&_utVol, name, _utBuf, sizeof(_utBuf), &len, &outcome);
         }
-        UT_CHECK(i == stat.fileCount);
+        UT_CHECK((i == stat.fileCount) && (i <= SSF_FS_MAX_FILES));
         (void)_UTWrite(0, 3u, &outcome);
+        (void)_UTWrite(UT_PAD, 5u, &outcome);
         (void)SSFFSRemove(&_utVol, _utName[1], &outcome);
         SSFFSUnmount(&_utVol);
         UT_CHECK(_UTMount(&outcome));
         SSFFSUnmount(&_utVol);
     }
-    UT_CHECK(_utIsKeyed || (mounted > (rounds / 20u)));
+    UT_CHECK(mounted > (rounds / 2u));
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* HT11: random histories against the model, one fault at most between two complete changes.      */
+/* LA14, LA21: directories and records that no change makes, with good CRCs.                     */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTForged(void)
+{
+    UTState_t st = _utOld[1];
+    SSFFSOutcome_t outcome;
+    uint32_t sector = (uint32_t)_utHead[1] * UT_S;
+    uint32_t at;
+    uint32_t i;
+
+    _utShape = 1u;
+    /* A directory whose entry has a place outside the region, a length no file has, or a name  */
+    /* that is none: it does not count, and the records do (LR09)                               */
+    for (i = 0; i < 3u; i++)
+    {
+        snprintf(_utWhere, sizeof(_utWhere), "forged directory %u", (unsigned int)i);
+        _UTDevice(UT_SECTORS, _utImage[1], 0);
+        at = sector + SSF_FS_SEC_HDRS_SIZE;
+        if (i == 0) _UTPut32(&_utMem[at + 24u], UT_MEM_SIZE);
+        if (i == 1u) _UTPut32(&_utMem[at + 20u], SSF_FS_MAX_FILE_SIZE + 1u);
+        if (i == 2u) _utMem[at + 1u] = (uint8_t)'/';
+        _UTFixSec(_utHead[1]);
+        UT_CHECK(_UTMount(&outcome) && (outcome == SSF_FS_OUTCOME_OK) && _UTHas(&st));
+        _UTGoOn(st);
+    }
+    /* More entries than a directory has room for: no header */
+    snprintf(_utWhere, sizeof(_utWhere), "forged count");
+    _UTDevice(UT_SECTORS, _utImage[0], 0);
+    _utMem[24] = (uint8_t)(SSF_FS_MAX_FILES + 1u);
+    _utMem[25] = (uint8_t)((SSF_FS_MAX_FILES + 1u) >> 8);
+    _UTFixSec(0);
+    UT_CHECK((_UTMount(&outcome) == false) && (outcome == SSF_FS_OUTCOME_NOT_FORMATTED));
+    /* A record whose length runs past its sector: not a record */
+    snprintf(_utWhere, sizeof(_utWhere), "forged length");
+    _UTDevice(UT_SECTORS, _utImage[0], 0);
+    _UTPut32(&_utMem[SSF_FS_FIRST + 20u], SSF_FS_MAX_FILE_SIZE + SSF_FS_ALIGN);
+    _UTFixRec(SSF_FS_FIRST);
+    UT_CHECK(_UTMount(&outcome) && (outcome == SSF_FS_OUTCOME_OK));
+    UT_CHECK(_UTCountLost(&_utOld[0], &i) == 1u);
+    SSFFSUnmount(&_utVol);
+    /* A note that a file is removed, made without the key: it counts only without a key */
+    snprintf(_utWhere, sizeof(_utWhere), "forged removal");
+    _utShape = 0;
+    _UTDevice(UT_SECTORS, _utImage[0], 0);
+    at = _utPos[0];
+    memset(&_utMem[at], 0, SSF_FS_REC_HDR_SIZE);
+    memcpy(&_utMem[at], _utName[1], strlen(_utName[1]));
+    _UTPut32(&_utMem[at + 16u], 1000u);
+    _UTPut32(&_utMem[at + 24u], SSF_CRC32_INITIAL);
+    _utMem[at + 44u] = 0x0du;
+    _UTFixRec(at);
+    st = _utOld[0];
+    if (_utIsKeyed == false) st.ver[1] = 0;
+    UT_CHECK(_UTMount(&outcome) && (outcome == SSF_FS_OUTCOME_OK) && _UTHas(&st));
+    SSFFSUnmount(&_utVol);
+}
+
+#if SSF_FS_ENABLE_ENCRYPTION == 1
+/* --------------------------------------------------------------------------------------------- */
+/* LA20, LA21, LA09: what a key keeps off the flash, what counts without it, a change of key.    */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTKeys(void)
+{
+    /* The images are keyed volumes */
+    UTState_t st = _utOld[0];
+    SSFFSOutcome_t outcome;
+    uint32_t cut;
+    uint32_t at;
+    uint32_t i;
+    uint32_t f;
+    size_t len;
+    bool isDone = false;
+
+    snprintf(_utWhere, sizeof(_utWhere), "keys");
+    _utShape = 0;
+    _UTDevice(UT_SECTORS, _utImage[0], 0);
+    UT_CHECK((_UTMountKey(NULL, &outcome) == false) && (outcome == SSF_FS_OUTCOME_KEY));
+    UT_CHECK((_UTMountKey(_utKey2, &outcome) == false) && (outcome == SSF_FS_OUTCOME_KEY));
+    UT_CHECK((SSFFSMount(&_utVol, &_utSim, UT_SECTORS, _utKey, 16u, &outcome) == false) &&
+             (outcome == SSF_FS_OUTCOME_KEY));
+    /* LA20: no run of a file's plain bytes is on flash, and none of a derived key */
+    UT_CHECK(_UTMount(&outcome));
+    for (f = 0; f < UT_FILES; f++)
+    {
+        len = _UTData(f, st.ver[f], _utWant);
+        if ((st.ver[f] == 0) || (len < 16u)) continue;
+        for (at = 0; (at + 16u) < UT_MEM_SIZE; at++)
+        {
+            UT_CHECK((_utMem[at] != _utWant[0]) || (memcmp(&_utMem[at], _utWant, 16u) != 0));
+            UT_CHECK(memcmp(&_utMem[at], _utVol.sivKey, 8u) != 0);
+            UT_CHECK(memcmp(&_utMem[at], &_utVol.sivKey[32], 8u) != 0);
+            UT_CHECK(memcmp(&_utMem[at], _utVol.dirKey, 8u) != 0);
+        }
+    }
+    SSFFSUnmount(&_utVol);
+    /* LA21: a directory changed by someone without the key does not count; the records do */
+    _utMem[SSF_FS_SEC_HDRS_SIZE + 20u] ^= 1u;
+    _utMem[24] = 1u;
+    _UTFixSec(0);
+    UT_CHECK(_UTMount(&outcome) && (outcome == SSF_FS_OUTCOME_OK) && _UTHas(&st));
+    /* Content changed so that its CRC still holds: bits spread as the CRC's polynomial */
+    at = _UTRecordOf(_utName[0]) + SSF_FS_REC_HDR_SIZE + 8u;
+    SSFFSUnmount(&_utVol);
+    for (i = 0; i < 5u; i++)
+    { _utMem[at + i] ^= (uint8_t)((((uint64_t)0xedb88320ull << 1) | 1u) >> (8u * i)); }
+    UT_CHECK(_UTMount(&outcome) && (outcome == SSF_FS_OUTCOME_OK));
+    memset(_utBuf, 0x55, 600u);
+    UT_CHECK((SSFFSReadFile(&_utVol, _utName[0], _utBuf, 600u, &len, &outcome) == false) &&
+             (outcome == SSF_FS_OUTCOME_AUTH_FAIL) && (len == 0));
+    for (i = 0; i < 97u; i++) UT_CHECK(_utBuf[i] == 0);
+    /* The other files are as they were, and this one can be written again */
+    UT_CHECK(_UTWrite(0, st.ver[0], &outcome) && (outcome == SSF_FS_OUTCOME_OK) && _UTHas(&st));
+    SSFFSUnmount(&_utVol);
+    /* A record given another file's name, or another change's number: not that file's content */
+    for (i = 0; i < 2u; i++)
+    {
+        _UTDevice(UT_SECTORS, _utImage[0], 0);
+        UT_CHECK(_UTMount(&outcome));
+        at = _UTRecordOf(_utName[1]);
+        SSFFSUnmount(&_utVol);
+        if (i == 0) _utMem[at] = (uint8_t)'c';
+        else _utMem[at + 16u] ^= 0x40u;
+        _UTFixRec(at);
+        UT_CHECK(_UTMount(&outcome) && (outcome == SSF_FS_OUTCOME_OK));
+        UT_CHECK((SSFFSReadFile(&_utVol, (i == 0) ? "c" : _utName[1], _utBuf, sizeof(_utBuf), &len,
+                                &outcome) == false) && (outcome == SSF_FS_OUTCOME_AUTH_FAIL));
+        SSFFSUnmount(&_utVol);
+    }
+
+    /* LA09: Format to another key, or to none, cut at every op: the old volume with the old    */
+    /* key, no volume, or the new one with the new key                                          */
+    for (i = 0; i < 2u; i++)
+    {
+        isDone = false;
+        for (cut = 0; isDone == false; cut += UT_STEP)
+        {
+            const uint8_t *key = (i == 0) ? _utKey2 : NULL;
+            SSFFSOutcome_t oldOutcome;
+            bool isOld;
+            bool isNew;
+
+            snprintf(_utWhere, sizeof(_utWhere), "Format to key %u cut at %u", (unsigned int)i,
+                     (unsigned int)cut);
+            _utShape = (uint8_t)(cut % UT_SHAPES);
+            _UTDevice(UT_SECTORS, _utImage[_utShape], cut);
+            SSFFSSimCutAt(&_utSim, cut, SSF_FS_SIM_CUT_TORN);
+            isDone = SSFFSFormat(&_utSim, UT_SECTORS, key, (key != NULL) ? 32u : 0,
+                                 (key != NULL) ? _utSalt : NULL, &outcome) &&
+                     (outcome == SSF_FS_OUTCOME_OK);
+            SSFFSSimPowerOn(&_utSim);
+            SSFFSSimDisarm(&_utSim);
+            isOld = _UTMountKey(_utKey, &oldOutcome);
+            if (isOld) { UT_CHECK(_UTHas(&_utOld[_utShape])); SSFFSUnmount(&_utVol); }
+            isNew = _UTMountKey(key, &outcome);
+            if (isNew) { UT_CHECK(_utVol.fileCount == 0); SSFFSUnmount(&_utVol); }
+            UT_CHECK((isOld && isNew) == false);
+            UT_CHECK((isDone == false) || isNew);
+            /* Neither: both keys are told the same, that there is no volume */
+            if ((isOld == false) && (isNew == false))
+            {
+                UT_CHECK((oldOutcome == SSF_FS_OUTCOME_NOT_FORMATTED) &&
+                         (outcome == SSF_FS_OUTCOME_NOT_FORMATTED));
+            }
+            else UT_CHECK((isOld ? outcome : oldOutcome) == SSF_FS_OUTCOME_KEY);
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* LT07: the bytes of an encrypted volume are those an independent implementation gives.          */
+/* --------------------------------------------------------------------------------------------- */
+static void _UTOracle(void)
+{
+#if (FS_ORACLE_HAS == 1u) && (SSF_FS_MAX_FILES >= 2u)
+    SSFFSOutcome_t outcome;
+    uint32_t at = SSF_FS_FIRST;
+
+    snprintf(_utWhere, sizeof(_utWhere), "oracle");
+    _UTDevice(SSF_FS_MIN_SECTORS, NULL, 0);
+    UT_CHECK(_UTFormat(&outcome) && _UTMount(&outcome));
+    UT_CHECK(SSFFSWriteFile(&_utVol, "b", _utBuf, 0, NULL));
+    UT_CHECK(SSFFSWriteFile(&_utVol, "a.cfg", (const uint8_t *)"hello", 5u, NULL));
+    UT_CHECK(SSFFSRemove(&_utVol, "b", NULL));
+    SSFFSUnmount(&_utVol);
+    UT_CHECK(memcmp(_utMem, _fsOracleHeader, sizeof(_fsOracleHeader)) == 0);
+    UT_CHECK(memcmp(&_utMem[SSF_FS_SEC_HDR_SIZE], _fsOracleHeader, sizeof(_fsOracleHeader)) == 0);
+    UT_CHECK(memcmp(&_utMem[at], _fsOracleFileB, sizeof(_fsOracleFileB)) == 0);
+    at += SSF_FS_REC_SIZE(0);
+    /* The header, and after its padding the data */
+    UT_CHECK(memcmp(&_utMem[at], _fsOracleFileA, SSF_FS_REC_HDR_BYTES) == 0);
+    UT_CHECK(memcmp(&_utMem[at + SSF_FS_REC_HDR_SIZE], &_fsOracleFileA[SSF_FS_REC_HDR_BYTES],
+                    sizeof(_fsOracleFileA) - SSF_FS_REC_HDR_BYTES) == 0);
+    at += SSF_FS_REC_SIZE(5u);
+    UT_CHECK(memcmp(&_utMem[at], _fsOracleRemoveB, sizeof(_fsOracleRemoveB)) == 0);
+#endif
+}
+#endif /* SSF_FS_ENABLE_ENCRYPTION */
+
+/* --------------------------------------------------------------------------------------------- */
+/* LT11: random histories against the model, with a cut or a failed op now and then.             */
 /* --------------------------------------------------------------------------------------------- */
 static void _UTHistory(uint32_t seed, uint32_t steps)
 {
@@ -1806,24 +1916,21 @@ static void _UTHistory(uint32_t seed, uint32_t steps)
     bool isDone;
 
     memset(&st, 0, sizeof(st));
-    _UTBuild(4u, &st);
+    _UTBuild((uint16_t)(SSF_FS_MIN_SECTORS + (seed % 3u)), &st);
     _utRandom = seed;
     for (i = 0; i < steps; i++)
     {
         snprintf(_utWhere, sizeof(_utWhere), "history %u step %u", (unsigned int)seed,
                  (unsigned int)i);
-        f = _UTRand(UT_FILES);
+        f = _UTRand(UT_FILES + 2u);
+        if (f >= UT_FILES) f = UT_PAD;
         fault = _UTRand(6u);
-        if (fault == 1u) SSFFSSimCutAt(&_utSim, _UTRand(24u), (SSFFSSimCut_t)_UTRand(SSF_FS_SIM_CUT_MAX));
+        if (fault == 1u)
+        { SSFFSSimCutAt(&_utSim, _UTRand(40u), (SSFFSSimCut_t)_UTRand(SSF_FS_SIM_CUT_MAX)); }
         if (fault == 2u)
-        { SSFFSSimFailKindAt(&_utSim, _UTRand(24u), (SSFFSSimFail_t)_UTRand(SSF_FS_SIM_FAIL_MAX)); }
-        if (fault == 3u)
-        {
-            SSFFSSimFlipBit(&_utSim, (_UTRand(2u) * UT_HALF(4u)) + _UTRand(900u),
-                            (uint8_t)_UTRand(8u));
-        }
+        { SSFFSSimFailKindAt(&_utSim, _UTRand(40u), (SSFFSSimFail_t)_UTRand(SSF_FS_SIM_FAIL_MAX)); }
         next = st;
-        if (_UTRand(3u) == 0)
+        if (_UTRand(4u) == 0)
         {
             next.ver[f] = 0;
             isDone = SSFFSRemove(&_utVol, _utName[f], &outcome);
@@ -1836,17 +1943,14 @@ static void _UTHistory(uint32_t seed, uint32_t steps)
         SSFFSSimPowerOn(&_utSim);
         SSFFSSimDisarm(&_utSim);
         if (isDone) st = next;
-        else UT_CHECK((fault == 1u) || (fault == 2u));
-        /* After a cut, and now and then, Mount; the cut change may have been made */
+        else UT_CHECK(((fault == 1u) || (fault == 2u)) && (outcome == SSF_FS_OUTCOME_DEVICE));
+        /* After a cut, and now and then, Mount; a change that was not told may have been made */
         if ((fault == 1u) || (_UTRand(3u) == 0))
         {
             SSFFSUnmount(&_utVol);
-            UT_CHECK(_UTMount(&outcome));
-            if ((fault == 1u) && (_UTHas(&st) == false)) st = next;
+            UT_CHECK(_UTMount(&outcome) && (outcome == SSF_FS_OUTCOME_OK));
+            if ((isDone == false) && (_UTHas(&st) == false)) st = next;
         }
-        UT_CHECK(_UTHas(&st));
-        /* One fault is claimed for, so the next comes only once both halves are good again */
-        UT_CHECK(SSFFSRepair(&_utVol, &outcome) && (outcome != SSF_FS_OUTCOME_DEGRADED));
         UT_CHECK(_UTHas(&st));
     }
     SSFFSUnmount(&_utVol);
@@ -1857,7 +1961,7 @@ static void _UTHistory(uint32_t seed, uint32_t steps)
 /* --------------------------------------------------------------------------------------------- */
 static void _UTTwoVolumes(void)
 {
-    static uint8_t mem[2u * SSF_FS_SECTOR_SIZE];
+    static uint8_t mem[SSF_FS_MIN_SECTORS * SSF_FS_SECTOR_SIZE];
     static SSFFSSim_t sim;
     static SSFFSVol_t vol;
     SSFFSOutcome_t outcome;
@@ -1866,24 +1970,19 @@ static void _UTTwoVolumes(void)
     snprintf(_utWhere, sizeof(_utWhere), "two volumes");
     memset(&sim, 0, sizeof(sim));
     memset(&vol, 0, sizeof(vol));
-    _UTDevice(2u, _utImage, 0);
-    UT_CHECK(_UTMount(&outcome));
-    SSFFSSimInit(&sim, mem, sizeof(mem), 2u, SSF_FS_SECTOR_SIZE, SSF_FS_PROGRAM_UNIT, NULL);
-    UT_CHECK(SSFFSFormat(&sim, 2u, NULL, 0, NULL, &outcome));
-    UT_CHECK(SSFFSMount(&vol, &sim, 2u, NULL, 0, &outcome));
+    _utShape = 0;
+    _UTStart(0);
+    SSFFSSimInit(&sim, mem, sizeof(mem), SSF_FS_MIN_SECTORS, SSF_FS_SECTOR_SIZE,
+                 SSF_FS_PROGRAM_UNIT, NULL);
+    UT_CHECK(SSFFSFormat(&sim, SSF_FS_MIN_SECTORS, NULL, 0, NULL, &outcome));
+    UT_CHECK(SSFFSMount(&vol, &sim, SSF_FS_MIN_SECTORS, NULL, 0, &outcome));
     UT_CHECK(SSFFSWriteFile(&vol, "a.cfg", (const uint8_t *)"other", 5u, &outcome));
-    UT_CHECK(_UTHas(&_utOld));
+    UT_CHECK(_UTHas(&_utOld[0]));
     UT_CHECK(SSFFSReadFile(&vol, "a.cfg", _utBuf, 5u, &len, &outcome) &&
              (memcmp(_utBuf, "other", 5u) == 0));
     SSFFSUnmount(&vol);
     SSFFSUnmount(&_utVol);
-}
-
-static void _UTMakeImage(void)
-{
-    _UTBuild(2u, &_utOld);
-    SSFFSUnmount(&_utVol);
-    memcpy(_utImage, _utMem, UT_MEM_SIZE / 2u);
+    SSFFSSimDeInit(&sim);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1893,50 +1992,52 @@ void SSFFSUnitTest(void)
 {
     uint32_t i;
     uint8_t k;
+    uint8_t shape;
     int op;
 
     _UTMisuse();
     for (k = 0; k <= SSF_FS_ENABLE_ENCRYPTION; k++)
     {
         _utIsKeyed = (k != 0);
+        _utShape = 0;
         _UTSpace();
         _UTFirstFormat();
-        if (_utIsKeyed == false) _UTForged();
 #if SSF_FS_ENABLE_ENCRYPTION == 1
         if (_utIsKeyed) _UTOracle();
 #endif
         /* The rest needs room for the model's files */
         if (UT_ROOMY == false) continue;
-        if (SSF_FS_SECTOR_SIZE < 1536u) continue;
-        _UTMakeImage();
+        _UTMakeImages();
         _UTCalls();
         _UTOtherBuilds();
         _UTTwoVolumes();
-        _UTDamaged();
-        _UTDamagedThenCut(UT_OP_REPLACE);
-        _UTDamagedThenCut(UT_OP_REMOVE);
-        _UTUnmatched();
-        _UTLateDamage();
-        _UTLoneHalf();
-        _UTBadForGood();
-        _UTCrafted(_utIsKeyed ? 500u : 5000u);
+        _UTForged();
+        _UTPack();
+        _UTOutOfOrder();
+        _UTOneHeader();
+        _UTReadWipe();
+        _UTCopyReads();
+        _UTCrafted(_utIsKeyed ? 1000u : 6000u);
+        if (_utIsKeyed == false) _UTSequenceEnd();
 #if SSF_FS_ENABLE_ENCRYPTION == 1
         if (_utIsKeyed) _UTKeys();
 #endif
-        if (_utIsKeyed == false) _UTWrap();
-        for (op = 0; op < (int)UT_OP_MAX; op++)
+        for (shape = 0; shape < UT_SHAPES; shape++)
         {
-            _UTCuts((UTOp_t)op);
-            _UTWeakCuts((UTOp_t)op);
-            _UTFails((UTOp_t)op);
-            _UTOutages((UTOp_t)op);
-            _UTWrongReads((UTOp_t)op);
+            _utShape = shape;
+            for (op = 0; op < (int)UT_OP_MAX; op++)
+            {
+                _UTCuts((UTOp_t)op);
+                _UTFails((UTOp_t)op);
+                _UTOutages((UTOp_t)op);
+                _UTWrongReads((UTOp_t)op);
+            }
+            _UTMountOutages();
+            _UTMountWrongReads();
+            _UTReads();
+            _UTDecay();
         }
-        _UTMountOutages();
-        _UTOneHalfMounts();
-        _UTSecondHalfMounts();
-        _UTDecay();
-        for (i = 0; i < 6u; i++) _UTHistory(i + 1u, 150u);
+        for (i = 0; i < 12u; i++) _UTHistory(i + 1u, 300u);
     }
 }
 

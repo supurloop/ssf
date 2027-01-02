@@ -1,0 +1,15 @@
+Control: A record is not read back after it is programmed.
+Entry: LA13
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -582,7 +582,7 @@
+ 
+     SSF_REQUIRE((vol != NULL) && (rec != NULL));
+ 
+-    return _SSFFSRecRun(vol, offset, rec, dataOpt, srcOffset, true) &&
++    return _SSFFSRecRun(vol, offset, rec, dataOpt, srcOffset, true) ||
+            (_SSFFSCheck(vol, offset, &got) == SSF_FS_IS_GOOD) && (got.seq == rec->seq) &&
+            (got.crc == rec->crc) && (got.length == rec->length) && (got.kind == rec->kind) &&
+            (memcmp(got.name, rec->name, sizeof(got.name)) == 0) &&

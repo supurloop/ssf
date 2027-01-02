@@ -335,11 +335,11 @@ build @OUTBIN@-ssffs16: link $builddir/fs16/ssffs_p1_main.o $builddir/_storage/s
     $builddir/_crypto/ssfsha2.o $builddir/_crypto/ssfsha1.o
 
 build $builddir/p1/ssffs.o:          cc_obj ../_storage/ssffs.c
-    cflags = $cflags_p1
+    cflags = $cflags_p1 -DSSF_FS_WORK_BUF_SIZE=8 -DSSF_FS_SECTOR_SIZE=4096
 build $builddir/p1/ssffs_ut.o:       cc_obj _storage/ssffs_ut.c
-    cflags = $cflags_p1
+    cflags = $cflags_p1 -DSSF_FS_WORK_BUF_SIZE=8 -DSSF_FS_SECTOR_SIZE=4096
 build $builddir/p1/ssffs_p1_main.o:  cc_obj _storage/ssffs_p1_main.c
-    cflags = $cflags_p1
+    cflags = $cflags_p1 -DSSF_FS_WORK_BUF_SIZE=8 -DSSF_FS_SECTOR_SIZE=4096
 build @OUTBIN@-ssffs1: link $builddir/p1/ssffs_p1_main.o $builddir/p1/ssffs.o $
     $builddir/p1/ssffs_ut.o $builddir/_storage/ssffssim.o $builddir/ssfport.o $
     $builddir/_edc/ssfcrc32.o $builddir/_crypto/ssfprng.o $builddir/_crypto/ssfaes.o $

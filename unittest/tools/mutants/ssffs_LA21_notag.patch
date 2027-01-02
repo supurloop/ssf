@@ -1,0 +1,16 @@
+Control: A removal counts without its tag.
+Entry: LA21
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1057,8 +1057,7 @@
+     {
+         /* A removal counts only under its tag, and only if it is later than the file */
+         _SSFFSRecTag(vol, rec, (const uint8_t *)"", tag);
+-        if ((SSF_FS_IS_SAME(tag, rec->tag, sizeof(tag)) == false) ||
+-            ((ent != NULL) && (rec->seq < ent->seq))) return;
++        if ((ent != NULL) && (rec->seq < ent->seq)) return;
+         if (ent != NULL) _SSFFSEntryFree(vol, ent);
+     }
+     else

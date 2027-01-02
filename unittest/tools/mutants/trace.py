@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Traceability of ssffs and ssffsr: for each HA entry of wip/ssffs_standard.txt (ssffs) and each RA
-# entry of wip/ssffsr_standard.txt (ssffsr), with those HR, HN, RR and RN entries that have a
+# Traceability of ssffs and ssffsr: for each LA entry of wip/ssffs_standard.txt (ssffs) and each RA
+# entry of wip/ssffsr_standard.txt (ssffsr), with those LR, LN, RR and RN entries that have a
 # mutant, the mutants that break it and the unit tests that catch them.
 # Writes the generated part of wip/fs_t01_trace.txt and keeps the part written by hand (the
 # limits) as it is. The mutants of ssfnand are left out: their entries are those of the NAND
@@ -29,8 +29,8 @@ NO_MUTANT = 'No mutant; the reason is in unittest/tools/mutants/README.md'
 
 HEAD = '''SSFFS AND SSFFSR: TRACEABILITY
 ==============================
-Each HA entry of wip/ssffs_standard.txt (ssffs) and each RA entry of wip/ssffsr_standard.txt
-(ssffsr), and of their HR, HN, RR and RN entries those with a mutant, with the mutants that
+Each LA entry of wip/ssffs_standard.txt (ssffs) and each RA entry of wip/ssffsr_standard.txt
+(ssffsr), and of their LR, LN, RR and RN entries those with a mutant, with the mutants that
 break it (unittest/tools/mutants) and what catches each: the unit tests that fail (the case under
 SSFFSUnitTest() or SSFFSRUnitTest(), in the builds of run.sh), or tools/ctcheck, tools/deadstack,
 tools/fsrace or tools/fsresources, or the README's reason why it survives (argued). A test named
@@ -57,7 +57,7 @@ def main():
     entries = []
     for standard in STANDARDS:
         for line in open(standard):
-            m = re.match(r'^((?:HR|HA|HN|RR|RA|RN)\d\d) (?! )([^.:;]*)(?:[.:;]|$)', line.rstrip())
+            m = re.match(r'^((?:LR|LA|LN|RR|RA|RN)\d\d) (?! )([^.:;]*)(?:[.:;]|$)', line.rstrip())
             if m and m.group(1) not in {e for e, _ in entries}:
                 entries.append((m.group(1), m.group(2)))
     names = {e for e, _ in entries}
@@ -135,7 +135,7 @@ def main():
             if hand[-1].startswith('PINNED '):
                 n = {x: 0 for x in st}
                 for line in hand:
-                    m = re.match(r'^(?:HA|HN|RA|RN)\d\d +(%s)\b' % '|'.join(st), line)
+                    m = re.match(r'^(?:LA|LN|RA|RN)\d\d +(%s)\b' % '|'.join(st), line)
                     if m:
                         n[m.group(1)] += 1
                 hand[-1] = ', '.join('%s %d' % (x, n[x]) for x in st) + '.'

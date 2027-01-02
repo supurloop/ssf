@@ -1,0 +1,15 @@
+Control: Unmount of a volume that is not mounted does not trap.
+Entry: LA16
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1477,8 +1477,6 @@
+ void SSFFSUnmount(SSFFSVol_t *vol)
+ {
+     SSF_REQUIRE(vol != NULL);
+-    SSF_REQUIRE(vol->magic == SSF_FS_INIT_MAGIC);
+-
+     SSF_FS_THREAD_SYNC_DEINIT(vol);
+     _SSFFSClearVol(vol);
+ }

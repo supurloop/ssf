@@ -3,6 +3,29 @@ SLOW RUNS OF THE STORAGE TESTS (T12 of wip/fs_fsr_assurance_spec.txt)
 The parts of the evidence for ssffs, ssffsr and ssfnand that no quick run covers. Run them again
 after a change to one of the modules or to a simulator, and replace the entry below.
 
+2027-01-02, the ssffs of one ring (wip/ssffs_standard.txt, ids L..), run before it was committed (git hash-object:
+            ssffs.c a05c979d, ssffs.h 8cf209f4, ssffs_ut.c e0e57c7c; ssffsr.c, ssfnand.c and the simulators
+            as below). Same host. All pass. The rows below on ssffs are of the ones before it.
+
+  Unit test alone (gcc -O2): program unit 16 in 6.4 s, unit 1 with an 8-byte buffer in 8.7 s (4 KB sectors);
+  64 KB sectors 151 s at unit 16 (row fssec64k), 2,000 files 91 s (row fsfiles2000), unit 1 in 64 KB sectors
+  17 min 26 s (no row; run once, before LQ20). Under ASan and UBSan at unit 16; with SSF_FS_SECTOR_PROGRAMS 14;
+  without encryption.
+  features.sh: 23 rows, those of ssffs (fsodd is 4100 bytes, fssec512 has 4 files, fsfiles2000 has 64 KB
+  sectors, fsprog is new), ssffssim, nandupper2/4/8, thread0 and nandupperall, 744 s in all. nandupper2, 4
+  and 8 failed before LQ20 and are what found it.
+  mutants/run.sh '^ssff': 113 mutants (52 of ssffs, new), with the trace, 0 not as expected; tools/fsrace,
+  fsresources, deadstack and ctcheck catch their 7 of ssffs.
+  tools/fsfuzz/run.sh: all of it (fs, fsr, nand), seed 800001, -n 300: 146 jobs, none failed.
+  unittest/tools/fuzz/run.sh, native: ssffs 154,272 inputs in 60 s, clean (170,168 at unit 16 with a program
+  limit, before LQ20); nine controls, all caught.
+  Cross targets: --ssffs all (unit 1 now in 4 KB sectors with the 8-byte buffer, as ssffs-p1) and --nand all:
+  12 pass each.
+  tools/deadstack (host and 4 Cortex-M cores), ctcheck (52 cases), fsrace, fsresources, fscontract,
+  fsbuildcheck (133 cases), fsportcheck, linkcheck, namecheck, optcheck, doccheck: pass.
+  Not run: the full unit suite (built, warning-free; ssffs-p1 and ssfnand-upper run). Nothing ran on real
+  hardware.
+
 2027-01-01, the new ssffsr of a strict ring (wip/ssffsr_standard.txt), run before it was committed (git
             hash-object: ssffsr.c 9d90dfb5, ssffssim.c 76901947). Same host. All pass. The rows below on
             ssffsr are of the one before it. fsrendure is gone: the ring is strict, and the quick test

@@ -2,8 +2,8 @@
 /* Small System Framework                                                                        */
 /*                                                                                               */
 /* ssffs.h                                                                                       */
-/* Provides a small power-fail-safe file system for configuration files on NOR flash: two halves, */
-/* each with a copy of every file.                                                               */
+/* Provides a small power-fail-safe file system for configuration files on NOR flash: a log of   */
+/* file records in a ring of sectors.                                                            */
 /*                                                                                               */
 /* BSD-3-Clause License                                                                          */
 /* Copyright 2026 Supurloop Software LLC                                                         */
@@ -48,25 +48,51 @@ extern "C" {
 /* --------------------------------------------------------------------------------------------- */
 #define SSF_FS_NAME_MAX_LEN (15u)      /* File name characters, excluding the NUL terminator */
 #define SSF_FS_KEY_SIZE     (32u)      /* AES-256 volume key */
-#define SSF_FS_TAG_SIZE     (16u)      /* AES-SIV tag of an encrypted file, CMAC of a directory */
+#define SSF_FS_TAG_SIZE     (16u)      /* AES-SIV tag of a record, CMAC of a sector header */
 #define SSF_FS_SALT_SIZE    (16u)      /* Random salt given to Format with a key */
-#define SSF_FS_MIN_SECTORS  (2u)       /* One sector for each half */
+#define SSF_FS_MIN_SECTORS  (4u)       /* The newest, the next one opened, and two of files */
 
 #define SSF_FS_FORMAT_VERSION (1u)
-#define SSF_FS_KCV_SIZE (8u)           /* Key check value in the directory */
+#define SSF_FS_KCV_SIZE (8u)           /* Key check value in each sector header */
 #define SSF_FS_SIV_KEY_SIZE (64u)      /* AES-256-SIV key derived from the key */
 #define SSF_FS_DIR_KEY_SIZE (32u)      /* AES-256-CMAC key derived from the key */
 
-/* Each half holds its directory, its confirm mark and its files, each padded to the program unit */
-#define SSF_FS_ROUND_UP_PU(n) \
-    (((((n) + SSF_FS_PROGRAM_UNIT) - 1u) / SSF_FS_PROGRAM_UNIT) * SSF_FS_PROGRAM_UNIT)
-#define SSF_FS_HEADER_SIZE (44u)
-#define SSF_FS_ENTRY_SIZE (40u)
-#define SSF_FS_TAIL_SIZE (SSF_FS_TAG_SIZE + 4u)
-#define SSF_FS_DIR_SIZE(files) \
-    (SSF_FS_HEADER_SIZE + ((uint32_t)(files) * SSF_FS_ENTRY_SIZE) + SSF_FS_TAIL_SIZE)
-#define SSF_FS_MARK_OFFSET(files) SSF_FS_ROUND_UP_PU(SSF_FS_DIR_SIZE(files))
-#define SSF_FS_FILES_OFFSET(files) (SSF_FS_MARK_OFFSET(files) + SSF_FS_PROGRAM_UNIT)
+/* A sector: header, directory, records. Records start at multiples of SSF_FS_ALIGN */
+#define SSF_FS_ALIGN ((SSF_FS_PROGRAM_UNIT > 4u) ? SSF_FS_PROGRAM_UNIT : 4u)
+#define SSF_FS_ROUND_UP(n) (((((n) + SSF_FS_ALIGN) - 1u) / SSF_FS_ALIGN) * SSF_FS_ALIGN)
+#define SSF_FS_SEC_HDR_SIZE (80u)           /* One copy of a sector's header */
+#define SSF_FS_SEC_HDR_COPIES (2u)
+#define SSF_FS_SEC_HDRS_SIZE (SSF_FS_SEC_HDR_COPIES * SSF_FS_SEC_HDR_SIZE)
+#define SSF_FS_DIR_ENTRY_SIZE (28u)
+#define SSF_FS_DIR_SIZE SSF_FS_ROUND_UP(SSF_FS_MAX_FILES * SSF_FS_DIR_ENTRY_SIZE)
+#define SSF_FS_FIRST (SSF_FS_SEC_HDRS_SIZE + SSF_FS_DIR_SIZE)
+#define SSF_FS_REC_HDR_BYTES (52u)
+#define SSF_FS_REC_HDR_SIZE SSF_FS_ROUND_UP(SSF_FS_REC_HDR_BYTES)
+#define SSF_FS_REC_SIZE(len) (SSF_FS_REC_HDR_SIZE + SSF_FS_ROUND_UP((uint32_t)(len)))
+#define SSF_FS_ROOM (SSF_FS_SECTOR_SIZE - SSF_FS_FIRST)    /* Record bytes of a sector */
+/* Programs: none is longer than the work buffer */
+#define SSF_FS_PROGRAMS(n) ((((n) + SSF_FS_WORK_BUF_SIZE) - 1u) / SSF_FS_WORK_BUF_SIZE)
+#define SSF_FS_SEC_PROGRAMS \
+    ((SSF_FS_SEC_HDR_COPIES * SSF_FS_PROGRAMS(SSF_FS_SEC_HDR_SIZE)) + \
+     SSF_FS_PROGRAMS(SSF_FS_DIR_SIZE))
+#define SSF_FS_REC_PROGRAMS(len) SSF_FS_PROGRAMS(SSF_FS_REC_SIZE(len))
+/* The largest file: one sector's record bytes and, with a limit, its record programs */
+#if SSF_FS_SECTOR_PROGRAMS == 0u
+#define SSF_FS_MAX_FILE_SIZE (SSF_FS_ROOM - SSF_FS_REC_HDR_SIZE)
+#else
+#define SSF_FS_ROOM_PROGRAMS (SSF_FS_SECTOR_PROGRAMS - SSF_FS_SEC_PROGRAMS)
+#define SSF_FS_MAX_FILE_SIZE \
+    ((((SSF_FS_ROOM_PROGRAMS * SSF_FS_WORK_BUF_SIZE) < SSF_FS_ROOM) ? \
+      (((SSF_FS_ROOM_PROGRAMS * SSF_FS_WORK_BUF_SIZE) / SSF_FS_ALIGN) * SSF_FS_ALIGN) : \
+      SSF_FS_ROOM) - SSF_FS_REC_HDR_SIZE)
+#endif
+
+#if SSF_FS_SECTOR_SIZE < (SSF_FS_FIRST + (2u * SSF_FS_REC_HDR_SIZE))
+#error SSF_FS_SECTOR_SIZE is too small for the directory of SSF_FS_MAX_FILES files.
+#endif
+#if (SSF_FS_SECTOR_PROGRAMS != 0u) && (SSF_FS_SECTOR_PROGRAMS < (SSF_FS_SEC_PROGRAMS + 2u))
+#error SSF_FS_SECTOR_PROGRAMS is too small for a sector header, its directory and two records.
+#endif
 
 /* --------------------------------------------------------------------------------------------- */
 /* Typedefs                                                                                      */
@@ -76,7 +102,6 @@ typedef enum
     SSF_FS_OUTCOME_MIN = -1,
     SSF_FS_OUTCOME_OK,
     SSF_FS_OUTCOME_UNCHANGED,          /* Data already stored; no flash activity */
-    SSF_FS_OUTCOME_DEGRADED,           /* Done, but only one good copy is left: Repair */
     SSF_FS_OUTCOME_NOT_FOUND,
     SSF_FS_OUTCOME_FULL,
     SSF_FS_OUTCOME_TOO_MANY_FILES,
@@ -92,22 +117,21 @@ typedef enum
 
 typedef struct
 {
-    size_t totalBytes;                 /* Of one half */
+    size_t totalBytes;                 /* Record bytes of files the volume always holds */
     size_t maxWriteBytes;              /* Largest new file that fits now */
     uint16_t fileCount;
     uint16_t maxFiles;
     uint32_t generation;               /* One more for each change */
     bool encrypted;
-    bool isMatching;                   /* Both halves held the same good copy when last checked */
 } SSFFSStat_t;
 
-/* RAM form of a directory entry */
+/* A file: its last change and the place of that record */
 typedef struct
 {
-    char name[SSF_FS_NAME_MAX_LEN + 1];   /* Zero filled */
+    char name[SSF_FS_NAME_MAX_LEN + 1];   /* Zero filled; name[0] == 0: entry not in use */
+    uint32_t seq;
     uint32_t length;
-    uint32_t crc;                      /* CRC-32 of the file as stored */
-    uint8_t tag[SSF_FS_TAG_SIZE];      /* 0 on an unencrypted volume */
+    uint32_t offset;                   /* From the start of the region; all ones: record lost */
 } SSFFSEntry_t;
 
 /* Caller allocated; fields are private to ssffs */
@@ -115,16 +139,19 @@ typedef struct
 {
     void *ctx;
     uint16_t sectorCount;
-    uint8_t half;                      /* The half that reads use */
-    bool isMatching;
-    bool encrypted;
     uint16_t fileCount;
-    uint32_t generation;
+    uint16_t head;                     /* The newest sector */
+    bool encrypted;
+    bool isBlankKnown;                 /* The bytes after the newest sector's records are erased */
+    uint32_t headSeq;                  /* Sector sequence of the newest sector */
+    uint32_t pos;                      /* Where its next record goes; the sector size: closed */
+    uint32_t programs;                 /* Programs it has had since its erase */
+    uint32_t seq;                      /* Of the last change */
+    uint32_t readFails;                /* Reads that failed: how many, and a sum of where */
+    uint32_t readFailSum;
     uint8_t kcv[SSF_FS_KCV_SIZE];
     uint8_t salt[SSF_FS_SALT_SIZE];
-    uint8_t dirTag[SSF_FS_TAG_SIZE];
-    uint32_t dirCRC;
-    SSFFSEntry_t entry[SSF_FS_MAX_FILES];   /* In byte order of the names, and on flash */
+    SSFFSEntry_t entry[SSF_FS_MAX_FILES];
 #if SSF_FS_ENABLE_ENCRYPTION == 1
     uint8_t sivKey[SSF_FS_SIV_KEY_SIZE];   /* Derived keys; zeroized at Unmount */
     uint8_t dirKey[SSF_FS_DIR_KEY_SIZE];
@@ -153,7 +180,6 @@ bool SSFFSSize(SSFFSVol_t *vol, const char *nameStr, size_t *fileLenOut,
 bool SSFFSRemove(SSFFSVol_t *vol, const char *nameStr, SSFFSOutcome_t *outcomeOutOpt);
 bool SSFFSListNext(SSFFSVol_t *vol, char *nameStrInOut, size_t nameStrSize, size_t *fileLenOutOpt,
                    SSFFSOutcome_t *outcomeOutOpt);
-bool SSFFSRepair(SSFFSVol_t *vol, SSFFSOutcome_t *outcomeOutOpt);
 
 /* --------------------------------------------------------------------------------------------- */
 /* Unit test                                                                                     */

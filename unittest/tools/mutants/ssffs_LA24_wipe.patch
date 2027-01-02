@@ -1,0 +1,15 @@
+Control: No call zeroes its dead stack.
+Entry: LA24
+Caught-by: deadstack
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -220,7 +220,7 @@
+     /* Not inlined, so buf takes the place of the frames of the calls the caller made */
+     SSFCryptSecureZero(buf, sizeof(buf));
+ }
+-#define SSF_FS_WIPE_STACK(isKeyed) do { if (isKeyed) _SSFFSWipeStack(); } while (0)
++#define SSF_FS_WIPE_STACK(isKeyed) ((void)(isKeyed))
+ #else
+ #define SSF_FS_WIPE_STACK(isKeyed) ((void)(isKeyed))
+ #endif

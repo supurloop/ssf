@@ -1,144 +1,197 @@
 =====================================================================================================
-ssffs (TWO MIRRORED HALVES): STANDARD
+ssffs (ONE LOG OF FILE RECORDS): STANDARD
 =====================================================================================================
-Date       : 2026-12-31, branch mqtt
-Status     : APPROVED by the owner 2026-12-31, the HQ entries included. The code is written. What
-             writing and testing it changed here is listed under AMENDMENTS at the end.
+Date       : 2027-01-01, branch mqtt
+Status     : The owner's decisions (LD) are his, 2027-01-01. The LQ entries are choices made while
+             writing and WAIT FOR APPROVAL: LQ1 to LQ7 from the draft, LQ8 to LQ19 from what the
+             tests and the fuzzer found. Code, tests and doc were written in the same pass.
 Purpose    : what the new ssffs is, what it promises and what it does not. The code, the docs and the
              tests are judged against this file; where they differ, they are to change.
-Replaces   : the AR and AS entries of wip/fs_fsr_assurance_spec.txt (the old spec), and its C, P, F,
-             N and T entries as far as ssffs goes. They still bind ssffsr.
-Goal       : least complexity. For configuration files that change rarely. Going back to the last
-             good state after a fault is acceptable.
+Replaces   : the standard of the two mirrored halves (2026-12-31), whole. Its ids (HD, HR, HA, ...) are
+             not used again; this file's start with L.
+Goal       : least complexity, and a change that costs about the file it writes. For configuration
+             files. Audit 15 (wip/fs_audit_15.txt, P-01) showed the two halves rewriting everything
+             in use for every change; the owner asked for versions of files instead.
 Ids        : stable. Never renumber; add at the end of a group, mark a dropped one WITHDRAWN.
 
-  HD  owner's decisions     HF  fault classes     HN  declared limits
-  HQ  choices approved      HR  design rules      HT  test evidence
-  HP  preconditions         HA  assurances
+  LD  owner's decisions     LF  fault classes     LN  declared limits
+  LQ  choices to approve    LR  design rules      LT  test evidence
+  LP  preconditions         LA  assurances
 
-Terms      : half     one of two equal parts of the region, each a full copy of all files
-             change   a WriteFile or Remove that alters the files, or a Repair
-             whole    a half whose directory is valid and whose every file passes its CRC
-             marked   a half whose confirm mark is programmed
-             matching two marked halves with the same valid directory and the same file bytes
-             source, target   the half a change reads from, and the other one
-Typical    : 64 KB sectors, a region of 1 MB: 16 sectors, 8 (512 KB) in each half.
-
-=====================================================================================================
-HD  OWNER'S DECISIONS
-=====================================================================================================
-HD1  Every change writes both halves. Not chosen: one half in turn (a decayed bit could bring back a
-     removed file).
-HD2  64 KB sectors and a 1 MB region are the typical case.
-HD3  Encryption stays a compile-time option, on by default. A volume is encrypted only if a key is
-     given to Format, as before.
-HD4  The new design replaces ssffs in place. The two fixes of audit 13 are not applied.
-HD5  The port macros may change if that makes the design simpler.
-HD6  A change copies a damaged file as it is (HR06), for least complexity. Not chosen: refusing the
-     change until the file is rewritten or removed; going on without the file.
+Terms      : record   one version of one file: header and data, or the note that a file is removed
+             change   a WriteFile that alters a file, or a Remove of a file that exists
+             sequence the number of a change, one more for each; a record carries its change's
+             newest   the sector with the highest sector sequence; records are appended to it
+             live     a record that is its file's last
+             whole    a record whose header and data pass their CRCs
+Typical    : 64 KB sectors, a region of 1 MB: 16 sectors.
 
 =====================================================================================================
-HR  DESIGN RULES
+LD  OWNER'S DECISIONS (2027-01-01)
 =====================================================================================================
-HR01 Halves. Half 0 is the first sectorCount / 2 sectors, half 1 the rest. sectorCount is even and at
-     least 2. Matching halves hold the same bytes in every part in use, so a copy is a plain copy.
+LD1  One copy. A file has versions, each one record; the last one is the file. No second half, no
+     second bank. Not chosen: two banks with a copy in each (built and measured as a prototype).
+LD2  A file never spans sectors: its largest size is what one sector holds after its header and
+     directory.
+LD3  Decay is a declared limit: a file whose record decays is lost until it is written again (LN01).
+LD4  Encryption is a compile-time option, on by default, for each record. A volume is encrypted only
+     if a key is given to Format.
+LD5  FULL by a promise only: a change is refused when the files would pass what the region holds for
+     any mix of sizes. No option for the largest file.
+LD6  SSFFSRepair, the outcome DEGRADED and the isMatching field are gone. After a Mount that had to
+     search (LR09) the next change writes a good directory.
+LD7  A sector that will not erase or program gives DEVICE. No sector is passed over.
+LD8  Format marks itself first, so that a cut Format is never a part of the old volume.
+LD9  SSF_FS_SECTOR_PROGRAMS: the programs a sector takes between erases, 0 for no limit. A sector is
+     full when its bytes or its programs run out, and the promise of LD5 covers both.
+LD10 No mark at the end of a record. Mount checks the data of the last record instead.
 
-HR02 Parts of a half, from its start, each padded with zeros to the program unit:
-       directory       all names, lengths, CRCs and tags, and the generation
-       confirm mark    one program unit: erased, or all zero when marked
-       files           packed, in the order of the directory; offsets follow from the lengths
-     Files share sectors, and a file may span several: sector boundaries mean nothing to the layout.
-     Sectors past the end of the last file are not read, erased or trusted.
+=====================================================================================================
+LR  DESIGN RULES
+=====================================================================================================
+LR01 Ring. The region is sectorCount sectors, 4 or more, used in turn. The newest sector is N; the
+     next opened is N + 1, then N + 2, each modulo sectorCount. Sector N + 1 never holds a live record.
 
-HR03 Choosing a half. One routine reads both halves and ranks them. First difference wins:
-       1  whole before not whole
-       2  marked before not marked
-       3  newer generation before older
-       4  half 0 before half 1
-     Without a valid directory a half does not take part. Mount, each change and Repair all use this
-     routine; there is no other recovery code. Between Mounts the directory in RAM is the truth: a
-     half with another one counts as not whole, whatever its generation (AM7).
+LR02 Sector. From its start, each part padded with zeros to the program unit:
+       header       LR-format below, in two copies one after the other; programmed last when the
+                    sector is opened, each copy with a program of its own (LQ8)
+       directory    room for SSF_FS_MAX_FILES entries: each file's name, sequence, length and the
+                    place of its live record, as they were when the sector was opened
+       records      back to back, each starting at a multiple of the larger of the program unit and 4
+     A record: header, then the data, in one piece. Header and data are programmed in runs of at most
+     SSF_FS_WORK_BUF_SIZE bytes, the header with the first of the data.
 
-HR04 Order of a change, always the same. The chosen half is the source.
-       1  erase the target's sectors that the new contents need
-       2  program the files, then the directory with generation + 1, and check it all (HR06)
-       3  program the target's confirm mark and read it back        <- the change is made here
-       4  do 1 to 3 on the source half, with the target's bytes
-     Because of HR03.4 half 1 is always written first when the halves match. Both the mark and the
-     fixed order are needed: without either, one cut with a weak bit can lose every file (model, HT10).
+LR03 A change. Make room (LR04), append the record to the newest sector, read it back and check it
+     (LR06). The change is made when that check passes: the directory in RAM then takes it. There is
+     no other step. A record that did not take closes the sector (LR05); the change is tried once
+     more in a new sector, then fails with DEVICE.
 
-HR05 Not matching. If the halves do not match, a WriteFile of stored content, a Remove of an absent
-     file, and Repair do a change with the same files. So nothing is answered from one weak copy.
+LR04 Room. A record fits the newest sector if its bytes fit before the sector's end and, with
+     SSF_FS_SECTOR_PROGRAMS, its programs fit the sector's. If it does not fit:
+       1  live records of sector N + 2 that fit what is left of the newest sector are appended there
+          again
+       2  sector N + 1 is opened (LR07)
+     and again, until the record fits. Step 1 is what packs files of different sectors together.
 
-HR06 Copy and check. A file the change does not touch is copied byte for byte with its entry, good or
-     damaged. A damaged file then fails its CRC in both halves and reads CORRUPT; it stops nothing else.
-     After programming, the copy is compared with the source, which is read again for it; new content
-     with the caller's data, the directory with the one in RAM. Comparing with the buffer just written
-     is not enough: one wrong read would then reach both halves. A difference, or a READ that fails,
-     ends the change: DEVICE before the target's mark, DEGRADED after it.
+LR05 Closed. The newest sector takes no more records once a program there failed or did not read
+     back, or once Mount found a record there that is not whole and not the last, or bytes after its
+     records that do not read, or do not read erased, or once Mount found its two header copies not
+     both readable and the same (LQ20). The bytes after the records are read, once, by the first
+     change after Mount, not by Mount. A closed sector never opens again.
 
-HR07 Reading. ReadFile reads from the chosen half. If the file fails a check there and the other half
-     has the same directory, it reads the other copy.
+LR06 Check. After it is programmed a record is read back: its header against what was to be written,
+     its data by the CRC in that header, which was computed from the caller's data or, for a copy,
+     taken from the source's header. Before a record is copied it is checked the same way.
 
-HR08 Generation. 32 bits, compared as a serial number: a is newer than b if (a - b) mod 2^32 is 1 to
-     2^31 - 1. It wraps without harm and can never be used up.
+LR07 Opening sector N + 1, in this order:
+       1  erase it, and read all of it back as erased (LQ11)
+       2  copy to it every live record of sector N + 2, each checked before and after (LR06); one
+          that does not check, or does not read, is left behind (LQ5, LQ12)
+       3  program its directory: every file, with the places the copies now have
+       4  program its header's copies, and read each back  <- the sector is the newest from the
+                                                               first copy on
+     Until step 4 nothing has changed: the old records and the old directory still count. After it
+     sector N + 2 holds no live record and is the next to be opened. The copies fit: sector N + 2 held
+     them with the same header and directory before them.
 
-HR09 Format is a change whose new contents are an empty directory. It takes the newest generation
-     with a good CRC in either half, whatever its key, and goes on from it.
+LR08 Mount reads, and writes nothing:
+       1  every sector's header; the valid one with the highest sector sequence is the newest
+       2  the newest sector's directory
+       3  the headers of the records after it, in order; each record but the last counts by its
+          header; the last one's data is read and checked (LD10)
+     A record that removes a file takes it out of the directory; a record of a file replaces its entry.
+     A header, a directory or a record that does not check is read once more before it counts as bad.
+     A read that fails (the port returns false) counts as bytes that do not check: a cut leaves such
+     bytes. But a Mount in which a read failed is done again, whole, up to three times, and ends
+     only when two in a row had the same reads fail and found the same; else DEVICE. DEVICE also if
+     no sector header reads, or if the newest one no longer reads after such a Mount (LQ9).
 
-HR10 Left out on purpose: bad-sector replacement, wear levelling between sectors, reclaim, deletion
-     records, file versions, per-sector state in RAM, use of a half while its erase runs.
+LR09 Search. If the newest sector's directory does not check, Mount takes the records of every sector
+     with a valid header instead, from the oldest sector to the newest: for each file the record
+     with the highest sequence, a later one of the same sequence before an earlier one. If a record
+     header in the newest sector does not check and is not at the end of the records, Mount looks
+     for the next record header at each record boundary after it and goes on from there.
+
+LR10 Sequence. 32 bits, starts at 0 for an empty volume, one more for each change. At 2^32 - 1
+     WriteFile and Remove refuse with FULL (LN09). The sector sequence ends there too: DEVICE.
+
+LR11 Format, over a volume of this geometry or none:
+       1  open sector N + 1 with a header that says "format in progress" (no copies, no directory)
+       2  erase every other sector
+       3  erase that sector, and program the empty volume's first header there
+     Mount returns NOT_FORMATTED when the newest header says "format in progress". Format looks for
+     the newest sector as Mount does, again if a read failed (LQ10); every erase is read back.
+
+LR12 Space. A record's cost is the larger of its bytes as a share of a sector's record bytes and its
+     programs as a share of a sector's record programs. A change is refused with FULL when the costs
+     of the files after it would be more than (sectorCount - 2) / 2, rounded down, sectors. Two
+     sectors are left out: the newest and the next one opened. Half of the rest is promised because
+     two records of just over half a sector take a sector each.
+
+LR13 Left out on purpose: a second copy, bad-sector replacement, files across sectors, choosing which
+     sector to reclaim (always the oldest), background work, a task, a mark at the end of a record.
 
 -----------------------------------------------------------------------------------------------------
-Directory (little endian; format version 1, new magic)
+Format (little endian; format version 1, new magic)
 -----------------------------------------------------------------------------------------------------
+Sector header, 80 bytes, at 0 and again at 80; the directory at 160:
   At   Size  Field
-  0    4     Magic "SFS2"
+  0    4     Magic "SFS3"
   4    1     Format version, 1
-  5    1     Flags: bit 0 encrypted; others 0
-  6    1     Program unit
-  7    1     Longest name, 15
+  5    1     Program unit
+  6    1     Longest name, 15
+  7    1     0
   8    4     Sector size
   12   2     Sectors in the region
-  14   2     Number of files, n
-  16   4     Generation
-  20   8     Key check value; 0 without a key
-  28   16    Salt; 0 without a key
-  44   40n   Entries, names strictly rising in byte order:
-               0   16   name, zero filled (the last byte is always 0)
-               16  4    length
-               20  4    CRC-32 of the file as stored
-               24  16   AES-256-SIV tag; 0 without a key
-  ..   16    AES-256-CMAC of all the bytes before; 0 without a key
-  ..   4     CRC-32 of all the bytes before
-  Size: 64 + 40n, 1,344 bytes for 32 files. A directory is valid if its CRC, tag, fields, name order
-  and total size are all good. Keys: HKDF-SHA256 from the volume key and the salt, with the info
-  strings "ssffs v2 siv" (64 bytes), "ssffs v2 dir" (32) and "ssffs v2 kcv" (8).
+  14   2     Entries the directory has room for (SSF_FS_MAX_FILES)
+  16   4     Sector sequence, from 1
+  20   4     Sequence of the last change when the sector was opened
+  24   2     Entries in the directory, n
+  26   1     Flags: bit 0 encrypted, bit 1 format in progress; others 0
+  27   1     0
+  28   8     Key check value; 0 without a key
+  36   16    Salt; 0 without a key
+  52   4     CRC-32 of the n directory entries
+  56   16    AES-256-CMAC of bytes 0 to 55 and the n entries; 0 without a key
+  72   4     0
+  76   4     CRC-32 of bytes 0 to 75
+  Bytes 0 to 15 are the same in every sector a build writes: another value there is MISMATCH.
+Directory entry, 28 bytes:
+  0    16    name, zero filled (the last byte is always 0)
+  16   4     sequence of the file's last change
+  20   4     length
+  24   4     place of its record, from the start of the region; 0xFFFFFFFF if the record is lost
+Record header, 52 bytes, padded with zeros to the record boundary; the data follows:
+  0    16    name, zero filled
+  16   4     sequence
+  20   4     length of the data
+  24   4     CRC-32 of the data as stored
+  28   16    AES-256-SIV tag; 0 without a key
+  44   1     kind: 0xF1 a file, 0x0D a file removed (length 0), 0xC9 a file's record copied
+  45   3     0
+  48   4     CRC-32 of bytes 0 to 47
+Keys: HKDF-SHA256 from the volume key and the salt, with the info strings "ssffs v3 siv" (64 bytes),
+  "ssffs v3 dir" (32) and "ssffs v3 kcv" (8). The tag's associated data: the name's 16 bytes, the
+  sequence's 4 and one byte that is 1 for a removal and 0 otherwise. A copy keeps its tag.
 
 -----------------------------------------------------------------------------------------------------
 Functions
 -----------------------------------------------------------------------------------------------------
-  Call             true                          false
-  SSFFSFormat      OK DEGRADED                   DEVICE
-  SSFFSMount       OK DEGRADED                   NOT_FORMATTED MISMATCH KEY TOO_MANY_FILES DEVICE
+  Call             true                  false
+  SSFFSFormat      OK                    DEVICE
+  SSFFSMount       OK                    NOT_FORMATTED MISMATCH KEY DEVICE
   SSFFSUnmount     (no outcome)
   SSFFSStat        (no outcome)
-  SSFFSReadFile    OK DEGRADED                   NOT_FOUND BUF_TOO_SMALL CORRUPT AUTH_FAIL DEVICE
-  SSFFSSize        OK                            NOT_FOUND
-  SSFFSListNext    OK                            NOT_FOUND
-  SSFFSWriteFile   OK UNCHANGED DEGRADED         FULL TOO_MANY_FILES DEVICE
-  SSFFSRemove      OK NOT_FOUND DEGRADED         DEVICE
-  SSFFSRepair      OK UNCHANGED DEGRADED         DEVICE
+  SSFFSReadFile    OK                    NOT_FOUND BUF_TOO_SMALL CORRUPT AUTH_FAIL DEVICE
+  SSFFSSize        OK                    NOT_FOUND
+  SSFFSListNext    OK                    NOT_FOUND
+  SSFFSWriteFile   OK UNCHANGED          FULL TOO_MANY_FILES DEVICE
+  SSFFSRemove      OK NOT_FOUND          FULL DEVICE
 
-  DEGRADED   new. The call did what was asked, but the halves do not match: one copy is all there is.
-             Call SSFFSRepair, or make any change.
-  SSFFSRepair(vol, outcomeOutOpt)   new. Checks both halves and makes them match; UNCHANGED if they do.
-             It cannot mend a file damaged in every copy: that one reads CORRUPT until written again.
-             Call it after DEGRADED, and now and then on a device that seldom writes.
-  Gone       SSFFSReclaim, and the outcomes OLDER_VERSION and TOO_LARGE.
+  Gone       SSFFSRepair, the outcome DEGRADED, and isMatching of SSFFSStat (LD6).
+  SSFFSStat  totalBytes (the promise of LR12 in record bytes), maxWriteBytes (largest new file that
+             fits now), fileCount, maxFiles, generation (the sequence), encrypted.
   Signatures of the other calls stay.
-  SSFFSStat  totalBytes, maxWriteBytes (largest new file that fits now), fileCount, maxFiles,
-             generation (about the erases each used sector has had), encrypted, isMatching.
 
 -----------------------------------------------------------------------------------------------------
 Port and options
@@ -146,223 +199,259 @@ Port and options
   bool SSF_FS_PORT_READ(ctx, offset, buf, len)
   bool SSF_FS_PORT_PROGRAM(ctx, offset, data, len)
   bool SSF_FS_PORT_ERASE(ctx, offset)      returns when the erase is done; false if it failed
-  SSF_FS_PORT_ERASE replaces ERASE_START and IS_BUSY. No call ever uses flash while an erase runs.
+  As before.
 
   SSF_FS_SECTOR_SIZE 65536, SSF_FS_PROGRAM_UNIT 1, SSF_FS_MAX_FILES 32, SSF_FS_WORK_BUF_SIZE 256,
   SSF_FS_ENABLE_ENCRYPTION 1, SSF_FS_STACK_WIPE_SIZE, SSF_FS_ENABLE_STORAGE_SIM, the test options.
-  Gone: SSF_FS_MAX_SECTORS, SSF_FS_MAX_FILE_SIZE, SSF_FS_MIN_EXTENT.
+  New: SSF_FS_SECTOR_PROGRAMS 0 (LD9). The sector size is a multiple of 4 (LQ16).
 
 =====================================================================================================
-HP  PRECONDITIONS
+LP  PRECONDITIONS
 =====================================================================================================
-HP01 Geometry. Sector size and program unit are the device's, or a whole multiple (program unit up to
-     16). The same sectorCount at Format and Mount.
-HP02 READ returns false for any read that did not deliver the stored data, never stale or partial data
-     as success. Uncorrectable ECC returns false; it does not trap or reset. One READ can be as long
-     as the longest file: ReadFile reads a file whole. A port whose driver has a limit splits it (AM9).
-HP03 PROGRAM splits at page boundaries, and takes programs across sectors. PROGRAM and ERASE return
-     only when done.
-HP04 The port feeds the watchdog while it waits. One sector erase can take seconds, and one call can
-     make up to sectorCount erases in a row (HN03).
-HP05 The port changes flash only inside the requested range, nothing else writes the region, and the
+LP01 Geometry. Sector size and program unit are the device's, or a whole multiple (program unit up to
+     16). The same sectorCount at Format and Mount, 4 or more.
+LP02 READ returns false for any read that did not deliver the stored data, never stale or partial data
+     as success. One READ can be as long as the longest file: ReadFile reads a file whole. A port
+     whose driver has a limit splits it.
+LP03 PROGRAM takes up to SSF_FS_WORK_BUF_SIZE bytes, inside one sector, and splits at page boundaries
+     if the device needs it. PROGRAM and ERASE return only when done.
+LP04 The port feeds the watchdog while it waits. One call makes at most a few erases (LN03); Format
+     makes sectorCount + 1. Each erase is followed by a read of the sector.
+LP05 The port changes flash only inside the requested range, nothing else writes the region, and the
      port locks the bus if drivers share the device.
-HP06 No call overlaps the same volume's Mount or Unmount, Format never runs on a mounted region, and
+LP06 No call overlaps the same volume's Mount or Unmount, Format never runs on a mounted region, and
      no call comes from an interrupt handler.
-HP07 The application formats only on NOT_FORMATTED, never on MISMATCH, KEY or DEVICE. KEY can mean
-     altered flash: check the key by other means first.
-HP08 Key: 32 secret bytes, one of its own for each volume. Salt: 16 random bytes, fresh at each Format.
-HP09 The application sizes the region so that all files together fit one half (HN01), and calls
-     Repair after DEGRADED.
+LP07 The application formats only on NOT_FORMATTED, never on MISMATCH, KEY or DEVICE.
+LP08 Key: 32 secret bytes, one of its own for each volume. Salt: 16 random bytes, fresh at each Format.
+LP09 The application sizes the region by the promise (LR12), and keeps what it cannot lose to decay
+     in a form it can make again (LN01).
+LP10 With a limit of programs under the port (ssfnand: a block's pages less 2), SSF_FS_SECTOR_PROGRAMS
+     is set to it and SSF_FS_WORK_BUF_SIZE to what one of those programs holds.
 
 =====================================================================================================
-HF  FAULT CLASSES
+LF  FAULT CLASSES
 =====================================================================================================
-HF01 None: any sequence of valid calls.
-HF02 Power cut, at any instant. The operation cut may leave any subset of its bits changed.
-HF03 Weak bits: bits the cut operation touched read either way, and differently at each read, until
+LF01 None: any sequence of valid calls.
+LF02 Power cut, at any instant. The operation cut may leave any subset of its bits changed.
+LF03 Weak bits: bits the cut operation touched read either way, and differently at each read, until
      the sector is erased again.
-HF04 One failed operation: a program or erase that reports failure with no, part or all of its effect,
+LF04 One failed operation: a program or erase that reports failure with no, part or all of its effect,
      or reports success with no effect.
-HF05 One decay event: one stored bit flipped, or one program unit unreadable, anywhere.
-HF06 One bad read: it fails or returns wrong bits, and is good afterwards. Or an outage: every read
+LF05 One decay event: one stored bit flipped, or one program unit unreadable, anywhere.
+LF06 One bad read: it fails or returns wrong bits, and is good afterwards. Or an outage: every read
      fails for a time.
-HF07 Attacker who reads the flash. HF08 Attacker who writes it while the device is off, without the
+LF07 Attacker who reads the flash. LF08 Attacker who writes it while the device is off, without the
      key and without access to RAM.
-HF09 Calls from several threads. HF10 Detectable misuse.
-An assurance holds for each class it lists alone; HF02 always includes HF03. "Cuts" means any number,
-each after a change has returned true since the one before. Two other faults together are HN06.
+LF09 Calls from several threads. LF10 Detectable misuse.
+An assurance holds for each class it lists alone. LF02 here is without LF03: weak bits are LN05.
 
 =====================================================================================================
-HA  ASSURANCES
+LA  ASSURANCES
 =====================================================================================================
-Each entry names its test in HT. "Breaks it" is one observation that disproves the claim.
+Each entry names its test in LT. "Breaks it" is one observation that disproves the claim.
 
 Reliability
-HA01 Durable. Once WriteFile or Remove returns true, every later Mount gives that state.
-     Under HF02 to HF06. Breaks it: an acknowledged change missing. Test HT01, HT02, HT03.
-HA02 All or nothing. After a cut in a change every file is as before it, or as after it. Which of the
-     two may differ from Mount to Mount until a change or Repair returns true.
-     Under HF02. Breaks it: any third state; a mix of the two. Test HT01.
-HA03 A failed change is not made. After false, every file is as before, now and after later Mounts.
-     Under HF04, HF06. Breaks it: the new content later. Test HT02.
-     Limit: DEVICE when the confirm mark took effect but its check could not be read.
-HA04 One decay event loses nothing: every file reads its newest content, no removed file returns,
-     Mount succeeds, and the next change or Repair restores the second copy.
-     Under HF05, halves whole and matching before it. Breaks it: any file that differs. Test HT03.
-HA05 Files are independent. A change alters no other file, and damage to one file does not hinder
-     reading or changing another (HN07). Under HF01 to HF06. Breaks it: another file differs.
-     Test HT01 to HT04.
-HA06 Damaged content is never returned as good. CRC on every read; encrypted files also their tag.
-     Under HF02 to HF06. Limit: without a key, heavy damage passes a CRC-32 about once in 2^32; one
-     flipped bit is always found. Breaks it: true with bytes never written. Test HT03, HT04.
-HA07 Mount writes nothing, and a failed Mount leaves the volume object all zero.
-     Under all. Breaks it: one program or erase. Test HT01, HT06.
-HA08 Flash that does not answer is not blank. If neither half can be read, Mount and Format return
-     DEVICE and nothing is written. If one half only cannot, the other serves, with DEGRADED.
-     Limit: HN06, a bad read when only one half is good.
-     Under HF06. Breaks it: NOT_FORMATTED with every read failing. Test HT04.
-HA09 Format is all or nothing over a volume of the same geometry: after a cut, the old volume or the
-     new empty one; once Format returned true the old one never returns.
-     Under HF02, HF04. Breaks it: part of the old volume. Test HT01.
-HA10 Unchanged costs nothing. Writing stored content, or removing an absent file, makes no program
-     and no erase when the halves match. Breaks it: flash activity with UNCHANGED. Test HT05.
-HA11 Space is exact. A change succeeds if the resulting files and directory fit one half, and a new
-     file of maxWriteBytes always fits. A replace needs no room for the old copy. Remove works on a
-     full volume. FULL and TOO_MANY_FILES write nothing. Breaks it: FULL for what fits. Test HT05.
-HA12 Flash rules. Each program unit is programmed once between erases, aligned, inside the region;
-     every sector is erased by the call that programs it. No exception, even after cuts.
-     Under HF01 to HF06. Breaks it: a second program of a unit. Test HT01.
-HA13 Verified. All that was programmed is checked as HR06 says before the confirm mark. Breaks it: OK
-     after a silent failure; one wrong read that ends up stored. Test HT02, HT04.
-HA14 No trap, hang or reset from HF02 to HF06. No flash contents, crafted ones included, cause access
-     outside the volume object, stack, caller's buffers or region. Test HT06.
-HA15 Compatibility. Another sector size, program unit, sector count or format version gives MISMATCH;
-     more files than the build holds gives TOO_MANY_FILES. Neither writes. Test HT05.
-     Limit: a directory that with its mark does not fit the half Mount is told of is not read, and
-     gives NOT_FORMATTED. That takes a Mount of fewer sectors than Format had (HP01) and more files
-     than that half's directory holds: over 11 at 512 byte sectors, over 1,636 at 64 KB (AM8).
-HA16 Misuse traps through SSF_REQUIRE before any output or flash change (HF10). Every outcome is one
-     the call's row lists. Test HT05.
-HA17 Threads. Each call on a mounted volume holds that volume's lock throughout. Volumes are
-     independent. Test HT08.
-HA18 No heap, no static RAM, bounded stack. One directory in RAM: about 40 bytes a file. Format has
-     one on its stack as well (AM4). Test HT09.
+LA01 Durable. Once WriteFile or Remove returns true, every later Mount gives that state.
+     Under LF02, LF04, LF06. Breaks it: an acknowledged change missing. Test LT01, LT02, LT04.
+LA02 All or nothing. After a cut in a change every file is as before it, or as after it, and the same
+     at every later Mount. Under LF02. Breaks it: any third state. Test LT01.
+LA03 Files are independent. A change alters no other file; a record that is lost or damaged does not
+     hinder reading or changing another file. Under LF01 to LF06. Test LT01 to LT04.
+LA04 Damaged content is never returned as good. CRC on every read; encrypted files also their tag.
+     Under LF02 to LF06. Limit: without a key, heavy damage passes a CRC-32 about once in 2^32; one
+     flipped bit is always found. Breaks it: true with bytes never written. Test LT03, LT04.
+LA05 One decay event costs at most one change, and never stops Mount or another file:
+       in a record's data          that file reads CORRUPT, or DEVICE if the unit does not read (LN01)
+       in a record's header        that record does not count (LN01, LN02)
+       in the newest directory     nothing is lost: Mount searches (LR09)
+       in a sector header          nothing is lost: the other copy counts (LQ8)
+       anywhere else               nothing
+     One file is not as it was, and it can be written or removed again. Two only where a removed
+     file comes back (LN02) into a directory that was full: it takes the place of the file written
+     last. Under LF05. Breaks it: more files affected; Mount failing. Test LT03, LT11.
+LA06 Mount writes nothing, and a failed Mount leaves the volume object all zero.
+     Under all. Breaks it: one program or erase. Test LT01, LT06.
+LA07 Flash that does not answer is not blank. Reads that fail for a time during Mount give the
+     volume as it is or DEVICE, never NOT_FORMATTED and never a volume without its last changes
+     (LR08, LQ9). Under LF06. Test LT04.
+LA08 A bad read loses nothing. One read that fails or returns wrong bits during any call ends that
+     call with DEVICE or has no effect; no file is lost or changed by it. Under LF06. Test LT04.
+LA09 Format is all or nothing over a volume of this geometry: after a cut, the old volume whole,
+     NOT_FORMATTED, or the new empty volume; once Format returned true the old one never returns.
+     Under LF02, LF04. Breaks it: part of the old volume. Test LT01.
+LA10 Unchanged costs no program and no erase: writing stored content, removing an absent file.
+     Breaks it: flash activity with UNCHANGED or NOT_FOUND. Test LT05.
+LA11 The promise. A change within LR12 never returns FULL and never fails for lack of room, whatever
+     the sizes, the order of changes and the cuts before it; a new file of maxWriteBytes fits. FULL
+     and TOO_MANY_FILES write nothing. Remove works on a full volume. Test LT05, LT11.
+LA12 Flash rules. Each program unit is programmed once between erases, aligned, inside the region and
+     inside one sector; no program is longer than SSF_FS_WORK_BUF_SIZE; with SSF_FS_SECTOR_PROGRAMS
+     no sector gets more programs than that between erases. Under LF01, LF02, LF04 to LF06.
+     Test LT01.
+LA13 Verified. A change returns true only after its record was read back and checked (LR06); a sector
+     is the newest only after its copies, directory and header were. Test LT02, LT04.
+LA14 No trap, hang or reset from LF02 to LF06. No flash contents, crafted ones included, cause access
+     outside the volume object, stack, caller's buffers or region. Test LT06.
+LA15 Compatibility. Another sector size, program unit, sector count, file limit or format version
+     gives MISMATCH and writes nothing. Test LT05.
+LA16 Misuse traps through SSF_REQUIRE before any output or flash change (LF10). Every outcome is one
+     the call's row lists. Test LT05.
+LA17 Threads. Each call on a mounted volume holds that volume's lock throughout. Volumes are
+     independent. Test LT08.
+LA18 No heap, no static RAM, bounded stack. In RAM: 28 bytes a file, and the keys. Test LT09.
+LA19 Cost. A change programs its record, and at most one sector's live records with one directory
+     and header when a sector is opened for it; two sectors' when the record needs a sector to
+     itself. An opened sector is read once after its erase (LQ11); the first change after Mount
+     reads what is left of the newest sector (LQ1). Mount reads the sector headers, both copies of
+     the newest (LQ20), one directory and the record headers of one sector, and the data of one
+     record. Test LT09.
 
 Security (encrypted volumes)
-HA19 File content reaches flash only as AES-256-SIV ciphertext, with the name as associated data. No
-     key reaches flash. Test HT07.
-HA20 Content, names, lengths and deletions count only under the directory's tag. Changed or foreign
-     bytes read AUTH_FAIL or CORRUPT, or from the other copy if that is genuine. Test HT06.
-HA21 On AUTH_FAIL no unauthenticated plaintext is left in the caller's buffer. Test HT06.
-HA22 A missing or wrong key, or a key for an unencrypted volume, gives KEY and writes nothing. The half
-     HR03 ranks first by CRC decides; Mount never falls back to an older half because of a key.
-     Test HT05, HT06.
-HA23 No key, derived key or decrypted data is left on the stack after any call; derived keys are wiped
-     by Unmount and a failed Mount. Test HT07.
-HA24 No branch or early exit depends on key or content, and writing needs no random numbers. What is
-     on flash, or will be, is public: ciphertext, stored tags, the key check value (AM5). Test HT07.
+LA20 File content reaches flash only as AES-256-SIV ciphertext, bound to the file's name and the
+     sequence of its change. No key reaches flash. Test LT07.
+LA21 Content counts only under its record's tag: changed or foreign bytes read AUTH_FAIL or CORRUPT.
+     A removal counts only under its tag. A directory counts only under its sector header's CMAC.
+     Limits: LN07. Test LT06.
+LA22 On AUTH_FAIL no unauthenticated plaintext is left in the caller's buffer. Test LT06.
+LA23 A missing or wrong key, or a key for an unencrypted volume, gives KEY and writes nothing.
+     Test LT05, LT06.
+LA24 No key, derived key or decrypted data is left on the stack after any call; derived keys are wiped
+     by Unmount and a failed Mount. Test LT07.
+LA25 No branch or early exit depends on key or content, and writing needs no random numbers. What is
+     on flash, or will be, is public: ciphertext, stored tags, the key check value. Test LT07.
 
 =====================================================================================================
-HN  DECLARED LIMITS
+LN  DECLARED LIMITS
 =====================================================================================================
-HN01 Half the region. All files plus the directory must fit one half: a little under 512 KB of 1 MB.
-HN02 Wear. Each change erases every sector in use once: about 100,000 changes on typical NOR. Early
-     sectors wear most; nothing spreads it. Not for files that change all the time.
-HN03 Time. A call blocks until both halves are written. Estimates for SPI NOR, 64 KB erase 0.15 s
-     typical and 2 s worst, plus programming:
-       files under about 60 KB    2 erases     0.3 s typical     4 s worst
-       region full                16 erases    2.4 s typical    32 s worst
-     Each change and each UNCHANGED also reads everything in use, in both halves.
-HN04 A sector that is bad for good makes the volume read-only: files read, and changes return DEVICE
-     (the first may return true with DEGRADED, if the bad sector is in the half written second).
-HN05 Weak bits with a second cut. A cut, then another cut before any change or Repair has returned
-     true, with bits that read differently in between, can lose files, possibly all. So can a failed
-     operation in that window, which may also make a failed change show. Found with the model (HT10).
-HN06 Two other faults. Between a cut or DEGRADED and the next complete change, one copy is all there is:
-     decay in it can lose a file, or go back to the state before. Two decay events that hit the same
-     file in both halves lose that file. If they hit different files, one in each half, both still read,
-     but the next change keeps only one of them and the other then reads CORRUPT.
-     That holds also when the change writes one of the two files: the other can be lost (AM1). And if
-     the one good half reads wrong, or not at all, during a Mount, that can fail for any reason,
-     NOT_FORMATTED included, and a Format then loses every file (AM3).
-HN07 Unreadable file (flash with ECC). If part of a file cannot be read at all in the chosen half, and
-     the other half is not whole either, changes to other files return DEVICE until that file is written
-     or removed: a brief failure cannot be told from a lasting one. On NOR without ECC a decayed bit
-     reads as a wrong value, and this does not happen.
-HN08 Attacker. Names, lengths and equal content are visible; old content stays on flash until erased.
-     A whole older image is genuine, and so is another volume's under the same key. Files can always be
-     destroyed. A keyless Mount cannot tell a forged unencrypted volume. AES uses lookup tables.
-HN09 A build of other geometry formats over the old volume without HA09's promise.
-HN10 Over ssfnand HA04 holds for one decay event there, a page (NF07 of its standard), and for a
-     whole block that holds data: each sector has a NAND block of its own, so it is in one half only.
-     Limit: the block with ssfnand's map. Both copies of its last change are in it: with the whole
-     block lost an older map counts, and files read older, with true, or are gone (AM6).
+LN01 Decay loses a file (LD3). One flipped bit in a live record's data: the file reads CORRUPT until
+     it is written again or removed. Nothing mends it; there is no second copy.
+LN02 Decay can undo a change. One flipped bit, or one unit that does not read, in the header of a
+     record in the newest sector: that change does not count at the next Mount. The file then reads
+     its content from before it, with true and no sign; a file that the change removed is back. One
+     change, one file. A sector header has a second copy (LQ8) and is not under this limit. The old
+     design of two halves did not have it at all.
+LN03 Time. A call blocks until its record is on flash. Most changes erase nothing. One that opens a
+     sector makes one erase and copies up to a sector; at most a few in a row (LR04), and only when
+     the volume is near its promise. Estimates for SPI NOR, 64 KB erase 0.15 s typical, 2 s worst.
+LN04 A sector that is bad for good ends writing (LD7): changes return DEVICE once the ring comes to
+     it. Files read as before.
+LN05 Weak bits. A cut can leave a bit that reads good now and bad later, or erased now and programmed
+     later. A record appended after it with true can then be lost as in LN01 or LN02. Nothing looks
+     for such bits. On ssfnand the same is a cut page that reads blank (its NL03): the old design
+     erased a sector before each use and was not touched; this one appends, as ssffsr does.
+LN06 A failed call may show. A change that returned DEVICE, or was cut, may count after the next
+     Mount if its record was in fact whole.
+LN07 Attacker (LF08). Names, lengths and equal content of equal name and sequence are visible; old
+     content stays on flash until its sector is erased. Files can always be destroyed. A genuine
+     older record can be put back: the file then reads an older version, or a removed file returns
+     (rollback of one file; the old design's whole-directory tag is gone). A forged record header
+     can add a name whose file reads AUTH_FAIL; it can take a file's place, so that the file reads
+     CORRUPT or AUTH_FAIL or is not found; and one with a length up to the sector's end hides the
+     records after it in the newest sector. It cannot change content. A whole older image is
+     genuine, and so is another volume's under the same key. A keyless Mount cannot tell a forged
+     unencrypted volume. AES uses lookup tables.
+LN08 Unkeyed content that looks like a record. On a volume without a key, a file whose bytes are a
+     valid record, after a decay event in the record header before it in the newest sector (LR09),
+     can be taken for that record. With a key the stored bytes are ciphertext.
+LN09 The sequence ends at 2^32 - 1 changes: at one a second, 136 years.
+LN10 The promise is half of the region less two sectors for any mix of sizes (LR12): 451,360 bytes of 1 MB
+     at 64 KB sectors. Each sector also gives 28 bytes for each file of SSF_FS_MAX_FILES to its
+     directory. Small sectors with many files leave little.
+LN11 WITHDRAWN (LQ12). Was: a record that cannot be read at all stops the opening of a sector.
+LN12 A build of other geometry formats over the old volume without LA09's promise.
+LN13 After a Mount that searched (LR09), every Mount searches until a change opens a sector.
+LN14 A whole sector lost (on NAND, a block past its ECC) is more than LF05: every file with its
+     record there is lost or reads as before its last change, and the changes of a newest sector
+     are undone. A volume whose only sector header was there is NOT_FORMATTED: right after Format,
+     until the first sector is opened. Nothing read is ever wrong (LA04).
+LN15 A read that fails for a whole session is decay to that session (LQ12). ssfnand gives no byte
+     of a page for the rest of a session once it did not correct: if a sector is opened then, the
+     record in that page is left behind and its file is lost, though a later session could have
+     read it. Files read as before after the next Mount if no sector was opened.
+LN16 Mount can take three times as long when reads fail or a cut left units that do not read (LR08).
 
 =====================================================================================================
-HT  TEST EVIDENCE
+LT  TEST EVIDENCE
 =====================================================================================================
-HT01 Cuts. Every operation of Format, WriteFile, Remove and Repair is cut, in every shape the simulator
-     has, weak bits included, at program units 1, 2, 4, 8 and 16; then Mount, full check, a further
-     change, full check. Long histories of cuts as well.
-HT02 Failures. The same with each operation failing in each way of HF04.
-HT03 Decay. Every bit of both halves of a small volume flipped, and every unit unreadable; then Mount,
-     check, change, check.
-HT04 Reads. Each read of each call fails or is wrong once; outages that start and end at each read.
-     A wrong read while a file is copied must never be stored.
-HT05 Functions. Every row of the outcome table, exact space at the limits, misuse, mismatch, keys.
-HT06 Crafted images, CRCs made valid, under address and undefined-behaviour sanitizers.
-HT07 Crypto. Flash image and dead stack scanned for keys and plaintext; compiled code checked for
+LT01 Cuts. Every operation of Format, WriteFile and Remove is cut, in every shape the simulator has
+     without weak bits, at program units 1, 2, 4, 8 and 16; then Mount, full check, a further change,
+     full check. Long histories of cuts as well, over laps of the ring.
+LT02 Failures. The same with each operation failing in each way of LF04.
+LT03 Decay. Every bit of a small volume flipped, and every unit unreadable; then Mount, check against
+     LA05, change, check.
+LT04 Reads. Each read of each call fails or is wrong once; outages that start and end at each read.
+LT05 Functions. Every row of the outcome table, the promise at its limits, misuse, mismatch, keys.
+LT06 Crafted images, CRCs made valid, under address and undefined-behaviour sanitizers.
+LT07 Crypto. Flash image and dead stack scanned for keys and plaintext; compiled code checked for
      branches on secrets; the format checked against an independent implementation.
-HT08 Threads under a race detector.
-HT09 Resources: stack, RAM, operation counts, compared with the doc.
-HT10 Model. The rules HR03 to HR05 checked exhaustively on a small abstract model (one file).
-     Run 2026-12-31: holds for one cut with any weak bits, one failed operation, one decay event, six
-     cuts without weak bits, and one failure with four such cuts. It finds HN05, and it fails, as it
-     must, without the confirm mark or with a free choice of which half to write first. It does not
-     cover HR06 with several files: HT03 and HT04 do. It is tools/fsfuzz/fsmodel.py.
-HT11 Negative controls. For each HA entry a mutant that breaks it is caught, or an argument says why it
-     cannot be tested. Random histories run against an independent model under sanitizers.
+LT08 Threads under a race detector.
+LT09 Resources: stack, RAM, operation counts, compared with the doc.
+LT10 Negative controls. For each LA entry a mutant that breaks it is caught, or an argument says why it
+     cannot be tested.
+LT11 Random histories against an independent model and a flash of its own, under sanitizers, with
+     and without SSF_FS_SECTOR_PROGRAMS (tools/fsfuzz).
+LT12 Over ssfnand (unittest/_storage/ssfnand_upper_main.c): cuts and failures at NAND operations,
+     pages that are lost at once or later, reads that do not correct, outages, lost blocks (LN14).
 
 =====================================================================================================
-HQ  CHOICES MADE WHILE WRITING (approved 2026-12-31)
+LQ  CHOICES MADE WHILE WRITING (wait for the owner's approval)
 =====================================================================================================
-HQ1  A confirm mark (one program unit a half). It removes the danger named before: one cut with a weak
-     bit losing every file.
-HQ2  SETTLED by HD6.
-HQ3  OLDER_VERSION goes away. DEGRADED says instead that only one copy is left.
-HQ4  SSFFSRepair is added, so a device that seldom writes can restore its second copy.
-HQ5  The erase macro blocks (SSF_FS_PORT_ERASE), and SSF_FS_PORT_IS_BUSY goes away.
-HQ6  SSF_FS_WORK_BUF_SIZE goes from 64 to 256: one program for each NOR page, for 192 bytes more stack.
+LQ1  The first change after Mount reads the rest of the newest sector to see that it is erased
+     (LR05), instead of Mount. Mount stays small; ssffsr does it at Mount.
+LQ2  The record header has room for the tag in every build (52 bytes), so that a volume without a key
+     and one with a key differ only in the flag.
+LQ3  Mount looks for the next record after a damaged record header (LR09), so that one decayed header
+     costs one change and not every later change in that sector. It costs LN08.
+LQ4  A structure that does not check is read once more before it counts as bad (LR08), so that one
+     wrong read cannot lose a file or a change (LA08).
+LQ5  A record that does not check before a copy is dropped, not copied as it is: its file reads
+     CORRUPT either way, and the directory says so (place 0xFFFFFFFF).
+LQ6  Sectors and records restart their sequences at Format. The old design carried the generation on.
+LQ7  Four sectors are the least: the newest, the next, and two of files.
+
+Found by the tests and the fuzzer, 2027-01-01:
+LQ8  Two copies of each sector header, each a program of its own. With one copy, one decayed bit
+     lost a fresh volume (NOT_FORMATTED) or undid every change of the newest sector. Separate
+     programs so that on ssfnand, where a program is a page, no page holds both. Cost: 80 bytes and
+     one program a sector.
+LQ9  Mount counts a read that fails as damage, and repeats itself when one failed (LR08). The draft
+     said DEVICE for any failed read: but a cut leaves units that never read, and Mount must get
+     past them. Repeating until two passes agree tells an outage, which ends, from damage, which
+     stays. The passes compare which reads failed, not how many.
+LQ10 Format finds the newest sector by the same rule, as it erases by it (LR11): an outage in that
+     scan left a part of the old volume.
+LQ11 Every erase is read back, the whole sector (LR07). An erase that does nothing or a part and
+     reports success was else taken: Format returned true over the old volume, and a later record
+     went onto flash that was not erased. Cost: one sector read for each sector opened.
+LQ12 A record that does not read when its sector is to be given up is left behind, and its file is
+     lost (LN01), if the newest sector header still reads then and the record once more does not:
+     so an outage gives DEVICE and loses nothing, and damage does not stop writing for good. LN11,
+     which said DEVICE for good, is withdrawn. Costs LN15.
+LQ13 ReadFile reads a record twice before it returns CORRUPT or DEVICE (LQ4, for the data).
+LQ14 The bytes after the records count as not erased if they do not read (LR05, with LQ1).
+LQ15 UNCHANGED is told by comparing the stored bytes with the new ones, not their CRCs; on an
+     encrypted volume the new ciphertext and tag. A stored record that was altered so that its CRC
+     still passes is then written again and not left.
+LQ16 The sector size is a multiple of 4, as record places are (LR02).
+LQ17 Remove returns FULL at the end of the sequence (LR10), as WriteFile does.
+LQ18 SSFFSStat: generation is the sequence, 0 on an empty volume; totalBytes is the promise as
+     bytes of records, headers included: ((sectorCount - 2) / 2) sectors' record bytes.
+LQ19 The upper test over ssfnand runs ssffs on 8 sectors and with SSF_FS_SECTOR_PROGRAMS, and its
+     claims after a lost page are LA05's; after a lost block LN14's. The old ones were the two
+     halves'.
+LQ20 A newest sector with one header copy takes no change (LR05). A cut in the first copy can leave
+     it whole but weak, and no second: the sector was the newest all the same, the changes of the
+     next session went into it, and when the one copy stopped reading every one of them was lost
+     (found by the upper test over ssfnand at program units 2, 4 and 8: a removal and a write,
+     both acknowledged). Mount now reads both copies of the newest header, 160 bytes, and closes
+     the sector unless they are the same; the next change opens a new sector, whose directory
+     then carries the files. Cost: after such a cut, or after one copy decayed, one sector opened
+     early.
 
 =====================================================================================================
 RELEASE RULE
 =====================================================================================================
-As before (decision 28 of the old spec): permanent loss, a removed file back, or Mount failing for good
-after one cut or one fault in ordinary use blocks a release. Anything that needs two is an HN entry.
-
-=====================================================================================================
-AMENDMENTS (found while writing the code; each DECIDED by the owner 2027-01-01)
-=====================================================================================================
-AM1  NOT TAKEN: a further rank in HR03, so that with a different file damaged in each half a write of
-     one of them keeps the other. It takes two faults; HN06 declares it.
-AM2  NOT TAKEN: programs that never cross a multiple of the work buffer, so that a port need not split
-     them at pages. HP03 stands. Nor do they stay in one sector (the owner, 2027-01-01):
-     ssfnand takes programs across sectors since D16 of fs_nand_assurance_spec.txt.
-AM3  NOT TAKEN: a second look at both halves before NOT_FORMATTED. It takes two faults; HN06 declares
-     it. HA08 is worded for what one fault can do: one unreadable half is no reason for DEVICE, or a
-     cut first Format could leave flash that can never be formatted.
-AM4  TAKEN: HA18, HQ6. The stack is more than HQ6 says: with encryption the peak is 4.5 KB, before 2.9
-     KB. Format's own volume object takes 1.4 KB at 32 files. Flash is 5.4 to 6.3 KB, before 22.2 to
-     24.6. The owner: a stack of a few KB is no problem, least of all during initialization.
-AM5  TAKEN: HA24. Stored content is compared with new content by its tag, after encryption; that compare
-     can stop early and shows nothing that the flash does not.
-AM6  TAKEN, as far as it holds: HN10. Tested with each page and each block lost. The test showed that
-     the block with ssfnand's map is an exception; ssfnand is frozen, so it is a limit.
-AM7  TAKEN: HR03, its last sentence. Between Mounts the directory in RAM is the truth: a half that holds
-     another directory is not the volume's last state.
-
-AMENDMENTS OF AUDIT 14 (wip/fs_audit_14.txt; each DECIDED by the owner 2027-01-01)
-=====================================================================================================
-AM8  TAKEN: HA15, its limit. The code stays: MISMATCH there would make a flash that a cut first Format
-     left with a good magic and any file count impossible to format (the reason of AM3).
-AM9  TAKEN: HP02, its last two sentences. The port splits a long READ; ssffs does not read in pieces.
+As before, but for decay, by LD3: permanent loss, a removed file back, or Mount failing for good after
+one cut, one failed operation or one bad read in ordinary use blocks a release. One decay event is
+LN01 and LN02. Anything that needs two faults, or weak bits, is an LN entry. To judge against this
+rule: LN02 (a change undone without a sign) and LN15 (a read that fails for a session, on NAND).

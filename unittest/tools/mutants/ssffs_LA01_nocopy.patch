@@ -1,0 +1,15 @@
+Control: A sector is opened without the live records of the sector that is erased next.
+Entry: LA01
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -897,7 +897,7 @@
+         if ((vol->entry[i].name[0] == 0) || (offsets[i] == SSF_FS_NO_OFFSET)) continue;
+         /* Is its record in the sector now erased? That takes flash that was altered: it is lost */
+         if ((offsets[i] / SSF_FS_S) == idx) offsets[i] = SSF_FS_NO_OFFSET;
+-        if ((offsets[i] / SSF_FS_S) != victim) continue;
++        continue;
+         /* A live record of the sector opened after this one: it fits, that sector had no more */
+         offsets[i] = SSF_FS_NO_OFFSET;
+         is = _SSFFSSource(vol, &vol->entry[i], &rec);

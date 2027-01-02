@@ -179,7 +179,6 @@ static void _RaceFSWork(SSFFSVol_t *vol, uint8_t id)
             snprintf(name, sizeof(name), "t%u.1", (unsigned)id);
             (void)SSFFSRemove(vol, name, NULL);
         }
-        (void)SSFFSRepair(vol, NULL);
     }
 }
 

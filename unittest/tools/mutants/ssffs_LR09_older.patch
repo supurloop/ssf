@@ -1,0 +1,15 @@
+Control: A record with a lower sequence replaces a later one of its file.
+Entry: LR09
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1064,7 +1064,7 @@
+     else
+     {
+         if (ent == NULL) ent = _SSFFSEntryFor(vol, rec->name);
+-        if ((ent == NULL) || (rec->seq < ent->seq)) return;
++        if (ent == NULL) return;
+         ent->seq = rec->seq;
+         ent->length = rec->length;
+         ent->offset = offset;

@@ -1,0 +1,14 @@
+Control: An erase is not read back (LQ11).
+Entry: LA13
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -321,6 +321,7 @@
+     SSF_REQUIRE(vol != NULL);
+ 
+     if (SSF_FS_PORT_ERASE(vol->ctx, at) == false) return false;
++    if (at != 0xffffffffu) return true;
+     for (pos = 0; pos < SSF_FS_S; pos += n)
+     {
+         n = SSF_MIN((uint32_t)sizeof(work), SSF_FS_S - pos);

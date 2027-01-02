@@ -283,8 +283,8 @@ NL02 Budget. A sector takes a fixed number of programs between erases (NP10). Ma
 NL03 A cut page that reads blank (AM3). A cut or failed program may leave a page that reads blank
      now and not later. A later program to that sector, before its next erase, may land on it:
      its bytes, acknowledged, may read false, or as an earlier cut program of them had them, and
-     a page is then programmed twice (NA09). As weak bits on NOR and RN04 of ssffsr. ssffs is not
-     touched: it erases a sector before it programs it.
+     a page is then programmed twice (NA09). As weak bits on NOR, RN04 of ssffsr and LN05 of ssffs:
+     both append to the sector a cut left (ssffs since its one-log design, 2027-01-01).
 NL04 A program that fails without a word (ND7). Nothing is read back, so the call returns true and
      the bytes read false later. ssffs finds it at once by its own read-back; in ssffsr it is RN16.
 NL05 Stale block. A cut between steps 2 and 4 of an erase, or an old block that does not erase,
@@ -293,8 +293,8 @@ NL05 Stale block. A cut between steps 2 and 4 of an erase, or an old block that 
 NL06 No free block. With every free block bad, an erase returns false for good. Data still reads.
 NL07 Dynamic wear only. Blocks whose sectors are never erased are never moved.
 NL08 Decay of data that is not read. Nothing patrols (ND6): a page that stops correcting is found
-     when it is read, and its bytes are lost then. ssffs has its second half; ssffsr loses that
-     sector's records.
+     when it is read, and its bytes are lost then. ssffs loses that record's file or change (its
+     LN01, LN02); ssffsr loses that sector's records.
 NL09 Changed geometry or partitions with no new Format (NP07). A Format whose cut is not repeated
      (NP12) leaves blocks of the old volumes: a sector may show their data.
 NL10 MLC, TLC, QLC and pseudo-SLC.
@@ -338,7 +338,7 @@ NQ1  One block a sector (NR01). The budget of ND8 is then the pages of a block, 
 NQ2  Bytes never programmed read false while their sector's block holds a bad page (NR06, NA02).
      A page that does not read cannot say which bytes it held. So a cut program can make other
      blank bytes of its sector read false until the sector is erased: a little more than ND2 says.
-     ssffs erases before it writes; ssffsr gives up the rest of a sector after a cut on NOR as well.
+     ssffs and ssffsr give up the rest of a sector whose bytes do not read, on NOR as well.
      Not chosen: reading such bytes as 0xFF, which lets lost data read as erased.
      Start pages hold no bytes and do not count; a page found lost at a read counts from then (AM7).
 NQ3  A sector erase erases two blocks: the new one before use, the old one after (NR04). The first
@@ -404,8 +404,9 @@ AM3  No page is passed over (NR07 goes; ND4, ND9 and NL03 change). The checker s
      rule on reads tells a cut page that reads blank from a blank one.
      Taken, as on NOR and as RN04 of ssffsr: a cut or failed program may leave a page that reads
      blank. A later program to that sector, before its next erase, may land on it: its bytes,
-     acknowledged, may then read false, or as an earlier cut program of them had them. ssffs is
-     not touched: it erases a sector before it programs it. The budget has no page for a session.
+     acknowledged, may then read false, or as an earlier cut program of them had them. (ssffs
+     was not touched when this was written; its one-log design of 2027-01-01 is, its LN05.) The
+     budget has no page for a session.
      Not taken: keeping the pass (holds for cuts in other than a session's first program; one
      page a session); a pad programmed over the doubtful page (needs a part that allows a second
      program of a page).

@@ -1,0 +1,15 @@
+Control: Remove of a file that is not there returns false.
+Entry: LA16
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1745,7 +1745,7 @@
+     { outcome = _SSFFSChange(vol, nameStr, SSF_FS_KIND_REMOVED, (const uint8_t *)"", 0); }
+     SSF_FS_THREAD_SYNC_RELEASE(vol);
+     SSF_FS_WIPE_STACK(isKeyed);
+-    return _SSFFSResult(outcomeOutOpt, outcome) || (outcome == SSF_FS_OUTCOME_NOT_FOUND);
++    return _SSFFSResult(outcomeOutOpt, outcome);
+ }
+ 
+ /* --------------------------------------------------------------------------------------------- */

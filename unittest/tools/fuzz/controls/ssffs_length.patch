@@ -1,15 +1,16 @@
-Control: The check of the lengths in a directory removed: HA14.
+Control: The check of the length in a record header removed: LA14.
 Harness: ssffs
 Expect: outside the volume|runtime error|AddressSanitizer
 
 --- a/_storage/ssffs.c
 +++ b/_storage/ssffs.c
-@@ -868,7 +868,7 @@
-         ent = &vol->entry[i];
-         if ((_SSFFSIsNameValid(ent->name) == false) ||
-             ((i > 0) && (strcmp(vol->entry[i - 1u].name, ent->name) >= 0)) ||
--            (ent->length > room)) return SSF_FS_OUTCOME_NOT_FORMATTED;
-+            false) return SSF_FS_OUTCOME_NOT_FORMATTED;
-         room -= SSF_FS_ROUND_UP_PU(ent->length);
-     }
-     return SSF_FS_OUTCOME_OK;
+@@ -347,8 +347,7 @@
+     /* Do its CRC, its name, its kind and its length all hold, and does it end in the sector? */
+     if ((_SSFFSGet(&h[SSF_FS_REC_CRC_AT], 4) != SSFCRC32(h, SSF_FS_REC_CRC_AT, SSF_CRC32_INITIAL)) ||
+         (_SSFFSIsNameField(h) == false) || (_SSFFSIsAll(&h[45], 3u, 0) == false) ||
+-        (recOut->length > SSF_FS_MAX_FILE_SIZE) ||
+-        ((pos + SSF_FS_REC_SIZE(recOut->length)) > SSF_FS_S)) return SSF_FS_IS_BAD;
++        false) return SSF_FS_IS_BAD;
+     if ((recOut->kind == SSF_FS_KIND_FILE) || (recOut->kind == SSF_FS_KIND_COPY) ||
+         ((recOut->kind == SSF_FS_KIND_REMOVED) && (recOut->length == 0))) return SSF_FS_IS_GOOD;
+     return SSF_FS_IS_BAD;

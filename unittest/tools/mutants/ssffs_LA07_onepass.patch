@@ -1,0 +1,15 @@
+Control: A Mount in which reads failed is taken as it is, not done again.
+Entry: LA07
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1455,7 +1455,7 @@
+         outcome = _SSFFSMountOnce(vol, ctxOpt, sectorCount, keyOpt, keyLen);
+         fails = vol->readFailSum;
+         seq = vol->headSeq + vol->seq;
+-        if ((vol->readFails == 0) || ((tries != 0) && (outcome == lastOutcome) &&
++        if (true || (vol->readFails == 0) || ((tries != 0) && (outcome == lastOutcome) &&
+                                       (fails == lastFails) && (seq == lastSeq))) break;
+     }
+     if (tries == SSF_FS_MOUNT_TRIES) outcome = SSF_FS_OUTCOME_DEVICE;

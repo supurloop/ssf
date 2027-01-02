@@ -1,0 +1,15 @@
+Control: No change is refused for the promise.
+Entry: LA11
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1677,7 +1677,7 @@
+     if ((ent == NULL) && (vol->fileCount >= SSF_FS_MAX_FILES)) return SSF_FS_OUTCOME_TOO_MANY_FILES;
+     /* Is it more than a sector holds, or would the files pass the promise? */
+     if ((dataLen > SSF_FS_MAX_FILE_SIZE) ||
+-        (_SSFFSCost((uint32_t)dataLen) > _SSFFSCostLeft(vol, ent))) return SSF_FS_OUTCOME_FULL;
++        false) return SSF_FS_OUTCOME_FULL;
+     /* Is this content stored? Then there is nothing to do */
+     if ((ent != NULL) && _SSFFSIsStored(vol, ent, data, (uint32_t)dataLen))
+     { return SSF_FS_OUTCOME_UNCHANGED; }

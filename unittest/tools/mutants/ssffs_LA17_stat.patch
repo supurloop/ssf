@@ -1,0 +1,22 @@
+Control: Stat does not take the volume's lock.
+Entry: LA17
+Caught-by: fsrace
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1509,7 +1509,6 @@
+     SSF_REQUIRE(vol->magic == SSF_FS_INIT_MAGIC);
+     SSF_REQUIRE(statOut != NULL);
+ 
+-    SSF_FS_THREAD_SYNC_ACQUIRE(vol);
+     memset(statOut, 0, sizeof(SSFFSStat_t));
+     statOut->totalBytes = (((size_t)vol->sectorCount - SSF_FS_IDLE_SECTORS) / 2u) * SSF_FS_ROOM;
+     if ((vol->fileCount < SSF_FS_MAX_FILES) && (vol->seq != SSF_FS_MAX_SEQ))
+@@ -1518,7 +1517,6 @@
+     statOut->maxFiles = SSF_FS_MAX_FILES;
+     statOut->generation = vol->seq;
+     statOut->encrypted = vol->encrypted;
+-    SSF_FS_THREAD_SYNC_RELEASE(vol);
+ }
+ 
+ /* --------------------------------------------------------------------------------------------- */

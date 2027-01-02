@@ -593,9 +593,23 @@ static void _DSFsQuery(void)
     (void)SSFFSListNext(&_dsFs, _dsName, sizeof(_dsName), &_dsLen, &_dsFsOut);
     SSFFSStat(&_dsFs, &_dsStat);
 }
-static void _DSFsRepair(void) { (void)SSFFSRepair(&_dsFs, &_dsFsOut); }
+static void _DSFsWriteLess(void)
+{ (void)SSFFSWriteFile(&_dsFs, "a", _dsData, DS_FILE - 1u, &_dsFsOut); }
+/* The place on flash of the first data byte of file "a" */
+static uint32_t _DSFsDataOfA(void)
+{
+    uint32_t i;
+
+    for (i = 0; (i < SSF_FS_MAX_FILES) && (strcmp(_dsFs.entry[i].name, "a") != 0); i++) { }
+    if (i == SSF_FS_MAX_FILES) { printf("FAIL\tssffs: no file a\n"); return 0; }
+    return _dsFs.entry[i].offset + SSF_FS_REC_HDR_SIZE;
+}
 static void _DSFsWriteB(void)
 { (void)SSFFSWriteFile(&_dsFs, "b", _dsData, 700, &_dsFsOut); }
+static void _DSFsWriteBMore(void)
+{ (void)SSFFSWriteFile(&_dsFs, "b", _dsData, 901, &_dsFsOut); }
+static void _DSFsWriteBLess(void)
+{ (void)SSFFSWriteFile(&_dsFs, "b", _dsData, 650, &_dsFsOut); }
 static void _DSFsFormatOther(void)
 { (void)SSFFSFormat(&_dsFsSim, DS_SECTORS, _dsBadKey, 32, _dsSalt, &_dsFsOut); }
 static void _DSFsReadB(void)
@@ -652,6 +666,7 @@ static void _DSFill(uint8_t *buf, size_t n, uint32_t *x)
 /* --------------------------------------------------------------------------------------------- */
 static void _DSPass(uint32_t x)
 {
+    uint32_t headSeq;
     uint8_t tag[SSF_FSR_TAG_SIZE];
     uint8_t *hdr;
     uint32_t crc;
@@ -707,24 +722,36 @@ static void _DSPass(uint32_t x)
     _DSRun("ssffs WriteFile small", _DSFsWriteSmall);
     _DSRun("ssffs ReadFile small", _DSFsRead);
     _DSRun("ssffs WriteFile another", _DSFsWriteB);
-    _DSRun("ssffs Repair unchanged", _DSFsRepair);
-    /* The file damaged in the half in use: ReadFile turns to the other one */
-    SSFFSSimFlipBit(&_dsFsSim, SSF_FS_FILES_OFFSET(2u), 0);
-    _DSRun("ssffs ReadFile other half", _DSFsRead);
-    if (_dsFsOut != SSF_FS_OUTCOME_DEGRADED) printf("FAIL\tssffs ReadFile other half: not so\n");
-    _DSRun("ssffs Repair", _DSFsRepair);
-    if (_dsFsOut != SSF_FS_OUTCOME_OK) printf("FAIL\tssffs Repair: nothing repaired\n");
-    /* A write cut in its first erase: one half is left, and each call after it works from that */
+    /* Writes until the newest sector is full; the next one opens a sector and copies records */
+    for (i = 0; (i < 400u) && ((_dsFs.pos + SSF_FS_REC_SIZE(DS_FILE)) <= SSF_FS_SECTOR_SIZE); i++)
+    {
+        if ((i % 2u) == 0) _DSFsWriteLess();
+        else _DSFsWrite();
+    }
+    headSeq = _dsFs.headSeq;
+    _DSRun("ssffs WriteFile opens a sector", ((i % 2u) == 0) ? _DSFsWriteLess : _DSFsWrite);
+    if ((_dsFsOut != SSF_FS_OUTCOME_OK) || (_dsFs.headSeq == headSeq))
+    { printf("FAIL\tssffs WriteFile opens a sector: not so\n"); }
+    /* The file damaged: ReadFile reads it twice and gives CORRUPT; then it is written again */
+    SSFFSSimFlipBit(&_dsFsSim, _DSFsDataOfA() + 5u, 0);
+    _DSRun("ssffs ReadFile CORRUPT", _DSFsRead);
+    if (_dsFsOut != SSF_FS_OUTCOME_CORRUPT) printf("FAIL\tssffs ReadFile not CORRUPT\n");
+    _DSRun("ssffs WriteFile over a damaged file", _DSFsWriteSmall);
+    if (_dsFsOut != SSF_FS_OUTCOME_OK) printf("FAIL\tssffs WriteFile over a damaged file\n");
+    /* A write cut in its first program; then a Mount, and the first change after it */
     SSFFSSimCutAt(&_dsFsSim, 0, SSF_FS_SIM_CUT_TORN);
-    _DSRun("ssffs WriteFile cut", _DSFsWriteB);
-    SSFFSSimCutAt(&_dsFsSim, 0, SSF_FS_SIM_CUT_TORN);
-    (void)SSFFSWriteFile(&_dsFs, "b", _dsData, 901, &_dsFsOut);
+    _DSRun("ssffs WriteFile cut", _DSFsWriteBMore);
+    if (_dsFsOut != SSF_FS_OUTCOME_DEVICE) printf("FAIL\tssffs WriteFile cut: no cut\n");
+    /* With the power off every call fails */
+    _DSRun("ssffs Remove, power off", _DSFsRemoveB);
+    if (_dsFsOut != SSF_FS_OUTCOME_DEVICE) printf("FAIL\tssffs Remove, power off\n");
     SSFFSSimPowerOn(&_dsFsSim);
     SSFFSUnmount(&_dsFs);
     _DSRun("ssffs Mount after cut", _DSFsMount);
-    if (_dsFsOut != SSF_FS_OUTCOME_DEGRADED) printf("FAIL\tssffs Mount after cut: both halves\n");
+    if (_dsFsOut != SSF_FS_OUTCOME_OK) printf("FAIL\tssffs Mount after cut\n");
     _DSRun("ssffs ReadFile after cut", _DSFsReadB);
-    _DSRun("ssffs WriteFile after cut", _DSFsWriteB);
+    _DSRun("ssffs WriteFile after cut", _DSFsWriteBLess);
+    if (_dsFsOut != SSF_FS_OUTCOME_OK) printf("FAIL\tssffs WriteFile after cut\n");
     _DSRun("ssffs Remove", _DSFsRemoveB);
     _DSRun("ssffs Remove absent", _DSFsRemoveB);
     /* A wrong key in RAM makes ReadFile give AUTH_FAIL */

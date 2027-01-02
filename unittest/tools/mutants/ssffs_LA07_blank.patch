@@ -1,0 +1,15 @@
+Control: A region of which no sector header reads is NOT_FORMATTED.
+Entry: LA07
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -1230,7 +1230,7 @@
+     }
+     if (vol->headSeq != 0) return SSF_FS_OUTCOME_OK;
+     /* Flash that does not answer is not blank */
+-    if (unread == vol->sectorCount) return SSF_FS_OUTCOME_DEVICE;
++
+     return isOther ? SSF_FS_OUTCOME_MISMATCH : SSF_FS_OUTCOME_NOT_FORMATTED;
+ }
+ 

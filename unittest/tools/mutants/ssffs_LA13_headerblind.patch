@@ -1,0 +1,15 @@
+Control: A sector header is not compared after it is programmed.
+Entry: LA13
+Caught-by: unit
+
+--- a/_storage/ssffs.c
++++ b/_storage/ssffs.c
+@@ -859,7 +859,7 @@
+     {
+         if ((_SSFFSProgram(vol, at + (i * SSF_FS_SEC_HDR_SIZE), h, SSF_FS_SEC_HDR_SIZE) == false) ||
+             (_SSFFSRead(vol, at + (i * SSF_FS_SEC_HDR_SIZE), back, sizeof(back)) == false) ||
+-            (memcmp(h, back, sizeof(back)) != 0)) return false;
++            false) return false;
+     }
+     return true;
+ }

@@ -1,6 +1,6 @@
 /* --------------------------------------------------------------------------------------------- */
 /* fsfuzz: random histories of ssffs calls, each result checked against a model of what the      */
-/* volume may hold (wip/ssffs_standard.txt, HT11). Built and run by tools/fsfuzz/run.sh, which   */
+/* volume may hold (wip/ssffs_standard.txt, LT11). Built and run by tools/fsfuzz/run.sh, which   */
 /* lists the modes. The module is unmodified. The flash is a model of this file's own, not       */
 /* ssffssim: a fault of the simulator cannot hide one of the module.                             */
 /* --------------------------------------------------------------------------------------------- */
@@ -24,14 +24,14 @@
 typedef enum
 {
     FF_NONE,
-    FF_CUT,                            /* One cut at a time, its bits weak */
-    FF_CUTS,                           /* Cuts as they come, no weak bits */
-    FF_FAIL,                           /* One failed program or erase at a time */
+    FF_CUT,                            /* A cut in one call in three */
+    FF_CUTS,                           /* Cuts as they come, in the Mount after one too */
+    FF_FAIL,                           /* A failed program or erase in a call */
     FF_BAD,                            /* A sector or unit bad for good from some step on */
     FF_DECAY,                          /* One decay event at a time */
-    FF_READ,                           /* One bad read, or one outage, at a time */
-    FF_ANY,                            /* All of these at any time: safety only */
-    FF_CRAFT,                          /* Directories forged, CRCs made good: safety only */
+    FF_READ,                           /* One bad read, or one outage, in a call */
+    FF_ANY,                            /* All of these at any time, and weak bits: safety only */
+    FF_CRAFT,                          /* Headers, directories and records forged: safety only */
     FF_MODES
 } FFMode_t;
 static const char *_ffModeName[FF_MODES] =
@@ -50,6 +50,7 @@ static bool _ffIsUsed[FF_UNITS];       /* Programmed since the last erase */
 static bool _ffIsUnreadable[FF_UNITS];
 static bool _ffIsBadUnit[FF_UNITS];
 static bool _ffIsBadSector[FF_MAX_SECTORS];
+static uint32_t _ffPrograms[FF_MAX_SECTORS];   /* Of each sector since its erase */
 static uint16_t _ffSectors;
 static bool _ffIsOff;
 static bool _ffIsReadOnly;             /* In a call that must write nothing */
@@ -74,7 +75,13 @@ static FFState_t _ffNow;               /* The state the mounted volume has */
 static uint32_t _ffNextVer;
 static uint32_t _ffLen[1u << 16];      /* Length of each version */
 static uint8_t _ffName[1u << 16];      /* Its name */
-static bool _ffIsSettled;              /* Both halves good: the next fault may come */
+static bool _ffIsSettled;              /* No decay event is being taken */
+static bool _ffIsPending;              /* A decay event may still show at the next Mount */
+static bool _ffIsDead;                 /* A sector or unit is bad for good: DEVICE may stay */
+static bool _ffIsOver;                 /* No volume can be made any more: the history ends */
+static bool _ffMayBeNone;              /* A Format did not end: there may be no volume */
+static int _ffDecaySector;             /* Where the last decay event was, until it is erased */
+static uint32_t _ffMaxFile;            /* The largest file */
 static uint8_t _ffData[FF_MEM];
 static uint8_t _ffRead[FF_MEM];
 static uint64_t _ffRandom;
@@ -116,7 +123,7 @@ void SSFPortAssert(const char *file, unsigned int line)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* The flash. Each call checks the rules of HA12, then does as armed.                            */
+/* The flash. Each call checks the rules of LA12, then does as armed.                            */
 /* --------------------------------------------------------------------------------------------- */
 static void _FFCheckRange(void *ctx, uint32_t off, size_t len, bool isWrite)
 {
@@ -183,8 +190,8 @@ static void _FFPart(uint32_t at, uint8_t want, uint32_t shape)
     else if (shape == 3u) lands = 0;
     else if (shape == 4u) lands = 0xffu;
     _ffMem[at] ^= (uint8_t)(diff & lands);
-    /* Weak: some of the bits the op touched, whether they landed or not */
-    if (_ffIsOff && ((_ffMode == FF_CUT) || (_ffMode == FF_ANY)) && (_FFRnd(4) == 0))
+    /* Weak: some of the bits the op touched, whether they landed or not (LN05: safety only) */
+    if (_ffIsOff && (_ffMode == FF_ANY) && (_FFRnd(4) == 0))
     { _ffWeak[at] |= (uint8_t)(diff & _FFRnd(256)); }
 }
 
@@ -199,11 +206,28 @@ bool PProg(void *ctx, uint32_t off, const uint8_t *data, size_t len)
     _FFCheckRange(ctx, off, len, true);
     if (((off % SSF_FS_PROGRAM_UNIT) != 0) || ((len % SSF_FS_PROGRAM_UNIT) != 0))
     { _FFFail("program not aligned to the unit"); }
+    if (len > SSF_FS_WORK_BUF_SIZE) _FFFail("program longer than the work buffer");
+    if ((off / SSF_FS_SECTOR_SIZE) != ((off + len - 1u) / SSF_FS_SECTOR_SIZE))
+    { _FFFail("program over two sectors"); }
     if (_ffIsOff) return false;
+#if SSF_FS_SECTOR_PROGRAMS != 0u
+    if (++_ffPrograms[off / SSF_FS_SECTOR_SIZE] > SSF_FS_SECTOR_PROGRAMS)
+    { _FFFail("more programs in a sector than SSF_FS_SECTOR_PROGRAMS"); }
+#endif
     isFault = _FFIsFault();
     for (i = off / SSF_FS_PROGRAM_UNIT; i < ((off + len) / SSF_FS_PROGRAM_UNIT); i++)
     {
-        if (_ffIsUsed[i]) _FFFail("unit programmed twice");
+        if (_ffIsUsed[i])
+        {
+            uint32_t b;
+
+            /* But for a unit that a cut left able to read as erased (LN05) */
+            for (b = 0; b < SSF_FS_PROGRAM_UNIT; b++)
+            {
+                if ((_ffMem[(i * SSF_FS_PROGRAM_UNIT) + b] | _ffWeak[(i * SSF_FS_PROGRAM_UNIT) + b]) !=
+                    0xffu) _FFFail("unit programmed twice");
+            }
+        }
         _ffIsUsed[i] = true;
         if (_ffIsBadUnit[i]) isBad = true;
     }
@@ -213,6 +237,24 @@ bool PProg(void *ctx, uint32_t off, const uint8_t *data, size_t len)
         isTold = (_FFRnd(4) != 0);     /* Else a silent failure */
         shape = _FFRnd(5);
         for (i = 0; i < len; i++) _FFPart(off + i, (uint8_t)(_ffMem[off + i] & data[i]), shape);
+        /* A cut that changed no bit of a unit leaves nothing to see: the unit may be programmed */
+        /* after the next Mount as one that never was (LA12)                                     */
+        for (i = off / SSF_FS_PROGRAM_UNIT; _ffIsOff && (i < ((off + len) / SSF_FS_PROGRAM_UNIT));
+             i++)
+        {
+            uint32_t b;
+
+            _ffIsUsed[i] = false;
+            for (b = 0; b < SSF_FS_PROGRAM_UNIT; b++)
+            {
+                if ((_ffMem[(i * SSF_FS_PROGRAM_UNIT) + b] != 0xffu) ||
+                    (_ffWeak[(i * SSF_FS_PROGRAM_UNIT) + b] != 0)) _ffIsUsed[i] = true;
+            }
+            isBad = isBad || _ffIsUsed[i];
+        }
+        /* Nor does it count as one of the sector's programs */
+        if (_ffIsOff && (isBad == false) && (_ffPrograms[off / SSF_FS_SECTOR_SIZE] > 0))
+        { _ffPrograms[off / SSF_FS_SECTOR_SIZE]--; }
         return (isTold == false) && (_ffIsOff == false);
     }
     for (i = 0; i < len; i++) _ffMem[off + i] &= data[i];
@@ -231,6 +273,12 @@ bool PErase(void *ctx, uint32_t off)
     if ((off % SSF_FS_SECTOR_SIZE) != 0) _FFFail("erase not at a sector");
     if (_ffIsOff) return false;
     isFault = _FFIsFault();
+    _ffPrograms[off / SSF_FS_SECTOR_SIZE] = 0;
+    if (_ffDecaySector == (int)(off / SSF_FS_SECTOR_SIZE))
+    {
+        _ffDecaySector = -1;
+        _ffIsPending = false;
+    }
     for (i = off / SSF_FS_PROGRAM_UNIT; i < (end / SSF_FS_PROGRAM_UNIT); i++) _ffIsUsed[i] = false;
     if (isFault || _ffIsBadSector[off / SSF_FS_SECTOR_SIZE])
     {
@@ -272,21 +320,58 @@ static void _FFFill(uint32_t ver, uint8_t *out)
     }
 }
 
-/* Bytes of a half that a state takes, from the format of the standard (HR02) */
-static uint32_t _FFUse(const FFState_t *s)
+/* --------------------------------------------------------------------------------------------- */
+/* Space, from the standard and not from the module's header (LR02, LR12): a sector is two       */
+/* headers of 80 bytes, a directory of 28 bytes a file and records; a record is a header of 52   */
+/* bytes and the data, each rounded up to the larger of the program unit and 4.                  */
+/* --------------------------------------------------------------------------------------------- */
+static uint32_t _FFUp(uint32_t n)
 {
-    uint32_t pu = SSF_FS_PROGRAM_UNIT;
-    uint32_t files = 0;
-    uint32_t bytes = 0;
+    uint32_t a = (SSF_FS_PROGRAM_UNIT > 4u) ? SSF_FS_PROGRAM_UNIT : 4u;
+
+    return ((n + a - 1u) / a) * a;
+}
+
+static uint32_t _FFRoom(void) { return SSF_FS_SECTOR_SIZE - (160u + _FFUp(SSF_FS_MAX_FILES * 28u)); }
+static uint32_t _FFRecSize(uint32_t len) { return _FFUp(52u) + _FFUp(len); }
+static uint32_t _FFProgs(uint32_t n) { return (n + SSF_FS_WORK_BUF_SIZE - 1u) / SSF_FS_WORK_BUF_SIZE; }
+static uint32_t _FFRoomProgs(void)
+{
+    return SSF_FS_SECTOR_PROGRAMS - ((2u * _FFProgs(80u)) + _FFProgs(_FFUp(SSF_FS_MAX_FILES * 28u)));
+}
+
+/* The largest file: a record of it fits a sector's bytes and programs */
+static bool _FFIsFile(uint64_t len)
+{
+    if ((len > SSF_FS_SECTOR_SIZE) || (_FFRecSize((uint32_t)len) > _FFRoom())) return false;
+    return (SSF_FS_SECTOR_PROGRAMS == 0u) || (_FFProgs(_FFRecSize((uint32_t)len)) <= _FFRoomProgs());
+}
+
+/* The share of a sector that a file of len bytes takes, in 65536ths, rounded up: the larger of */
+/* its share of the bytes and of the programs                                                    */
+static uint64_t _FFCost(uint32_t len)
+{
+    uint64_t cost = (((uint64_t)_FFRecSize(len) * 65536u) + _FFRoom() - 1u) / _FFRoom();
+    uint64_t byPrograms = 0;
+
+    if (SSF_FS_SECTOR_PROGRAMS != 0u)
+    {
+        byPrograms = (((uint64_t)_FFProgs(_FFRecSize(len)) * 65536u) + _FFRoomProgs() - 1u) /
+                     _FFRoomProgs();
+    }
+    return (byPrograms > cost) ? byPrograms : cost;
+}
+
+/* The promise: half of the sectors but two */
+static uint64_t _FFPromise(void) { return (uint64_t)((_ffSectors - 2u) / 2u) * 65536u; }
+
+static uint64_t _FFUse(const FFState_t *s)
+{
+    uint64_t cost = 0;
     uint32_t n;
 
-    for (n = 0; n < FF_NAMES; n++)
-    {
-        if (s->ver[n] == 0) continue;
-        files++;
-        bytes += ((_ffLen[s->ver[n]] + pu - 1u) / pu) * pu;
-    }
-    return ((((44u + (files * 40u) + 20u) + pu - 1u) / pu) * pu) + pu + bytes;
+    for (n = 0; n < FF_NAMES; n++) { if (s->ver[n] != 0) cost += _FFCost(_ffLen[s->ver[n]]); }
+    return cost;
 }
 
 static uint32_t _FFCount(const FFState_t *s)
@@ -298,7 +383,27 @@ static uint32_t _FFCount(const FFState_t *s)
     return files;
 }
 
-static uint32_t _FFHalf(void) { return (_ffSectors / 2u) * SSF_FS_SECTOR_SIZE; }
+/* The largest new file that the state leaves room for: found, not computed */
+static uint32_t _FFMostNew(const FFState_t *s)
+{
+    uint64_t left = _FFPromise() - SSF_MIN(_FFPromise(), _FFUse(s));
+    uint32_t lo = 0;
+    uint32_t hi = SSF_FS_SECTOR_SIZE;
+    uint32_t mid;
+
+    if ((_FFCount(s) >= SSF_FS_MAX_FILES) || (_FFCost(0) > left)) return 0;
+    /* A multiple of the record boundary: what a byte more costs is not told */
+    while ((hi - lo) > 1u)
+    {
+        mid = lo + ((hi - lo) / 2u);
+        if (_FFIsFile(mid) && (_FFCost(mid) <= left)) lo = mid;
+        else hi = mid;
+    }
+    return lo;
+}
+
+/* The bytes of the region */
+static uint32_t _FFSize(void) { return (uint32_t)_ffSectors * SSF_FS_SECTOR_SIZE; }
 
 /* True in the modes that check no more than safety */
 static bool _FFIsLoose(void) { return (_ffMode == FF_ANY) || (_ffMode == FF_CRAFT); }
@@ -322,11 +427,23 @@ static void _FFBegin(const char *call, bool isReadOnly)
     _ffOps = 0;
 }
 
-/* Arms one fault of the mode for the next call, if the volume has two good halves */
+/* One decay event: a flipped bit or a unit that no longer reads, mostly where something is */
+static void _FFDecayAt(void)
+{
+    uint32_t at = _FFRnd(_FFSize());
+    uint32_t i;
+
+    for (i = 0; (i < 50u) && (_ffMem[at] == 0xffu) && (_FFRnd(8) != 0); i++) at = _FFRnd(_FFSize());
+    if (_FFRnd(3) == 0) _ffIsUnreadable[at / SSF_FS_PROGRAM_UNIT] = true;
+    else _ffMem[at] ^= (uint8_t)(1u << _FFRnd(8));
+    _ffDecaySector = (int)(at / SSF_FS_SECTOR_SIZE);
+    if (_ffIsVerbose) printf("  decay at %lu\n", (unsigned long)at);
+}
+
+/* Arms one fault of the mode for the next call, if what the volume holds is known */
 static void _FFArm(unsigned long ops)
 {
     FFMode_t kind = _ffMode;
-    uint32_t i;
 
     _ffFaultAt = -1;
     _ffReadAt = -1;
@@ -336,8 +453,8 @@ static void _FFArm(unsigned long ops)
         static const FFMode_t any[] = { FF_NONE, FF_CUT, FF_FAIL, FF_READ, FF_DECAY };
         kind = any[_FFRnd(5)];
     }
-    else if ((_ffIsSettled == false) && (_ffMode != FF_CUTS)) return;
-    if (_FFRnd(3) == 0) return;
+    else if ((_ffCands != 1u) || _ffMayBeNone) return;
+    if ((_FFRnd(3) == 0) && (_ffMode != FF_CUTS)) return;
     if ((kind == FF_CUT) || (kind == FF_CUTS) || (kind == FF_FAIL))
     {
         _ffFaultAt = (long)_FFRnd((uint32_t)ops + 3u);
@@ -348,55 +465,52 @@ static void _FFArm(unsigned long ops)
         _ffReadAt = (long)_FFRnd((_FFRnd(2) == 0) ? 20u : 600u);
         _ffReadCount = (_FFRnd(2) == 0) ? 0 : (long)(1u + _FFRnd((_FFRnd(2) == 0) ? 4u : 500u));
     }
-    else if (kind == FF_DECAY)
-    {
-        /* Mostly where there is something: near the start of a half */
-        i = _FFRnd((_FFRnd(3) == 0) ? _FFHalf() : SSF_MIN(_FFHalf(), _FFUse(&_ffNow)));
-        i += _FFRnd(2) * _FFHalf();
-        if (_FFRnd(3) == 0) _ffIsUnreadable[i / SSF_FS_PROGRAM_UNIT] = true;
-        else _ffMem[i] ^= (uint8_t)(1u << _FFRnd(8));
-        if (_ffIsVerbose) printf("  decay at %lu\n", (unsigned long)i);
-        _ffIsSettled = false;
-    }
+    else if ((kind == FF_DECAY) && (_ffMode == FF_ANY)) _FFDecayAt();
 }
 
-/* Ends what is armed. A fault that hit leaves the volume unsettled                              */
 static void _FFDisarm(void)
 {
-    if (_ffIsHit) _ffIsSettled = false;
     _ffFaultAt = -1;
     _ffReadAt = -1;
     _ffReadCount = 0;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Reads every name, lists and checks the counts: the volume must be in one of the states.       */
+/* Reads every name into *is: the version each has, 0 if there is none, and for a file that      */
+/* does not read its name in *lostOut (else FF_NAMES). Lists, and checks the counts.             */
 /* --------------------------------------------------------------------------------------------- */
-static void _FFVerify(void)
+static void _FFReadAll(FFState_t *is, uint32_t *lostOut)
 {
     char name[SSF_FS_NAME_MAX_LEN + 1u];
     char last[SSF_FS_NAME_MAX_LEN + 1u];
     SSFFSOutcome_t o;
     SSFFSStat_t st;
-    FFState_t is;
     uint32_t listed = 0;
+    uint32_t found = 0;
     uint32_t n;
     uint32_t v;
     size_t len;
     size_t size;
-    unsigned int i;
 
-    memset(&is, 0, sizeof(is));
+    memset(is, 0, sizeof(*is));
+    *lostOut = FF_NAMES;
     for (n = 0; n < FF_NAMES; n++)
     {
         _FFNameOf(n, name);
         _FFBegin("ReadFile", true);
-        if (SSFFSReadFile(&_ffVol, name, _ffRead, _FFHalf(), &len, &o) == false)
+        if (SSFFSReadFile(&_ffVol, name, _ffRead, SSF_FS_SECTOR_SIZE, &len, &o) == false)
         {
             if (o == SSF_FS_OUTCOME_NOT_FOUND) continue;
+            found++;
             if (_FFIsLoose()) continue;
-            _FFFail("a file does not read");
+            /* One decay event may cost one file (LN01) */
+            if ((_ffMode != FF_DECAY) || _ffIsSettled || (*lostOut != FF_NAMES) ||
+                ((o != SSF_FS_OUTCOME_CORRUPT) && (o != SSF_FS_OUTCOME_DEVICE)))
+            { _FFFail("a file does not read"); }
+            *lostOut = n;
+            continue;
         }
+        found++;
         if ((SSFFSSize(&_ffVol, name, &size, &o) == false) || (size != len)) _FFFail("Size");
         if (_ffMode == FF_CRAFT) continue;
         /* Which version is it? One never written is a fault in any mode */
@@ -407,7 +521,7 @@ static void _FFVerify(void)
             if (memcmp(_ffData, _ffRead, len) == 0) break;
         }
         if (v == 0) _FFFail("content never written");
-        is.ver[n] = v;
+        is->ver[n] = v;
     }
     _FFBegin("ListNext", true);
     memset(name, 0, sizeof(name));
@@ -420,35 +534,115 @@ static void _FFVerify(void)
     _FFBegin("Stat", true);
     SSFFSStat(&_ffVol, &st);
     if (st.fileCount != listed) _FFFail("Stat and the list differ");
-    if (_FFIsLoose()) { _ffNow = is; return; }
+    if ((_ffMode != FF_CRAFT) && (listed != found)) _FFFail("a file that is listed and has no name");
+}
+
+/* True if state a has for name n the content that state b has */
+static bool _FFIsSame(const FFState_t *a, const FFState_t *b, uint32_t n)
+{
+    uint32_t v = a->ver[n];
+    uint32_t w = b->ver[n];
+
     /* An empty file has one content, whatever its version: compare contents, not versions */
-    for (i = 0; i < _ffCands; i++)
-    {
-        for (n = 0; n < FF_NAMES; n++)
-        {
-            v = _ffCand[i].ver[n];
-            if ((v == 0) != (is.ver[n] == 0)) break;
-            if (v == is.ver[n]) continue;
-            if (_ffLen[v] != _ffLen[is.ver[n]]) break;
-            _FFFill(v, _ffData);
-            _FFFill(is.ver[n], _ffRead);
-            if (memcmp(_ffData, _ffRead, _ffLen[v]) != 0) break;
-        }
-        if (n == FF_NAMES) break;
-    }
-    if (i == _ffCands) _FFFail("the volume is in none of the states it may be in");
-    _ffNow = _ffCand[i];
-    if (listed != _FFCount(&_ffNow)) _FFFail("a file that no state has");
-    n = _FFUse(&_ffNow);
-    v = ((((44u + ((listed + 1u) * 40u) + 20u) + SSF_FS_PROGRAM_UNIT - 1u) / SSF_FS_PROGRAM_UNIT) -
-         (((44u + (listed * 40u) + 20u) + SSF_FS_PROGRAM_UNIT - 1u) / SSF_FS_PROGRAM_UNIT)) *
-        SSF_FS_PROGRAM_UNIT;
-    v = ((listed < SSF_FS_MAX_FILES) && ((n + v) <= _FFHalf())) ? (_FFHalf() - n - v) : 0;
-    if (st.maxWriteBytes != v) _FFFail("maxWriteBytes");
+    if ((v == 0) != (w == 0)) return false;
+    if (v == w) return true;
+    if (_ffLen[v] != _ffLen[w]) return false;
+    _FFFill(v, _ffData);
+    _FFFill(w, _ffRead);
+    return (memcmp(_ffData, _ffRead, _ffLen[v]) == 0);
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Mounts, at times with a bad read: that Mount may fail as DEVICE, and no other may fail.       */
+/* The volume must be in one of the states it may be in, with the space that state leaves.       */
+/* --------------------------------------------------------------------------------------------- */
+static void _FFVerify(void)
+{
+    SSFFSStat_t st;
+    FFState_t is;
+    uint32_t lost;
+    uint32_t n;
+    unsigned int i;
+
+    _FFReadAll(&is, &lost);
+    if (_FFIsLoose()) { _ffNow = is; return; }
+    if (lost != FF_NAMES) return;      /* A decay event: _FFDecayStep takes it from here */
+    for (i = 0; i < _ffCands; i++)
+    {
+        for (n = 0; (n < FF_NAMES) && _FFIsSame(&_ffCand[i], &is, n); n++) { }
+        if (n == FF_NAMES) break;
+    }
+    if (i == _ffCands)
+    {
+        if ((_ffMode == FF_DECAY) && (_ffIsSettled == false)) return;
+        for (n = 0; _ffIsVerbose && (n < FF_NAMES); n++)
+        {
+            printf("  name %u: version %u of %u bytes", (unsigned int)n, (unsigned int)is.ver[n],
+                   (unsigned int)_ffLen[is.ver[n]]);
+            for (i = 0; i < _ffCands; i++) printf(", may be %u", (unsigned int)_ffCand[i].ver[n]);
+            printf("\n");
+        }
+        _FFFail("the volume is in none of the states it may be in");
+    }
+    _ffNow = _ffCand[i];
+    _FFBegin("Stat", true);
+    SSFFSStat(&_ffVol, &st);
+    if (st.maxWriteBytes != _FFMostNew(&_ffNow)) _FFFail("maxWriteBytes");
+    if (st.totalBytes != ((size_t)((_ffSectors - 2u) / 2u) * _FFRoom())) _FFFail("totalBytes");
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* After a decay event (LA05, LN01, LN02): one file at most is not what it was. It is gone, is   */
+/* back, does not read, or is an earlier version. Two only if one came back into a directory     */
+/* that was full, and so took the place of one written after it. What is found is the state from */
+/* here on; a file that does not read is written again.                                          */
+/* --------------------------------------------------------------------------------------------- */
+static void _FFTakeDecay(void)
+{
+    char name[SSF_FS_NAME_MAX_LEN + 1u];
+    SSFFSOutcome_t o;
+    FFState_t is;
+    uint32_t lost;
+    uint32_t hurt = 0;
+    uint32_t back = 0;
+    uint32_t gone = 0;
+    uint32_t n;
+    uint32_t v;
+
+    _ffIsSettled = false;
+    _FFReadAll(&is, &lost);
+    for (n = 0; n < FF_NAMES; n++)
+    {
+        if ((n != lost) && _FFIsSame(&_ffNow, &is, n)) continue;
+        hurt++;
+        if ((_ffNow.ver[n] == 0) && (n != lost)) back++;
+        if ((_ffNow.ver[n] != 0) && (is.ver[n] == 0) && (n != lost)) gone++;
+        if (_ffIsVerbose) printf("  decay cost name %u\n", (unsigned int)n);
+    }
+    if ((hurt > 1u) && ((hurt != 2u) || (back != 1u) || (gone != 1u) ||
+                        (_FFCount(&is) != SSF_FS_MAX_FILES)))
+    { _FFFail("a decay event cost two files"); }
+    if (lost != FF_NAMES)
+    {
+        /* Written again as it was */
+        _FFNameOf(lost, name);
+        v = _ffNow.ver[lost];
+        if (v == 0) _FFFail("a file that was never there does not read");
+        _FFFill(v, _ffData);
+        _FFBegin("WriteFile", false);
+        if ((SSFFSWriteFile(&_ffVol, name, _ffData, _ffLen[v], &o) == false) ||
+            (o != SSF_FS_OUTCOME_OK)) _FFFail("a lost file could not be written again");
+        is.ver[lost] = v;
+    }
+    _ffNow = is;
+    _ffCands = 0;
+    _FFAddCand(&_ffNow);
+    _ffIsSettled = true;
+    _FFVerify();
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* Mounts, at times with a bad read: that Mount may fail as DEVICE, and no other may fail but    */
+/* after a Format that did not end.                                                              */
 /* --------------------------------------------------------------------------------------------- */
 static void _FFMount(void)
 {
@@ -457,7 +651,7 @@ static void _FFMount(void)
     bool ok;
 
     _ffFaultAt = -1;
-    if (((_ffMode == FF_READ) && _ffIsSettled) || (_ffMode == FF_ANY))
+    if (((_ffMode == FF_READ) && (_ffCands == 1u)) || (_ffMode == FF_ANY))
     {
         _FFArm(0);
         _ffFaultAt = -1;
@@ -469,17 +663,34 @@ static void _FFMount(void)
     if (_ffIsVerbose) printf("%u Mount %d %d\n", _ffStep, (int)ok, (int)o);
     _ffReadAt = -1;
     _ffReadCount = 0;
-    if (ok == false)
+    if ((ok == false) && isArmed)
     {
-        if (isArmed && (o != SSF_FS_OUTCOME_DEVICE) && (_FFIsLoose() == false))
+        if ((o != SSF_FS_OUTCOME_DEVICE) && (_FFIsLoose() == false))
         { _FFFail("a bad read made Mount say other than DEVICE"); }
         memset(&_ffVol, 0, sizeof(_ffVol));
         ok = SSFFSMount(&_ffVol, _ffMem, _ffSectors, _ffKey, _ffKeyLen, &o);
     }
-    if ((ok == false) && (_FFIsLoose() == false)) _FFFail("Mount");
     _ffIsMounted = ok;
-    if (ok && (_ffMode == FF_NONE) && (o != SSF_FS_OUTCOME_OK)) _FFFail("Mount not OK");
-    if (ok) _FFVerify();
+    if (ok == false)
+    {
+        /* LA09: no volume, after a Format that was cut or failed, and only then */
+        if ((_FFIsLoose() == false) && ((_ffMayBeNone == false) ||
+                                        (o != SSF_FS_OUTCOME_NOT_FORMATTED))) _FFFail("Mount");
+        return;
+    }
+    if (_ffIsPending && (_ffCands == 1u))
+    {
+        _ffIsPending = false;
+        _FFTakeDecay();
+    }
+    else _FFVerify();
+    /* What a Mount found is what there is from now on (LA02) */
+    if (_FFIsLoose() == false)
+    {
+        _ffCands = 0;
+        _FFAddCand(&_ffNow);
+        _ffMayBeNone = false;
+    }
 }
 
 static void _FFUnmount(void)
@@ -491,40 +702,68 @@ static void _FFUnmount(void)
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Takes the result of a change to state next: what may the volume hold now?                     */
+/* Takes the result of a change that gives name n version v, or of a Format (n is FF_NAMES):     */
+/* what may the volume hold now?                                                                 */
 /* --------------------------------------------------------------------------------------------- */
-static void _FFTake(const FFState_t *next, bool ok, SSFFSOutcome_t o)
+static void _FFTake(uint32_t n, uint32_t v, bool ok, SSFFSOutcome_t o)
 {
+    unsigned int count = _ffCands;
+    FFState_t next;
+    unsigned int i;
+
     _FFDisarm();
     if (_ffIsVerbose) printf("%u %s %d %d%s\n", _ffStep, _ffCall, (int)ok, (int)o,
                              _ffIsOff ? " cut" : "");
-    if (_FFIsLoose())
+    if ((ok == false) && (o != SSF_FS_OUTCOME_DEVICE)) return;
+    if ((ok == false) && (_ffIsHit == false) && (_ffIsOff == false) && (_ffIsDead == false) &&
+        (_FFIsLoose() == false)) _FFFail("DEVICE without a fault in the call");
+    /* Made: every state the volume may be in has the change. Not made, or not told: it may    */
+    /* still show at the next Mount (LN06), so each state may have it or not                    */
+    for (i = 0; i < count; i++)
     {
-        if (ok) _ffNow = *next;
-        return;
+        next = _ffCand[i];
+        if (n == FF_NAMES) memset(&next, 0, sizeof(next));
+        else next.ver[n] = v;
+        if (ok) _ffCand[i] = next;
+        else if (_FFIsLoose() == false) _FFAddCand(&next);
     }
-    if (ok)
+    if ((n == FF_NAMES) && (ok == false)) _ffMayBeNone = true;
+    if (ok == false) return;
+    if (n == FF_NAMES)
     {
-        _ffNow = *next;
+        memset(&_ffNow, 0, sizeof(_ffNow));
         _ffCands = 0;
-        _FFAddCand(next);
-        if ((o == SSF_FS_OUTCOME_DEGRADED) && (_ffMode != FF_BAD) && (_ffIsHit == false))
-        { _FFFail("DEGRADED without a fault in the call"); }
-        /* True and not DEGRADED: both halves are good again */
-        _ffIsSettled = (o != SSF_FS_OUTCOME_DEGRADED);
-        return;
+        _FFAddCand(&_ffNow);
+        _ffMayBeNone = false;
     }
-    if (o == SSF_FS_OUTCOME_DEVICE)
-    {
-        if ((_ffIsHit == false) && (_ffIsOff == false) && (_ffMode != FF_BAD))
-        { _FFFail("DEVICE without a fault in the call"); }
-        /* A cut leaves either state. So does a mark that could not be read back (HA03) */
-        if (_ffIsOff || (_ffMode == FF_READ)) _FFAddCand(next);
-    }
+    else _ffNow.ver[n] = v;
+}
+
+/* A new version of name n, of len bytes: its number */
+static uint32_t _FFNewVer(uint32_t n, uint32_t len)
+{
+    uint32_t v = _ffNextVer++;
+
+    if (v >= (1u << 16)) _FFFail("harness: too many versions");
+    _ffName[v] = (uint8_t)n;
+    _ffLen[v] = len;
+    return v;
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* One step: a write, a remove, a repair, a format or a new mount.                               */
+/* One decay event on a volume that has none waiting. What it cost shows now, or at the next     */
+/* Mount.                                                                                        */
+/* --------------------------------------------------------------------------------------------- */
+static void _FFDecayStep(void)
+{
+    if ((_ffIsPending) || (_ffCands != 1u) || (_ffDecaySector >= 0)) return;
+    _FFDecayAt();
+    _ffIsPending = true;
+    _FFTakeDecay();
+}
+
+/* --------------------------------------------------------------------------------------------- */
+/* One step: a write, a remove, a format or a new mount.                                         */
 /* --------------------------------------------------------------------------------------------- */
 static void _FFDoStep(void)
 {
@@ -541,16 +780,18 @@ static void _FFDoStep(void)
     bool ok;
 
     _FFNameOf(n, name);
-    if (what < 55u)
+    /* Too many states the volume may be in: a Mount tells which it is */
+    if ((_ffCands > 2u) || ((_ffCands > 1u) && (_FFRnd(3) == 0))) _FFUnmount();
+    else if ((_ffMode == FF_DECAY) && (what < 12u)) _FFDecayStep();
+    else if (what < 62u)
     {
         /* A write; one in six of what is there */
         isSame = (_ffNow.ver[n] != 0) && (_FFRnd(6) == 0);
         v = _ffNow.ver[n];
         if (isSame == false)
         {
-            v = _ffNextVer++;
-            _ffName[v] = (uint8_t)n;
-            _ffLen[v] = _FFRnd((_FFRnd(3) == 0) ? _FFHalf() : SSF_MIN(_FFHalf() / 3u, 400u));
+            v = _FFNewVer(n, _FFRnd((_FFRnd(3) == 0) ? (_ffMaxFile + 2u) :
+                                    (SSF_MIN(_ffMaxFile / 3u, 400u) + 1u)));
             if (_FFRnd(12) == 0)
             {
                 SSFFSStat(&_ffVol, &st);
@@ -559,50 +800,48 @@ static void _FFDoStep(void)
         }
         next.ver[n] = v;
         _FFFill(v, _ffData);
-        isFit = (_FFUse(&next) <= _FFHalf());
+        isFit = _FFIsFile(_ffLen[v]) && (_FFUse(&next) <= _FFPromise());
         _FFArm(ops);
         _FFBegin("WriteFile", false);
         ok = SSFFSWriteFile(&_ffVol, name, _ffData, _ffLen[v], &o);
         if (_ffOps > 0) ops = _ffOps;
-        if (_ffMode != FF_CRAFT)
+        if ((_FFIsLoose() == false) && (_ffCands == 1u))
         {
-            if ((_FFCount(&next) > SSF_FS_MAX_FILES) && (_FFIsLoose() == false) &&
-                (o != SSF_FS_OUTCOME_TOO_MANY_FILES)) _FFFail("TOO_MANY_FILES not given");
-            else if ((_FFCount(&next) <= SSF_FS_MAX_FILES) && (_FFIsLoose() == false) &&
+            /* LA11: FULL when the files would pass the promise, and only then */
+            if ((_FFCount(&next) > SSF_FS_MAX_FILES) && (o != SSF_FS_OUTCOME_TOO_MANY_FILES))
+            { _FFFail("TOO_MANY_FILES not given"); }
+            else if ((_FFCount(&next) <= SSF_FS_MAX_FILES) &&
                      (isFit == (o == SSF_FS_OUTCOME_FULL))) _FFFail("FULL given or not");
         }
         if ((_ffMode == FF_NONE) && (isSame != (o == SSF_FS_OUTCOME_UNCHANGED)) && ok &&
             (_ffLen[v] > 8u)) _FFFail("UNCHANGED given or not");
-        if ((o == SSF_FS_OUTCOME_UNCHANGED) && (_ffOps != 0)) _FFFail("UNCHANGED wrote");
-        _FFTake(&next, ok, o);
+        if (((o == SSF_FS_OUTCOME_UNCHANGED) || (o == SSF_FS_OUTCOME_FULL) ||
+             (o == SSF_FS_OUTCOME_TOO_MANY_FILES)) && (_ffOps != 0))
+        { _FFFail("UNCHANGED, FULL or TOO_MANY_FILES wrote"); }
+        if (o != SSF_FS_OUTCOME_UNCHANGED) _FFTake(n, v, ok, o);
+        else _FFDisarm();
     }
-    else if (what < 75u)
+    else if (what < 82u)
     {
-        next.ver[n] = 0;
         _FFArm(ops);
         _FFBegin("Remove", false);
         ok = SSFFSRemove(&_ffVol, name, &o);
-        if ((_FFIsLoose() == false) && (o == SSF_FS_OUTCOME_NOT_FOUND) && (_ffNow.ver[n] != 0))
-        { _FFFail("NOT_FOUND for a file that is there"); }
-        _FFTake(&next, ok, o);
+        if ((_FFIsLoose() == false) && (_ffCands == 1u) &&
+            ((o == SSF_FS_OUTCOME_NOT_FOUND) != (_ffNow.ver[n] == 0)))
+        { _FFFail("NOT_FOUND given or not"); }
+        if ((o == SSF_FS_OUTCOME_NOT_FOUND) && (_ffOps != 0)) _FFFail("NOT_FOUND wrote");
+        if (o != SSF_FS_OUTCOME_NOT_FOUND) _FFTake(n, 0, ok, o);
+        else _FFDisarm();
     }
-    else if (what < 83u)
+    else if (what < 85u)
     {
-        _FFArm(ops);
-        _FFBegin("Repair", false);
-        ok = SSFFSRepair(&_ffVol, &o);
-        _FFTake(&next, ok, o);
-    }
-    else if (what < 86u)
-    {
-        /* Format with the key there was: the old volume, or the empty one (HA09) */
+        /* Format with the key there was: the old volume, none, or the empty one (LA09) */
         _FFUnmount();
-        memset(&next, 0, sizeof(next));
         _FFArm(ops);
         _FFBegin("Format", false);
         ok = SSFFSFormat(_ffMem, _ffSectors, _ffKey, _ffKeyLen, (_ffKey == NULL) ? NULL :
                          _ffKeyBytes, &o);
-        _FFTake(&next, ok, o);
+        _FFTake(FF_NAMES, 0, ok, o);
     }
     else if (what < 93u)
     {
@@ -619,53 +858,77 @@ static void _FFDoStep(void)
     {
         _FFMount();
         if (_ffIsMounted) break;
-        /* Loose modes only: start again on a new volume */
+        /* No volume: a new one. In the loose modes weak bits go with it */
         memset(_ffWeak, 0, sizeof(_ffWeak));
         _FFBegin("Format", false);
-        if (SSFFSFormat(_ffMem, _ffSectors, _ffKey, _ffKeyLen, (_ffKey == NULL) ? NULL :
-                        _ffKeyBytes, &o) == false)
-        {
-            if (o != SSF_FS_OUTCOME_DEVICE) _FFFail("Format");
-            memset(_ffIsUnreadable, 0, sizeof(_ffIsUnreadable));
-        }
-    }
-    /* No weak bits: what was seen is what there is */
-    if (_ffMode == FF_CUTS)
-    {
-        _ffCands = 0;
-        _FFAddCand(&_ffNow);
+        ok = SSFFSFormat(_ffMem, _ffSectors, _ffKey, _ffKeyLen, (_ffKey == NULL) ? NULL :
+                         _ffKeyBytes, &o);
+        if ((ok == false) && (o != SSF_FS_OUTCOME_DEVICE)) _FFFail("Format");
+        if ((ok == false) && (_ffIsDead == false) && (_FFIsLoose() == false))
+        { _FFFail("Format of what a Format left"); }
+        if (ok) _FFTake(FF_NAMES, 0, true, o);
+        else if (_ffIsDead) { _ffIsOver = true; return; }
+        else memset(_ffIsUnreadable, 0, sizeof(_ffIsUnreadable));
     }
 }
 
 /* --------------------------------------------------------------------------------------------- */
-/* Forges fields of the directories, in one half or alike in both, and makes their CRCs good.    */
+/* Forges bytes of sector headers, directories and record headers, and makes their CRCs good.    */
 /* --------------------------------------------------------------------------------------------- */
 static void _FFCraft(void)
 {
     static const uint8_t odd[] = { 0, 1, 2, 0x7f, 0x80, 0xfe, 0xff, '/', 'a' };
-    uint8_t *dir;
-    uint32_t size;
+    uint32_t first = 160u + _FFUp(SSF_FS_MAX_FILES * 28u);
+    uint8_t *sec;
+    uint32_t count;
     uint32_t at;
+    uint32_t len;
     uint32_t i;
-    uint32_t h;
 
     for (i = 1u + _FFRnd(4); i > 0; i--)
     {
-        /* Past the magic; the count and the lengths more often than the rest */
-        at = 4u + _FFRnd(SSF_MIN(_FFHalf() - 4u, 44u + (40u * SSF_FS_MAX_FILES)));
-        if (_FFRnd(3) == 0) at = 14u + _FFRnd(2);
-        if (_FFRnd(3) == 0) at = 44u + (_FFRnd(SSF_FS_MAX_FILES) * 40u) + 16u + _FFRnd(4);
-        if (at >= _FFHalf()) continue;
-        _ffMem[at] = (_FFRnd(2) == 0) ? odd[_FFRnd(sizeof(odd))] : (uint8_t)_FFRnd(256);
-    }
-    if (_FFRnd(3) != 0) memcpy(&_ffMem[_FFHalf()], _ffMem, _FFHalf());
-    for (h = 0; h < 2u; h++)
-    {
-        dir = &_ffMem[h * _FFHalf()];
-        size = 64u + (40u * ((uint32_t)dir[14] | ((uint32_t)dir[15] << 8)));
-        if ((size > _FFHalf()) || (_FFRnd(20) == 0)) continue;
-        i = SSFCRC32(dir, size - 4u, SSF_CRC32_INITIAL);
-        SSF_PUTU32LE(&dir[size - 4u], i);
+        sec = &_ffMem[_FFRnd(_ffSectors) * SSF_FS_SECTOR_SIZE];
+        switch (_FFRnd(4))
+        {
+        case 0:
+            /* The header, past its magic; both copies get it */
+            sec[4u + _FFRnd(72)] = (_FFRnd(2) == 0) ? odd[_FFRnd(sizeof(odd))] : (uint8_t)_FFRnd(256);
+            break;
+        case 1:
+            /* The directory: names, sequences, lengths and places */
+            sec[160u + _FFRnd(SSF_FS_MAX_FILES * 28u)] =
+                (_FFRnd(2) == 0) ? odd[_FFRnd(sizeof(odd))] : (uint8_t)_FFRnd(256);
+            break;
+        case 2:
+            /* A record header: the first, or one found from the lengths before it */
+            at = first;
+            for (;;)
+            {
+                len = (uint32_t)sec[at + 20u] | ((uint32_t)sec[at + 21u] << 8);
+                if ((_FFRnd(3) == 0) || ((at + _FFRecSize(len) + _FFUp(52u)) > SSF_FS_SECTOR_SIZE)) break;
+                at += _FFRecSize(len);
+            }
+            sec[at + _FFRnd(48)] = (_FFRnd(2) == 0) ? odd[_FFRnd(sizeof(odd))] : (uint8_t)_FFRnd(256);
+            if (_FFRnd(8) != 0)
+            {
+                len = SSFCRC32(&sec[at], 48u, SSF_CRC32_INITIAL);
+                SSF_PUTU32LE(&sec[at + 48u], len);
+            }
+            continue;
+        default:
+            sec[_FFRnd(SSF_FS_SECTOR_SIZE)] = (uint8_t)_FFRnd(256);
+            continue;
+        }
+        if (_FFRnd(8) == 0) continue;
+        count = (uint32_t)sec[24] | ((uint32_t)sec[25] << 8);
+        if (count <= SSF_FS_MAX_FILES)
+        {
+            len = SSFCRC32(&sec[160], count * 28u, SSF_CRC32_INITIAL);
+            SSF_PUTU32LE(&sec[52], len);
+        }
+        len = SSFCRC32(sec, 76u, SSF_CRC32_INITIAL);
+        SSF_PUTU32LE(&sec[76], len);
+        if (_FFRnd(4) != 0) memcpy(&sec[80], sec, 80u);
     }
     _ffIsMounted = false;
 }
@@ -684,13 +947,20 @@ static void _FFHistory(unsigned int steps)
     memset(_ffIsUnreadable, 0, sizeof(_ffIsUnreadable));
     memset(_ffIsBadUnit, 0, sizeof(_ffIsBadUnit));
     memset(_ffIsBadSector, 0, sizeof(_ffIsBadSector));
+    memset(_ffPrograms, 0, sizeof(_ffPrograms));
     memset(&_ffNow, 0, sizeof(_ffNow));
     _ffNextVer = 1u;
     _ffFaultAt = -1;
     _ffReadAt = -1;
     _ffReadCount = 0;
     _ffIsOff = false;
-    _ffSectors = (uint16_t)(2u + (2u * _FFRnd(FF_MAX_SECTORS / 2u)));
+    _ffIsDead = false;
+    _ffIsOver = false;
+    _ffMayBeNone = false;
+    _ffDecaySector = -1;
+    _ffIsPending = false;
+    _ffSectors = (uint16_t)(4u + _FFRnd(FF_MAX_SECTORS - 3u));
+    for (_ffMaxFile = 0; _FFIsFile((uint64_t)_ffMaxFile + 1u); _ffMaxFile++) { }
     for (i = 0; i < sizeof(_ffKeyBytes); i++) _ffKeyBytes[i] = (uint8_t)_FFRnd(256);
     _ffKey = ((SSF_FS_ENABLE_ENCRYPTION == 1u) && ((_ffSeed % 3u) == 0)) ? _ffKeyBytes : NULL;
     _ffKeyLen = (_ffKey == NULL) ? 0 : sizeof(_ffKeyBytes);
@@ -702,16 +972,18 @@ static void _FFHistory(unsigned int steps)
     _FFAddCand(&_ffNow);
     _ffIsSettled = true;
     _FFMount();
+    if (_ffIsMounted == false) _FFFail("first Mount");
     if (_ffMode == FF_BAD) badAt = 1u + _FFRnd(steps / 2u);
-    for (_ffStep = 1u; _ffStep <= steps; _ffStep++)
+    for (_ffStep = 1u; (_ffStep <= steps) && (_ffIsOver == false); _ffStep++)
     {
         if (_ffStep == badAt)
         {
+            _ffIsDead = true;
             if (_FFRnd(2) == 0) _ffIsBadSector[_FFRnd(_ffSectors)] = true;
             else
             {
-                i = _FFRnd(2) * _FFHalf();
-                i += _FFRnd((_FFRnd(2) == 0) ? 200u : _FFHalf());
+                i = _FFRnd(_ffSectors) * SSF_FS_SECTOR_SIZE;
+                i += _FFRnd((_FFRnd(2) == 0) ? 400u : SSF_FS_SECTOR_SIZE);
                 _ffIsBadUnit[i / SSF_FS_PROGRAM_UNIT] = true;
             }
         }
